@@ -1,0 +1,3202 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>跨端题库 · 音视频与图形 · L2 中级（2~5 年） · 跨端题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s5/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">音视频与图形 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s5-d14-f01.html">初级</a><a href="s5-d14-f03.html">高级</a></div>
+<h1 class="pt">跨端题库 · 音视频与图形 · L2 中级（2~5 年）</h1>
+<div class="meta">跨端题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 维度 <code>D15</code> ｜ 目标：跨端音视频的<strong>桥接链路、纹理/View 映射机制、性能损耗来源</strong>，能按端对比差异<br>
+<strong>核心判据：</strong> 能说清"一帧画面从解码器到屏幕在跨端框架里具体走哪条路、每条路的代价是什么、坏了怎么兜底"<br>
+<strong>配套：</strong> <a href="s5-d14-f01.html">L1 初级</a> ｜ <a href="s5-d14-f03.html">L3 高级</a> ｜ <a href="s5-dx-f00.html">分级标准</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 14 节 / 92 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、Flutter 纹理与渲染机制</span><i>8</i></a><a href="#s3"><span>二、React Native 桥接与渲染</span><i>7</i></a><a href="#s4"><span>三、WebView 与 H5 深入</span><i>5</i></a><a href="#s5"><span>四、小程序深入</span><i>4</i></a><a href="#s6"><span>五、跨端渲染与纹理共享</span><i>6</i></a><a href="#s7"><span>考核建议</span></a><a href="#s8"><span>附录索引</span></a><a href="#s9"><span>附录 A · 逐题机制解剖（对应 Q01~Q30）</span><i>5</i></a><a href="#s10"><span>附录 B · 十二个跨端桥接骨架</span><i>13</i></a><a href="#s11"><span>附录 C · 补充跨端题 20 道（机制级换问法）</span><i>20</i></a><a href="#s12"><span>附录 D · 平台差异速查矩阵（中级）</span><i>9</i></a><a href="#s13"><span>附录 E · 跨端对拍脚本与 CI 门禁</span><i>8</i></a><a href="#s14"><span>附录 F · 作答模板、故障演练与对照索引</span><i>7</i></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>中级必须能<strong>画/讲链路</strong>：MethodChannel/JSI/同层渲染是谁、Texture(0) 和 TextureLayer 怎么配合、Hybrid Composition 与 Virtual Display 的区别</li>
+<li>每题回答要带<strong>机制 + 代价 + 兜底</strong>三段</li>
+<li>通过线：30 题中 21 题能给出机制级答案（≈70%）</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一flutter-纹理与渲染机制"></a>一、Flutter 纹理与渲染机制</h2>
+<details class="q" id="flutter-texture-机制的完整链路是怎样的"><summary><span class="qn">Q01</span><span class="qt">Flutter Texture 机制的完整链路是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p>完整链路（以 <code>video_player</code> Android 端为例）：<br>
+<code>Dart: VideoPlayerController.initialize()
+    → MethodChannel 调 create() → 原生创建 ExoPlayer
+    → 原生 textureId = textureRegistry.createSurfaceTexture(surfaceTexture)
+    → ExoPlayer 挂 setVideoSurface(Surface(surfaceTexture))
+    → 返回 textureId 给 Dart
+  渲染：
+    → Dart 侧 Texture(textureId) widget → LayerTree 里生成 TextureLayer(textureId)
+    → Engine 光栅化时向 embedding 查询该 id 的 SurfaceTexture（OES 外部纹理）
+    → 合成进 Skia/Impeller 渲染的最终帧
+  帧可用通知：
+    → 原生 onFrameAvailable → markTextureFrameAvailable(textureId) → 触发 Engine 下一帧重合成</code></p>
+</li>
+<li>
+<p>关键角色：<strong><code>TextureRegistry</code>（flutter shell 的 embedding 层）</strong>、<strong><code>SurfaceTexture</code>（Android OES 外部纹理）</strong>、iOS 侧是 <strong><code>CVPixelBuffer</code> + <code>OpenGL/MTL</code> 纹理上传（<code>FlutterTexture</code> 协议 <code>copyPixelBuffer</code>）</strong></p>
+</li>
+<li>像素全程不过 Dart/Channel，只有 textureId 这个"句柄"跨界</li>
+<li>iOS 侧 <code>FlutterTexture</code> 协议：原生实现 <code>copyPixelBuffer -&gt; CVPixelBuffer</code>，Engine 在合成时拉取</li>
+</ul>
+<blockquote>
+<p>追问：Flutter 为什么不把视频帧读成字节数组传 Dart？—— 每帧几 MB、30~60fps，跨 Channel 序列化直接打爆；纹理方案让像素留在 GPU，跨界只传 id，成本近零。</p>
+</blockquote></div></details>
+<details class="q" id="texture0-是什么和普通-textureid-有什么区别"><summary><span class="qn">Q02</span><span class="qt">Texture(0) 是什么？和普通 textureId 有什么区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><code>Texture(textureId: 0)</code> 只是 Dart 侧的一个构造参数：<strong>0 不是一个魔法常量</strong>，textureId 由原生 <code>TextureRegistry.createSurfaceTexture()</code> 分配，可以是 0/1/2…</li>
+<li>需要区分的容易混淆点：<ul>
+<li><strong><code>Texture</code> widget 的 <code>textureId</code></strong>：指向原生注册的纹理句柄</li>
+<li><strong><code>PlatformView</code> 的 <code>viewId</code></strong>：另一套 id 体系（composition 方案）</li>
+</ul>
+</li>
+<li>注册/注销必须成对：原生 <code>registerTexture/unregisterTexture</code>；Dart 侧 <code>Texture</code> 在 id 失效后渲染空（黑块），不会自动恢复</li>
+<li>常见 bug：dispose 顺序错误导致 id 复用错乱 → 画面显示到错误的播放器上；规范做法是原生持有 textureId↔player 的映射 map，注销时原子移除</li>
+</ul>
+<blockquote>
+<p>追问：多路视频同时播时 textureId 怎么管理？—— 每路一个 textureId，各自 markTextureFrameAvailable；Engine 合成时逐个拉帧。成本是每路一份解码器+纹理，一般限 2~4 路。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-platformview-的三种合成模式分别是什么"><summary><span class="qn">Q03</span><span class="qt">Flutter PlatformView 的三种合成模式分别是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>Android 端历史演化出三种模式：<ol>
+<li><strong>Virtual Display（VD，最老）</strong>：原生 View 渲染到虚拟屏 → 内容作为纹理进 Flutter。缺点：<strong>触摸事件经 Android 系统转换易错位、部分 View（WebView/相机）在 VD 上行为异常</strong></li>
+<li><strong>Hybrid Composition（HC）</strong>：原生 View 直接画进 window 层级，Flutter 用 <code>PlatformViewLayer</code> 挖洞。优点：原生渲染保真（WebView、地图正常）；缺点：<strong>破坏 Flutter 合成线程模型</strong>（要切回平台线程合成），列表滚动掉帧明显</li>
+<li><strong>DisplayList / HC with TLHC（Texture Layer Hybrid Composition，API 23+）</strong>：原生 View 的绘制指令录制成 DisplayList 再合成，兼顾性能与保真，是目前 Flutter 默认倾向的方案</li>
+</ol>
+</li>
+<li>Dart 侧 API：<code>PlatformViewLink</code>（新）+ <code>AndroidViewSurface</code>、<code>UiKitView</code>（iOS，模式简单很多，iOS 一直是真 View 插入层）</li>
+<li>iOS 没有 VD/HC 之争：原生 view 通过 <code>PlatformViewLayer</code> 挂进视图层级，但<strong>原生 View 永远在 Flutter 内容之上</strong>，覆盖关系受限</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Hybrid Composition 会拖慢列表滚动？—— HC 要求 Flutter 丢弃自己的合成器，把该区域的合成权交给平台线程（<code>FlutterView</code> 上的真 View），每帧要在两条管线间同步，主线程抖动直接反映成滚动掉帧。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-里视频用-texture地图用-platformview两者混排视频上叠地图会有什么问题"><summary><span class="qn">Q04</span><span class="qt">Flutter 里视频用 Texture，地图用 PlatformView，两者混排（视频上叠地图）会有什么问题？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>问题本质：<strong>两条渲染管线叠加时的层级与性能冲突</strong></li>
+<li>具体问题：<ol>
+<li>层级：Android HC 模式下原生 View（地图）在 Flutter 图层之上，<strong>Texture 视频（在 Flutter 图层里）无法盖到地图上面</strong>；要盖必须让地图也走纹理路线（不可能）或换布局</li>
+<li>性能：一帧内既有 Texture 拉帧又有 PlatformView 合成，Android 上掉帧叠加</li>
+<li>触摸：PlatformView 区域手势被原生吃掉，Flutter 手势竞技场不参与</li>
+</ol>
+</li>
+<li>工程兜底：<ul>
+<li>避免叠加，改"切换/分屏"布局</li>
+<li>必须叠加时，评估把地图换成 Flutter 纯实现（如 flutter_map 瓦片图）</li>
+<li>Android 上控制 PlatformView 数量（同一屏 1~2 个）</li>
+</ul>
+</li>
+<li>检测手段：DevTools Timeline 看合成耗时，<code>debugProfilePlatformChannels</code> 看通道开销</li>
+</ul>
+<blockquote>
+<p>追问：为什么原生 View 一定在 Flutter 之上？—— Flutter 全部内容画在 <code>FlutterSurfaceView</code>/<code>FlutterImageView</code> 里，PlatformView（HC）是插在 window 的视图层级中的真实 View，Android 视图树的前后顺序决定了原生 View 可覆盖 Flutter 内容，反过来不行（TLHC 模式除外，它支持部分交错）。</p>
+</blockquote></div></details>
+<details class="q" id="video_player-的封装库-better_player--chewie-解决了什么"><summary><span class="qn">Q05</span><span class="qt">video_player 的封装库 better_player / Chewie 解决了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>Chewie</strong>：纯 Flutter UI 层封装（控制条、手势、全屏），底层还是 <code>video_player</code>，<strong>不增加原生能力</strong></li>
+<li><strong>better_player</strong>（已停更但仍在生产使用）：基于 <code>video_player</code> + 原生扩展：<ul>
+<li>HLS 多码率切换、字幕（WebVTT）、缓存（Android ExoPlayer CacheDataSource）</li>
+<li>预加载（PreloadCacheManager）、DRM（Widevine/FairPlay 接口）、<code>useCache</code>、超时配置</li>
+</ul>
+</li>
+<li>media3/ExoPlayer 深度定制（自定义 MediaSource、广告、 Abr 日志）时：直接写原生插件比在 better_player 上叠补丁更可控</li>
+<li>选型：普通需求 Chewie；点播要缓存/字幕 better_player；直播低延迟/特殊协议自己封原生</li>
+</ul>
+<blockquote>
+<p>追问：better_player 为什么停更了？—— video_player 官方逐步吸收能力 + 维护者精力；但停更≠不能用，反而说明"控制条这类 UI 在 Flutter 层做即可，核心还是原生底座"。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-怎么接入-drm-加密视频widevinefairplay"><summary><span class="qn">Q06</span><span class="qt">Flutter 怎么接入 DRM 加密视频（Widevine/FairPlay）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>原生能力下沉：<ul>
+<li>Android：ExoPlayer <code>DrmSessionManager</code>（<code>ClearKey</code>/<code>Widevine</code>），<code>LocalDrmSessionManager</code> 或 Media3 <code>MediaItem.DrmConfiguration</code></li>
+<li>iOS：AVPlayer <code>AVContentKeySession</code>（FairPlay Streaming），需 <code>contentKeySession</code> + 证书 + SPC/CKC 流程</li>
+</ul>
+</li>
+<li>插件现状：<ul>
+<li><code>video_player</code> 官方<strong>不支持 DRM</strong></li>
+<li>better_player 有 DRM 接口（<code>drmConfiguration</code>，Widevine/FairPlay），维护状态一般</li>
+<li>生产级方案：云厂商 SDK（腾讯云/阿里云播放器 Flutter 插件）内置 DRM，或自写 platform channel 封装 ExoPlayer/AVPlayer</li>
+</ul>
+</li>
+<li>流程要点：license server URL（LA_URL）、<code>contentKeyIdentifier</code>、离线 license（Android <code>offline</code> mode）是高级需求</li>
+<li>验证：ClearKey 可本地测试（无需服务器），Widevine L1/L3 安全级别决定分辨率上限</li>
+</ul>
+<blockquote>
+<p>追问：为什么 FairPlay 接入比 Widevine 麻烦？—— FairPlay 需要向 Apple 申请证书、实现 SPC→CKC 换取流程（服务端配合），且 AVPlayer 的 API 是异步回调链；Widevine 在 ExoPlayer 里是配置项。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-多路视频同屏如九宫格监控怎么设计"><summary><span class="qn">Q07</span><span class="qt">Flutter 多路视频同屏（如九宫格监控）怎么设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>资源约束：每路 = 解码器实例 + 纹理 + 内存，硬解码器数量系统有限（Android MediaCodec 实例上限、iOS VideoToolbox 会自动降级软解）</li>
+<li>设计：<ol>
+<li><strong>播放器池</strong>：全屏主路 1 个高配（1080p）+ 子路 N 个低配（服务端出子码流 360p）</li>
+<li><strong>可见性驱动</strong>：<code>VisibilityDetector</code> 控制只有可见的活跃，滑动出屏立刻 stop + 释放纹理</li>
+<li><strong>降级策略</strong>：超上限（如 &gt;9 路）改轮巡（每次只解 4 路，定时切换）或服务端合成</li>
+</ol>
+</li>
+<li>关键 API 细节：<ul>
+<li><code>VideoPlayerController.networkUrl</code> 每 url 新建实例；复用要 <code>dispose</code> 干净再建</li>
+<li>纹理 id 泄漏检测：原生侧 map 大小监控</li>
+</ul>
+</li>
+<li>指标：总解码器数、内存峰值、单路起播时间</li>
+</ul>
+<blockquote>
+<p>追问：为什么子码流必须服务端配合？—— 客户端无法"只解一半分辨率"；转码出多档（主/子码流）才能让解码端省资源，这也是监控/连麦行业标配。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-音频录制与实时处理如变声降噪怎么做"><summary><span class="qn">Q08</span><span class="qt">Flutter 音频录制与实时处理（如变声、降噪）怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>普通录音：<code>record</code> 插件（AAC/PCM，封装 MediaRecorder/AVAudioRecorder）</li>
+<li><strong>实时 PCM 流</strong>（变声/降噪必须 PCM）：<ul>
+<li>Android：<code>AudioRecord</code> 读 short[] → 插件里处理 → <code>AudioTrack</code> 播</li>
+<li>iOS：<code>AVAudioEngine</code> inputNode tap 拿 PCM buffer → 处理 → 播</li>
+<li>插件：<code>flutter_sound</code>（支持流式 PCM）、<code>flutter_webrtc</code>（自带采集管线）</li>
+</ul>
+</li>
+<li>DSP 算法落在原生：变声（Phase Vocoder/时域变速）、降噪（WebRTC NS 模块）、AEC 回声消除（必须 APM，插件有 <code>flutter_aec</code> 类封装）</li>
+<li>链路注意：PCM 缓冲大小决定延迟（10~20ms 一帧），桥接传输 PCM 用 EventChannel 流式二进制，避免 MethodChannel 逐帧调用</li>
+<li>兜底：复杂音频图直接写原生插件，Dart 只发参数（"控制面下沉"原则）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 AEC 必须在原生做？—— 回声消除需要同时拿到"播放信号参考"和"采集信号"，两者都在原生音频管线里，跨桥传参考信号延迟会破坏自适应滤波器收敛。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二react-native-桥接与渲染"></a>二、React Native 桥接与渲染</h2>
+<details class="q" id="rn-的原生组件是怎么映射到屏幕上的video-组件的渲染路径"><summary><span class="qn">Q09</span><span class="qt">RN 的原生组件是怎么映射到屏幕上的？Video 组件的渲染路径？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>RN 的"UI"本质是 <strong>JS 描述的 shadow tree → Yoga 布局 → 原生 View 树</strong>：<ol>
+<li>JS 写 <code>&lt;Video style={{width:300}} /&gt;</code></li>
+<li>新架构（Fabric）：C++ 层生成 shadow tree，Yoga 计算布局，commit 到原生</li>
+<li>原生侧 <code>RCTVideo</code>（iOS：内含 <code>AVPlayerLayer</code>；Android：<code>ReactExoPlayerView</code> 内含 <code>PlayerView</code>/<code>TextureView</code>）作为<strong>真实原生 View</strong> 插入视图树</li>
+</ol>
+</li>
+<li>与 Flutter 的差别：<strong>RN 天生就是原生 View 混合</strong>（所有组件都是），没有 Flutter 那种"自绘合成"与"PlatformView"之分</li>
+<li>所以 RN 视频：<strong>渲染永远走原生 View 路线</strong>（SurfaceView/TextureView/AVPlayerLayer），代价是 RN 无法像 Flutter Texture 那样把视频"画进"自己的合成管线（如做形变、blend 效果受限）</li>
+<li>旧架构（Bridge）→ 新架构（JSI/Fabric）对 Video 的变化：事件回调从异步批量序列化变成 JSI 直接调用，<code>onProgress</code> 高频回调开销显著下降</li>
+</ul>
+<blockquote>
+<p>追问：为什么 RN 里视频很难做"圆角+旋转+混合模式"这种效果？—— 视频是原生 View，样式变换只能作用于容器 View；SurfaceView 内容不走 View 的 hardware layer（旋转黑边）；TextureView 支持部分变换但性能与兼容性（旧机型）有坑。</p>
+</blockquote></div></details>
+<details class="q" id="react-native-video-的事件链路jsi-之前和之后有什么区别"><summary><span class="qn">Q10</span><span class="qt">react-native-video 的事件链路：JSI 之前和之后有什么区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p>旧链路（Bridge）：<br>
+<code>ExoPlayer Listener（原生）
+    → RCTEventEmitter.sendEvent("onVideoProgress", map)
+    → 序列化为 JSON → Bridge 队列（异步批量）
+    → JS 解析 → setState</code><br>
+  代价：每次回调序列化+跨线程队列，50ms 粒度是常态；高频回调会积压</p>
+</li>
+<li>
+<p>新链路（JSI/TurboModule）：</p>
+<ul>
+<li>原生直接持有 JS 回调函数引用，通过 JSI 在 JS 线程<strong>同步调用</strong>，无 JSON 序列化</li>
+<li>Fabric 组件的事件走 <code>EventEmitter</code>（C++），延迟降到微秒级</li>
+</ul>
+</li>
+<li>工程含义：<ul>
+<li>新架构下可以把 <code>progressUpdateInterval</code> 调密（100ms）而不炸桥</li>
+<li>但 setState 渲染成本仍在，UI 频繁更新依旧要用 Reanimated 的 UI 线程驱动</li>
+</ul>
+</li>
+<li>兼容：<code>react-native-video</code> v6+ 支持 New Architecture（<code>RCTVideo</code> Fabric 组件）</li>
+</ul>
+<blockquote>
+<p>追问：为什么换了新架构进度条还是卡？—— 桥不是瓶颈了，瓶颈在 JS setState → React 渲染 → 原生属性更新这条链；解法是进度条用原生驱动（react-native-reanimated 的 useSharedValue + 桥外更新），JS 只发低频状态。</p>
+</blockquote></div></details>
+<details class="q" id="rn-里-react-native-video-的-surfaceview--textureview-差异和配置"><summary><span class="qn">Q11</span><span class="qt">RN 里 react-native-video 的 SurfaceView / TextureView 差异和配置？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>Android 渲染目标三选一（ExoPlayer <code>setVideoSurfaceView</code> 系列）：</li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>目标</th>
+<th>特点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>SurfaceView</strong></td>
+<td>独立 surface、零拷贝、性能最好；但<strong>不在 View 硬件层里</strong>（变换/遮罩受限、黑边）</td>
+</tr>
+<tr>
+<td><strong>TextureView</strong></td>
+<td>普通硬件层 View，支持变换/圆角；代价：GPU 拷贝一帧，稍耗性能，旧机型兼容问题</td>
+</tr>
+<tr>
+<td><strong>SurfaceTexture + 自绘</strong></td>
+<td>完全控制（滤镜/OpenGL），成本最高</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><code>react-native-video</code> Android 有相关配置（如 <code>viewType</code> 或原生属性，随版本变化），iOS 固定 <code>AVPlayerLayer</code></li>
+<li>典型选择：全屏普通播放 → SurfaceView（性能）；列表内小窗、需要圆角动画 → TextureView</li>
+<li>坑：SurfaceView 在 ScrollView 里滚动撕裂、在 Dialog/Popup 里显示层级错误是经典问题</li>
+</ul>
+<blockquote>
+<p>追问：为什么列表里用 SurfaceView 会花屏/黑块？—— SurfaceView 的 surface 是 window 级独立图层，位置同步靠 View 层驱动，快速滚动时 surface 位置滞后于内容；列表场景 TextureView 或 <code>PlayerView</code> 内部的切换逻辑更稳。</p>
+</blockquote></div></details>
+<details class="q" id="rn-怎么实现视频缓存边下边播--离线"><summary><span class="qn">Q12</span><span class="qt">RN 怎么实现视频缓存（边下边播 + 离线）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>Android（ExoPlayer）</strong>：<code>CacheDataSource</code>（SimpleCache，LRU 上限，如 200MB）+ <code>CacheKeyFactory</code>；<code>react-native-video</code> v6+ 暴露部分能力（或原生扩展）</li>
+<li><strong>iOS（AVPlayer）</strong>：系统无官方本地缓存 API，业界方案：<ul>
+<li><strong>本地代理服务器</strong>：<code>LocalServer</code>（如 <code>KTVHTTPCache</code>/<code>GCDWebServer</code> 变体），AVPlayer 请求 <code>http://127.0.0.1:port</code>，代理层下载+缓存+回源</li>
+<li>原理：URL 重写 + Range 分段缓存 + 边下边播</li>
+</ul>
+</li>
+<li>通用方案：<code>react-native-video-cache</code> 类库（走本地 http 代理，两端统一逻辑）</li>
+<li>注意点：<ul>
+<li>缓存 key 用 URL+Range 规范化，防盗链 URL 带签名要剥参数做 key</li>
+<li>离线下载（HLS）：AVPlayer <code>AVAssetDownloadTask</code>（仅 iOS）、ExoPlayer <code>DownloadManager</code>（Media3）</li>
+<li>DRM 内容缓存受 Widevine/FairPlay 离线 license 约束</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：为什么 iOS 要用本地代理而 Android 不用？—— ExoPlayer 数据源是插件式的（CacheDataSource 一步到位）；AVPlayer 的媒体管道是黑盒，无法注入数据源，只能在"网络入口"上包一层代理。</p>
+</blockquote></div></details>
+<details class="q" id="rn-接入云厂商播放器-sdk阿里云腾讯云的方式与取舍"><summary><span class="qn">Q13</span><span class="qt">RN 接入云厂商播放器 SDK（阿里云/腾讯云）的方式与取舍？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>接入形态：厂商提供 RN 插件（如 <code>react-native-vodplayer</code> 类）或用原生 SDK 自封：<ul>
+<li>原生模块：<code>NativeModules.Player</code> + <code>requireNativeComponent('AliyunPlayerView')</code></li>
+<li>新架构用 TurboModule + Fabric Component</li>
+</ul>
+</li>
+<li>为什么绕过 react-native-video 直接用厂商 SDK：<ul>
+<li>防盗链（URL 鉴权）、私有协议加密、DRM、精准 seek、切片缓存、劣网对抗——都是厂商内核（基于 FFmpeg 定制）独有</li>
+</ul>
+</li>
+<li>代价：<ul>
+<li>双端两套内核（包体积 +几十 MB）</li>
+<li>插件版本与 SDK 版本耦合，升级回归成本高</li>
+</ul>
+</li>
+<li>取舍原则：普通点播 react-native-video 足够；<strong>防盗链/DRM/低延迟直播/打点交互</strong>上厂商 SDK</li>
+<li>兜底：保留 react-native-video 作为降级路径（厂商 SDK 崩溃时可切）</li>
+</ul>
+<blockquote>
+<p>追问：厂商 SDK 和 ExoPlayer 内核的差别本质是什么？—— 厂商内核多为 FFmpeg 改（软解+私优协议），数据管道可控（预加载、多 CDN 调度、QoS 上报）；ExoPlayer 强在系统硬解生态，弱在协议定制。</p>
+</blockquote></div></details>
+<details class="q" id="rn-的-react-native-webrtc-播放远端流的渲染机制"><summary><span class="qn">Q14</span><span class="qt">RN 的 react-native-webrtc 播放远端流的渲染机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><code>RTCPeerConnection.ontrack</code> 拿到 <code>MediaStream</code> → <code>&lt;RTCView streamURL={...} /&gt;</code> 渲染</li>
+<li>渲染机制：<ul>
+<li>iOS：WebRTC 库内部解码（<code>RTCMTLVideoView</code>，Metal 渲染到 <code>CAMetalLayer</code>）</li>
+<li>Android：<code>SurfaceViewRenderer</code>/<code>TextureViewRenderer</code>（WebRTC 的 OpenGL 管线）</li>
+<li>都是把远端解码帧画到<strong>原生 View</strong>（非 RN 合成层）</li>
+</ul>
+</li>
+<li>关键点：<ul>
+<li><code>streamURL</code> 是 WebRTC 内部标识（<code>mediaStreamId</code>），不是 http url</li>
+<li>镜像：<code>mirror={true}</code>；<code>objectFit: 'cover'</code></li>
+<li>帧回调：<code>onVideoFrameChanged</code>；统计用 <code>getStats()</code>（码率/丢包/RTT 调优依据）</li>
+</ul>
+</li>
+<li>生命周期：切换房间时 <code>removeTrack/close</code>，SurfaceRenderer 要 <code>release()</code>（否则 GL 资源泄漏）</li>
+</ul>
+<blockquote>
+<p>追问：RTCView 能加 Flutter 式的任意动画效果吗？—— 有限：它是原生 View，容器动画可以（位移/缩放），帧内容级效果（滤镜/抠图）要走 WebRTC 的自定义 video sink + OpenGL/EffectProcessor，复杂度高。</p>
+</blockquote></div></details>
+<details class="q" id="rn-视频组件在-flatlist-里大量复用时怎么不崩"><summary><span class="qn">Q15</span><span class="qt">RN 视频组件在 FlatList 里大量复用时怎么不崩？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>问题：每个 Video item 都创建解码器 → 内存爆/解码器分配失败（Android <code>MediaCodec</code> 抛 <code>IllegalStateException</code>）</li>
+<li>方案：<ol>
+<li><strong>单实例 + 挂载面切换</strong>：全局一个播放器实例，当前 item 挂载其 View，离开卸载（<code>removeClippedSubviews</code> 辅助）</li>
+<li><strong>窗口化渲染</strong>：<code>getItemLayout</code>+<code>windowSize</code> 控制 mount 数量；<code>onViewableItemsChanged</code> 里 play/pause（可见性 &gt;50% 才播）</li>
+<li><strong>预加载</strong>：前 1 个 item 提前 <code>load({paused: true})</code>，进入立即 <code>play</code></li>
+<li>iOS 注意：AVPlayer 实例多时系统会杀后台音频，控制在 2~3 个</li>
+</ol>
+</li>
+<li>指标：滑动帧率（Perf Monitor）、内存（Instruments/Meminfo）、起播时间</li>
+<li>兜底：解码器分配失败时捕获异常降级为封面图</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>removeClippedSubviews</code> 不够？—— 它只移出视图层级，组件 state/原生实例可能仍在；播放器必须配合 <code>viewability</code> 回调显式 pause + 卸载，两者是"剪枝"和"资源管理"两个层面。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三webview-与-h5-深入"></a>三、WebView 与 H5 深入</h2>
+<details class="q" id="msemedia-source-extensions的工作原理与限制"><summary><span class="qn">Q16</span><span class="qt">MSE（Media Source Extensions）的工作原理与限制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p>原理：把"网络流"变成"JS 可控的播放源"<br>
+<code>fetch/XHR 拉分片(TS/fMP4)
+    → demux（js 解封装，如 mux.js）
+    → MSE SourceBuffer.appendBuffer(codec init + frame data)
+    → 浏览器内部解码 → &lt;video&gt; 渲染</code><br>
+  video 的 <code>src = URL.createObjectURL(mediaSource)</code></p>
+</li>
+<li>
+<p>能力：自定义缓冲策略（<code>appendWindowStart</code>）、广告插入、多码率 Abr、精确 seek</p>
+</li>
+<li>限制：<ul>
+<li>编解码支持由 <code>MediaSource.isTypeSupported()</code> 决定（H.264/VP9 常见，HEVC 部分平台支持）</li>
+<li><strong>iOS Safari &lt;17.1 无 MSE</strong>（IPadOS 同），iPhone 上只能原生 HLS</li>
+<li>append 必须按时间轴有序，乱序/时间戳跳变会 <code>QuotaExceededError</code>/解码错误</li>
+</ul>
+</li>
+<li>Web 端播放器（hls.js/mpegts.js/dash.js）本质都是"MSE 壳 + 不同 demuxer/协议"</li>
+</ul>
+<blockquote>
+<p>追问：为什么 MSE 要求 fMP4 而不是普通 MP4？—— MSE 的 SourceBuffer 按初始化段+媒体段（CMAF/fMP4 带 track 分段）流式追加设计；普通 MP4 的 moov 可在尾部且不分段，无法增量 append（部分实现支持转封装缓解）。</p>
+</blockquote></div></details>
+<details class="q" id="hlsjs-的核心工作流程与调优参数"><summary><span class="qn">Q17</span><span class="qt">hls.js 的核心工作流程与调优参数？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>流程：m3u8 轮询解析 → 选码率（Abr）→ fetch 分片 → TS demux（mux.js）→ MSE append → video 播放</li>
+<li>关键配置（<code>new Hls(config)</code>）：<ul>
+<li><code>maxBufferLength</code>（前向缓冲秒数，默认 30s）：直播可调小（10~15s）降延迟</li>
+<li><code>liveSyncDurationCount</code>：直播起播点在"过去 N 个分片"处，调小=低延迟但易追不上</li>
+<li><code>abrEwmaDefaultEstimate</code>：初始带宽估计，影响首片清晰度（起播清晰度 vs 卡顿）</li>
+<li><code>fragLoadingMaxRetry</code>/超时：弱网重试</li>
+</ul>
+</li>
+<li>Abr 算法：基于 EWMA 带宽估计 + buffer 水位，紧急降档（<code>abrBandWidthFactor≈0.95</code>）</li>
+<li>事件：<code>Hls.Events.ERROR</code> 里区分网络错/媒体错，<code>fatal</code> 时按 <code>data.type</code> 决定 <code>startLoad()/recoverMediaError()/destroy()</code></li>
+<li>iOS 兜底：<code>Hls.isSupported()</code> 为 false 时直接 <code>&lt;video src=m3u8&gt;</code> 原生播</li>
+</ul>
+<blockquote>
+<p>追问：直播延迟大，调 hls.js 哪些参数？—— <code>liveSyncDurationCount:2~3</code>、<code>maxBufferLength:10</code>、服务端分片时长 1~2s；再不够就换 LL-HLS 或 WebRTC，hls.js 参数只能压到 8~15s 左右。</p>
+</blockquote></div></details>
+<details class="q" id="app-内嵌-webview-播放-h5-直播和纯浏览器的差异与坑"><summary><span class="qn">Q18</span><span class="qt">App 内嵌 WebView 播放 H5 直播，和纯浏览器的差异与坑？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>坑集中在<strong>WebView 配置与生命周期</strong>：<ol>
+<li>iOS WKWebView：<code>allowsInlineMediaPlayback</code>、<code>mediaTypesRequiringUserActionForPlayback</code>；页面销毁时 WKWebView 不自动暂停视频 → 要在 <code>webViewDidClose</code>/页面回调里 JS 注入 <code>video.pause()</code></li>
+<li>Android WebView：<code>onShowCustomView</code> 全屏容器、<code>setMediaPlaybackRequiresUserGesture(false)</code>；<strong>硬件加速必须开</strong>（部分机型 <code>SurfaceView</code> 黑屏）</li>
+<li>混合内容：页面 https + 流 http 被 Chrome 内核拦 → <code>mixedContentMode = COMPATIBILITY</code></li>
+<li>后台：WebView 页面退后台，Android 可能继续出声（要 JS/onPause 处理），iOS 系统策略各异</li>
+</ol>
+</li>
+<li>性能差异：WebView 视频本质仍是系统解码（不差），但<strong>多一层 Web 渲染合成</strong>；低端机 MSE+弹幕这类 JS 重活会卡</li>
+<li>兜底：直播等重场景用 JSBridge 调原生播放器全屏播；或升级为同层渲染的原生组件</li>
+</ul>
+<blockquote>
+<p>追问：怎么定位"WebView 里视频卡但原生播放器不卡"？—— 用 Chrome DevTools Remote（Android）看 JS 主线程与 MSE append 耗时；常见是弹幕/渲染逻辑吃 CPU，视频解码本身没问题——即"Web 层拖累"而非解码层。</p>
+</blockquote></div></details>
+<details class="q" id="webrtc-在-app-webview-里跑得动吗有什么限制"><summary><span class="qn">Q19</span><span class="qt">WebRTC 在 App WebView 里跑得动吗？有什么限制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>Android WebView（Chromium 内核）：WebRTC 基本可用（getUserMedia/RTCPeerConnection），但<strong>低端机软编（VP8/H264 baseline）会掉帧</strong>；需要 <code>setWebContentsDebuggingEnabled</code> 调试</li>
+<li>iOS WKWebView：iOS 14.3+ 支持 WebRTC（getUserMedia + PeerConnection）；<strong>之前版本完全不支持</strong>（只能 Safari）</li>
+<li>限制：<ul>
+<li>硬编硬解支持不稳：<code>H264</code> 编码在部分 WKWebView 版本不可用 → 强制 VP8/软件编码</li>
+<li>后台采集：WebView 退后台摄像头流可能被挂起（对比原生 App + background mode）</li>
+<li>权限：WKWebView 需实现 <code>WKUIDelegate</code> 的 <code>requestMediaCapturePermission</code>；Android WebView 要 <code>onPermissionRequest</code> 回调 + 运行时权限</li>
+</ul>
+</li>
+<li>工程结论：<strong>通话主场景用原生 SDK（原生 WebRTC/厂商 RTC），WebView 只做轻量客服/临时连麦</strong></li>
+</ul>
+<blockquote>
+<p>追问：为什么很多 App 的"WebView 连麦"体验差？—— WebView 里编码器常回退软编+受限分辨率（如 360p），且无厂商 RTC 的 QoS 优化（码控/FEC 策略），弱网下体验断崖；主链路必须下沉原生。</p>
+</blockquote></div></details>
+<details class="q" id="h5-播放器做视频弹幕同屏性能瓶颈在哪怎么优化"><summary><span class="qn">Q20</span><span class="qt">H5 播放器做&quot;视频+弹幕&quot;同屏，性能瓶颈在哪、怎么优化？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>瓶颈排序（移动端 H5）：<ol>
+<li><strong>弹幕 DOM</strong>：几千个弹幕 div 的布局/合成成本 → 用 <strong>Canvas 弹幕</strong>（离屏渲染+requestAnimationFrame 批量绘制）或 CSS transform（只触发合成）</li>
+<li><strong>JS 主线程</strong>：MSE append、Abr 计算、弹幕物理都在主线程 → Web Worker 做 demux（hls.js 已 worker 化）</li>
+<li><strong>解码</strong>：本身硬解不重，但分辨率高+同页多 video 会争解码器</li>
+</ol>
+</li>
+<li>优化手段：<ul>
+<li>弹幕 Canvas 分层（弹幕层/字幕层分离，避免重绘全部）</li>
+<li><code>will-change: transform</code>、<code>contain: paint</code> 控制合成范围</li>
+<li>video 元素设置 <code>playsinline</code>+<code>webkit-playsinline</code> 避免全屏接管</li>
+<li>低端机降级：关弹幕/降清晰度（<code>navigator.hardwareConcurrency</code>/UA 检测）</li>
+</ul>
+</li>
+<li>度量：Chrome DevTools Performance 录制，看 Long Task 分布</li>
+</ul>
+<blockquote>
+<p>追问：为什么弹幕用 DOM 会卡、用 Canvas 就流畅？—— 每条弹幕一个 DOM 节点 = 布局树/合成层爆炸；Canvas 是一张位图，每帧一次性绘制几百条只是 2D draw call，成本可控且不参与布局。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四小程序深入"></a>四、小程序深入</h2>
+<details class="q" id="小程序同层渲染的原理是什么解决什么问题"><summary><span class="qn">Q21</span><span class="qt">小程序&quot;同层渲染&quot;的原理是什么？解决什么问题？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>历史问题：小程序里 <code>&lt;video&gt;/&lt;map&gt;/&lt;canvas&gt;/&lt;camera&gt;/&lt;live-player&gt;</code> 是<strong>原生组件</strong>，渲染在独立的"原生层"，层级永远高于 WebView 渲染的普通节点 → 弹窗/蒙层盖不住视频</li>
+<li>同层渲染原理（微信 iOS/Android 略不同）：<ul>
+<li>iOS：把原生组件的渲染内容通过 <strong>WKChildScrollView / 页面内嵌原生视图</strong>的方式挂进 WebView 视图层级（组件"寄生"到滚动容器），使其参与 WebView 的层级与滚动</li>
+<li>Android：<strong>Chromium 内核支持 embedded surface</strong>（内核把原生 surface 作为合成的一个纹理层嵌入 WebView 内容）</li>
+</ul>
+</li>
+<li>条件与坑：<ul>
+<li>同层渲染<strong>不一定生效</strong>（滚动容器、位置计算、版本差异），失效时回退"高层级原生"表现</li>
+<li><code>cover-view/cover-image</code> 是旧方案兜底（放在原生组件内部使用）</li>
+<li>video 上的自定义控件优先用同层后的普通节点，cover-view 只做兜底</li>
+</ul>
+</li>
+<li>结论：能同层就同层，但<strong>必须真机回归</strong>（开发者工具与真机表现不同）</li>
+</ul>
+<blockquote>
+<p>追问：为什么开发者工具里一切正常、真机上弹窗被视频盖住？—— 工具是纯 Web 模拟，原生组件被模拟成普通 DOM；同层渲染只在真机原生环境生效，所以层级问题只有真机能暴露。</p>
+</blockquote></div></details>
+<details class="q" id="小程序-live-pusher-推流的链路与参数调优"><summary><span class="qn">Q22</span><span class="qt">小程序 live-pusher 推流的链路与参数调优？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>链路：组件采集（camera/mic）→ 微信客户端内置推流引擎（编码 H.264/AAC）→ RTMP 推到指定 push URL → 源站/CDN 分发</li>
+<li>关键属性：<ul>
+<li><code>mode</code>：SD/HD/FHD（分辨率档位）、<code>aspect</code>（3:4/9:16）</li>
+<li><code>min-bitrate/max-bitrate</code>：码率范围（如 400~1200kbps），引擎内自适应</li>
+<li><code>beauty</code>（美颜）、<code>whiteness</code>、<code>enable-mic</code>、<code>muted</code>、<code>autopush</code></li>
+<li><code>device-position</code>：前置/后置</li>
+</ul>
+</li>
+<li>事件：<code>bindstatechange</code> 状态码（-1307 断网、1307 网络连接成功、-1302 打开摄像头失败等）</li>
+<li>上下行 QoS：内部自适应码率（拥塞时降分辨率/帧率），JS 层可监听 <code>bindnetstatus</code> 拿实时码率/帧率/丢包做 UI 提示</li>
+<li>限制：需要直播类目资质；推流 URL 要带鉴权（防盗链签名防盗推）</li>
+</ul>
+<blockquote>
+<p>追问：推流端画面卡但观众端正常，可能是什么？—— 采集/编码层问题（前置相机性能、美颜开太重、低端机编码 CPU 满），与推流网络无关；看 <code>bindnetstatus</code> 的 videoFps/编码帧率 vs 网络发送帧率即可分离。</p>
+</blockquote></div></details>
+<details class="q" id="小程序-video-组件的坑清单生产级"><summary><span class="qn">Q23</span><span class="qt">小程序 video 组件的坑清单（生产级）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>层级与同层：同层渲染条件不满足时弹窗被盖（配合 cover-view 或用 <code>wx.showModal</code> 而非自定义蒙层）</li>
+<li>全屏：<code>requestFullScreen</code> 有方向参数（<code>direction: 0/90/-90</code>），安卓/iOS 表现差异；退出全屏事件 <code>bindfullscreenchange</code> 两端时序不同</li>
+<li>事件精度：<code>bindtimeupdate</code> 约 250ms 一次，做进度拖动要自己插值</li>
+<li>自动播放：<code>autoplay</code> 受系统策略（iOS 静音键/低电量模式）影响，进页面播不出来的兜底要"首次点击再播"</li>
+<li>多实例：页面多个 video 内存暴涨 → 只保留当前可见一个，其余 <code>destroyVideoContext</code>（或复用单 video 换 src）</li>
+<li>前后台：切后台 <code>bindpause</code> 会触发，回来要按业务恢复（注意用户手动暂停标记，避免误恢复）</li>
+<li>src 切换：换 src 后要重新 <code>VideoContext.play()</code>，老状态残留要清理（<code>initial-time</code> 等）</li>
+</ul>
+<blockquote>
+<p>追问：小程序视频页切换后台回来黑屏有声？—— 原生组件在前台恢复时 surface 重建失败是已知类问题；兜底是 onHide 时记录 currentTime，onShow 后 seek + play 强制恢复画面。</p>
+</blockquote></div></details>
+<details class="q" id="小程序怎么做视频内互动进度打点互动组件覆盖"><summary><span class="qn">Q24</span><span class="qt">小程序怎么做&quot;视频内互动&quot;（进度打点、互动组件覆盖）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>同层渲染可用后：普通 view/ absolutely 定位即可覆盖视频（注意真机回归）</li>
+<li>互动形式：<ul>
+<li>进度打点：<code>bindtimeupdate</code> 对比点位 → 显示标记</li>
+<li>浮层问答：视频上方 <code>view</code> + 动画（<code>wx.createAnimation</code>/CSS）</li>
+<li>组件化：腾讯"小剧场/互动视频"类能力或自研</li>
+</ul>
+</li>
+<li>旧方案兜底：<code>cover-view/cover-image</code>（只能放 video 内部，样式受限，无复杂交互）</li>
+<li>性能：高频 timeupdate 里做逻辑要节流；蒙层动画用 CSS transform（避免触发 layout）</li>
+<li>与 H5 视频互动的差异：小程序原生组件不能被 CSS 直接变换（部分属性不生效，如对 video 直接 filter），复杂效果需让内容层独立</li>
+</ul>
+<blockquote>
+<p>追问：cover-view 为什么将被淘汰？—— 它只是"能在原生组件上层显示"的受限容器（无复杂样式/交互），同层渲染普及后普通组件能力全量可用，cover-view 只剩兼容意义。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五跨端渲染与纹理共享"></a>五、跨端渲染与纹理共享</h2>
+<details class="q" id="flutter-与原生双向纹理共享怎么实现"><summary><span class="qn">Q25</span><span class="qt">Flutter 与原生双向&quot;纹理共享&quot;怎么实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>场景：原生渲染内容（相机/游戏引擎/OpenGL 场景）要进 Flutter UI，或反向</li>
+<li>正向（原生 → Flutter）：<ol>
+<li>原生实现 <code>FlutterTexture</code> 协议（iOS）/ <code>TextureRegistry.TextureEntry</code>（Android）</li>
+<li>原生把绘制结果写入可共享缓冲：iOS <code>CVPixelBuffer</code>（<code>copyPixelBuffer</code> 返回）、Android <code>SurfaceTexture</code>（updateTexImage 到 OES 纹理）</li>
+<li>Engine 光栅化线程在合成时拉取该纹理</li>
+</ol>
+</li>
+<li>注意：<strong>跨线程约束</strong>——Engine 在 raster 线程调用 <code>copyPixelBuffer</code>，原生侧要保证该缓冲当帧不被并发写（双缓冲/信号量，iOS 用 <code>CVPixelBufferPool</code> + <code>CVOpenGLTextureCache</code> 的 flush 时机）</li>
+<li>反向（Flutter → 原生）：拿不到 Flutter 内部纹理的公开 API，通常走"Flutter 侧导出图像（<code>ui.Image</code>/<code>toByteData</code>）"或"原生自己渲染一份"</li>
+<li>平台差异：iOS 的 pixel buffer 路线成熟（视频/相机都如此）；Android SurfaceTexture 是 OES 外部纹理，Engine 内部做 OES→2D 转换</li>
+</ul>
+<blockquote>
+<p>追问：为什么 iOS 上偶发"纹理内容晚一帧"？—— <code>copyPixelBuffer</code> 的 flush/retain 时机与 vsync 不对齐会导致使用上一帧；正确做法是在 flush 前完成 retain（<code>CVOpenGLTextureCacheFlush</code> 时机），或用 <code>CFRetain</code> 延长缓冲生命周期。</p>
+</blockquote></div></details>
+<details class="q" id="rn-里怎么把原生渲染内容画进-rn-的视图体系"><summary><span class="qn">Q26</span><span class="qt">RN 里怎么把原生渲染内容&quot;画进&quot; RN 的视图体系？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>RN 没有"把原生像素合进自己管线"的概念（RN 本身就是原生视图树），所以问题是反的：<strong>怎么让原生内容以 RN 组件身份出现</strong></li>
+<li>标准做法：<ol>
+<li>旧架构：<code>RCTViewManager</code> 子类 + <code>requireNativeComponent('MyView')</code></li>
+<li>新架构：Fabric 组件（codegen 生成 props 类型，<code>ViewManager</code> 实现 <code>create/expose</code>）</li>
+</ol>
+</li>
+<li>原生内容类型：<ul>
+<li>普通原生 View（如播放器的 PlayerView）直接返回</li>
+<li><strong>OpenGL/Metal 内容</strong>：用 SurfaceView/MTKView 作为原生 View 挂进来（无"纹理共享"必要）</li>
+</ul>
+</li>
+<li>事件回传：<code>RCTEventEmitter</code>/Fabric <code>EventEmitter</code></li>
+<li>关键差异 vs Flutter：RN 的方案<strong>永远多一层真实 View</strong>，无法获得 Flutter Texture 那种"合成层零开销"，但换来原生保真</li>
+</ul>
+<blockquote>
+<p>追问：想让 RN 里的视频帧加个 shader 效果怎么办？—— RN 层做不到（不是像素管线）；方案：原生把视频渲染到 TextureView 后对纹理做 GL 后处理再显示（原生组件内实现），RN 只拿最终 View。</p>
+</blockquote></div></details>
+<details class="q" id="同一个视频流要在-flutter-和原生页面间无缝切换如小窗转全屏架构上怎么设计"><summary><span class="qn">Q27</span><span class="qt">同一个视频流要在 Flutter 和原生页面间无缝切换（如小窗转全屏），架构上怎么设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>核心原则：<strong>播放器实例与渲染面（Texture/View）解耦</strong></li>
+<li>方案 A（Flutter 内部）：控制器单例（app 级 <code>ChangeNotifierProvider</code>），<code>VideoPlayer</code> widget 在不同页面挂载同一 controller 的 textureId——Flutter 官方模式（textureId 不变，widget 树重建不影响解码器）</li>
+<li>方案 B（Flutter ↔ 原生跨层）：难点是原生侧拿不到 Flutter 的纹理给 AVPlayer 用；现实做法是<strong>切换时短暂重建</strong>（原生页创建自己的播放器，seek 到同一 position，误差 &lt;200ms）</li>
+<li>Android 特有思路：<code>Surface</code> 可跨组件复用——原生播放器的 <code>setVideoSurface(surface)</code> 可重新指向新的 SurfaceTexture/PlayerView，Flutter 侧 registerTexture 同一个 SurfaceTexture 时可做"原生视图挂载同一 surface"的混合方案（需自研插件，注意 vsync 与线程）</li>
+<li>兜底：<strong>接受 200~500ms 的切换黑帧</strong>，用封面图/最后一帧占位掩盖</li>
+</ul>
+<blockquote>
+<p>追问：为什么"完全无缝"很难？—— 渲染面的所有权在 Engine 合成器和原生视图系统之间不可同时持有；要么共享底层 Surface（各端 API 支持度不一），要么重建（有开销）。生产上普遍用"占位帧"掩盖而非追求零缝。</p>
+</blockquote></div></details>
+<details class="q" id="跨端方案下音画同步的实现位置与各端差异"><summary><span class="qn">Q28</span><span class="qt">跨端方案下音画同步的实现位置与各端差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>音画同步<strong>在原生播放器内核里做</strong>，跨端层不参与（这是"控制面/数据面"分层的直接推论）：<ul>
+<li>AVPlayer：系统内部同步（以音频时钟为主时钟）</li>
+<li>ExoPlayer：<code>MediaClock</code>，音频为主钟，视频帧按 PTS 对齐（早丢晚等）</li>
+<li>FFmpeg 系（media_kit/mpv）：视频同步到音频（<code>--audio-sync</code> 策略）</li>
+</ul>
+</li>
+<li>跨端层可见的"音画问题"往往来自：<ul>
+<li><strong>桥接延迟不影响同步</strong>（PTS 是绝对的），但<strong>事件回调延迟</strong>会让 UI 的进度显示飘</li>
+<li>多实例混音时（BGM+视频），两个不同内核的时钟不互相同步 → 需要应用层对齐（都 seek 到 anchor）</li>
+</ul>
+</li>
+<li>检测：拉流端打点（帧内嵌时间码/SEI），播放端解析对比；或 <code>onProgress</code> 与音频 <code>currentTime</code> 对齐偏差统计</li>
+</ul>
+<blockquote>
+<p>追问：为什么"视频快了"不能靠跨端层插帧解决？—— 同步需要统一主时钟和丢帧/等待策略，插帧治标且引入伪影；正确修复在内核的渲染时钟逻辑（或服务端时间戳修复），跨端层拿不到帧级控制权。</p>
+</blockquote></div></details>
+<details class="q" id="各跨端框架音视频能力的差异总表面试快答"><summary><span class="qn">Q29</span><span class="qt">各跨端框架音视频能力的差异总表（面试快答）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>一张表压住全场：</li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>Flutter</th>
+<th>React Native</th>
+<th>小程序</th>
+<th>H5/WebView</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>渲染形态</td>
+<td>Texture/PlatformView 双路线</td>
+<td>永远原生 View</td>
+<td>原生组件（同层渲染）</td>
+<td><code>&lt;video&gt;</code>+MSE</td>
+</tr>
+<tr>
+<td>播放底座</td>
+<td>ExoPlayer/AVPlayer（插件注入）</td>
+<td>ExoPlayer/AVPlayer</td>
+<td>微信客户端内核</td>
+<td>浏览器媒体栈</td>
+</tr>
+<tr>
+<td>自定义管线</td>
+<td>可（插件+纹理）</td>
+<td>难（原生 View 固定）</td>
+<td>不开放</td>
+<td>不可</td>
+</tr>
+<tr>
+<td>WebRTC</td>
+<td><code>flutter_<wbr>webrtc</code></td>
+<td><code>react-<wbr>native-<wbr>webrtc</code></td>
+<td>RTC 模式 live-*</td>
+<td>原生 WebRTC</td>
+</tr>
+<tr>
+<td>后台/PiP</td>
+<td>原生配置+插件</td>
+<td>原生配置+插件</td>
+<td>受限（backgroundAudio）</td>
+<td>受限最大</td>
+</tr>
+<tr>
+<td>DRM</td>
+<td>需三方/自封</td>
+<td>better_player/厂商 SDK</td>
+<td>不支持（平台能力）</td>
+<td>EME（Safari FP/Chrome WV）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>快答模板：先说"渲染形态"差异（本质），再举例（同一需求在不同端的实现路径不同）</li>
+<li>结论句：<strong>能力上限 = 原生底座；开发效率 = 跨端层；两者冲突时下沉原生</strong></li>
+</ul>
+<blockquote>
+<p>追问：如果面试官问"为什么 Flutter 视频生态比 RN 多一个合成维度"？—— 因为 Flutter 有自绘合成管线，视频要"进管线（Texture）"或"在管线外（PlatformView）"，是选择题；RN 没有自绘管线，天生只有原生 View 一条路，无需选择。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个跨端播放器插件的公共-apidartjs-双端"><summary><span class="qn">Q30</span><span class="qt">设计一个跨端播放器插件的公共 API（Dart/JS 双端）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p>接口设计（以 Flutter 为例，RN 同构）：<br>
+<code>dart
+  abstract class PlayerHandle {
+    Future&lt;void&gt; setSource(MediaSource source); // url/type/headers/drm
+    Future&lt;void&gt; play(); Future&lt;void&gt; pause(); Future&lt;void&gt; seekTo(Duration);
+    Future&lt;void&gt; setRate(double); Future&lt;void&gt; setVolume(double);
+    Stream&lt;PlayerEvent&gt; get events; // state/progress/error/quality
+    Widget get surface; // Texture 或 PlatformView
+    Future&lt;void&gt; release();
+  }</code></p>
+</li>
+<li>
+<p>设计要点：</p>
+<ol>
+<li><strong>控制面/数据面分离</strong>：surface 是 widget 注入而非全局单例，支持页面间迁移</li>
+<li><strong>事件用 Stream</strong>（RN 端 EventEmitter），高频 progress 单独节流通道</li>
+<li><strong>错误模型统一</strong>：跨端映射原生错误码到统一 enum（NETWORK/DECODE/DRM/SOURCE），附原生 message</li>
+<li><strong>生命周期强制 release</strong>：Dart <code>Finalizable</code>/RN useEffect cleanup，防解码器泄漏</li>
+<li>扩展点：<code>MediaSource</code> 支持自定义 headers、<code>drmConfig</code>、<code>cacheConfig</code>、多码率选择器接口</li>
+</ol>
+</li>
+<li>实现层：MethodChannel 命令式 API + EventChannel 事件流（或 Pigeon 生成强类型代码）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 surface 用 widget 而不是全局 View？—— 解码器实例生命周期 &gt; 页面生命周期（列表/切页复用需求），widget 只是渲染面，挂哪哪显示；全局 View 会被页面切换强制销毁，与"实例复用"目标冲突。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="考核建议"></a>考核建议</h2>
+<div class="md"><ul>
+<li>中级三件事：<strong>链路</strong>（Texture/PlatformView/桥接怎么走）、<strong>代价</strong>（每条路的性能坑）、<strong>兜底</strong>（坏了怎么降级）</li>
+<li>追问常打在：Hybrid Composition 为什么慢、iOS 纹理晚一帧、WebView 全屏配置、同层渲染条件</li>
+<li>能对照出"同需求在四个端的不同实现路径"是 L2 的分水岭</li>
+</ul>
+<h1 id="附录--链路解剖桥接骨架与对拍门禁">附录 · 链路解剖、桥接骨架与对拍门禁</h1>
+<blockquote>
+<p><strong>本附录定位</strong>：正文给「机制 + 代价 + 兜底」的参考要点，附录给<strong>能逐帧讲清的链路时序、可复算的性能账、跨端桥接的可复用骨架、以及「怎么证明两端真的对齐」的对拍与 CI 门禁</strong>。<br>
+顺序：附录 A 逐题机制解剖（Q01~Q30）→ 附录 B 十二个跨端桥接骨架 → 附录 C 补充跨端题 20 道 → 附录 D 平台差异速查矩阵 → 附录 E 跨端对拍脚本与 CI 门禁 → 附录 F 作答模板、故障演练与术语索引。<br>
+主线沿用跨端总纲四段式：<strong>双端分别怎么工作 → 差异点 → 怎么抹平 → 抹不平怎么办</strong>；中级额外要求每段都带<strong>机制 + 代价（数字） + 兜底</strong>。<br>
+代码为 Dart / TypeScript / Kotlin / Swift / Objective-C 混排的等价骨架；所有「验证」默认指同一份固定输入在四端跑一次比对输出。</p>
+</blockquote></div>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录索引"></a>附录索引</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>附录</th>
+<th>内容</th>
+<th>适用场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td>逐题机制解剖 Q01~Q30（链路/差异/代价/兜底/判据）</td>
+<td>把「说得出链路」变成「画得出时序」</td>
+</tr>
+<tr>
+<td>B</td>
+<td>十二个跨端桥接骨架（Texture/Pigeon/JSI/MSE/同层渲染…）</td>
+<td>白板手写与插件开发</td>
+</tr>
+<tr>
+<td>C</td>
+<td>补充跨端题 20 道（机制级换问法）</td>
+<td>覆盖正文之外的桥接场景</td>
+</tr>
+<tr>
+<td>D</td>
+<td>平台差异速查矩阵（合成/桥接/事件/缓存/DRM/PiP/后台）</td>
+<td>按维度检索差异</td>
+</tr>
+<tr>
+<td>E</td>
+<td>跨端对拍脚本、向量库与 CI 门禁</td>
+<td>证明「一致性」而不是口头承诺</td>
+</tr>
+<tr>
+<td>F</td>
+<td>作答模板、故障演练、对照索引与术语</td>
+<td>临场表达与上线自查</td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-a--逐题机制解剖对应-q01q30"></a>附录 A · 逐题机制解剖（对应 Q01~Q30）</h2>
+<div class="md"><blockquote>
+<p>每题固定五项：<strong>链路/机制</strong>（分步时序）、<strong>双端差异</strong>、<strong>代价</strong>（可复算的数字）、<strong>兜底</strong>、<strong>判据</strong>。<br>
+与初级的差别：L1 说「底座是谁」，L2 说「一帧从解码器到屏幕走哪条路、每条路贵在哪、坏了往哪退」。</p>
+</blockquote></div>
+<details class="q" id="a1-flutter-纹理与渲染机制q01q08"><summary><span class="qt">A.1 Flutter 纹理与渲染机制（Q01~Q08）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--texture-完整链路逐帧时序">A-Q01 · Texture 完整链路（逐帧时序）</h4>
+<pre><code class="language-text">初始化（控制面，跨 Channel）：
+  Dart VideoPlayerController.initialize()
+    → MethodChannel 'create' → 原生创建 ExoPlayer / AVPlayer
+    → Android: TextureRegistry.createSurfaceTexture() → SurfaceTexture(OES 外部纹理)
+    → ExoPlayer.setVideoSurface(Surface(surfaceTexture))
+    → 返回 textureId（int64 句柄）给 Dart
+    → Dart 构造 Texture(textureId) → LayerTree 生成 TextureLayer
+渲染（数据面，不跨 Channel）：
+  解码器把帧写入 SurfaceTexture / 原生产出 CVPixelBuffer
+    → Android: onFrameAvailable → markTextureFrameAvailable(textureId)
+    → Engine 下一 VSync 向 embedding 拉取该 id 的最新纹理 → Skia/Impeller 合成进 LayerTree
+    → iOS: Engine 在合成时调用 FlutterTexture.copyPixelBuffer() 主动取帧
+关键：跨界只有 textureId 与「有新帧」通知，像素全程留在 GPU/原生侧。
+</code></pre>
+<ul>
+<li><strong>双端差异</strong>：Android 是<strong>推</strong>（解码器写 SurfaceTexture + 主动通知）；iOS 是<strong>拉</strong>（Engine 合成时调 <code>copyPixelBuffer</code>）。因此 iOS 容易出现「晚一帧」与 <code>CVPixelBuffer</code> 池耗尽时的掉帧。</li>
+<li><strong>代价</strong>：一帧 1080p YUV420 ≈ 3.11MB、30fps ≈ 93MB/s；若走 Channel 序列化，仅拷贝就打爆（还不含 JSON 编解码）。纹理方案的跨界成本 = 一个 int64 + 每帧一次通知，接近零。</li>
+<li><strong>兜底</strong>：<code>textureId</code> 失效后 <code>Texture</code> 渲染空（黑块）且不会自恢复 → 原生持有 <code>playerId → textureId</code> 映射，release 时原子注销并递增 <code>generation</code>，丢弃迟到帧；iOS <code>copyPixelBuffer</code> 返回 <code>nil</code> 时 Engine 保留上一帧而非花屏。</li>
+<li><strong>判据</strong>：同片源在双端的事件序列（create → prepared → firstFrame → …）一致；<code>debugProfilePlatformChannels</code> 显示播放期间无高频通道调用；断 Surface 后能重建且不串画面。</li>
+<li>
+<blockquote>
+<p>追问：为什么 iOS 侧不是 <code>markTextureFrameAvailable</code>？—— iOS 用 <code>FlutterTexture</code> 协议由 Engine 主动 <code>copyPixelBuffer</code> 拉取，没有 Android <code>SurfaceTexture</code> 的帧可用回调；这是两个平台纹理供给模型不同，适配层要分别实现。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q02--textureid--viewid-两套-id-体系">A-Q02 · textureId / viewId 两套 id 体系</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>体系</th>
+<th>谁分配</th>
+<th>生命周期</th>
+<th>常见事故</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>texture<wbr>Id</code></td>
+<td><code>Texture<wbr>Registry</code>（Flutter embedding）</td>
+<td><code>register/<wbr>unregister<wbr>Texture</code> 成对</td>
+<td>dispose 顺序错 → id 复用，画面串到别的播放器</td>
+</tr>
+<tr>
+<td><code>view<wbr>Id</code></td>
+<td>PlatformView / RN ViewManager</td>
+<td>创建 View 时分配，View 销毁时回收</td>
+<td>列表复用后事件发到旧 Item</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>双端差异</strong>：Android 的 textureId 绑定 <code>SurfaceTexture</code> 对象；iOS 绑定实现 <code>FlutterTexture</code> 协议的对象（持有 <code>CVPixelBuffer</code> 池）；RN/Web 用 viewId / DOM id，与 textureId 无任何映射关系。</li>
+<li><strong>代价</strong>：每路视频一份解码器 + 一份纹理；1080p 单实例输出缓冲 4~8 帧 ≈ 12~25MB，故同屏纹理路数一般限 2~4。</li>
+<li><strong>兜底</strong>：<code>TextureGuard</code> 用 <code>SynchronizedMap</code> 管 <code>acquire/release</code>；所有帧通知携带 <code>playerId + generation</code>，不匹配直接丢弃；多路时按 <code>playerId</code> 而不是按数组下标索引。</li>
+<li><strong>判据</strong>：连续创建/销毁 100 次无 id 泄漏；快滑列表零串台；<code>generation</code> 递增后旧回调不生效。</li>
+<li>
+<blockquote>
+<p>追问：为什么不能用数组下标当 textureId？—— id 由系统分配、可能复用且不连续；用下标会在注销后把新播放器的帧画到旧位置。句柄必须由分配方管理。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q03--platformview-三种合成模式">A-Q03 · PlatformView 三种合成模式</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>模式</th>
+<th>原理</th>
+<th>代价</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Virtual Display (VD)</strong></td>
+<td>原生 View 渲染到虚拟 Display，再作为纹理给 Flutter</td>
+<td>额外一次 GPU 拷贝；触摸/焦点/输入法问题多；已逐步弃用</td>
+<td>老版本兼容</td>
+</tr>
+<tr>
+<td><strong>Hybrid Composition (HC)</strong></td>
+<td>原生 View 真实插入 window 视图树，Flutter 内容在其下</td>
+<td>合成需切平台线程、同步 View 树；列表滚动明显掉帧</td>
+<td>需要原生保真与交互</td>
+</tr>
+<tr>
+<td><strong>TLHC</strong></td>
+<td>把原生 View 画进纹理，Flutter 侧用 TextureLayer 合成，支持部分交错</td>
+<td>仍有一次纹理化，但避免 HC 的线程切换</td>
+<td>较新 Flutter 版本</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>双端差异</strong>：三种模式主要是 <strong>Android</strong> 的演进；iOS <code>UiKitView</code> 走独立路径，没有 VD/HC 这套划分，但同样有「原生 View 在 Flutter 图层之上」的覆盖限制。</li>
+<li><strong>代价（可复算）</strong>：信息流列表里 Texture 路线可达 120/120 帧，HC 常见 45~60/120；同屏 PlatformView 数建议 ≤1~2 个；每多一个 PlatformView 多一次图层/线程同步。</li>
+<li><strong>兜底</strong>：初始化时按 <code>Flutter 版本 + Android API + 是否需要 DRM/PiP</code> 选模式，并把选择结果埋点；HC 下避免「Flutter Widget 覆盖原生 View」，改为切换/分屏布局。</li>
+<li><strong>判据</strong>：DevTools Timeline 里合成耗时可解释；同一页面切换模式后帧率差异能复现；不支持 TLHC 的版本自动回 HC 且不崩。</li>
+<li>
+<blockquote>
+<p>追问：为什么 HC 一定慢？—— 每帧要在平台线程同步原生 View 树的位置/尺寸并与 Flutter 合成对齐，跨线程同步 + 图层交换带来固定开销；Texture 路线全程在 Flutter 合成器内完成，没有这一步。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q04--texture-与-platformview-混排">A-Q04 · Texture 与 PlatformView 混排</h4>
+<pre><code class="language-text">层级（Android HC）：window 视图树自上而下 = 原生 PlatformView → FlutterSurfaceView/FlutterImageView
+  → 原生 View 天然盖在 Flutter 全部内容（含 TextureLayer）之上
+  → 「视频(Texture) 上叠地图(PlatformView)」不可能；反过来可以
+触摸：PlatformView 区域由原生 View 消费事件，Flutter 手势竞技场不参与
+性能：一帧内既有 Texture 拉帧又有 PlatformView 合成，掉帧叠加
+</code></pre>
+<ul>
+<li><strong>双端差异</strong>：Android HC 的层级由 View 树顺序硬决定；TLHC 支持部分交错；iOS <code>UiKitView</code> 同样有覆盖顺序限制但实现方式不同。</li>
+<li><strong>代价</strong>：同屏两类管线各占一份 buffer；混排后合成耗时上升，列表帧率从 120 掉到 45~60 是常见量级。</li>
+<li><strong>兜底</strong>：① 布局改为「切换/分屏」避免叠加；② 必须叠加时把地图换成 Flutter 纯实现（瓦片图）；③ 控制同屏 PlatformView 数 ≤1~2；④ 需要严格覆盖关系时统一走 Texture 或统一走原生页。</li>
+<li><strong>判据</strong>：<code>HitTestBehavior</code> 配置后手势归属明确；Timeline 能分离出两类合成耗时；叠加区域无「挖洞/黑块」。</li>
+<li>
+<blockquote>
+<p>追问：为什么不让地图也走纹理？—— 地图 SDK 输出的是完整原生 View（含手势、标注、瓦片调度），没有可注册的外部纹理接口；要统一只能换实现（Flutter 地图插件），这是架构改造而非配置。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q05--better_player--chewie-这类封装层">A-Q05 · better_player / Chewie 这类封装层</h4>
+<ul>
+<li><strong>链路/机制</strong>：<code>video_player</code> 只提供控制面与一个 <code>Texture</code>；封装层补上 <strong>UI 控制层 + 配置模型 + 高级能力</strong>：清晰度切换、字幕、倍速、PiP、缓存配置、全屏、错误重试、播放列表。</li>
+<li><strong>双端差异</strong>：底层能力仍受底座限制（iOS 无 DASH、FairPlay DRM 需要原生实现）；封装层用 <code>Capability</code> 表决定某个按钮是否显示，而不是各端硬编码。</li>
+<li><strong>代价</strong>：多一层抽象与状态同步（封装层状态机 ↔ <code>VideoPlayerValue</code>）；配置模型越厚，升级 <code>video_player</code> 时适配面越大；一般换来 2~4 周的 UI 开发量节省。</li>
+<li><strong>兜底</strong>：封装层通过 platform interface 隔离，允许把底层从 <code>video_player</code> 换成 <code>media_kit</code>；不支持的能力返回 <code>Unsupported</code> 并隐藏 UI。</li>
+<li><strong>判据</strong>：换底座时业务 UI 零改动；封装层状态与 <code>value</code> 不打架（单一数据源）；错误码经统一枚举。</li>
+<li>
+<blockquote>
+<p>追问：为什么封装层要有自己的播放列表/清晰度模型？—— <code>video_player</code> 的 <code>value</code> 只有单实例状态，没有多源、多档、字幕轨的概念；这些是业务语义，必须由上层建模。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q06--flutter-接入-drm">A-Q06 · Flutter 接入 DRM</h4>
+<pre><code class="language-text">Android (Widevine / CENC)：MediaDrm → 获取 keyRequest → license 服务 → provideKeyResponse
+  → MediaCodec 配置 MediaCrypto / secure decoder → 输出帧写到受保护 Surface
+iOS (FairPlay)：AVAssetResourceLoaderDelegate → SPC → CKC → AVPlayer 内部解密
+关键限制：安全解码器输出的帧不允许被读回普通内存/共享纹理
+  → SurfaceTexture / CVPixelBuffer 路径不可用 → 必须走 PlatformView 或纯原生页
+</code></pre>
+<ul>
+<li><strong>双端差异</strong>：Android 需 <code>MediaDrm</code> + 安全解码路径（L1 要求硬件可信），iOS 走 <code>AVAssetResourceLoader</code> 委托；Flutter 侧都只能做「配置下发 + 状态展示」，密钥相关逻辑必须原生。</li>
+<li><strong>代价</strong>：license 往返给首帧增加 200~500ms；放弃 Texture 路线意味着失去覆盖动画与列表滚动性能（见 A-Q03）。</li>
+<li><strong>兜底</strong>：L1 不可用时降 L3 + 限清晰度并提前声明支持矩阵；license 超时用短期缓存密钥续播并异步重试；Flutter 侧提供 <code>DrmCapability</code> 决定走 PlatformView 还是原生页。</li>
+<li><strong>判据</strong>：密钥下发 &lt;300ms（不拖累首帧）；不支持设备 100% 有降级路径；DRM 起播失败率 &lt;0.1%。</li>
+<li>
+<blockquote>
+<p>追问：为什么 DRM 视频用 <code>Texture</code> 会黑屏？—— 安全解码路径输出的帧不能映射到可共享纹理；<code>SurfaceTexture</code>/<code>ImageReader</code> 读不到内容，Engine 拉到空帧。这是安全模型硬约束，不是插件 bug。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q07--多路视频同屏九宫格">A-Q07 · 多路视频同屏（九宫格）</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>资源</th>
+<th>单路成本</th>
+<th>9 路成本</th>
+<th>对策</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>解码器实例</td>
+<td>1 个</td>
+<td>9 个（多数机型上限 1~4 硬解）</td>
+<td>只订阅当前可见的 2~4 路为高清，其余用低码率子流或缩略图轮询</td>
+</tr>
+<tr>
+<td>输出缓冲</td>
+<td>12~25MB @1080p</td>
+<td>100MB+</td>
+<td>远端路降到 360p（1.38MB/帧）</td>
+</tr>
+<tr>
+<td>纹理</td>
+<td>1 个 textureId</td>
+<td>9 个</td>
+<td>复用 textureId 池，销毁即注销</td>
+</tr>
+<tr>
+<td>带宽</td>
+<td>1×R</td>
+<td>9×R</td>
+<td>优先 SFU Simulcast 按窗口大小选层</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>双端差异</strong>：Android 硬解实例上限随 SoC 变化大；iOS <code>VTDecompressionSession</code> 相对宽松但内存仍受限；Flutter 每个 textureId 都要单独 <code>markTextureFrameAvailable</code>。</li>
+<li><strong>代价</strong>：<code>内存 ≈ Σ(分辨率 × 1.5 × 缓冲帧数 × 路数)</code>；9 路 1080p 直接超预算，必须做「可见路高清 + 不可见路低码率/静帧」分层。</li>
+<li><strong>兜底</strong>：内存告警（<code>onTrimMemory</code>）时把非焦点路降到静帧；解码器创建失败切软解并降分辨率；只渲染可见区域（ListView 视窗外不 attach texture）。</li>
+<li><strong>判据</strong>：9 路页面内存峰值 &lt;设备档位红线；焦点路帧率 ≥24fps；切换焦点 500ms 内出帧。</li>
+<li>
+<blockquote>
+<p>追问：为什么监控场景常用「缩略图轮询」而不是 9 路全解码？—— 大部分格子不需要实时连续画面，定时抓 JPEG 的带宽与解码成本只有全解码的几十分之一；把稀缺资源留给焦点路。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q08--音频录制与实时处理">A-Q08 · 音频录制与实时处理</h4>
+<pre><code class="language-text">采集：AudioRecord(Android) / AVAudioEngine(iOS) → PCM 16bit/48kHz/双声道 = 192KB/s
+处理：3A（AEC/AGC/ANS）、变声、降噪 → 必须在原生侧或 FFI 侧处理
+跨界：只把「处理结果摘要 / VAD 事件 / 短时特征」送 Dart；或写入文件后传 Uri
+输出：写文件 / 推流 / 实时播放（环形缓冲）
+</code></pre>
+<ul>
+<li><strong>双端差异</strong>：Android <code>AudioRecord</code> 与 iOS <code>AVAudioEngine</code> 的回调线程、缓冲区大小、延迟不同；iOS 有 <code>AVAudioSession</code> 类别与中断语义，Android 有音频焦点与后台限制。</li>
+<li><strong>代价</strong>：192KB/s 的 PCM 若逐块走 MethodChannel，每秒几十次序列化 + 拷贝，直接打爆主线程；<strong>音频线程绝不能分配对象</strong>（GC 会造成录音断续）。</li>
+<li><strong>兜底</strong>：原生侧用固定大小 <code>RingBuffer</code>（见初级 B.3），Dart 侧只订阅事件；需要 Dart 侧算法时用 <code>dart:ffi</code> 直接读共享内存或 isolate + 无拷贝缓冲；权限被撤时显式停止并保存已录片段。</li>
+<li><strong>判据</strong>：连续录 10min 无内存增长、无咔哒/断续；AEC 尾长 100~200ms 内无回声残留；切后台按策略暂停并保留文件。</li>
+<li>
+<blockquote>
+<p>追问：为什么变声/降噪不放在 Dart 层？—— 一是 PCM 过桥代价高，二是 Dart 的 GC 不适合硬实时音频回调；把 DSP 留在原生/FFI 侧，跨端层只管状态与文件。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="a2-react-native-桥接与渲染q09q10"><summary><span class="qt">A.2 React Native 桥接与渲染（Q09~Q10）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q09--原生组件映射到屏幕">A-Q09 · 原生组件映射到屏幕</h4>
+<pre><code class="language-text">JS: &lt;Video source={...} /&gt;  (requireNativeComponent('RCTVideo'))
+  → UIManager.createView(tag, 'RCTVideo', props)
+  → 旧架构：Bridge 异步队列 + JSON 序列化 → 原生 UIManager 收到命令
+  → 新架构：Fabric + JSI，props 通过 codegen 生成的类型化结构直接下发
+  → 原生 ViewManager.createViewInstance() 创建真实 View（PlayerView / AVPlayerLayer 宿主）
+  → View 直接位于 RN 的原生视图树中，随 RN 布局一起 measure/layout/draw
+</code></pre>
+<ul>
+<li><strong>双端差异</strong>：Android 常用 <code>PlayerView</code>（内部 SurfaceView/TextureView）；iOS 是 <code>UIView</code> + <code>AVPlayerLayer</code>；Web（RNW）退化为 <code>&lt;video&gt;</code> DOM。</li>
+<li><strong>代价</strong>：RN 渲染本身就是原生 View 树，因此<strong>不需要 Flutter 那种外部纹理合成</strong>；代价是「永远多一层真实 View」，无法获得 Texture 路线的零合成开销，但换来对系统播放器能力的完整保真。</li>
+<li><strong>兜底</strong>：<code>viewId(tag)</code> 与事件绑定，组件卸载时移除监听；新架构不可用时回落旧 Bridge 路径；不支持的属性在 ViewManager 里忽略并埋点。</li>
+<li><strong>判据</strong>：props 变更（source/resizeMode/paused）在双端表现一致；组件卸载后原生 View 计数归零；事件带正确 tag 不串台。</li>
+<li>
+<blockquote>
+<p>追问：为什么 RN 里「视频上叠 RN 组件」天然可行？—— 二者都是同一棵原生 View 树里的 View，按 addSubView 顺序决定层级；Flutter 的自渲染图层树与原生 View 树是两棵树，才需要 PlatformView 解决层级。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q10--事件链路bridge-vs-jsi">A-Q10 · 事件链路：Bridge vs JSI</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>链路</th>
+<th>每次事件成本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>旧架构 Bridge</td>
+<td>原生定时器 → 构造事件对象 → JSON 序列化 → 排队 → Bridge → JS 反序列化</td>
+<td>一次序列化 + 一次跨线程排队，约 0.1~1ms 量级，高频时堵队列</td>
+</tr>
+<tr>
+<td>新架构 JSI/TurboModule</td>
+<td>原生持有 JS 函数引用，同步调用</td>
+<td>无 JSON，但仍有跨语言调用与 JS 侧 setState 开销</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>双端差异</strong>：Android/iOS 的 Bridge 实现不同但语义相同；<code>onProgress</code> 默认约 250ms 一次（4Hz），<code>progressUpdateInterval</code> 可调；JSI 后仍不宜每帧回调。</li>
+<li><strong>代价</strong>：若把进度事件提到 60Hz，一次播放每秒 60 次跨语言调用 + 60 次 setState，会与 RN 渲染争抢 JS 线程，列表滚动掉帧。</li>
+<li><strong>兜底</strong>：事件节流 + 批量合并（一个 tick 内多条合并成一条）；UI 平滑用 JS 侧插值；事件对象字段用 codegen/类型声明固定，避免两端漂移。</li>
+<li><strong>判据</strong>：Bridge/JSI 两架构下事件序列语义一致；<code>progressUpdateInterval</code> 生效；快速滑动时事件不堆积；错误对象 <code>{code, domain, nativeCode, message}</code> 双端同构。</li>
+<li>
+<blockquote>
+<p>追问：为什么 JSI 之后还要节流？—— 同步调用省了序列化，但每次回调仍触发 JS 执行与 RN 渲染管线；节流是 UI 层保护，与桥开销是两个不同问题。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q11--surfaceview--textureview-的渲染目标选择">A-Q11 · SurfaceView / TextureView 的渲染目标选择</h4>
+<pre><code class="language-text">ExoPlayer.setVideoSurfaceView(surfaceView)     → 独立 Surface（window 级图层），零拷贝
+ExoPlayer.setVideoTextureView(textureView)     → 普通硬件层 View，帧经 GPU 拷贝一次
+SurfaceTexture + 自绘（GL）                    → 完全控制像素，成本最高
+iOS 只有 AVPlayerLayer（等价「普通 View 图层」），没有 SurfaceView 这套二分
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>目标</th>
+<th>优点</th>
+<th>代价</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SurfaceView</td>
+<td>零拷贝、功耗最低、DRM 友好</td>
+<td>不在 View 硬件层：缩放/圆角/动画/遮罩受限；列表滚动时 surface 位置滞后 → 撕裂/黑块</td>
+<td>全屏普通播放</td>
+</tr>
+<tr>
+<td>TextureView</td>
+<td>支持变换、圆角、动画，跟随 View 层级</td>
+<td>每帧一次 GPU 拷贝，旧机型兼容问题</td>
+<td>列表小窗、需要动效</td>
+</tr>
+<tr>
+<td>自绘</td>
+<td>可接 GL 后处理（滤镜/水印）</td>
+<td>需自己管 EGL/纹理/生命周期</td>
+<td>特效场景</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>双端差异</strong>：配置属性随 <code>react-native-video</code> 版本变化（如 <code>viewType</code>），iOS 固定 <code>AVPlayerLayer</code>；小程序/H5 没有这个概念。</li>
+<li><strong>代价</strong>：TextureView 每帧多一次 GPU 拷贝（1080p RGBA ≈8.3MB/帧 ×30fps ≈250MB/s 显存带宽），SurfaceView 快但牺牲 View 变换能力。</li>
+<li><strong>兜底</strong>：按「是否在可滚动列表 / 是否需要圆角动画 / 是否 DRM」自动选择；列表场景禁用 SurfaceView；Dialog/Popup 里避免 SurfaceView（层级错误）。</li>
+<li><strong>判据</strong>：列表快速滚动无黑块/撕裂；圆角动画生效且不掉帧；DRM 内容在选定目标下可播。</li>
+<li>
+<blockquote>
+<p>追问：为什么 SurfaceView 在 ScrollView 里会花屏？—— 它的 surface 是 window 级独立图层，位置由 View 层驱动同步，快速滚动时图层位移滞后于内容；本质是「两棵树同步」问题，与 Flutter HC 的线程同步同源。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q12--rn-视频缓存边下边播--离线">A-Q12 · RN 视频缓存（边下边播 + 离线）</h4>
+<pre><code class="language-text">方案 A（平台原生缓存）：
+  Android: ExoPlayer CacheDataSource + SimpleCache（按 Range 分片，LRU 淘汰）
+  iOS    : AVAssetResourceLoaderDelegate 拦截请求 → 本地文件 → 缺口回源
+方案 B（本地 HTTP 代理，跨端统一）：
+  App 起 127.0.0.1:port 服务 → 播放器请求代理 URL
+  → 代理维护 RangeSet 缺口表 → 已有区间直接吐、缺口发 Range 回源（单飞合并）
+  → 写入磁盘缓存 + 索引（ContentLength / ETag / lastAccess）
+</code></pre>
+<ul>
+<li><strong>双端差异</strong>：Android 的 <code>SimpleCache</code> 是 ExoPlayer 内置能力，最省事；iOS 必须自己实现 <code>AVAssetResourceLoader</code> 才可控；方案 B 在两端行为一致但要维护代理服务；H5 端靠 Service Worker/浏览器缓存，能力弱得多。</li>
+<li><strong>代价</strong>：分片 512KB~2MB；代理方案额外 CPU &lt;3%、内存索引 O(区间数)；缓存上限 300MB~1GB；ETag/Length 变化必须整条失效。</li>
+<li><strong>兜底</strong>：回源失败 3 次后<strong>直连透传</strong>不阻塞播放；进程被杀后从索引恢复并校验尾部截断；当前播放中的 entry 有 <code>refCount &gt; 0</code> 不参与 LRU 淘汰。</li>
+<li><strong>判据</strong>：二次播放回源率 &lt;5%（埋 <code>rangeHitRate</code>）、seek 到未缓存区首帧 &lt;500ms、离线已缓存内容 100% 可播。</li>
+<li>
+<blockquote>
+<p>追问：为什么不统一用浏览器/系统缓存？—— H5 与系统播放器的缓存策略不透明、不可控（无法按字节缺口、无法离线精确复用），跨端口径也就无法一致；本地代理把缓存语义收在自己手里。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q13--接入云厂商播放器-sdk">A-Q13 · 接入云厂商播放器 SDK</h4>
+<pre><code class="language-text">RN 侧：requireNativeComponent('VendorPlayerView') + NativeModules.VendorPlayer
+  → Android 封装云 SDK 的 PlayerView / iOS 封装其 UIView
+  → 统一 props：source, headers, drmConfig, rungId, autoplay
+  → 统一事件：onPrepared, onFirstFrame, onError(code), onRungChanged
+取舍：能力（秒开/私有协议/DRM/低延迟直播）↑，但包体积 ↑、与 RN 版本耦合 ↑、调试链路变长
+</code></pre>
+<ul>
+<li><strong>双端差异</strong>：厂商 SDK 双端 API 与错误码不同，甚至功能不对等（如某端不支持某清晰度策略）；RN 封装层要做能力协商与错误码映射。</li>
+<li><strong>代价</strong>：SDK 通常增加数 MB~数十 MB 包体与若干 so/framework；多一层原生 View 意味着 PlatformView/RN View 的合成代价（见 A-Q09）；升级 RN 大版本时适配成本显著。</li>
+<li><strong>兜底</strong>：门面层保留 <code>SystemPlayer</code>（<code>react-native-video</code>）作为备胎，按远程开关切换；SDK 初始化失败自动回落；埋点按 <code>kernelVersion</code> 下钻，便于对比质量。</li>
+<li><strong>判据</strong>：换 SDK 业务层零改动；双端首帧/卡顿/错误码口径一致；回落开关不发版即可生效。</li>
+<li>
+<blockquote>
+<p>追问：为什么门面层必须同时保留两套实现？—— 厂商 SDK 与系统播放器能力/稳定性互补，且 SDK 一旦出兼容性问题需要秒级回退；没有备胎的封装等于把可用性绑死在第三方上。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q14--react-native-webrtc-远端流渲染">A-Q14 · <code>react-native-webrtc</code> 远端流渲染</h4>
+<pre><code class="language-text">信令（JS） → RTCPeerConnection（原生模块，libwebrtc）
+  → onAddStream / onTrack 拿到 MediaStream
+  → &lt;RTCVideoView streamURL={stream.toURL()} /&gt; 映射到原生渲染 View
+  → Android: SurfaceViewRenderer（EGL 纹理渲染） / iOS: RTCEAGLVideoView / RTCMTLVideoView
+  → libwebrtc 解码线程直接把帧画进该 View（像素不进 JS）
+</code></pre>
+<ul>
+<li><strong>双端差异</strong>：Android 用 <code>SurfaceViewRenderer</code>（独立 Surface，层级问题同 A-Q11），iOS 用 GL/Metal View；两者的旋转/镜像语义、前后台行为要分别处理。</li>
+<li><strong>代价</strong>：每路远端流一个解码器 + 一个渲染 View；口到耳 &lt;400ms 的预算里，渲染通常占 10~20ms；<code>RTCVideoView</code> 挂在列表中同样要管 <code>viewId</code> 复用。</li>
+<li><strong>兜底</strong>：<code>MediaStream</code> 释放时同步销毁 View（否则残留黑块）；前后台切换发 <code>videoOff</code> 给对端；多端统一用 <code>streamId</code> 而不是数组下标绑定 View。</li>
+<li><strong>判据</strong>：流结束/组件卸载后原生 View 计数归零；旋转与镜像在双端一致；多路时不串画面。</li>
+<li>
+<blockquote>
+<p>追问：为什么远端流不能像普通视频那样走 <code>&lt;Video&gt;</code>？—— WebRTC 的帧来自 libwebrtc 的解码线程与网络抖动缓冲，不是 URL 数据源；需要专门的渲染 View 接住 <code>VideoTrack</code>，通用播放器组件没有这条输入路径。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q15--flatlist-里大量复用不崩">A-Q15 · FlatList 里大量复用不崩</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>风险</th>
+<th>机制</th>
+<th>对策</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>原生 View 数暴涨</td>
+<td><code>window<wbr>Size</code> 默认渲染窗口外仍保留若干屏</td>
+<td>调小 <code>window<wbr>Size</code>（如 3~5）、<code>remove<wbr>Clipped<wbr>Subviews</code>、只渲染可见 ±1</td>
+</tr>
+<tr>
+<td>解码器不释放</td>
+<td>RN 组件卸载 ≠ 原生播放器 release（若封装有误）</td>
+<td><code>use<wbr>Effect cleanup</code> 显式 <code>release(view<wbr>Id)</code>，原生侧引用计数兜底</td>
+</tr>
+<tr>
+<td>事件串台</td>
+<td>View 复用后旧回调带旧 tag</td>
+<td>事件绑定 <code>request<wbr>Token</code>，回调时校验 tag</td>
+</tr>
+<tr>
+<td>内存峰值</td>
+<td>每路输出缓冲 12~25MB</td>
+<td>实例池容量 ≤3，滑出即 release 而非 pause</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>双端差异</strong>：Android 硬解实例上限常比 iOS 更紧；iOS <code>AVPlayer</code> 多实例内存压力也明显；H5 浏览器对同时解码的 <code>&lt;video&gt;</code> 数量有限制。</li>
+<li><strong>代价</strong>：一次只保留当前 ±1 个实例，可把内存从「几十路 ×20MB」压到 &lt;75MB。</li>
+<li><strong>兜底</strong>：低内存机型实例上限降为 1；快速滑动时取消未完成 <code>prepare</code>；<code>onViewableItemsChanged</code> 与 <code>onPageSettled</code> 语义统一（不在滑动过程中反复创建）。</li>
+<li><strong>判据</strong>：快滑 20 页后原生解码器/View 数 ≤3；零串台；首帧 P80 &lt;500ms。</li>
+<li>
+<blockquote>
+<p>追问：为什么 <code>pause()</code> 不能代替 <code>release()</code>？—— RN 的 View 被卸载只移除了 JS 侧引用与原生 View，若原生播放器实例被池化复用或事件监听未解绑，解码器仍在；必须显式释放并由原生计数校验。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="a3-webview-与-h5-深入q16q20"><summary><span class="qt">A.3 WebView 与 H5 深入（Q16~Q20）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q16--mse-工作原理与限制">A-Q16 · MSE 工作原理与限制</h4>
+<pre><code class="language-text">MediaSource → addSourceBuffer('video/mp4; codecs=&quot;avc1.42E01E,mp4a.40.2&quot;')
+  → fetch 分片(ArrayBuffer) → (必要时 demux/转封装 fMP4) → sourceBuffer.appendBuffer()
+  → video 从 SourceBuffer 读取并解码 → timeupdate/ended 事件
+关键状态：updating / readyState / buffered / appendWindowEnd / TimestampOffset
+</code></pre>
+<ul>
+<li><strong>双端差异</strong>：Chrome/Android WebView 支持较好；<strong>iOS Safari/WKWebView 的 MSE 长期受限</strong>（iPhone 上尤其），因此 flv.js/dash.js 在 iOS 基本不可用；EME（DRM）同样逐端协商。</li>
+<li><strong>代价</strong>：<code>SourceBuffer</code> 在内存里持有若干秒的分片（默认前向缓冲 10~30s，3Mbps 约 4~11MB）；<code>appendBuffer</code> 期间 <code>updating=true</code>，连续 append 必须串行并监听 <code>updateend</code>，否则抛 <code>InvalidStateError</code>。</li>
+<li><strong>兜底</strong>：<code>MediaSource.isTypeSupported()</code> + <code>Hls.isSupported()</code> 双重探测；iOS 直接 <code>&lt;video src=m3u8&gt;</code> 原生播；缓冲区满时 <code>remove()</code> 旧区间并做 <code>evictCodedFrames</code>。</li>
+<li><strong>判据</strong>：append 序列无 <code>InvalidStateError</code>；seek 到未缓冲区间能在 500ms 内恢复；内存随缓冲水位可控。</li>
+<li>
+<blockquote>
+<p>追问：为什么 <code>appendBuffer</code> 要等 <code>updateend</code>？—— SourceBuffer 同一时刻只允许一个更新操作，并发 append 会让状态机报错；hls.js/flv.js 内部都维护了串行队列，自研时最容易漏这一步。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q17--hlsjs-工作流与参数">A-Q17 · hls.js 工作流与参数</h4>
+<pre><code class="language-text">清单轮询(直播) → 解析 m3u8 → AbrController 用 EWMA 带宽估计选 level
+  → fetch .ts/.m4s → transmuxer(mux.js) 转 fMP4 → MSE append → video 播放
+关键参数：
+  maxBufferLength 30s（直播 10~15s）  liveSyncDurationCount（默认 3，降到 2 更低延迟）
+  abrEwmaDefaultEstimate 初始带宽估计  fragLoadingMaxRetry / manifestLoadingTimeOut
+错误恢复：Hls.Events.ERROR 按 data.type 分 NETWORK_ERROR(startLoad) /
+          MEDIA_ERROR(recoverMediaError) / fatal → destroy
+</code></pre>
+<ul>
+<li><strong>双端差异</strong>：Safari 有原生 HLS，<code>Hls.isSupported()</code> 为 false 时走原生分支；Android WebView 版本差异大；App 内 WebView 的缓存/网络栈与 App 自身不共享。</li>
+<li><strong>代价</strong>：hls.js 参数只能把普通 HLS 压到约 8~15s（受分片时长 2~6s 与清单刷新约束），再低要 LL-HLS 或换协议；<code>liveSyncDurationCount</code> 调太小会「追不上直播边缘」频繁卡顿。</li>
+<li><strong>兜底</strong>：初始带宽估计按网络类型下发（避免首片选错档）；<code>fatal</code> 网络错误自动重试 + 换备源；延迟不达标时切原生播放器/FLV 链路。</li>
+<li><strong>判据</strong>：直播延迟 P90 可解释并埋点；弱网下档位切换不振荡（升档冷却 20~30s）；<code>ERROR</code> 按类型恢复成功率 &gt;95%。</li>
+<li>
+<blockquote>
+<p>追问：为什么 <code>maxBufferLength</code> 调小能降延迟但会增卡顿？—— 缓冲是抗抖动的水位，水位越低越容易被网络抖动打穿；低延迟与稳定性必须一起给指标（延迟 P90 + 卡顿率）。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q18--app-内-webview-播-h5-直播-vs-纯浏览器">A-Q18 · App 内 WebView 播 H5 直播 vs 纯浏览器</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>纯浏览器</th>
+<th>App 内 WebView</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>网络栈</td>
+<td>浏览器自身</td>
+<td>可共享 App Cookie/UA，但缓存与连接池通常不共享</td>
+</tr>
+<tr>
+<td>自动播放</td>
+<td>浏览器策略</td>
+<td>额外受 <code>Web<wbr>Settings</code>/<code>WKWeb<wbr>View<wbr>Configuration</code> 控制</td>
+</tr>
+<tr>
+<td>全屏</td>
+<td>Fullscreen API</td>
+<td>Android 需 <code>on<wbr>Show<wbr>Custom<wbr>View</code> 承载；iOS 由 WKWebView 处理</td>
+</tr>
+<tr>
+<td>性能</td>
+<td>浏览器合成</td>
+<td>多一层 WebView → App 视图树合成，低端机掉帧更明显</td>
+</tr>
+<tr>
+<td>版本</td>
+<td>用户可更新浏览器</td>
+<td>系统 WebView / 定制 ROM 版本碎片严重</td>
+</tr>
+<tr>
+<td>鉴权</td>
+<td>Cookie 同源</td>
+<td>登录态可能在 App 与 WebView 之间不同步 → 403</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>双端差异</strong>：Android 系统 WebView 可独立更新、国产 ROM 有定制；iOS WKWebView 随系统版本，行为更统一但 MSE 受限。</li>
+<li><strong>代价</strong>：多一层合成使滚动帧率下降（低端机可差 20%~40%）；登录态不同步是 H5 直播 403 的高频根因。</li>
+<li><strong>兜底</strong>：统一注入登录态（Cookie/token 由 App 侧同步）；<code>onShowCustomView</code> 必检；能力探测失败时把 H5 直播降级到<strong>原生播放器页</strong>（用同一个 URL），并保留互动层在 H5。</li>
+<li><strong>判据</strong>：同一直播在 H5 与原生页的首帧/卡顿分别埋点、口径可比；全屏进出不丢播放位置；403 能定位到登录态而非「网络不通」。</li>
+<li>
+<blockquote>
+<p>追问：为什么「App 里能播、WebView 里 403」？—— App 网络层用 token 头，WebView 用浏览器 Cookie 栈，两者不是同一套会话；跨端必须显式同步登录态，这是典型的「抹平」工作。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q19--webview-里跑-webrtc-的边界">A-Q19 · WebView 里跑 WebRTC 的边界</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>端</th>
+<th>关键条件</th>
+<th>常见失败</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Android WebView</td>
+<td><code>on<wbr>Permission<wbr>Request</code> 转发 CAMERA/MIC、<code>set<wbr>Media<wbr>Playback<wbr>Requires<wbr>User<wbr>Gesture</code>、HTTPS</td>
+<td>权限未转发 → getUserMedia 直接失败</td>
+</tr>
+<tr>
+<td>iOS WKWebView</td>
+<td>版本相关的 <code>get<wbr>User<wbr>Media</code> 支持、HTTPS、<code>allows<wbr>Inline<wbr>Media<wbr>Playback</code></td>
+<td>旧系统/部分 WKWebView 不支持</td>
+</tr>
+<tr>
+<td>网络</td>
+<td>STUN/TURN 可达、企业防火墙</td>
+<td>ICE 失败且无 TURN 兜底</td>
+</tr>
+<tr>
+<td>安全上下文</td>
+<td>HTTPS 或 localhost</td>
+<td><code>file:<wbr>/<wbr>/</code> / HTTP 下 <code>navigator.<wbr>media<wbr>Devices</code> 为 undefined</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>双端差异</strong>：Android 的权限转发是 App 侧回调，iOS 更依赖系统 WebView 能力；两端都不保证硬件编码一致性。</li>
+<li><strong>代价</strong>：WebView 内多一层合成与线程，端到端延迟通常比原生 SDK 高 30~100ms；调试链路（JS ↔ WebView ↔ 原生 ↔ 网络）长。</li>
+<li><strong>兜底</strong>：启动时做「能力探测三连」（mediaDevices / RTCPeerConnection / HTTPS），任一失败跳<strong>原生通话页</strong>；只放行可信域名的权限请求；TURN 兜底预热。</li>
+<li><strong>判据</strong>：三连探测失败有明确降级路径；权限拒绝有统一文案；通话可建立且延迟量级可解释。</li>
+<li>
+<blockquote>
+<p>追问：为什么必须校验可信域名再 <code>grant()</code>？—— <code>onPermissionRequest</code> 一旦无条件放行，任意加载的网页都能拿到相机/麦克风，属于权限越界；这是跨端安全边界，不是功能细节。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q20--h5-视频--弹幕同屏的性能瓶颈">A-Q20 · H5 「视频 + 弹幕」同屏的性能瓶颈</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>实现</th>
+<th>每帧成本</th>
+<th>瓶颈</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>每条弹幕一个 DOM + CSS 动画</td>
+<td>N 次布局/合成 + N 个动画调度</td>
+<td>主线程与样式计算，50 条即掉帧</td>
+</tr>
+<tr>
+<td>canvas 自绘（单节点 + 单时钟）</td>
+<td>1 次 <code>clear<wbr>Rect</code> + N 次 <code>fill<wbr>Text</code>/<code>draw<wbr>Image</code></td>
+<td>文本测量与绘制调用</td>
+</tr>
+<tr>
+<td>canvas + 文字预渲染成纹理</td>
+<td>N 次贴图平移</td>
+<td>最优，GPU 友好</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>双端差异</strong>：Android WebView 与 iOS WKWebView 的 canvas 加速路径不同；App 内 WebView 还多一层与原生视图树的合成；低端机差异更明显。</li>
+<li><strong>代价</strong>：<code>measureText</code> 每次调用都有成本，50 条 ×60fps = 3000 次/s；文本测量结果必须缓存，否则主线程直接被打满。</li>
+<li><strong>兜底</strong>：文本预渲染成离屏 canvas/小图，动画阶段只做贴图平移；同屏上限按机型档位（40~120）；输入峰值按优先级丢弃；渲染时钟与 <code>&lt;video&gt;</code> 的 <code>timeupdate</code>/<code>seeked</code> 同步（暂停/倍速/seek 不漂移）。</li>
+<li><strong>判据</strong>：50 条/s 输入下帧率 ≥50fps、主线程帧耗时 P95 &lt;16ms；暂停时弹幕同步停止；<code>measureText</code> 调用次数不随帧数增长。</li>
+<li>
+<blockquote>
+<p>追问：为什么弹幕时钟要跟 <code>video.currentTime</code> 而不是 <code>performance.now()</code>？—— 暂停、倍速、seek、缓冲都会让媒体时间与墙钟时间脱钩；用墙钟会出现「画面停了弹幕还在飞」或 seek 后弹幕倒灌。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="a4-小程序深入q21q24"><summary><span class="qt">A.4 小程序深入（Q21~Q24）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q21--同层渲染的原理与判定">A-Q21 · 同层渲染的原理与判定</h4>
+<pre><code class="language-text">问题：小程序双线程架构下，逻辑层(JS)与视图层(WebView)分离；
+      原生组件（video/map/camera）原本由宿主直接盖在 WebView 之上 → 普通 view 盖不住
+同层渲染：宿主把原生组件「插入 WebView 的渲染层」并与之共享同一合成上下文
+  → 原生组件与普通 view 可以按层级交错
+条件：平台支持 + 基础库版本达标 + 特定组件类型 + 未启用某些兼容模式
+代价：多一层与 WebView 渲染层的同步，且不同平台实现不保证等价
+</code></pre>
+<ul>
+<li><strong>双端差异</strong>：微信/抖音/支付宝的同层渲染覆盖范围与最低基础库版本不同；Android 与 iOS 的实现路径也不同，同一页面在两端表现可能不一致。</li>
+<li><strong>代价</strong>：同层渲染需要额外的合成同步；在部分低端机上反而比「原生组件置顶 + cover-view」更耗；老基础库下能力完全不可用。</li>
+<li><strong>兜底</strong>：启动时探测能力位；覆盖层默认用 <code>cover-view</code>/<code>cover-image</code>（兼容最差情况），同层渲染只作为增强；探测失败时隐藏依赖交错的复杂交互。</li>
+<li><strong>判据</strong>：低版本基础库下覆盖层仍可见；探测结果埋点；覆盖/点击行为在三个平台各自验证。</li>
+<li>
+<blockquote>
+<p>追问：为什么不能只写「判断版本 ≥ X 就启用」？—— 平台、组件、渲染模式、宿主实现都可能影响实际能力；版本只是必要不充分条件，必须运行时探测 + 兜底双保险。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q22--live-pusher-链路与参数推导">A-Q22 · live-pusher 链路与参数推导</h4>
+<pre><code class="language-text">组件采集(camera/mic) → 宿主内置引擎编码(H.264/AAC) → RTMP 推到签名 push URL
+  → 源站/CDN → 观众 live-player
+参数推导：
+  mode=SD/HD/FHD → 分辨率档位；min-bitrate/max-bitrate 给出自适应区间
+  例：HD 540p，min 400 / max 1200 kbps，24fps；上行预算按 min 的 1.2 倍校验
+  autopush / muted / enable-mic / device-position / beauty / whiteness
+状态码：1307 连接成功、-1307 断网重连、-1302 摄像头打开失败…
+QoS：bindnetstatus 拿 videoFps / 码率 / 丢包 → 分离「采集编码问题」与「网络问题」
+</code></pre>
+<ul>
+<li><strong>双端差异</strong>：不同平台对 <code>mode</code> 的取值域、美颜强度范围、<code>bindnetstatus</code> 字段不完全一致；Android 低端机编码 CPU 更容易成为瓶颈。</li>
+<li><strong>代价</strong>：美颜/高分辨率会显著抬升编码 CPU；若 <code>videoFps</code> 低而网络发送正常，问题在采集编码侧而非带宽；上行 1.2Mbps 需保证可用上行 ≥1.4Mbps 才稳。</li>
+<li><strong>兜底</strong>：弱网按 <code>netstatus</code> 自动降 <code>mode</code>/关美颜；<code>-1307</code> 触发指数退避重连并保留最近 GOP；推流 URL 用短 TTL 签名（防盗推）；类目资质与域名白名单作为发布前置检查。</li>
+<li><strong>判据</strong>：三平台可开播；连推 30min 无内存/温升失控；断网恢复 10s 内续推；<code>videoFps</code> 与发送帧率可分离归因。</li>
+<li>
+<blockquote>
+<p>追问：推流端预览卡但观众端正常，怎么判断？—— 看 <code>bindnetstatus</code>：若 <code>videoFps</code>/编码帧率低而网络发送正常，是采集/美颜/编码 CPU 打满；若发送帧率也低且码率掉，才是上行网络问题。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q23--video-组件生产级坑清单检测--兜底">A-Q23 · video 组件生产级坑清单（检测 → 兜底）</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>坑</th>
+<th>检测信号</th>
+<th>兜底</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>同屏多实例被宿主限流</td>
+<td>后创建的组件无画面 / <code>on<wbr>Error</code></td>
+<td>限制同时实例 ≤2~3，离屏即 <code>stop()</code></td>
+</tr>
+<tr>
+<td><code>src</code> 变更不生效</td>
+<td>事件无 <code>play</code>，仍是旧画面</td>
+<td>显式 <code>stop() → set<wbr>Data → play()</code>，或重建 context</td>
+</tr>
+<tr>
+<td>seek 精度差/回退到关键帧</td>
+<td><code>bindtimeupdate</code> 位置跳变</td>
+<td>用服务端关键帧对齐的封面/打点，不承诺帧级</td>
+</tr>
+<tr>
+<td>自动播放被宿主挡</td>
+<td><code>autoplay=true</code> 仍静止</td>
+<td>静音 + 用户手势兜底按钮</td>
+</tr>
+<tr>
+<td>覆盖层被原生组件盖住</td>
+<td>普通 view 不可见</td>
+<td><code>cover-<wbr>view</code> / 同层渲染探测</td>
+</tr>
+<tr>
+<td>横竖屏/全屏后位置丢失</td>
+<td>回前台 <code>current<wbr>Time</code> 归零</td>
+<td>外部状态记录 + <code>seek()</code> 恢复</td>
+</tr>
+<tr>
+<td>域名/鉴权/ Referer</td>
+<td>403/<code>on<wbr>Error</code></td>
+<td>业务域名 + 签名 URL，发布前核查白名单</td>
+</tr>
+<tr>
+<td>iOS/Android 表现不一致</td>
+<td>同页面两端不同</td>
+<td>兼容性矩阵记录基础库版本与结论</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>代价</strong>：这些坑大多是「宿主规则」而非代码缺陷，逐个做运行时兜底比试图封装成通用逻辑更现实。</li>
+<li><strong>判据</strong>：每条坑都有可采集信号与明确兜底；发版前按 E.5 冒烟清单逐项验证。</li>
+<li>
+<blockquote>
+<p>追问：为什么「重建 context」常常比改属性可靠？—— 宿主原生组件对运行中属性变更的响应不完整（尤其 src/清晰度），重建是绕开宿主实现差异的确定性做法，代价是短暂黑帧。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q24--视频内互动进度打点--覆盖组件">A-Q24 · 视频内互动（进度打点 + 覆盖组件）</h4>
+<pre><code class="language-text">数据：InteractMarker { id, timeMs, type, payload, expiresAt } 服务端按 videoId 下发
+时钟：以 bindtimeupdate 的 currentTime 为主时钟（不用墙钟），倍速/seek/暂停都跟随
+渲染：同层渲染 → 普通 view；否则 cover-view；打点气泡用归一化坐标
+命中：点击 → 暂停 → 打开互动层（H5/原生弹层）→ 关闭后从记录位置续播
+</code></pre>
+<ul>
+<li><strong>双端差异</strong>：<code>bindtimeupdate</code> 触发频率各平台不同（常见 250ms 级），seek 后可能连续回跳；<code>cover-view</code> 的事件与样式能力弱于普通 view。</li>
+<li><strong>代价</strong>：打点判定必须做<strong>窗口去重</strong>（同一 marker 在 ±500ms 内只触发一次），否则进度抖动会重复弹窗；覆盖层过多会拖慢宿主渲染。</li>
+<li><strong>兜底</strong>：进度事件做单调化与去抖；打点数据本地缓存便于离线；不支持同层渲染时把互动改为「底部卡片」而非画面内浮层。</li>
+<li><strong>判据</strong>：倍速/seek 后打点不误触发、不漏触发；覆盖层在三平台可见可点；互动关闭后播放位置偏差 &lt;1s。</li>
+<li>
+<blockquote>
+<p>追问：为什么打点判定不能用 <code>currentTime === marker.timeMs</code>？—— 进度是离散上报的，几乎不会精确相等；必须用区间命中 + 已触发集合去重，并对 seek 做「重置已触发集合」的处理。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="a5-跨端渲染与纹理共享q25q30"><summary><span class="qt">A.5 跨端渲染与纹理共享（Q25~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q25--flutter-与原生双向纹理共享">A-Q25 · Flutter 与原生双向纹理共享</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方向</th>
+<th>实现</th>
+<th>关键约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>原生 → Flutter</td>
+<td>Android <code>Surface<wbr>Texture</code> 注册为 <code>texture<wbr>Id</code>；iOS 实现 <code>Flutter<wbr>Texture.<wbr>copy<wbr>Pixel<wbr>Buffer</code></td>
+<td>每帧通知/拉取；像素不过 Channel</td>
+</tr>
+<tr>
+<td>Flutter → 原生</td>
+<td>把 Flutter 的 <code>ui.<wbr>Image</code>/纹理句柄交给原生（受限）或<strong>离屏渲染成图片/像素再传</strong></td>
+<td>没有稳定通用的「反向共享」路径，通常需要 FFI/共享内存或改架构</td>
+</tr>
+<tr>
+<td>双向加工</td>
+<td>原生解码 → GL 后处理（滤镜/水印）→ 再注册为 Flutter 纹理</td>
+<td>后处理在原生 GL 线程，Flutter 只拿最终纹理</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>双端差异</strong>：Android 用 <code>SurfaceTexture</code>（OES 外部纹理，GL 需 <code>GL_TEXTURE_EXTERNAL_OES</code>），iOS 用 <code>CVPixelBuffer</code>（可 <code>CVOpenGLESTextureCache</code>/Metal 转纹理）；色彩空间与 Y 翻转处理不同。</li>
+<li><strong>代价</strong>：多一遍 GL pass 会增加 2~8ms/帧；<code>CVPixelBuffer</code> 池未复用会造成内存抖动；一帧 1080p RGBA ≈8.3MB 显存。</li>
+<li><strong>兜底</strong>：纹理池化 + 生命周期绑定；iOS <code>copyPixelBuffer</code> 返回 nil 时保留上一帧；不支持共享的高端 DRM 内容直接走 PlatformView（见 A-Q06）。</li>
+<li><strong>判据</strong>：加工后画面在双端色彩/方向一致（抽样像素差 &lt;3/255）；帧耗时 P95 仍在预算内；连续 10min 无纹理泄漏。</li>
+<li>
+<blockquote>
+<p>追问：为什么「Flutter → 原生」比反向难得多？—— Flutter 的纹理由 Engine 私有光栅化资源持有，没有对外暴露稳定的跨边界句柄；常见解法是让原生侧也成为生产者（重新解码/离屏渲染），而不是硬把 Engine 纹理「借」出去。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q26--rn-把原生内容画进视图体系">A-Q26 · RN 把原生内容「画进」视图体系</h4>
+<pre><code class="language-text">旧架构：RCTViewManager 子类 → requireNativeComponent('MyView') → 事件 RCTEventEmitter
+新架构：codegen 定义 props → Fabric 组件 → ViewManager 实现 create/expose → EventEmitter
+GL 内容：SurfaceView / MTKView 作为原生 View 直接挂进树（无需「纹理共享」）
+后处理：在原生组件内部对 TextureView 的纹理做 GL 处理后再显示，RN 只拿最终 View
+</code></pre>
+<ul>
+<li><strong>双端差异</strong>：Android <code>RCTViewManager</code> / iOS <code>RCTViewManager</code> 各自实现；Fabric 的 codegen 让 props 类型化、跨端一致，但升级 RN 大版本时改动面更大。</li>
+<li><strong>代价</strong>：RN 永远多一层真实 View（对比 Flutter Texture 的零合成开销），换来原生保真与系统能力（DRM/PiP 更直接）；Fabric 减少了 Bridge 序列化但没消除 View 合成。</li>
+<li><strong>兜底</strong>：旧/新架构双路径；不支持的 props 忽略并埋点；需要 shader 效果时下沉到原生组件内部，RN 层不试图拿像素。</li>
+<li><strong>判据</strong>：props 类型在双端一致（codegen 校验）；事件不串 tag；组件卸载后 View 计数归零。</li>
+<li>
+<blockquote>
+<p>追问：为什么 RN 不提供「把像素合进 RN 管线」的 API？—— RN 本身没有独立渲染管线，它就是原生视图树的声明式描述；所谓「画进去」只是把原生 View 加入树，这与 Flutter 自渲染引擎是完全不同的模型。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q27--同一视频流在-flutter-与原生页间无缝切换">A-Q27 · 同一视频流在 Flutter 与原生页间无缝切换</h4>
+<pre><code class="language-text">核心：把「播放器实例」提升到页面/Activity 之外的作用域（PlayerHolder，应用级）
+  小窗(Flutter)：Texture(textureId) 绑定 Holder 的同一实例
+  转全屏(原生页)：Holder 重新绑定新 Surface/AVPlayerLayer，不重新 prepare
+状态：position / speed / rung / muted 由 Holder 唯一持有，两个页面只读 StateFlow/Stream
+切换：① 原生页先创建 Surface ② 原子切绑 ③ 旧页 detach ④ 播放不中断
+</code></pre>
+<ul>
+<li><strong>双端差异</strong>：Android 切绑 <code>Surface</code>（<code>setVideoSurface(null)</code> 再设新的，中间可能黑一帧）；iOS 换 <code>AVPlayerLayer</code>/<code>AVPlayerViewController</code>，需要保留 <code>AVPlayer</code> 实例；RN/H5 则分别是 View 复用与 <code>&lt;video&gt;</code> 元素转移（Web 更难做到无缝）。</li>
+<li><strong>代价</strong>：切绑期间若销毁重建实例，首帧回退到 1s 级；正确做法下切换黑帧可压到 &lt;100ms。</li>
+<li><strong>兜底</strong>：Surface 尚未就绪时用最后一帧占位；切绑失败自动重建实例但从记录的 <code>position</code> seek 恢复；<code>generation</code> 防止旧页面迟到回调改状态。</li>
+<li><strong>判据</strong>：切换前后 <code>position</code> 偏差 &lt;100ms、音频不中断、无两路声音叠加；返回小窗时 UI 完整恢复。</li>
+<li>
+<blockquote>
+<p>追问：为什么不能给全屏页新建一个播放器？—— 新建要重新握手/解封装/解码到首帧，用户会看到重新加载；「无缝」的本质是<strong>实例复用 + Surface 重绑</strong>，这是跨 Flutter/原生边界唯一的做法。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q28--音画同步的实现位置与各端差异">A-Q28 · 音画同步的实现位置与各端差异</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>端</th>
+<th>谁负责同步</th>
+<th>跨端层能做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Android ExoPlayer</td>
+<td>内核（以音频时钟为 master）</td>
+<td>只订阅事件，不参与同步</td>
+</tr>
+<tr>
+<td>iOS AVPlayer</td>
+<td>内核（<code>master<wbr>Clock</code> / <code>time<wbr>Control<wbr>Status</code>）</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>H5 <code>&lt;video&gt;</code></td>
+<td>浏览器媒体栈</td>
+<td>只能对齐弹幕/字幕等<strong>业务层时间轴</strong></td>
+</tr>
+<tr>
+<td>自绘/GL 后处理管线</td>
+<td>自研渲染侧</td>
+<td>需要自己实现 audio-master 时钟</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>双端差异</strong>：各底座对「音频超前/滞后」的容忍阈值不同；H5 的 <code>currentTime</code> 更新频率低，不适合做精准同步；一旦做帧级 GL 后处理，同步责任就从底座转移到跨端/原生渲染侧。</li>
+<li><strong>代价</strong>：人眼可察觉的唇音偏差约 ±80ms（音频超前 ≤40ms / 滞后 ≤60ms 为常见可接受范围）；业务层时间轴若用墙钟，暂停/seek/倍速必然漂移。</li>
+<li><strong>兜底</strong>：业务时间轴一律跟随媒体时钟（<code>currentTime</code>/<code>position</code>）并做单调化；自绘管线用 audio clock + <code>pts</code> 差值决定 <code>WAIT/DROP</code>；跨端只上报 <code>avSyncOffsetMs</code> 指标，不尝试在 Dart/JS 层「纠正」底座。</li>
+<li><strong>判据</strong>：倍速/seek 后 1s 内业务层时间轴重新对齐；弹幕/字幕不漂移；指标口径四端一致。</li>
+<li>
+<blockquote>
+<p>追问：为什么跨端层不该自己「修音画不同步」？—— 同步发生在解码与音频硬件时钟层面，跨端层拿到的只是离散进度快照，任何补偿都会引入二次漂移；正确职责是暴露状态、对齐业务时间轴、上报偏差。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q29--各框架音视频能力差异总表可打印快答">A-Q29 · 各框架音视频能力差异总表（可打印快答）</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>Flutter</th>
+<th>React Native</th>
+<th>H5 / WebView</th>
+<th>小程序</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>控制通道</td>
+<td>MethodChannel + EventChannel / Pigeon</td>
+<td>Bridge 或 JSI + EventEmitter</td>
+<td>DOM API / JSBridge</td>
+<td>宿主 <code>create<wbr>Video<wbr>Context</code></td>
+</tr>
+<tr>
+<td>画面载体</td>
+<td><code>Texture(texture<wbr>Id)</code> / PlatformView</td>
+<td>原生 View（SurfaceView/TextureView）</td>
+<td><code>&lt;video&gt;</code> / canvas</td>
+<td>原生组件 / 同层渲染</td>
+</tr>
+<tr>
+<td>像素过桥</td>
+<td>否</td>
+<td>否</td>
+<td>否</td>
+<td>否</td>
+</tr>
+<tr>
+<td>覆盖 UI</td>
+<td>最灵活（同一 LayerTree）</td>
+<td>灵活（同一 View 树）</td>
+<td>灵活（DOM）</td>
+<td>受限（cover-view / 同层）</td>
+</tr>
+<tr>
+<td>DRM/HDR</td>
+<td>Texture 不支持，需 PlatformView/原生页</td>
+<td>原生组件较易</td>
+<td>EME 逐端协商</td>
+<td>宿主能力有限</td>
+</tr>
+<tr>
+<td>PiP / 后台</td>
+<td>需 PlatformView + 原生会话</td>
+<td>原生较易</td>
+<td>受限</td>
+<td>一般不支持</td>
+</tr>
+<tr>
+<td>低延迟直播</td>
+<td>需厂商 SDK / 原生</td>
+<td>需厂商 SDK</td>
+<td>WebRTC / LL-HLS</td>
+<td>live-player</td>
+</tr>
+<tr>
+<td>列表性能</td>
+<td>Texture 最好；HC 最差</td>
+<td>中等（真实 View）</td>
+<td>中等（多一层合成）</td>
+<td>受限（实例数）</td>
+</tr>
+<tr>
+<td>缓存可控性</td>
+<td>需自研代理/原生</td>
+<td>Android SimpleCache / iOS ResourceLoader</td>
+<td>弱（Service Worker）</td>
+<td>宿主控制</td>
+</tr>
+<tr>
+<td>主要瓶颈</td>
+<td>textureId 生命周期、PlatformView 合成</td>
+<td>Bridge 事件、View 复用</td>
+<td>浏览器能力碎片、CORS</td>
+<td>宿主规则与基础库版本</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>判据</strong>：能按「DRM/覆盖/列表性能/低延迟」四个需求快速给出推荐路线与放弃原因；不把某一端能力当成全端默认。</li>
+<li>
+<blockquote>
+<p>追问：为什么「覆盖 UI 最灵活」与「DRM 最难」同时出现在 Flutter？—— 二者同源：Texture 让视频帧进 Flutter 图层树（覆盖完美），但安全解码帧不能进可共享纹理；要 DRM 就得退回原生 View 层，灵活性随之下降。</p>
+</blockquote>
+</li>
+</ul>
+<h4 id="a-q30--跨端播放器插件公共-apidart--js-双端">A-Q30 · 跨端播放器插件公共 API（Dart / JS 双端）</h4>
+<pre><code class="language-dart">// Dart 与 TS 保持同一份语义（字段名、单位、枚举完全一致）
+abstract class PlayerFacade {
+  Future&lt;int&gt; create(Source source, {Map&lt;String, String&gt;? headers, DrmConfig? drm});
+  Future&lt;void&gt; prepare(int playerId);
+  Future&lt;void&gt; play(int playerId);
+  Future&lt;void&gt; pause(int playerId);
+  Future&lt;void&gt; seekTo(int playerId, int positionMs);       // 单位统一毫秒
+  Future&lt;void&gt; setSpeed(int playerId, double speed);
+  Future&lt;List&lt;Rung&gt;&gt; listRungs(int playerId);
+  Future&lt;void&gt; selectRung(int playerId, String rungId);    // 不支持返回 Unsupported
+  Future&lt;void&gt; release(int playerId);                      // 强制、幂等、级联取消
+  Stream&lt;PlayerState&gt; stateOf(int playerId);               // 统一状态机（8 态）
+  Stream&lt;PlayerEvent&gt; get events;                          // {playerId, type, tsMs, code, payload}
+  Capability capabilities();                              // hls/dash/drm/pip/inline/background
+}
+</code></pre>
+<ul>
+<li><strong>统一契约</strong>：① 错误码归一化（<code>NETWORK/SOURCE/UNSUPPORTED/DECODE/DRM/RENDER/PERMISSION/UNKNOWN</code>）并保留 <code>nativeCode</code>；② 生命周期强制 <code>release</code>（Dart <code>Finalizable</code> / RN <code>useEffect cleanup</code>）；③ 扩展点（<code>headers/drmConfig/cacheConfig/rungSelector</code>）以配置对象传入，不为每个业务加方法；④ 接口版本协商（<code>apiLevel</code>）避免旧端遇到新枚举崩溃。</li>
+<li><strong>双端实现</strong>：Flutter 用 <code>MethodChannel + EventChannel</code>（或 Pigeon 生成强类型）；RN 用 <code>TurboModule + EventEmitter</code>（旧架构回落 Bridge）；H5/小程序由各自适配器实现同一 schema。</li>
+<li><strong>代价</strong>：统一抽象会损失 5%~10% 的底座特有能力（如 ExoPlayer 独有的 DRMMetadata），用 <code>extra: Map</code> 透传口补齐；接口一旦发布要向后兼容，版本协商是必需项。</li>
+<li><strong>兜底</strong>：未知能力返回 <code>Unsupported</code> 而不是抛异常；<code>release</code> 幂等；事件必须带 <code>playerId</code>，多实例下不串台。</li>
+<li><strong>判据</strong>：同一份契约向量（见附录 E）在 Dart 与 TS 两侧生成的类型定义一致；<code>release</code> 后不再有事件；<code>apiLevel</code> 不匹配时旧端按「跳过未知类型 + 回 ACK」处理。</li>
+<li>
+<blockquote>
+<p>追问：为什么 surface 用 widget / 组件而不是全局 View？—— 解码器实例生命周期长于页面生命周期（列表与切页复用），widget/View 只是渲染面、挂哪哪显示；全局 View 会被页面切换强制销毁，与实例复用目标冲突。</p>
+</blockquote>
+</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-b--十二个跨端桥接骨架"></a>附录 B · 十二个跨端桥接骨架</h2>
+<div class="md"><blockquote>
+<p>中级档「懂原理」最终落到这十二段代码上。每段给<strong>机制骨架 → 双端差异 → 判据</strong>；API 名允许按版本调整，<strong>边界条件与代价必须正确</strong>。</p>
+</blockquote></div>
+<details class="q" id="b1-texture-注册与帧通知android-侧"><summary><span class="qt">B.1 Texture 注册与帧通知（Android 侧）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class VideoTextures(private val registry: TextureRegistry) {
+    private val entries = HashMap&lt;Long, TextureRegistry.SurfaceTextureEntry&gt;()
+    @Synchronized fun acquire(playerId: Long): Long {
+        val e = registry.createSurfaceTexture()
+        entries[playerId] = e
+        val surface = Surface(e.surfaceTexture())
+        players[playerId].setVideoSurface(surface)      // 解码器直接写入外部纹理
+        return e.id()
+    }
+    @Synchronized fun release(playerId: Long) { entries.remove(playerId)?.release() }
+}
+</code></pre>
+<ul>
+<li><strong>差异</strong>：Engine 内部监听 <code>SurfaceTexture.OnFrameAvailable</code> 并 <code>markTextureFrameAvailable</code>，插件只需注册/注销并把 id 交给 Dart；iOS 没有「推」模型，见 B.2。</li>
+<li><strong>判据</strong>：<code>acquire/release</code> 成对；release 后 Engine 不再持有已释放的 <code>SurfaceTexture</code>；多路各自独立 id。</li>
+<li><strong>注意</strong>：<code>SurfaceTexture</code> 是 OES 外部纹理，GL 采样要用 <code>GL_TEXTURE_EXTERNAL_OES</code>，不能用普通 <code>GL_TEXTURE_2D</code>。</li>
+</ul></div></details>
+<details class="q" id="b2-fluttertextureios-侧"><summary><span class="qt">B.2 FlutterTexture（iOS 侧）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-swift">final class VideoTexture: NSObject, FlutterTexture {
+    private var pool: CVPixelBuffer?
+    func onDecoded(_ pb: CVPixelBuffer) { pool = pb; registry?.textureFrameAvailable(texId) }
+    func copyPixelBuffer() -&gt; Unmanaged&lt;CVPixelBuffer&gt;? {
+        guard let pb = pool else { return nil }         // nil 时 Engine 保留上一帧，不花屏
+        return Unmanaged.passRetained(pb)
+    }
+}
+let texId = registry.register(VideoTexture())
+</code></pre>
+<ul>
+<li><strong>差异</strong>：iOS 是<strong>拉</strong>模型（Engine 合成时调用 <code>copyPixelBuffer</code>），Android 是<strong>推</strong>模型；因此 iOS 容易「晚一帧」，且 <code>CVPixelBuffer</code> 必须池化复用。</li>
+<li><strong>判据</strong>：<code>copyPixelBuffer</code> 返回 nil 时不崩、不花屏；连续 10min 无像素缓冲泄漏；帧方向/色彩空间与 Android 一致。</li>
+<li><strong>注意</strong>：<code>passRetained</code> 与所有权释放要配对，否则内存持续增长。</li>
+</ul></div></details>
+<details class="q" id="b3-generation-防迟到回调dart-侧"><summary><span class="qt">B.3 generation 防迟到回调（Dart 侧）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-dart">class PlayerHandle {
+  int _generation = 0;
+  late final StreamSubscription _sub;
+  void bind(Stream&lt;PlayerEvent&gt; events) {
+    final g = ++_generation;
+    _sub = events.where((e) =&gt; e.playerId == id).listen((e) {
+      if (e.generation != g) return;                  // 旧世代一律丢弃
+      apply(e);
+    });
+  }
+  Future&lt;void&gt; release() async {
+    _generation++;                                   // 使所有在途回调失效
+    await _sub.cancel(); await channel.invokeMethod('release', id);
+  }
+}
+</code></pre>
+<ul>
+<li><strong>差异</strong>：RN 用 <code>viewId</code>/tag + cleanup，H5 用元素引用 + 移除监听，语义相同；唯有 Flutter 的 textureId 可能被系统复用，generation 更关键。</li>
+<li><strong>判据</strong>：release 后到达的 Prepared/Error 不会让 UI 重新起播；连续创建销毁 100 次零串台。</li>
+</ul></div></details>
+<details class="q" id="b4-platformview-模式选择策略"><summary><span class="qt">B.4 PlatformView 模式选择策略</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-dart">enum ComposeMode { texture, hc, tlhc, nativePage }
+ComposeMode choose(Capability c, BuildContext ctx) {
+  if (c.drm || c.hdr || c.pip) return ComposeMode.nativePage;   // 安全解码/系统能力优先
+  if (!c.platformViewNeeded)   return ComposeMode.texture;      // 纯画面，最优
+  if (c.supportsTlhc &amp;&amp; c.overlayComplexity == high) return ComposeMode.tlhc;
+  return c.overlayComplexity == high ? ComposeMode.nativePage : ComposeMode.hc;
+}
+</code></pre>
+<ul>
+<li><strong>差异</strong>：VD/HC/TLHC 是 Android 演进；iOS <code>UiKitView</code> 无此划分；决策结果必须埋点，便于回放「为什么这一屏掉帧」。</li>
+<li><strong>判据</strong>：DRM 内容永不落到 Texture；同屏 PlatformView ≤1~2；模式切换有灰度开关。</li>
+</ul></div></details>
+<details class="q" id="b5-pigeon-强类型契约消除手写字符串协议"><summary><span class="qt">B.5 Pigeon 强类型契约（消除手写字符串协议）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-dart">// pigeon schema（示意），生成 Dart / Kotlin / Swift 三端强类型代码
+@HostApi()
+abstract class PlayerApi {
+  int create(Source source);
+  void play(int playerId);
+  void seekTo(int playerId, int positionMs);
+  void release(int playerId);
+}
+@FlutterApi()
+abstract class PlayerEvents {
+  void onState(int playerId, PlayerState state, int tsMs);
+  void onError(int playerId, PlayerError error);
+}
+</code></pre>
+<ul>
+<li><strong>差异</strong>：RN 对应 codegen/TurboModule spec；H5 对应 TS interface；小程序对应宿主 API 的适配层声明。</li>
+<li><strong>判据</strong>：字段名/单位/枚举三端由生成代码保证一致；新增字段走 <code>apiLevel</code> 版本协商，旧端不崩。</li>
+<li><strong>注意</strong>：仍要保留 <code>extra: Map&lt;String, Object?&gt;</code> 透传口，否则底座特有能力会把接口撑爆。</li>
+</ul></div></details>
+<details class="q" id="b6-rn-viewmanager-与事件发射android"><summary><span class="qt">B.6 RN ViewManager 与事件发射（Android）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class VendorVideoManager : SimpleViewManager&lt;PlayerView&gt;() {
+    override fun getName() = &quot;VendorVideo&quot;
+    override fun createViewInstance(ctx: ThemedReactContext) = PlayerView(ctx).also { views[it.id] = it }
+    @ReactProp(name = &quot;sourceUri&quot;) fun setSource(v: PlayerView, uri: String?) { uri?.let { v.setSource(it) } }
+    override fun getExportedCustomDirectEventTypeConstants() = mapOf(
+        &quot;onFirstFrame&quot; to mapOf(&quot;registrationName&quot; to &quot;onFirstFrame&quot;))
+    override fun onDropViewInstance(v: PlayerView) { v.release(); views.remove(v.id) }  // 关键
+}
+</code></pre>
+<ul>
+<li><strong>差异</strong>：iOS 用 <code>RCTViewManager</code> + <code>RCTEventEmitter</code>；新架构 Fabric 由 codegen 生成 props 与 EventEmitter。</li>
+<li><strong>判据</strong>：<code>onDropViewInstance</code> 必须释放原生播放器（否则 RN 组件卸载但解码器还活着）；事件带 tag 不串台。</li>
+</ul></div></details>
+<details class="q" id="b7-jsi--turbomodule-同步取值"><summary><span class="qt">B.7 JSI / TurboModule 同步取值</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-ts">// codegen spec（示意）
+export interface Spec extends TurboModule {
+  getCurrentTime(playerId: number): number;      // 同步：避免进度走异步 Bridge
+  setSpeed(playerId: number, speed: number): void;
+  readonly onProgress: (e: ProgressEvent) =&gt; void; // 事件仍节流 250ms
+}
+</code></pre>
+<pre><code class="language-cpp">// JSI 侧：原生持有 jsi::Function，同步调用，无 JSON 序列化
+</code></pre>
+<ul>
+<li><strong>差异</strong>：旧 Bridge 所有方法异步 + JSON；JSI 允许同步取值，但<strong>高频事件仍然要节流</strong>（每次回调触发 JS 执行与 RN 渲染）。</li>
+<li><strong>判据</strong>：<code>getCurrentTime()</code> 在同一时刻双端误差 &lt;一帧（33ms）；进度事件频率 ≤4Hz；JSI 不可用时回落 Bridge 语义一致。</li>
+</ul></div></details>
+<details class="q" id="b8-hlsjs-缓冲与-abr-配置h5"><summary><span class="qt">B.8 hls.js 缓冲与 ABR 配置（H5）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-ts">const hls = new Hls({
+  maxBufferLength: 10,             // 直播前向缓冲 10s（点播默认 30s）
+  liveSyncDurationCount: 2,        // 距直播边缘 2 个分片，越小延迟越低越易追不上
+  abrEwmaDefaultEstimate: 1_000_000, // 初始带宽 1Mbps，影响首片档位
+  fragLoadingMaxRetry: 3,
+  startLevel: -1,                  // -1 = 自动 ABR
+  capLevelToPlayerSize: true,      // 小窗不选超过显示尺寸的档，省带宽
+});
+hls.on(Hls.Events.ERROR, (_, d) =&gt; {
+  if (!d.fatal) return;
+  if (d.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+  else if (d.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+  else fallbackToNativePlayer(url);              // 兜底：切原生播放器页
+});
+</code></pre>
+<ul>
+<li><strong>差异</strong>：Safari <code>Hls.isSupported()===false</code> 时直接 <code>&lt;video src=m3u8&gt;</code>；iOS 上 flv.js/dash.js 因 MSE 受限不可用。</li>
+<li><strong>判据</strong>：延迟 P90 与卡顿率同时达标；<code>fatal</code> 恢复成功率 &gt;95%；参数只能把普通 HLS 压到 8~15s，再低要 LL-HLS/换协议。</li>
+</ul></div></details>
+<details class="q" id="b9-webview-播放配置矩阵双端"><summary><span class="qt">B.9 WebView 播放配置矩阵（双端）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">// Android
+webSettings.mediaPlaybackRequiresUserGesture = false      // 允许自动播放
+webSettings.domStorageEnabled = true
+webView.webChromeClient = object : WebChromeClient() {
+    override fun onShowCustomView(v: View, cb: CustomViewCallback) { host.attachFullscreen(v, cb) }
+    override fun onHideCustomView() { host.detachFullscreen() }
+    override fun onPermissionRequest(r: PermissionRequest) {      // WebRTC 权限转发
+        if (host.isTrusted(url)) r.grant(r.resources) else r.deny()
+    }
+}
+</code></pre>
+<pre><code class="language-swift">// iOS
+let cfg = WKWebViewConfiguration()
+cfg.allowsInlineMediaPlayback = true
+cfg.mediaTypesRequiringUserActionForPlayback = []
+cfg.allowsPictureInPictureMediaPlayback = true
+</code></pre>
+<ul>
+<li><strong>差异</strong>：Android 全屏需 App 自己承载 <code>onShowCustomView</code>；iOS 由 WKWebView 处理但需显式开 inline；权限转发只在可信域名下 <code>grant()</code>。</li>
+<li><strong>判据</strong>：全屏进出 <code>currentTime</code> 不回退；自动播放按策略生效；非可信页面拿不到相机权限。</li>
+</ul></div></details>
+<details class="q" id="b10-小程序同层渲染探测与降级"><summary><span class="qt">B.10 小程序同层渲染探测与降级</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-ts">// 没有直接 API 判断同层渲染 → 用「版本下限 + 运行时渲染探针」双保险
+export async function probeSameLayer(p: MiniPlatform): Promise&lt;boolean&gt; {
+  const sdk = compareVersion(p.SDKVersion, MIN_SDK[p.name]);   // 必要不充分条件
+  if (sdk &lt; 0 || !p.supportedComponents.includes('video')) return false;
+  return await renderProbe();   // 放一个测试覆盖层，检测其是否真正盖在原生组件之上
+}
+export const Overlay = probeSameLayer(p) ? PlainView : CoverView;  // 抹不平：退回 cover-view
+</code></pre>
+<ul>
+<li><strong>差异</strong>：微信/抖音/支付宝最低基础库版本与覆盖范围不同；Android/iOS 实现路径也不同。</li>
+<li><strong>判据</strong>：探测失败时覆盖层仍可见可点；探测结果埋点；版本升级后重新探测。</li>
+</ul></div></details>
+<details class="q" id="b11-跨端纹理共享后处理入口"><summary><span class="qt">B.11 跨端纹理共享（后处理入口）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">Android: 解码器 → SurfaceTexture(OES 外部纹理) → GL shader 后处理 → 输出纹理 → 注册为 textureId
+iOS    : 解码器 → CVPixelBuffer → CVOpenGLESTextureCache / Metal texture → 后处理 → copyPixelBuffer
+统一约束：
+  - 色彩空间（sRGB / linear）与 Y 轴方向在两端显式约定，否则同一 shader 一端偏色/上下颠倒
+  - 纹理/PixelBuffer 池化，每帧零对象分配
+  - 后处理 pass 预算 2~8ms/帧；超预算降级关闭特效
+</code></pre>
+<ul>
+<li><strong>差异</strong>：OES 外部纹理 vs 普通 2D 纹理的采样器不同；iOS 的 PixelBuffer 有 <code>kCVPixelBufferOpenGLESCompatibilityKey</code> 等标志要设对。</li>
+<li><strong>判据</strong>：双端抽样像素差 &lt;3/255；10min 无纹理泄漏；DRM 内容不进这条路径（安全帧不可共享）。</li>
+</ul></div></details>
+<details class="q" id="b12-统一事件-schema-与-apilevel-协商"><summary><span class="qt">B.12 统一事件 schema 与 apiLevel 协商</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">PlayerEvent {
+  schemaVersion: 2,
+  apiLevel: 3,                  // 端侧能力等级，随插件版本上报
+  playerId: int64,             // 多实例必带，防串台
+  generation: int,             // release 后旧事件被丢弃
+  type: PREPARED | FIRST_FRAME | STALL_START | STALL_END | SEEK | RUNG_CHANGE | ERROR | END,
+  tsMs: int64,                 // 客户端时间戳，服务端按 sessionId 关联
+  code: PlayerError?,          // 统一枚举 + nativeCode + nativeMessage
+  payload: Map&lt;String, Object?&gt;
+}
+握手：create() 返回 { apiLevel, capabilities }；服务端按 apiLevel 决定下发哪些字段；
+      旧端遇未知 type → 跳过并回 ACK，不崩。
+</code></pre>
+<ul>
+<li><strong>差异</strong>：Flutter 走 EventChannel、RN 走 EventEmitter、H5 走 DOM 事件、小程序走宿主回调；schema 由适配层统一。</li>
+<li><strong>判据</strong>：同一事件脚本四端生成的序列（除 ts）完全一致；<code>release</code> 后无事件；<code>apiLevel</code> 不匹配有明确降级。</li>
+</ul></div></details>
+<details class="q" id="b13-十二骨架速查"><summary><span class="qt">B.13 十二骨架速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>骨架</th>
+<th>核心机制</th>
+<th>主要代价</th>
+<th>一句话判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>B.1</td>
+<td>Texture 注册(Android)</td>
+<td>SurfaceTexture + textureId</td>
+<td>每路一份纹理</td>
+<td>注册/注销成对</td>
+</tr>
+<tr>
+<td>B.2</td>
+<td>FlutterTexture(iOS)</td>
+<td>copyPixelBuffer 拉帧</td>
+<td>可能晚一帧</td>
+<td>nil 时不花屏</td>
+</tr>
+<tr>
+<td>B.3</td>
+<td>generation</td>
+<td>世代递增丢旧回调</td>
+<td>少量状态</td>
+<td>release 后零串台</td>
+</tr>
+<tr>
+<td>B.4</td>
+<td>合成模式决策</td>
+<td>能力表驱动</td>
+<td>HC 掉帧</td>
+<td>DRM 永不走 Texture</td>
+</tr>
+<tr>
+<td>B.5</td>
+<td>Pigeon</td>
+<td>生成强类型契约</td>
+<td>schema 需版本化</td>
+<td>三端字段一致</td>
+</tr>
+<tr>
+<td>B.6</td>
+<td>ViewManager</td>
+<td>RN 原生 View</td>
+<td>多一层真实 View</td>
+<td>卸载必 release</td>
+</tr>
+<tr>
+<td>B.7</td>
+<td>JSI</td>
+<td>同步取值</td>
+<td>仍需节流</td>
+<td>事件 ≤4Hz</td>
+</tr>
+<tr>
+<td>B.8</td>
+<td>hls.js</td>
+<td>MSE + EWMA ABR</td>
+<td>延迟下限 8~15s</td>
+<td>fatal 按类型恢复</td>
+</tr>
+<tr>
+<td>B.9</td>
+<td>WebView 配置</td>
+<td>inline/全屏/权限</td>
+<td>ROM 碎片</td>
+<td>权限只给可信域</td>
+</tr>
+<tr>
+<td>B.10</td>
+<td>同层渲染探测</td>
+<td>版本 + 渲染探针</td>
+<td>平台差异</td>
+<td>失败退 cover-view</td>
+</tr>
+<tr>
+<td>B.11</td>
+<td>纹理共享</td>
+<td>OES / PixelBuffer</td>
+<td>2~8ms/帧</td>
+<td>双端像素一致</td>
+</tr>
+<tr>
+<td>B.12</td>
+<td>统一事件 schema</td>
+<td>apiLevel 协商</td>
+<td>兼容负担</td>
+<td>release 后无事件</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="附录-c--补充跨端题-20-道机制级换问法"></a>附录 C · 补充跨端题 20 道（机制级换问法）</h2>
+<details class="q" id="c-q01-pigeon-与手写-methodchannel什么时候值得迁移"><summary><span class="qt">C-Q01. Pigeon 与手写 MethodChannel，什么时候值得迁移？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：Pigeon 从 schema 生成 Dart/Kotlin/Swift 强类型代码，消灭手写方法名与 Map 字段的漂移。</li>
+<li>代价：多一层代码生成与版本管理；<code>extra</code> 透传口仍需保留承接底座特有能力。</li>
+<li>判据：新增字段时三端由编译器保证一致；旧端按 <code>apiLevel</code> 跳过未知字段不崩。</li>
+<li>抹不平：动态能力（厂商 SDK 私有参数）不适合强类型，走 <code>extra</code>。</li>
+</ul></div></details>
+<details class="q" id="c-q02-eventchannel-事件洪峰怎么治理"><summary><span class="qt">C-Q02. EventChannel 事件洪峰怎么治理？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：原生按固定间隔（约 500ms）上报，Dart 侧 <code>Stream</code> 不做背压控制会堆积。</li>
+<li>代价：进度事件提到 60Hz 会让 Channel 与 UI rebuild 同时打满。</li>
+<li>判据：高频数据不进 Channel；进度用 Dart 侧插值 + 定期校正；事件带 <code>playerId/generation</code>。</li>
+<li>抹不平：需要帧级数据的场景（波形、滤镜）应改走纹理/FFI，而不是提高事件频率。</li>
+</ul></div></details>
+<details class="q" id="c-q03-platformview-放在可滚动列表里怎么不崩"><summary><span class="qt">C-Q03. PlatformView 放在可滚动列表里怎么不崩？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：HC 每帧需切平台线程同步原生 View 树，列表滚动叠加掉帧。</li>
+<li>代价：同屏 PlatformView 数建议 ≤1~2；滚动帧率常见 45~60/120。</li>
+<li>判据：列表项先用 Texture 占位，进入可见区且稳定后才创建 PlatformView；滑出立即销毁。</li>
+<li>抹不平：确需多个原生 View 时改分页/分屏布局，别硬叠。</li>
+</ul></div></details>
+<details class="q" id="c-q04-多-flutterengineadd-to-app下纹理能共享吗"><summary><span class="qt">C-Q04. 多 FlutterEngine（add-to-app）下纹理能共享吗？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：每个 Engine 有自己的 <code>TextureRegistry</code>，textureId 只在注册它的 Engine 内有效。</li>
+<li>代价：跨 Engine 复用要重新注册并重新绑定 Surface，不能只传 id。</li>
+<li>判据：多引擎页面切换时无黑块；id 不跨 Engine 复用。</li>
+<li>抹不平：把播放器实例提升到 Engine 之外的原生 Holder，由各 Engine 各自注册纹理。</li>
+</ul></div></details>
+<details class="q" id="c-q05-add-to-app-混合栈里播放器实例怎么共享"><summary><span class="qt">C-Q05. add-to-app 混合栈里播放器实例怎么共享？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：原生页与 Flutter 页交替时，实例必须放在共享 Holder（原生单例/服务），两侧只绑定渲染面。</li>
+<li>代价：多一层生命周期仲裁（谁负责 release），需要引用计数。</li>
+<li>判据：原生 → Flutter → 原生来回切换播放不中断，<code>position</code> 偏差 &lt;100ms。</li>
+<li>抹不平：Web/小程序无共享实例概念，只能重新起播并从记录位置 seek。</li>
+</ul></div></details>
+<details class="q" id="c-q06-flutter-web-上-texture-退化成什么"><summary><span class="qt">C-Q06. Flutter Web 上 Texture 退化成什么？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：Web 端无 <code>TextureRegistry</code>，<code>video_player</code> 用 <code>HTMLVideoElement</code> 渲染，平台分支完全不同。</li>
+<li>代价：DRM/PiP/后台能力、事件语义均需单独适配。</li>
+<li>判据：Web 分支被当作独立底座，能力表运行时探测。</li>
+<li>抹不平：不承诺 Web 与移动端行为一致，产品按能力差异设计。</li>
+</ul></div></details>
+<details class="q" id="c-q07-rn-音视频组件迁移-fabric-要注意什么"><summary><span class="qt">C-Q07. RN 音视频组件迁移 Fabric 要注意什么？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：codegen 生成 props 类型与 EventEmitter，替代手写 <code>requireNativeComponent</code> + 字符串事件名。</li>
+<li>代价：升级 RN 大版本时 ViewManager 与自定义 props 改动面大；旧/新架构需双路径共存一个周期。</li>
+<li>判据：props 类型双端一致；事件不串 tag；旧架构回落路径可用。</li>
+<li>抹不平：<code>SurfaceView</code> 层级问题属于 Android View 树，不因 Fabric 消失。</li>
+</ul></div></details>
+<details class="q" id="c-q08-rn-事件批处理coalesce怎么做"><summary><span class="qt">C-Q08. RN 事件批处理（coalesce）怎么做？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：一个 tick 内多条同类事件合并成最新一条，降低跨语言调用次数。</li>
+<li>代价：可能丢中间状态，因此<strong>状态迁移类事件不可合并</strong>，只有进度类可合并。</li>
+<li>判据：进度 ≤4Hz；<code>ERROR/END/FIRST_FRAME</code> 一条不丢；事件序列可对拍。</li>
+<li>抹不平：需要完整链路回放时走本地日志而非依赖事件流。</li>
+</ul></div></details>
+<details class="q" id="c-q09-rn-里做视频截图水印走哪一层"><summary><span class="qt">C-Q09. RN 里做视频截图/水印走哪一层？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：RN 拿不到像素，需原生模块 <code>PixelCopy</code>(Android) / <code>AVAssetImageGenerator</code>(iOS) 或 GL 后处理。</li>
+<li>代价：<code>SurfaceView</code> 用 <code>View.draw</code> 抓到黑洞，必须走专门 API。</li>
+<li>判据：截图与当前位置偏差 &lt;1 帧；按目标尺寸输出不 OOM。</li>
+<li>抹不平：DRM 内容按策略拒绝截取。</li>
+</ul></div></details>
+<details class="q" id="c-q10-mse-的-appendbuffer-为什么要串行队列"><summary><span class="qt">C-Q10. MSE 的 appendBuffer 为什么要串行队列？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：<code>SourceBuffer.updating</code> 同一时刻只允许一个更新操作，并发 append 抛 <code>InvalidStateError</code>。</li>
+<li>代价：队列会带来最多一个分片的追加延迟（2~6s 分片时不可忽略）。</li>
+<li>判据：监听 <code>updateend</code> 再 append 下一段；缓冲区满先 <code>remove()</code> 旧区间。</li>
+<li>抹不平：iOS MSE 受限，走原生 HLS 分支。</li>
+</ul></div></details>
+<details class="q" id="c-q11-webcodecs-与-mse-是什么关系"><summary><span class="qt">C-Q11. WebCodecs 与 MSE 是什么关系？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：WebCodecs 提供帧级解码（<code>VideoDecoder</code>/<code>VideoFrame</code>），MSE 提供「把压缩数据喂给 <code>&lt;video&gt;</code>」；前者可自绘，后者由浏览器管同步。</li>
+<li>代价：WebCodecs 要自己处理音画同步、渲染与缓冲，复杂度高但可控。</li>
+<li>判据：低延迟/帧加工场景选 WebCodecs，普通播放选 MSE/原生。</li>
+<li>抹不平：支持度按浏览器与版本探测，不支持回落 MSE/原生 HLS。</li>
+</ul></div></details>
+<details class="q" id="c-q12-多个-webview-同时播音频怎么仲裁"><summary><span class="qt">C-Q12. 多个 WebView 同时播音频怎么仲裁？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：浏览器各自持有媒体会话，App 侧没有统一音频焦点视图。</li>
+<li>代价：两路声音叠加、后台仍在播是高频投诉。</li>
+<li>判据：由 App 侧统一 <code>AudioRouter</code> 按前后台/焦点暂停非活跃 WebView 的播放。</li>
+<li>抹不平：宿主不暴露焦点时至少做「页面可见性 → 暂停」的确定性策略。</li>
+</ul></div></details>
+<details class="q" id="c-q13-ll-hls-在-h5-里怎么落地"><summary><span class="qt">C-Q13. LL-HLS 在 H5 里怎么落地？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：<code>EXT-X-PART</code> 小分片 + 阻塞式清单请求（<code>_HLS_msn</code>/<code>_HLS_part</code>）+ 播放速率微调追边缘。</li>
+<li>代价：PART 200~500ms，缓冲压到 1~2s 后弱网卡顿风险上升。</li>
+<li>判据：延迟 P90 &lt;3s 且卡顿率不劣化；清单请求不阻塞渲染。</li>
+<li>抹不平：服务端或浏览器不支持时回普通 HLS 并明示延迟。</li>
+</ul></div></details>
+<details class="q" id="c-q14-小程序-live-playerlive-pusher-状态码怎么统一"><summary><span class="qt">C-Q14. 小程序 live-player/live-pusher 状态码怎么统一？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：各平台码值不同（如微信 -1307 断网、1307 连接成功），语义需映射表。</li>
+<li>代价：映射表要随平台/基础库版本维护。</li>
+<li>判据：同一网络故障在三个平台落到同一个统一枚举；保留 nativeCode。</li>
+<li>抹不平：某平台不提供状态码时用 <code>bindnetstatus</code> 的字段做启发式判定并标注来源。</li>
+</ul></div></details>
+<details class="q" id="c-q15-taro--uni-app-这类跨端框架怎么适配音视频组件"><summary><span class="qt">C-Q15. Taro / uni-app 这类跨端框架怎么适配音视频组件？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：编译期把统一组件映射到各平台 <code>video</code>/<code>live-player</code>/H5 <code>&lt;video&gt;</code>，运行期再补属性映射。</li>
+<li>代价：能表达的能力是各平台属性的<strong>交集</strong>，差集必须走条件编译或原生插件。</li>
+<li>判据：交集能力在四端行为一致；差集能力有明确 <code>Unsupported</code> 分支。</li>
+<li>抹不平：低延迟直播、DRM 等平台特有能力不要试图用统一组件表达。</li>
+</ul></div></details>
+<details class="q" id="c-q16-跨端弹幕字幕时间轴怎么统一"><summary><span class="qt">C-Q16. 跨端弹幕/字幕时间轴怎么统一？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：以媒体时钟（<code>position</code>/<code>currentTime</code>）为主时钟，不用墙钟；事件做单调化与去抖。</li>
+<li>代价：离散上报（250~500ms）决定打点判定必须用区间 + 已触发集合。</li>
+<li>判据：暂停/倍速/seek 后不漂移、不重复弹；四端口径一致。</li>
+<li>抹不平：部分宿主进度事件频率过低，只能降低打点精度并明示。</li>
+</ul></div></details>
+<details class="q" id="c-q17-跨端埋点与错误码-schema-怎么定"><summary><span class="qt">C-Q17. 跨端埋点与错误码 schema 怎么定？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：统一 <code>PlayerEvent{schemaVersion, apiLevel, playerId, generation, type, tsMs, code, payload}</code>。</li>
+<li>代价：字段一旦发布要向后兼容，旧端需版本协商。</li>
+<li>判据：同一事件脚本四端序列一致；<code>release</code> 后无事件；未识别码落 UNKNOWN 保留原生信息。</li>
+<li>抹不平：端侧算指标必然漂移，派生指标一律服务端唯一实现。</li>
+</ul></div></details>
+<details class="q" id="c-q18-跨端-drm-能力协商怎么做"><summary><span class="qt">C-Q18. 跨端 DRM 能力协商怎么做？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：<code>create()</code> 时返回 <code>Capability{drm, hdr, pip, background}</code>，据此选择 Texture / PlatformView / 原生页。</li>
+<li>代价：DRM 强制放弃 Texture，覆盖与列表性能随之下降。</li>
+<li>判据：DRM 内容永不落到纹理路径；L1 不可用有 L3 + 限清晰度降级。</li>
+<li>抹不平：不支持 DRM 的端直接隐藏入口或走 H5/原生页。</li>
+</ul></div></details>
+<details class="q" id="c-q19-跨端插件版本兼容与灰度怎么设计"><summary><span class="qt">C-Q19. 跨端插件版本兼容与灰度怎么设计？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：<code>apiLevel</code> 握手 + 能力表 + 远程开关；新内核按机型档位灰度。</li>
+<li>代价：双栈维护（旧/新实现）有成本，需设终止日期。</li>
+<li>判据：回滚不发版；<code>apiLevel</code> 不匹配时旧端跳过未知类型并回 ACK。</li>
+<li>抹不平：底座大版本（Flutter/RN/基础库）升级可能强制重写适配层，提前排期。</li>
+</ul></div></details>
+<details class="q" id="c-q20-跨端播放器插件的-ci-怎么覆盖兼容性"><summary><span class="qt">C-Q20. 跨端播放器插件的 CI 怎么覆盖兼容性？</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>机制：契约向量（事件脚本）+ 机型矩阵 + 四端 runner，在 CI 里跑对拍。</li>
+<li>代价：真机矩阵与 WebView 版本碎片使流水线较重，需分层（单测/集成/真机）。</li>
+<li>判据：任一不一致即阻断发布；矩阵结论可复现。</li>
+<li>抹不平：宿主（小程序/ROM WebView）无法在 CI 完全模拟，保留人工冒烟清单。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s12"><a class="anc" id="附录-d--平台差异速查矩阵中级"></a>附录 D · 平台差异速查矩阵（中级）</h2>
+<details class="q" id="d1-渲染合成路径对照"><summary><span class="qt">D.1 渲染/合成路径对照</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>容器</th>
+<th>路径</th>
+<th>合成代价</th>
+<th>覆盖能力</th>
+<th>系统能力</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Flutter Texture</td>
+<td>解码→外部纹理→LayerTree</td>
+<td>最低（同合成器）</td>
+<td>最灵活</td>
+<td>DRM/HDR/PiP 受限</td>
+</tr>
+<tr>
+<td>Flutter PlatformView(HC)</td>
+<td>原生 View 插 window 树</td>
+<td>线程切换，列表掉帧</td>
+<td>层级受限</td>
+<td>完整</td>
+</tr>
+<tr>
+<td>Flutter PlatformView(TLHC)</td>
+<td>纹理化后 TextureLayer 合成</td>
+<td>中等</td>
+<td>部分交错</td>
+<td>较完整</td>
+</tr>
+<tr>
+<td>RN 原生 View</td>
+<td>同原生 View 树</td>
+<td>中等（多一层 View）</td>
+<td>灵活</td>
+<td>完整</td>
+</tr>
+<tr>
+<td>H5 <code>&lt;video&gt;</code></td>
+<td>浏览器媒体栈 + WebView 合成</td>
+<td>中等偏高</td>
+<td>DOM 灵活</td>
+<td>逐端协商</td>
+</tr>
+<tr>
+<td>小程序原生组件</td>
+<td>宿主组件 / 同层渲染</td>
+<td>宿主控制</td>
+<td>cover-view / 同层</td>
+<td>宿主限定</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-桥接通道对照"><summary><span class="qt">D.2 桥接通道对照</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>容器</th>
+<th>命令</th>
+<th>事件</th>
+<th>序列化</th>
+<th>高频风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Flutter</td>
+<td>MethodChannel / Pigeon</td>
+<td>EventChannel</td>
+<td>标准消息编解码</td>
+<td>事件洪峰堆 Channel</td>
+</tr>
+<tr>
+<td>RN 旧架构</td>
+<td>Bridge（异步队列）</td>
+<td>RCTEventEmitter</td>
+<td>JSON</td>
+<td>高频堵队列</td>
+</tr>
+<tr>
+<td>RN 新架构</td>
+<td>TurboModule / JSI</td>
+<td>Fabric EventEmitter</td>
+<td>无 JSON（类型化）</td>
+<td>回调触发 JS 渲染</td>
+</tr>
+<tr>
+<td>H5</td>
+<td>DOM API / JSBridge</td>
+<td>DOM 事件</td>
+<td>无/自定义</td>
+<td>弹幕 DOM 过多</td>
+</tr>
+<tr>
+<td>小程序</td>
+<td>宿主 API（createVideoContext）</td>
+<td>bind* 回调</td>
+<td>宿主定义</td>
+<td>频率低、精度差</td>
+</tr>
+</tbody>
+</table></div>
+<p>统一口径：<strong>像素与码流永不进桥；进度等高频数据一律节流（Flutter ≈500ms / RN 250ms）</strong>。</p></div></details>
+<details class="q" id="d3-事件与状态语义对照"><summary><span class="qt">D.3 事件与状态语义对照</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>语义</th>
+<th>Flutter</th>
+<th>RN</th>
+<th>H5</th>
+<th>小程序</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>就绪</td>
+<td><code>is<wbr>Initialized</code></td>
+<td><code>on<wbr>Load</code></td>
+<td><code>loadedmetadata</code></td>
+<td><code>bindloadedmetadata</code></td>
+</tr>
+<tr>
+<td>首帧</td>
+<td>需自埋（无标准事件）</td>
+<td><code>on<wbr>Ready<wbr>For<wbr>Display</code>（版本相关）</td>
+<td><code>loadeddata</code>/<code>playing</code></td>
+<td><code>bindplay</code> 近似</td>
+</tr>
+<tr>
+<td>缓冲</td>
+<td><code>is<wbr>Buffering</code></td>
+<td><code>on<wbr>Buffer</code></td>
+<td><code>waiting</code>/<code>stalled</code></td>
+<td><code>bindwaiting</code></td>
+</tr>
+<tr>
+<td>进度</td>
+<td><code>position</code>（约 500ms）</td>
+<td><code>on<wbr>Progress</code>（250ms）</td>
+<td><code>timeupdate</code>（浏览器定）</td>
+<td><code>bindtimeupdate</code>（宿主定）</td>
+</tr>
+<tr>
+<td>完成</td>
+<td><code>is<wbr>Completed</code></td>
+<td><code>on<wbr>End</code></td>
+<td><code>ended</code></td>
+<td><code>bindended</code></td>
+</tr>
+<tr>
+<td>错误</td>
+<td><code>error<wbr>Description</code></td>
+<td><code>on<wbr>Error</code></td>
+<td><code>Media<wbr>Error.<wbr>code</code></td>
+<td><code>binderror</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>抹平方式</strong>：统一状态机 8 态 + 统一 <code>PlayerEvent</code> schema；所有时间单位统一毫秒；「首帧」由适配层在真正出帧时补发，不依赖底座事件。</p></div></details>
+<details class="q" id="d4-缓存能力对照"><summary><span class="qt">D.4 缓存能力对照</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>容器</th>
+<th>可控缓存方案</th>
+<th>粒度</th>
+<th>局限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Flutter</td>
+<td>本地 HTTP 代理 + RangeSet / 原生 CacheDataSource</td>
+<td>字节区间</td>
+<td>需自维护索引与回源单飞</td>
+</tr>
+<tr>
+<td>RN(Android)</td>
+<td>ExoPlayer <code>Simple<wbr>Cache</code></td>
+<td>分片</td>
+<td>iOS 另写一套</td>
+</tr>
+<tr>
+<td>RN(iOS)</td>
+<td><code>AVAsset<wbr>Resource<wbr>Loader<wbr>Delegate</code></td>
+<td>请求拦截</td>
+<td>复杂度高</td>
+</tr>
+<tr>
+<td>H5</td>
+<td>Service Worker / HTTP 缓存 / hls.js 内存缓冲</td>
+<td>分片/内存</td>
+<td>不透明、离线不可精确控制</td>
+</tr>
+<tr>
+<td>小程序</td>
+<td>宿主缓存 / 预下载</td>
+<td>宿主定义</td>
+<td>应用几乎不可控</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d5-drm--系统能力对照"><summary><span class="qt">D.5 DRM / 系统能力对照</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>Flutter Texture</th>
+<th>Flutter PlatformView</th>
+<th>RN</th>
+<th>H5</th>
+<th>小程序</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Widevine / FairPlay</td>
+<td>❌（安全帧不可共享）</td>
+<td>✅ 需原生实现</td>
+<td>✅ 较易</td>
+<td>EME 逐端协商</td>
+<td>宿主限定</td>
+</tr>
+<tr>
+<td>HDR</td>
+<td>受限</td>
+<td>✅</td>
+<td>✅</td>
+<td>部分</td>
+<td>一般不支持</td>
+</tr>
+<tr>
+<td>PiP</td>
+<td>受限</td>
+<td>✅</td>
+<td>✅</td>
+<td>浏览器 PiP</td>
+<td>一般不支持</td>
+</tr>
+<tr>
+<td>后台音频</td>
+<td>需原生会话</td>
+<td>✅</td>
+<td>✅</td>
+<td>浏览器策略</td>
+<td>宿主管控</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d6-pip--后台--权限对照"><summary><span class="qt">D.6 PiP / 后台 / 权限对照</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>端</th>
+<th>PiP</th>
+<th>后台</th>
+<th>权限要点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Android 原生</td>
+<td>API 26+，比例 1:2~2:1</td>
+<td>前台 Service + MediaSession</td>
+<td>运行时权限、13+ 细分媒体权限</td>
+</tr>
+<tr>
+<td>iOS 原生</td>
+<td>AVPictureInPictureController</td>
+<td>UIBackgroundModes: audio</td>
+<td>ATS、后台模式、音频会话</td>
+</tr>
+<tr>
+<td>Flutter</td>
+<td>需 PlatformView/原生页</td>
+<td>由适配层统一降级</td>
+<td>插件各自实现，需收敛到 AudioRouter</td>
+</tr>
+<tr>
+<td>RN</td>
+<td>原生较易</td>
+<td>同上</td>
+<td>同原生</td>
+</tr>
+<tr>
+<td>H5/WebView</td>
+<td>浏览器 PiP API</td>
+<td>页面隐藏可能节流</td>
+<td><code>on<wbr>Permission<wbr>Request</code> 转发、HTTPS</td>
+</tr>
+<tr>
+<td>小程序</td>
+<td>一般不支持</td>
+<td>宿主管控</td>
+<td><code>scope.<wbr>camera</code>/<code>scope.<wbr>record</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d7-失效场景库现象--根因--兜底"><summary><span class="qt">D.7 失效场景库（现象 → 根因 → 兜底）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>现象</th>
+<th>最可能根因</th>
+<th>检测信号</th>
+<th>兜底</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>有声音黑画面</td>
+<td>textureId 失效 / Surface 未就绪 / View 被盖</td>
+<td>音频事件正常、无帧通知</td>
+<td>重建纹理并保留 position</td>
+</tr>
+<tr>
+<td>2</td>
+<td>画面串到别的播放器</td>
+<td>dispose 顺序错、id 复用</td>
+<td><code>player<wbr>Id</code> 与帧通知不匹配</td>
+<td>generation + 映射表原子注销</td>
+</tr>
+<tr>
+<td>3</td>
+<td>列表滚动掉帧</td>
+<td>HC 线程切换 / SurfaceView 位移滞后</td>
+<td>Timeline 合成耗时高</td>
+<td>换 Texture/TextureView、减 PlatformView</td>
+</tr>
+<tr>
+<td>4</td>
+<td>iOS 画面慢一拍</td>
+<td><code>copy<wbr>Pixel<wbr>Buffer</code> 拉模型</td>
+<td>帧事件与显示差 1 帧</td>
+<td>池化 PixelBuffer、避免额外拷贝</td>
+</tr>
+<tr>
+<td>5</td>
+<td>首帧慢但成功率正常</td>
+<td><code>initialize()</code> / license / 清单串行</td>
+<td>分段耗时埋点</td>
+<td>实例预热、GOP 缓存、预解析</td>
+</tr>
+<tr>
+<td>6</td>
+<td>WebView 403</td>
+<td>登录态与 App 不同步</td>
+<td>请求头缺 token</td>
+<td>统一注入 Cookie/签名 URL</td>
+</tr>
+<tr>
+<td>7</td>
+<td>hls.js 频繁卡顿</td>
+<td><code>live<wbr>Sync<wbr>Duration<wbr>Count</code> 过小</td>
+<td>缓冲水位贴 0</td>
+<td>回退到 3、增大 maxBufferLength</td>
+</tr>
+<tr>
+<td>8</td>
+<td>MSE 报 InvalidStateError</td>
+<td>并发 appendBuffer</td>
+<td><code>updating=true</code> 时又 append</td>
+<td>串行队列 + updateend</td>
+</tr>
+<tr>
+<td>9</td>
+<td>小程序覆盖层不可见</td>
+<td>同层渲染不可用</td>
+<td>版本/探针失败</td>
+<td>cover-view 兜底</td>
+</tr>
+<tr>
+<td>10</td>
+<td>Seek 后弹幕重复弹</td>
+<td>进度事件回跳、判定用等号</td>
+<td><code>current<wbr>Time</code> 抖动</td>
+<td>区间命中 + 已触发集合 + seek 重置</td>
+</tr>
+<tr>
+<td>11</td>
+<td>多路视频 OOM</td>
+<td>解码器/纹理未按路数限流</td>
+<td>内存线性增长</td>
+<td>可见路高清、其余静帧/缩略图</td>
+</tr>
+<tr>
+<td>12</td>
+<td>指标「变好」但业务没变</td>
+<td>口径漂移 / 分组失衡</td>
+<td>双跑期差异、SRM</td>
+<td>服务端唯一口径 + 实验作废</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d8-中级参数速查"><summary><span class="qt">D.8 中级参数速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>常用值</th>
+<th>出处</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Flutter 进度上报</td>
+<td>≈500ms</td>
+<td>A-Q01 / B.3</td>
+</tr>
+<tr>
+<td>RN <code>progress<wbr>Update<wbr>Interval</code></td>
+<td>250ms（≤4Hz）</td>
+<td>A-Q10 / B.7</td>
+</tr>
+<tr>
+<td>一帧 1080p YUV420 / RGBA</td>
+<td>3.11MB / 8.29MB</td>
+<td>A-Q01</td>
+</tr>
+<tr>
+<td>单实例输出缓冲</td>
+<td>4~8 帧 ≈12~25MB</td>
+<td>A-Q07</td>
+</tr>
+<tr>
+<td>同屏纹理/解码器上限</td>
+<td>2~4 路（低端 1~2）</td>
+<td>A-Q07</td>
+</tr>
+<tr>
+<td>同屏 PlatformView</td>
+<td>≤1~2 个</td>
+<td>A-Q03</td>
+</tr>
+<tr>
+<td>HC 列表帧率</td>
+<td>45~60/120（Texture 120/120）</td>
+<td>A-Q03</td>
+</tr>
+<tr>
+<td>hls.js <code>max<wbr>Buffer<wbr>Length</code></td>
+<td>点播 30s / 直播 10~15s</td>
+<td>A-Q17 / B.8</td>
+</tr>
+<tr>
+<td><code>live<wbr>Sync<wbr>Duration<wbr>Count</code></td>
+<td>默认 3，激进 2</td>
+<td>A-Q17</td>
+</tr>
+<tr>
+<td>普通 HLS 可压延迟下限</td>
+<td>8~15s；LL-HLS 2~3s</td>
+<td>A-Q17</td>
+</tr>
+<tr>
+<td>MSE 分片时长</td>
+<td>2~6s（LL-HLS PART 200~500ms）</td>
+<td>A-Q16</td>
+</tr>
+<tr>
+<td>license 往返</td>
+<td>首帧 +200~500ms</td>
+<td>A-Q06</td>
+</tr>
+<tr>
+<td>纹理后处理预算</td>
+<td>2~8ms/帧</td>
+<td>B.11</td>
+</tr>
+<tr>
+<td>缓冲-卡顿近似关系</td>
+<td>P(卡顿) ∝ 抖动 / 缓冲秒数</td>
+<td>A-Q17</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d9-中级十项扣分点"><summary><span class="qt">D.9 中级十项扣分点</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>只说「用插件」，说不出 Control/Data 双平面与像素路径。</li>
+<li>讲不清 Texture 的推（Android）/ 拉（iOS）差异。</li>
+<li>把 textureId 与 viewId 混为一谈，或不知道注册/注销要成对。</li>
+<li>谈 PlatformView 不讲 HC 的线程切换代价与同屏数量上限。</li>
+<li>DRM 内容仍答「走 Texture」，不知道安全帧不可共享。</li>
+<li>hls.js 参数只讲降延迟，不讲卡顿率护栏与延迟下限。</li>
+<li>缓存只说「用系统缓存」，讲不出 RangeSet / 回源单飞 / 失效条件。</li>
+<li>事件链路不谈节流与 <code>playerId</code>，多实例必串台。</li>
+<li>抹不平时硬凑一致（承诺小程序跑标准 WebRTC / 同层渲染全覆盖）。</li>
+<li>没有任何数字：帧率、内存、缓冲秒数、事件频率、延迟量级。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s13"><a class="anc" id="附录-e--跨端对拍脚本与-ci-门禁"></a>附录 E · 跨端对拍脚本与 CI 门禁</h2>
+<div class="md"><blockquote>
+<p>「一致性」不能靠口头承诺。本节给出<strong>同一份契约向量在四端跑一次、逐条比对输出</strong>的最小可落地体系，这是跨端题库区别于单端题库的核心工程能力。</p>
+</blockquote></div>
+<details class="q" id="e1-向量库目录结构"><summary><span class="qt">E.1 向量库目录结构</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">contract-vectors/
+  README.md                       # 向量格式、新增流程、失败归因说明
+  sources/
+    vod_h264.json                 # { sourceId, url, durationMs, rungs[], drm: false }
+    live_hls.json                 # { 清单 URL, 分片时长, 预期延迟量级 }
+    unsupported_mkv.json          # 预期 UNSUPPORTED_FORMAT
+    drm_widevine.json             # 预期 DRM 路径（PlatformView/原生页）
+  scripts/
+    s01_prepare_play_seek.json    # 事件脚本：create→prepare→play→seek→pause→release
+    s02_buffering_resume.json     # 含 buffering 起止，验证回原状态
+    s03_error_retry.json          # 403/404/网络超时/解码失败
+    s04_multi_instance.json       # 3 实例 + release 中途，验证不串台
+    s05_lifecycle.json            # 前后台/旋转/权限撤回
+    s06_rung_switch.json          # 清晰度切换与 Unsupported 分支
+  expect/
+    player_state.json             # 统一状态机迁移序列（8 态）
+    player_event.schema.json      # B.12 事件 schema
+    error_map.json                # 各端 nativeCode → 统一枚举
+  runners/
+    flutter/ rn/ h5/ miniapp/
+</code></pre>
+<ul>
+<li><strong>约束</strong>：向量只描述<strong>语义输入</strong>（命令序列 + source 引用），不含端特定 API；<code>expect</code> 是唯一真值来源。</li>
+<li><strong>判据</strong>：任何新增能力必须先补向量再改实现；向量库随代码同仓版本化。</li>
+</ul></div></details>
+<details class="q" id="e2-runner-输出格式"><summary><span class="qt">E.2 runner 输出格式</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-json">{
+  &quot;platform&quot;: &quot;flutter-android&quot;,
+  &quot;runnerVersion&quot;: &quot;1.2&quot;,
+  &quot;appVersion&quot;: &quot;6.3.0&quot;,
+  &quot;apiLevel&quot;: 3,
+  &quot;deviceTier&quot;: &quot;mid&quot;,
+  &quot;vector&quot;: &quot;s02_buffering_resume&quot;,
+  &quot;events&quot;: [
+    {&quot;type&quot;:&quot;PREPARED&quot;,&quot;playerId&quot;:1,&quot;generation&quot;:1,&quot;tsRelMs&quot;:120,&quot;code&quot;:null},
+    {&quot;type&quot;:&quot;FIRST_FRAME&quot;,&quot;playerId&quot;:1,&quot;generation&quot;:1,&quot;tsRelMs&quot;:310},
+    {&quot;type&quot;:&quot;STALL_START&quot;,&quot;playerId&quot;:1,&quot;generation&quot;:1,&quot;tsRelMs&quot;:2100},
+    {&quot;type&quot;:&quot;STALL_END&quot;,&quot;playerId&quot;:1,&quot;generation&quot;:1,&quot;tsRelMs&quot;:2680},
+    {&quot;type&quot;:&quot;END&quot;,&quot;playerId&quot;:1,&quot;generation&quot;:1,&quot;tsRelMs&quot;:60100}
+  ],
+  &quot;stateTrace&quot;: [&quot;preparing&quot;,&quot;ready&quot;,&quot;playing&quot;,&quot;buffering&quot;,&quot;playing&quot;,&quot;ended&quot;],
+  &quot;metrics&quot;: {&quot;firstFrameMs&quot;:310,&quot;stallCount&quot;:1,&quot;releaseCalls&quot;:1,&quot;leakedInstances&quot;:0}
+}
+</code></pre>
+<ul>
+<li><strong>约束</strong>：<code>tsRelMs</code> 是相对脚本起点的相对时间（允许 ±10% 容差），<code>type/state/code</code> 必须<strong>精确一致</strong>。</li>
+<li><strong>判据</strong>：四端输出的 <code>stateTrace</code> 与事件 <code>type</code> 序列完全一致；<code>leakedInstances = 0</code>。</li>
+</ul></div></details>
+<details class="q" id="e3-四端-runner-实现要点"><summary><span class="qt">E.3 四端 runner 实现要点</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>端</th>
+<th>驱动方式</th>
+<th>采集方式</th>
+<th>注意</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Flutter</td>
+<td>integration_test + <code>Player<wbr>Facade</code></td>
+<td>订阅 EventChannel 转 <code>Player<wbr>Event</code></td>
+<td>需关闭真实渲染或用假纹理，避免 CI 无 GPU</td>
+</tr>
+<tr>
+<td>RN</td>
+<td>Jest + 原生 mock / Detox 真机</td>
+<td>拦截 EventEmitter</td>
+<td>新旧架构各跑一遍</td>
+</tr>
+<tr>
+<td>H5</td>
+<td>Playwright + 固定 <code>&lt;video&gt;</code> 桩</td>
+<td>拦截 DOM 事件并归一</td>
+<td>WebView 与浏览器分别跑</td>
+</tr>
+<tr>
+<td>小程序</td>
+<td>开发者工具自动化 + 真机冒烟</td>
+<td>宿主 <code>bind*</code> 回调归一</td>
+<td>宿主差异大，允许「标注来源」的启发式字段</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>统一做法</strong>：runner 只负责「按脚本发命令 + 把端侧事件转成统一 schema」，不做断言；断言集中在 <code>compare.ts</code>。</li>
+<li><strong>判据</strong>：runner 与 compare 解耦，新增一端只写 runner，不改判定逻辑。</li>
+</ul></div></details>
+<details class="q" id="e4-ci-门禁阈值示意"><summary><span class="qt">E.4 CI 门禁（阈值示意）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-yaml">stages:
+  - contract-unit        # 状态机/错误码/单位换算，毫秒级，全量跑
+  - integration          # 四端 runner 跑全部契约向量（模拟器 + 浏览器）
+  - device-matrix        # 真机矩阵：低端/中端/旗舰 × Android/iOS × WebView 版本
+  - perf-gate            # 首帧 P90、列表帧率、内存峰值、实例泄漏
+gates:
+  state_trace_mismatch: 0            # 状态序列不一致直接失败
+  event_type_mismatch: 0
+  error_code_mismatch: 0
+  leaked_instances: 0
+  first_frame_p90_ms: &lt;= 1000        # 相对基线劣化 &gt;10% 也失败
+  list_fps_p50: &gt;= 55
+  memory_peak_vs_baseline: &lt;= +10%
+  new_capability_without_vector: 0   # 新能力必须有向量
+</code></pre>
+<ul>
+<li><strong>判据</strong>：任一硬门禁失败即阻断发布；性能指标用「相对基线」而非绝对值，避免机型差异造成误报。</li>
+<li><strong>兜底</strong>：真机矩阵不稳定时标记 <code>flaky</code> 并进入人工冒烟队列，不静默忽略。</li>
+</ul></div></details>
+<details class="q" id="e5-差异归因流程"><summary><span class="qt">E.5 差异归因流程</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">1 确认向量与环境（容器版本、OS、WebView 版本、apiLevel）一致
+2 区分三类不一致：
+   a) 语义不一致（状态迁移/错误码错） → 适配层 bug，必修
+   b) 能力不一致（某端无 PiP/DRM） → 检查 Capability 是否正确声明与降级
+   c) 数值容差（首帧/进度频率） → 检查是否在允许容差内
+3 语义不一致要落「差异 → 契约 → 抹平方式 → 抹不平兜底」四行记录
+4 更新 expect（仅当契约本身变更，且需双跑期与评审）
+5 回归：同一向量在四端全部重跑
+</code></pre>
+<ul>
+<li><strong>判据</strong>：任何一次「放宽 expect」都要有 ADR 与评审记录，禁止直接改期望值让 CI 变绿。</li>
+<li><strong>常见坑</strong>：把「能力差异」误判成 bug（强行要求小程序支持 WebRTC），或把真 bug 误标为能力差异放过。</li>
+</ul></div></details>
+<details class="q" id="e6-边界向量清单30-条按类别"><summary><span class="qt">E.6 边界向量清单（30 条，按类别）</span><span class="chev"></span></summary><div class="qb md"><p><strong>状态与生命周期（1~8）</strong></p>
+<ol>
+<li>IDLE 收到 pause → 忽略不崩</li>
+<li>PREPARING 超时 10s → ERROR</li>
+<li>buffering 结束后回到进入前状态（PLAYING / PAUSED 各一条）</li>
+<li>release 后迟到 Prepared 回调 → 丢弃</li>
+<li>连续 release 两次 → 幂等</li>
+<li>旋转/前后台切换后状态恢复</li>
+<li>多实例同一 playerId 冲突 → 拒绝</li>
+<li>用户主动取消播放 → 不计入失败率分母</li>
+</ol>
+<p><strong>事件与单位（9~15）</strong></p>
+<ol start="9">
+<li>进度单位统一毫秒</li>
+<li>音量统一 0~1</li>
+<li>倍速 0.5x / 2x 边界</li>
+<li>seek 到负数 / 超过 duration → 钳制</li>
+<li>首帧事件在一次播放中只出现一次</li>
+<li><code>END</code> 之后不再有进度事件</li>
+<li>事件必带 <code>playerId + generation</code></li>
+</ol>
+<p><strong>错误与降级（16~22）</strong></p>
+<ol start="16">
+<li>404 → <code>SOURCE_NOT_FOUND</code>，零重试</li>
+<li>403 → 刷新签名后重试一次</li>
+<li>DNS/超时 → 退避重试 + 换备源</li>
+<li>不支持的编码 → <code>UNSUPPORTED_FORMAT</code></li>
+<li>解码失败 → 软解重试 + 降档</li>
+<li>DRM license 超时 → 续播 + 异步重试</li>
+<li>未识别原生错误码 → <code>UNKNOWN</code> 保留 nativeCode</li>
+</ol>
+<p><strong>能力与多端（23~30）</strong></p>
+<ol start="23">
+<li>无 HLS 能力的 Web → hls.js 分支或降级 MP4</li>
+<li>无 PiP 能力 → <code>Unsupported</code> 并隐藏入口</li>
+<li>无 DRM 能力 → 隐藏 DRM 内容入口</li>
+<li>小程序同层渲染不可用 → cover-view 分支</li>
+<li>WebView 权限被拒 → 统一文案 + 降级原生页</li>
+<li>低端机实例上限降为 1</li>
+<li><code>apiLevel</code> 不匹配的旧端 → 跳过未知字段并回 ACK</li>
+<li>多路视频超过配额 → 非焦点路降静帧</li>
+</ol></div></details>
+<details class="q" id="e7-真机矩阵与人工冒烟"><summary><span class="qt">E.7 真机矩阵与人工冒烟</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>覆盖要求</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>机型档位</td>
+<td>低端 / 中端 / 旗舰各 ≥1</td>
+<td>解码器上限、HC 掉帧、内存红线差异大</td>
+</tr>
+<tr>
+<td>OS</td>
+<td>Android 8/10/13+，iOS 15/16/17+</td>
+<td>明文 HTTP、权限、PiP、后台策略</td>
+</tr>
+<tr>
+<td>WebView</td>
+<td>系统 WebView / 至少 1 个国产定制 ROM</td>
+<td>MSE/EME、全屏回调差异</td>
+</tr>
+<tr>
+<td>容器版本</td>
+<td>Flutter/RN 当前与上一个大版本、基础库最低支持版本</td>
+<td>合成模式、同层渲染、事件语义</td>
+</tr>
+<tr>
+<td>网络</td>
+<td>WiFi / 4G 弱网（20% 丢包） / 完全断网</td>
+<td>ABR、缓存、降级链</td>
+</tr>
+</tbody>
+</table></div>
+<p>人工冒烟（CI 覆盖不到的宿主行为）：小程序同层渲染实际表现、ROM WebView 全屏、DRM 真机 L1、PiP 与后台音频、锁屏控制。</p></div></details>
+<details class="q" id="e8-判定速查"><summary><span class="qt">E.8 判定速查</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">stateTrace 不一致        → 语义 bug（适配层），必须修
+仅某端缺事件/能力        → 查 Capability 声明与降级路径
+首帧/帧率超容差          → 性能回归，按基线对比
+nativeCode 不同但 code 同 → 正常（映射表生效）
+code 落 UNKNOWN         → 补映射表，不阻断发布
+leakedInstances &gt; 0      → 生命周期 bug，阻断
+</code></pre></div></details>
+</section>
+<section class="sec">
+<h2 id="s14"><a class="anc" id="附录-f--作答模板故障演练与对照索引"></a>附录 F · 作答模板、故障演练与对照索引</h2>
+<details class="q" id="f1-中级四段式模板白板照抄"><summary><span class="qt">F.1 中级四段式模板（白板照抄）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">【双端分别怎么工作】（必须画链路，不能只说名词）
+  Android：____ → ____ → ____（含线程/句柄/通道）
+  iOS   ：____ → ____ → ____（标出与 Android 的推/拉、纹理类型差异）
+  H5/小程序：____（宿主或浏览器栈）
+【差异点】
+  机制差异：____（如 SurfaceTexture 推 vs copyPixelBuffer 拉）
+  语义差异：____（事件名/单位/状态划分）
+  能力差异：____（DRM/PiP/MSE/同层渲染）
+【怎么抹平】
+  统一契约：门面 API + 8 态状态机 + PlayerEvent schema + 错误码映射 + Capability
+  适配层落点：____（Pigeon/codegen/宿主适配器），业务层零平台分支
+  代价（必带数字）：____（帧率/内存/缓冲秒数/事件频率/延迟）
+  度量：____ 指标 + 目标值 + 采集方式（服务端唯一口径）
+【抹不平怎么办】
+  能力声明：____ 端不支持 ____ → 隐藏入口 / Unsupported
+  兜底：____（备源/转码/跳原生页/远程开关）
+  代价承担方：用户 / 端侧 / 服务端 / 团队
+</code></pre></div></details>
+<details class="q" id="f2-分段评分表面试官视角10-分制"><summary><span class="qt">F.2 分段评分表（面试官视角，10 分制）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>段</th>
+<th>分值</th>
+<th>得分点</th>
+<th>降档信号</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>双端链路</td>
+<td>3</td>
+<td>能逐帧讲清两条路径与线程/句柄</td>
+<td>只说「用 Texture」「走桥」</td>
+</tr>
+<tr>
+<td>差异点</td>
+<td>2</td>
+<td>机制 + 语义 + 能力三类差异都点到</td>
+<td>只列 API 名字不同</td>
+</tr>
+<tr>
+<td>代价</td>
+<td>2</td>
+<td>至少一个可复算数字与推导</td>
+<td>「性能更好」但无数字</td>
+</tr>
+<tr>
+<td>抹平</td>
+<td>2</td>
+<td>契约 + 适配层 + 口径治理</td>
+<td>靠各端自己判断</td>
+</tr>
+<tr>
+<td>兜底</td>
+<td>1</td>
+<td>抹不平时有明确降级与开关</td>
+<td>硬凑一致</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="f3-十个故障演练剧本"><summary><span class="qt">F.3 十个故障演练剧本</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>场景</th>
+<th>注入方式</th>
+<th>预期行为</th>
+<th>验证指标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>textureId 注销后迟到帧</td>
+<td>release 后延迟投递帧通知</td>
+<td>generation 丢弃，不串台</td>
+<td>串台次数 = 0</td>
+</tr>
+<tr>
+<td>2</td>
+<td>iOS PixelBuffer 池耗尽</td>
+<td><code>copy<wbr>Pixel<wbr>Buffer</code> 返回 nil</td>
+<td>保留上一帧，不花屏不崩</td>
+<td>崩溃率 = 0</td>
+</tr>
+<tr>
+<td>3</td>
+<td>HC 列表洪峰</td>
+<td>同屏插入 5 个 PlatformView</td>
+<td>自动降到 ≤2，帧率回稳</td>
+<td>P50 ≥55fps</td>
+</tr>
+<tr>
+<td>4</td>
+<td>DRM 内容误走 Texture</td>
+<td>下发 DRM 源给 Texture 路径</td>
+<td>决策树强制改 PlatformView/原生页</td>
+<td>DRM 走错路径 = 0</td>
+</tr>
+<tr>
+<td>5</td>
+<td>EventChannel 洪峰</td>
+<td>进度事件提到 60Hz</td>
+<td>节流生效，UI 不掉帧</td>
+<td>Channel 调用数 ≤4Hz</td>
+</tr>
+<tr>
+<td>6</td>
+<td>hls.js 追不上边缘</td>
+<td><code>live<wbr>Sync<wbr>Duration<wbr>Count=1</code></td>
+<td>自动回退到 3 并告警</td>
+<td>卡顿率不劣化</td>
+</tr>
+<tr>
+<td>7</td>
+<td>MSE 并发 append</td>
+<td>同时 append 两段</td>
+<td>串行队列，无 InvalidStateError</td>
+<td>异常 = 0</td>
+</tr>
+<tr>
+<td>8</td>
+<td>WebView 登录态失效</td>
+<td>清空 Cookie 后播 H5 直播</td>
+<td>403 被定位并重定向登录态同步</td>
+<td>误判网络问题 = 0</td>
+</tr>
+<tr>
+<td>9</td>
+<td>小程序同层渲染不可用</td>
+<td>降级到低基础库环境</td>
+<td>cover-view 分支生效</td>
+<td>覆盖层可见率 100%</td>
+</tr>
+<tr>
+<td>10</td>
+<td>多路视频超配额</td>
+<td>9 路 1080p 同屏</td>
+<td>非焦点路降静帧、内存回红线内</td>
+<td>内存峰值达标</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="f4-正文-30-题与附录对照索引"><summary><span class="qt">F.4 正文 30 题与附录对照索引</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>正文分区</th>
+<th>题号</th>
+<th>附录 A 解剖</th>
+<th>附录 B 骨架</th>
+<th>附录 C 补充题</th>
+<th>附录 D 速查</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>一、Flutter 纹理与渲染</td>
+<td>Q01~Q08</td>
+<td>A.1</td>
+<td>B.1 B.2 B.3 B.4 B.5 B.11</td>
+<td>C-Q01~C-Q06</td>
+<td>D.1 D.5</td>
+</tr>
+<tr>
+<td>二、RN 桥接与渲染</td>
+<td>Q09~Q15</td>
+<td>A.2</td>
+<td>B.6 B.7</td>
+<td>C-Q07~C-Q09</td>
+<td>D.2 D.3</td>
+</tr>
+<tr>
+<td>三、WebView 与 H5 深入</td>
+<td>Q16~Q20</td>
+<td>A.3</td>
+<td>B.8 B.9</td>
+<td>C-Q10~C-Q13</td>
+<td>D.4 D.6</td>
+</tr>
+<tr>
+<td>四、小程序深入</td>
+<td>Q21~Q24</td>
+<td>A.4</td>
+<td>B.10</td>
+<td>C-Q14 C-Q15</td>
+<td>D.5 D.7</td>
+</tr>
+<tr>
+<td>五、跨端渲染与纹理共享</td>
+<td>Q25~Q30</td>
+<td>A.5</td>
+<td>B.11 B.12</td>
+<td>C-Q16~C-Q20</td>
+<td>D.1 D.8</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="f5-术语索引中级-32-词"><summary><span class="qt">F.5 术语索引（中级 32 词）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>一句话判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TextureRegistry</td>
+<td>Flutter embedding 分配/注销 textureId 的地方</td>
+</tr>
+<tr>
+<td>SurfaceTexture / OES</td>
+<td>Android 外部纹理，GL 采样器是 <code>GL_<wbr>TEXTURE_<wbr>EXTERNAL_<wbr>OES</code></td>
+</tr>
+<tr>
+<td>FlutterTexture / copyPixelBuffer</td>
+<td>iOS 拉模型：Engine 合成时主动取 CVPixelBuffer</td>
+</tr>
+<tr>
+<td>markTextureFrameAvailable</td>
+<td>Android 侧 Engine 收到新帧通知后触发重合成</td>
+</tr>
+<tr>
+<td>TextureLayer</td>
+<td>LayerTree 中承载外部纹理的节点</td>
+</tr>
+<tr>
+<td>Virtual Display (VD)</td>
+<td>原生 View 渲染到虚拟 Display 再取纹理，老合成模式</td>
+</tr>
+<tr>
+<td>Hybrid Composition (HC)</td>
+<td>原生 View 插入 window 树，需切平台线程</td>
+</tr>
+<tr>
+<td>TLHC</td>
+<td>纹理层混合合成，支持部分交错</td>
+</tr>
+<tr>
+<td><code>Ui<wbr>Kit<wbr>View</code></td>
+<td>iOS PlatformView，同样有覆盖顺序限制</td>
+</tr>
+<tr>
+<td>Pigeon</td>
+<td>由 schema 生成三端强类型 Channel 代码</td>
+</tr>
+<tr>
+<td>codegen / Fabric</td>
+<td>RN 新架构类型化 props 与渲染器</td>
+</tr>
+<tr>
+<td>TurboModule / JSI</td>
+<td>同步原生调用，省去 JSON 序列化</td>
+</tr>
+<tr>
+<td>Bridge</td>
+<td>RN 旧架构异步序列化队列</td>
+</tr>
+<tr>
+<td>EventEmitter / tag</td>
+<td>RN 事件与视图标识，防串台</td>
+</tr>
+<tr>
+<td>SurfaceView / TextureView</td>
+<td>独立 window 图层 vs 可参与 View 变换的硬件层 View</td>
+</tr>
+<tr>
+<td>SimpleCache / CacheDataSource</td>
+<td>ExoPlayer 的可控缓存实现</td>
+</tr>
+<tr>
+<td>AVAssetResourceLoaderDelegate</td>
+<td>iOS 拦截资源请求实现缓存/DRM 的关键入口</td>
+</tr>
+<tr>
+<td>RangeSet / 回源单飞</td>
+<td>字节缺口表 + 并发回源合并</td>
+</tr>
+<tr>
+<td>MSE / SourceBuffer</td>
+<td>把分片 append 给 <code>&lt;video&gt;</code> 的浏览器接口</td>
+</tr>
+<tr>
+<td><code>updating</code> / <code>updateend</code></td>
+<td>SourceBuffer 串行追加的状态与事件</td>
+</tr>
+<tr>
+<td>EME</td>
+<td>浏览器 DRM 密钥协商</td>
+</tr>
+<tr>
+<td>hls.js / mux.js</td>
+<td>MSE 实现 HLS / TS 转 fMP4</td>
+</tr>
+<tr>
+<td><code>max<wbr>Buffer<wbr>Length</code> / <code>live<wbr>Sync<wbr>Duration<wbr>Count</code></td>
+<td>前向缓冲与距直播边缘的分片数</td>
+</tr>
+<tr>
+<td><code>abr<wbr>Ewma<wbr>Default<wbr>Estimate</code></td>
+<td>初始带宽估计，决定首片档位</td>
+</tr>
+<tr>
+<td>WebCodecs</td>
+<td>帧级解码 API，需自管同步与渲染</td>
+</tr>
+<tr>
+<td>LL-HLS / <code>EXT-<wbr>X-<wbr>PART</code></td>
+<td>低延迟 HLS 与 200~500ms 小分片</td>
+</tr>
+<tr>
+<td><code>on<wbr>Show<wbr>Custom<wbr>View</code></td>
+<td>Android WebView 全屏回调</td>
+</tr>
+<tr>
+<td><code>on<wbr>Permission<wbr>Request</code></td>
+<td>WebView 转发相机/麦克风权限的回调</td>
+</tr>
+<tr>
+<td>同层渲染</td>
+<td>原生组件进入 WebView 渲染层以按层级交错</td>
+</tr>
+<tr>
+<td><code>cover-<wbr>view</code></td>
+<td>同层渲染前的专用覆盖组件</td>
+</tr>
+<tr>
+<td><code>bindnetstatus</code></td>
+<td>小程序推流实时码率/帧率/丢包回调</td>
+</tr>
+<tr>
+<td><code>api<wbr>Level</code> / Capability</td>
+<td>插件能力协商与版本兼容机制</td>
+</tr>
+<tr>
+<td>契约向量 / 对拍</td>
+<td>同一输入四端跑一次并逐条比对输出</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="f6-模拟面试对答q01--flutter-texture-完整链路"><summary><span class="qt">F.6 模拟面试对答（Q01 · Flutter Texture 完整链路）</span><span class="chev"></span></summary><div class="qb md"><p><strong>主问：Flutter Texture 机制的完整链路是怎样的？</strong></p>
+<blockquote>
+<p>「先分清两个平面：<strong>控制面</strong>走 MethodChannel，<code>initialize()</code> 时原生创建 ExoPlayer/AVPlayer 并向 <code>TextureRegistry</code> 注册一个纹理，把 <code>textureId</code> 这个 int64 句柄返回给 Dart；<strong>数据面</strong>不跨 Channel，解码器直接把帧写进 Android 的 <code>SurfaceTexture</code>（OES 外部纹理），或由 iOS 实现 <code>FlutterTexture.copyPixelBuffer()</code> 产出 <code>CVPixelBuffer</code>。Dart 侧的 <code>Texture(textureId)</code> 在 LayerTree 里生成 <code>TextureLayer</code>，Engine 光栅化时按 id 拉取最新纹理合成进最终帧。<br>
+双端关键差异是<strong>推 vs 拉</strong>：Android 有 <code>OnFrameAvailable</code> 由 Engine 内部 <code>markTextureFrameAvailable</code> 触发重合成，iOS 是 Engine 合成时主动调 <code>copyPixelBuffer</code>，所以 iOS 容易晚一帧，且 PixelBuffer 必须池化。<br>
+代价上，一帧 1080p YUV420 是 3.11MB、30fps 约 93MB/s，走 Channel 序列化必爆；纹理方案的跨界成本只有一个 id 加每帧一次通知。每路多一份解码器和纹理，1080p 单实例输出缓冲 12~25MB，所以同屏纹理一般限 2~4 路。<br>
+兜底：原生侧维护 <code>playerId → textureId</code> 映射，release 时原子注销并递增 generation 丢弃迟到帧；iOS <code>copyPixelBuffer</code> 返回 nil 时保留上一帧；DRM 安全帧不可共享，必须改走 PlatformView 或原生页。」</p>
+</blockquote>
+<p><strong>追问 1：为什么不把视频帧读成字节数组传给 Dart？</strong></p>
+<blockquote>
+<p>每帧几 MB ×30~60fps，Channel 的序列化与拷贝直接打爆，还会引入 GC 抖动；纹理让像素留在 GPU，跨界只传句柄。这也是所有跨端播放器的共同做法，RN/H5/小程序同理。</p>
+</blockquote>
+<p><strong>追问 2：<code>Texture(0)</code> 里的 0 有什么特殊含义？</strong></p>
+<blockquote>
+<p>没有。textureId 由 <code>TextureRegistry</code> 分配，可以是 0/1/2…，还会被复用；它不是魔法常量，也不能与 <code>viewId</code> 混用。真正的风险是注销顺序错导致 id 复用后画面串台。</p>
+</blockquote>
+<p><strong>追问 3：iOS 为什么看起来慢一帧？</strong></p>
+<blockquote>
+<p>拉模型：Engine 在合成时才调 <code>copyPixelBuffer</code>，而 Android 是解码器写完后主动通知。若 PixelBuffer 池没及时更新或合成时机错位，就会显示上一帧；池化 + 每帧更新 + 显式 textureFrameAvailable 可缓解。</p>
+</blockquote>
+<p><strong>追问 4：多路视频同屏怎么控内存？</strong></p>
+<blockquote>
+<p><code>内存 ≈ Σ(分辨率 ×1.5 ×缓冲帧数 ×路数)</code>。9 路 1080p 必超预算，做法是按可见性分层：焦点 2~4 路高清，其余用 360p 低码率子流或定时缩略图；<code>onTrimMemory</code> 时把非焦点路降为静帧。</p>
+</blockquote>
+<p><strong>追问 5：DRM 视频为什么用 Texture 会黑屏？</strong></p>
+<blockquote>
+<p>安全解码器输出的帧不允许映射到可共享纹理（<code>SurfaceTexture</code>/<code>CVPixelBuffer</code> 读不到内容），Engine 拉到空帧；必须留在受保护的 Surface/播放层，也就是 PlatformView 或纯原生页。这是安全模型硬约束。</p>
+</blockquote>
+<p><strong>追问 6：怎么证明两端行为真的对齐？</strong></p>
+<blockquote>
+<p>用契约向量：同一份事件脚本在四端各跑一次，输出统一 <code>PlayerEvent</code> schema，比对 <code>stateTrace</code> 与事件 <code>type</code> 序列完全一致、错误码映射一致、<code>leakedInstances=0</code>；语义不一致落「差异→契约→抹平→兜底」四行记录，禁止直接改 expect 让 CI 变绿。</p>
+</blockquote></div></details>
+<details class="q" id="f7-三刷自查与配套"><summary><span class="qt">F.7 三刷自查与配套</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li><strong>首刷</strong>：附录 A 的 30 题能逐题画出链路时序；背下 D.1（合成路径）与 D.2（桥接通道）两张表。</li>
+<li><strong>二刷</strong>：附录 B 十二骨架能手写 8 段；D.8 的数字能当场推导；E.6 三十条边界向量能说出预期行为。</li>
+<li><strong>三刷</strong>：F.1 模板 90 秒内走完；F.3 十个演练能说出预期行为与验证指标；F.6 的追问不用想就能答。</li>
+<li><strong>达标线</strong>：正文 30 题中 21 题给出机制级答案（≈70%），且 Q01、Q03、Q06、Q16、Q25、Q30 必须带可复算数字或完整链路。</li>
+<li><strong>三册衔接</strong>：L1 说清底座与术语 → L2 讲清链路、代价与兜底 → L3 做架构选型、指标归一与团队成本分摊。</li>
+</ul>
+<p><strong>配套：</strong> <a href="s5-d14-f01.html">L1 初级</a> · <a href="s5-d14-f03.html">L3 高级</a> · <a href="s5-dx-f00.html">分级标准</a> · <a href="../s5/index.html">跨端题库总纲</a></p></div></details>
+</section>
+<nav class="pager"><a href="s5-d14-f01.html"><i>上一篇</i><b>音视频与图形 初级</b></a><a class="home" href="../s5/index.html">目录</a><a href="s5-d14-f03.html" class="nx"><i>下一篇</i><b>音视频与图形 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

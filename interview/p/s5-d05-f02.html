@@ -1,0 +1,3158 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>算法 面试题库 · 跨端 · L2 中级（2 ~ 5 年） · 跨端题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s5/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">算法 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s5-d05-f01.html">初级</a><a href="s5-d05-f03.html">高级</a><a href="s5-d05-readme.html">README</a></div>
+<h1 class="pt">算法 面试题库 · 跨端 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">跨端题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 目标岗位：跨端中级 / 负责多端同步与状态一致性<br>
+<strong>考察重点：</strong> 增量同步的游标与版本向量、冲突合并（LWW/CRDT）、跨端 diff 的最小编辑、一致性哈希分桶、共享状态与配额<br>
+<strong>配套：</strong> <a href="s5-d05-f01.html">L1 初级</a> ｜ <a href="s5-d05-f03.html">L3 高级</a> ｜ <a href="s1-d05-f02.html">基础题库 算法</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 12 节 / 78 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、增量同步</span><i>6</i></a><a href="#s3"><span>二、冲突合并</span><i>6</i></a><a href="#s4"><span>三、跨端 diff</span><i>6</i></a><a href="#s5"><span>四、一致性哈希与分桶</span><i>5</i></a><a href="#s6"><span>五、共享状态与配额</span><i>7</i></a><a href="#s7"><span>附录 A · 逐题方案深挖（对应 Q01~Q30）</span><i>5</i></a><a href="#s8"><span>附录 B · 十二个关键机制实现骨架</span><i>13</i></a><a href="#s9"><span>附录 C · 补充跨端题 20 道（子系统级）</span><i>20</i></a><a href="#s10"><span>附录 D · 收敛性验证与失效场景库</span><i>5</i></a><a href="#s11"><span>附录 E · 故障演练剧本、评审清单与索引</span><i>5</i></a><a href="#s12"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>每题要能画出"端 A ↔ 服务端 ↔ 端 B"的时序，并说明乱序/重复/离线三种情况下的结果</li>
+<li>与基础题库的分工：基础题库讲算法本身，本档讲"多端并发下它如何收敛"</li>
+<li>通过线：30 题答对 20 题（≈67%），Q01、Q07、Q13、Q24 必须给出收敛性判据</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一增量同步"></a>一、增量同步</h2>
+<details class="q" id="游标同步为什么处理不了旧记录被修改"><summary><span class="qn">Q01</span><span class="qt">游标同步为什么处理不了&quot;旧记录被修改&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>游标只看"新增位置"，旧记录更新时间不在新增区间 → 端上永远拿不到这次变更</li>
+<li>三类方案：① 双水位（创建游标 + 更新游标，各记录维护 <code>createdAt</code> 与 <code>updatedAt</code>）；② 服务端下发变更日志（CDC / oplog），每条带操作类型；③ 客户端定期拉全量对账</li>
+<li>修改类事件要带 <code>version</code>，端上用 LWW 或版本号决定是否应用</li>
+<li>兜底：水位缺口或长时间未同步时触发一次快照拉取</li>
+</ul>
+<blockquote>
+<p>追问：为什么"版本号 + 更新游标"仍可能漏？—— 同一记录短时间内被改两次，若游标按时间且精度不足，可能只取到后一次；用单调序号（seq）而非时间戳做游标更稳。</p>
+</blockquote></div></details>
+<details class="q" id="版本向量version-vector比单一版本号多解决了什么"><summary><span class="qn">Q02</span><span class="qt">版本向量（Version Vector）比单一版本号多解决了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>单一 version 只能判"新旧"，判不出"并发修改"；多端同时改会静默覆盖</li>
+<li>版本向量为每个写入者维护计数：<code>{A:3, B:2}</code> 与 <code>{A:3, B:3}</code> 可判因果先后，<code>{A:4,B:2}</code> 与 <code>{A:3,B:3}</code> 判为并发冲突</li>
+<li>判定规则：所有分量 ≥ 则前者更新；各有大小则并发 → 需合并策略或交给用户</li>
+<li>代价：向量随设备数增长，需做裁剪/成员管理（设备注销后清理）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"最后写入时间"在多端不可靠？—— 设备时钟不同步，且它把并发修改强行排序；版本向量至少能诚实地报告"这是冲突"，而不是悄悄丢数据。</p>
+</blockquote></div></details>
+<details class="q" id="增量缺口gap怎么检测与补齐"><summary><span class="qn">Q03</span><span class="qt">增量缺口（gap）怎么检测与补齐？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>每条变更带单调 <code>seq</code>；端上维护 <code>lastAppliedSeq</code>，收到 <code>seq &gt; last+1</code> 即判定缺口</li>
+<li>处理：先缓存后续事件（缓冲区），发起 <code>from=last+1</code> 的补拉；补齐后按序应用，再释放缓冲</li>
+<li>缓冲区需有上限与超时，超限则降级为全量快照重拉并清空本地待合并状态</li>
+<li>已应用事件用 <code>seq</code> 集合去重，防重复下发</li>
+</ul>
+<blockquote>
+<p>追问：为什么"先缓冲而不是直接丢弃"？—— 丢弃会让端上状态停在缺口处直到下次同步；缓冲能在一次补拉后完整追平，同时避免乱序应用导致中间态错误。</p>
+</blockquote></div></details>
+<details class="q" id="增量数据压缩在跨端怎么选算法"><summary><span class="qn">Q04</span><span class="qt">增量数据压缩在跨端怎么选算法？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>三类：① 字段级差量（只下发变化的字段 + ID）；② 二进制差分（bsdiff / 分块滚动哈希）；③ 协议层压缩（gzip / brotli / protobuf 变长编码）</li>
+<li>取舍：字段级差量最省且可读，但要求 schema 稳定；二进制差分适合离线包/资源；协议压缩通用但省不了多少</li>
+<li>弱网场景优先"少传"而非"压缩"：分页、按需字段、只下发 sortKey</li>
+<li>各端压缩实现与参数需一致，且补丁后必须校验整体摘要</li>
+</ul>
+<blockquote>
+<p>追问：为什么"只下发变化字段"要配 schema 版本？—— 新增/删除字段会让老端解析出错；需能力协商或版本化解码，老端忽略未知字段。</p>
+</blockquote></div></details>
+<details class="q" id="断点续传与增量同步的至少一次语义怎么落地"><summary><span class="qn">Q05</span><span class="qt">断点续传与增量同步的&quot;至少一次&quot;语义怎么落地？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>链路保证"不丢"（失败重试 + 成功后推进水位），但必然可能"重复"</li>
+<li>端上用 <code>(seq / eventId)</code> 集合做幂等去重；状态表达尽量用<strong>覆盖</strong>（设值）而非<strong>累加</strong>（+1）</li>
+<li>累加类必须把操作 ID 记入已应用集合，重复到达直接跳过</li>
+<li>定期与服务端快照对账，修正长期运行后的状态漂移</li>
+</ul>
+<blockquote>
+<p>追问：为什么"覆盖型状态"天然幂等？—— 重复应用同一个设值结果不变；累加型重复会多算一次，需要额外去重，这正是同步协议优先选覆盖语义的原因。</p>
+</blockquote></div></details>
+<details class="q" id="离线期间的多端操作重连后合并顺序怎么定"><summary><span class="qn">Q06</span><span class="qt">离线期间的多端操作，重连后合并顺序怎么定？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>顺序规则：先按 <code>serverSeq</code> 应用服务端事件，再按本地操作的时间/版本重放本地队列（rebase）</li>
+<li>冲突项用版本向量判并发，能自动合并的（如不同字段）自动合并，不能的交由策略或用户</li>
+<li>本地队列必须在合并成功后清空，失败保留原样以便重试</li>
+<li>收敛判据：两端重放同一事件序列后状态逐字段一致</li>
+</ul>
+<blockquote>
+<p>追问：为什么叫 rebase 而不是简单按时间排序合并？—— 本地操作发生时的"基线"是旧服务端状态，直接按时间混排会把本地修改应用到错误版本上；需先追平服务端再在本地新基线上重放。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二冲突合并"></a>二、冲突合并</h2>
+<details class="q" id="lww最后写入获胜在跨端为什么会旧覆盖新"><summary><span class="qn">Q07</span><span class="qt">LWW（最后写入获胜）在跨端为什么会&quot;旧覆盖新&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>LWW 依赖时间戳，而设备时钟可快可慢、可被修改；时间更大的未必是更晚的写入</li>
+<li>缓解：用服务端接收序号（Lamport 时钟/单调 seq）代替客户端时间；保留 <code>(timestamp, nodeId)</code> 作 tiebreaker</li>
+<li>仍需明确"删除 vs 修改"的优先级（多数系统让删除获胜，并保留墓碑）</li>
+<li>判据：构造 A 慢时钟后写、B 快时钟先写，验证最终值是 A 的写入</li>
+</ul>
+<blockquote>
+<p>追问：为什么 tiebreaker 要含 <code>nodeId</code> 而不是随机数？—— 随机会让两端在相同时间戳下选出不同胜者，破坏收敛；稳定的节点 ID 保证所有端得到同一结论。</p>
+</blockquote></div></details>
+<details class="q" id="crdt-为什么能保证无需协调也收敛"><summary><span class="qn">Q08</span><span class="qt">CRDT 为什么能保证&quot;无需协调也收敛&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>数学条件：合并操作满足<strong>交换律、结合律、幂等性</strong>（半格 join），因此乱序、重复、任意顺序到达都得到同一结果</li>
+<li>状态型 CRDT 传整个状态做 join；操作型 CRDT 传操作并要求满足交换性与因果投递</li>
+<li>典型：G-Counter（各节点分量取 max）、LWW-Register、OR-Set（add/remove 带唯一 tag）</li>
+<li>代价：元数据（向量、tag、墓碑）随规模增长，且无法表达"全局不变量"（如余额不能为负）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"余额不能为负"不能用 CRDT 保证？—— 它是跨所有副本的全局约束，需要协调（共识/事务）；CRDT 只保证本地合并收敛，不保证业务不变量。</p>
+</blockquote></div></details>
+<details class="q" id="lww-element-set-与-or-set-在删除后重新添加上有什么差别"><summary><span class="qn">Q09</span><span class="qt">LWW-Element-Set 与 OR-Set 在&quot;删除后重新添加&quot;上有什么差别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>LWW-Element-Set：每个元素带 add/remove 时间戳，比较两者决定是否存在；需保留墓碑防止已删元素复活</li>
+<li>OR-Set：每次 add 生成唯一 tag，remove 只删除"当时观察到的 tag"；并发的 add 与 remove 因 tag 不同可共存（add-wins）</li>
+<li>差别在并发语义：LWW 会丢掉一次写入，OR-Set 保留更"善意"的结果</li>
+<li>两者都需 GC 机制清理墓碑/tag，否则元数据无限增长</li>
+</ul>
+<blockquote>
+<p>追问：为什么"墓碑不能随便删"？—— 删掉后，一个迟到的旧 add 事件会被当成新添加，让已删除的数据复活；必须在确认所有副本都见过该删除后才能回收。</p>
+</blockquote></div></details>
+<details class="q" id="计数类数据在离线多端怎么合并才不丢"><summary><span class="qn">Q10</span><span class="qt">计数类数据在离线多端怎么合并才不丢？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>不能同步"当前值"（各端各自 +1 后互相覆盖，必丢）；应同步<strong>操作</strong>或按节点分量</li>
+<li>G-Counter：每个节点一个分量，只增不减，求和得到总值；PN-Counter 用两个 G-Counter 支持减</li>
+<li>幂等：按 <code>(nodeId, opId)</code> 去重，重复事件不重复计数</li>
+<li>适用于点赞数、未读数、埋点计数这类"可交换"指标</li>
+</ul>
+<blockquote>
+<p>追问：为什么"未读数清零"要用 PN-Counter 而不是直接覆盖？—— 覆盖会丢失其他端在离线期间的增量；PN-Counter 把"已读数"作为减分量，各端独立累加后自然合并。</p>
+</blockquote></div></details>
+<details class="q" id="同记录不同字段被两端各改一次怎么自动合并"><summary><span class="qn">Q11</span><span class="qt">同记录&quot;不同字段被两端各改一次&quot;，怎么自动合并？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>字段级版本：每条记录维护 <code>field -&gt; (value, version, writer)</code>，合并时逐字段比较而非整记录 LWW</li>
+<li>只有同一字段并发修改才判定冲突，其余字段各自保留 → 大幅减少冲突率</li>
+<li>需要记录"字段是否曾被显式设置"（区分未修改与置空）</li>
+<li>仍冲突时按策略：服务端裁决 / 保留两份供用户选择 / 按字段优先级</li>
+</ul>
+<blockquote>
+<p>追问：为什么"整记录 LWW"在表单类业务里体验很差？—— 用户 A 改标题、B 改备注，整记录覆盖会无端丢掉一人的工作；字段级合并把冲突面缩到真正重叠的部分。</p>
+</blockquote></div></details>
+<details class="q" id="怎么验证一套冲突合并规则确实收敛"><summary><span class="qn">Q12</span><span class="qt">怎么验证一套冲突合并规则确实&quot;收敛&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>构造操作序列：多端并发、乱序投递、重复投递、离线后重连、删除与修改并发</li>
+<li>判据：所有端以<strong>任意顺序</strong>应用同一事件集合后，状态逐字段一致（收敛性测试）</li>
+<li>同时检查业务不变量（无重复 ID、墓碑完备、计数正确）</li>
+<li>用属性测试/随机生成事件序列跑几千轮，出问题时输出最小失败序列</li>
+</ul>
+<blockquote>
+<p>追问：为什么"任意顺序"是关键？—— 真实网络只保证最终交付，不保证顺序；只要存在一种顺序让结果不同，线上就必然出现两端不一致。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三跨端-diff"></a>三、跨端 diff</h2>
+<details class="q" id="两端对同一变更算出不同-diff-脚本根因是什么"><summary><span class="qn">Q13</span><span class="qt">两端对同一变更算出不同 diff 脚本，根因是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>根因：身份 key 不一致、比较函数不同、或 diff 算法在"多个等价最短脚本"时选择了不同分支</li>
+<li>最短编辑脚本常不唯一（先删后插 vs 先插后删），各库 tie-break 规则不同</li>
+<li>对齐：固定 diff 库/版本与 tie-break 规则；或由服务端统一下发编辑脚本，端上只执行</li>
+<li>验收：同一新旧数据集在两端输出的 insert/delete/move 序列逐项一致</li>
+</ul>
+<blockquote>
+<p>追问：为什么"服务端下发脚本"在多端更稳？—— 把算法差异收敛到一处，端上只做确定性应用；代价是多一次下发体积与版本协商。</p>
+</blockquote></div></details>
+<details class="q" id="树-diff-里移动为什么比删除插入更难判定"><summary><span class="qn">Q14</span><span class="qt">树 diff 里&quot;移动&quot;为什么比&quot;删除+插入&quot;更难判定？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>移动需要证明"旧树中的节点 X 与新树中的节点 Y 是同一对象"，依赖稳定 ID</li>
+<li>无 ID 时只能靠子树相似度猜测，容易把"内容改了"误判为"移动"，导致状态错挂</li>
+<li>移动还要处理跨父节点、循环（不能把父移到自己的子树下）、以及应用顺序</li>
+<li>工程做法：先按 ID 做集合差（新增/删除），再在剩余节点里比较 <code>parentId</code> 变化标为 move</li>
+</ul>
+<blockquote>
+<p>追问：为什么要检查"循环"？—— 把一个节点移动到自己后代之下会形成环，UI 树或数据树遍历时直接死循环；diff 结果必须在应用前做合法性校验。</p>
+</blockquote></div></details>
+<details class="q" id="结构共享immutable--持久化数据结构对跨端-diff-有什么帮助"><summary><span class="qn">Q15</span><span class="qt">结构共享（immutable + 持久化数据结构）对跨端 diff 有什么帮助？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>不可变模型让"未变更子树"保持同一引用，diff 可用 <code>identity</code> 快速跳过整棵子树</li>
+<li>减少比较次数，也避免"对象被原地改了却没触发 diff"的漏刷新</li>
+<li>与跨端对齐的关系：引用只在进程内有意义，跨端仍要靠稳定 ID；结构共享优化的是端内计算</li>
+<li>代价：写时复制带来分配与内存开销，大列表要控制粒度</li>
+</ul>
+<blockquote>
+<p>追问：为什么"原地改对象"会让 diff 失效？—— 新旧数据源指向同一个对象，比较时"相等"，UI 拿不到变更信号；这也是状态管理框架强调不可变的原因。</p>
+</blockquote></div></details>
+<details class="q" id="大列表跨端-diff-怎么分片又保证结果一致"><summary><span class="qn">Q16</span><span class="qt">大列表跨端 diff 怎么分片又保证结果一致？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>分片键必须稳定（按 ID 哈希或按固定区间），不能按"当前下标"切（插入会让分片漂移）</li>
+<li>每片独立算 diff 并带 <code>sectionKey + baseVersion</code>，服务端与端上按同版本基线比较</li>
+<li>跨片移动要单独处理：在旧片标删除、新片标插入，并归入同一 move 事件</li>
+<li>判据：分片结果拼接后与全量 diff 对拍一致</li>
+</ul>
+<blockquote>
+<p>追问：为什么基线版本必须写进分片？—— 端上可能处于旧版本，若用新基线算 diff 会漏掉中间变更；版本不匹配时应回退到全量拉取。</p>
+</blockquote></div></details>
+<details class="q" id="diff-结果的应用顺序怎么约定"><summary><span class="qn">Q17</span><span class="qt">diff 结果的&quot;应用顺序&quot;怎么约定？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>统一约定：先 delete（按索引倒序，避免下标漂移）→ 再 insert/move（按目标索引升序）；或统一用"稳定 ID 定位"与批次事务，与索引无关</li>
+<li>各 UI 框架的批量更新事务规则不同（UIKit <code>performBatchUpdates</code>、RecyclerView <code>DiffUtil</code>、Flutter <code>Sliver</code>），顺序不对会抛一致性异常</li>
+<li>服务端下发的编辑脚本要带 <code>baseVersion</code>，端上版本不符时拒用</li>
+<li>应用后校验：结果序列与服务端给的新序列逐条一致</li>
+</ul>
+<blockquote>
+<p>追问：为什么"倒序删除"是必要的？—— 正序删除会让后续待删元素的下标整体前移，导致删错或越界；这是索引类编辑脚本的通用规则。</p>
+</blockquote></div></details>
+<details class="q" id="跨端-diff-里字段级变更怎么表达"><summary><span class="qn">Q18</span><span class="qt">跨端 diff 里&quot;字段级变更&quot;怎么表达？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>编辑脚本区分三类：<code>structural</code>（insert/delete/move）与 <code>payload</code>（字段更新），避免把改标题当重建条目</li>
+<li>字段用路径表达（如 <code>/items/{id}/title</code>），各端按同一路径解析</li>
+<li>可选：用 JSON Patch（RFC 6902）作为统一格式，减少自定义协议差异</li>
+<li>应用时先结构后字段，且字段更新要检查目标 ID 仍存在</li>
+</ul>
+<blockquote>
+<p>追问：为什么"先结构后字段"？—— 否则字段更新可能作用到刚被删除的节点上；同时先建好节点能保证后续路径解析成功。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四一致性哈希与分桶"></a>四、一致性哈希与分桶</h2>
+<details class="q" id="一致性哈希在多端分桶里怎么用"><summary><span class="qn">Q19</span><span class="qt">一致性哈希在多端分桶里怎么用？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>场景：多端共享的 CDN 选路、离线包资源分片、灰度分组、服务端节点路由</li>
+<li>环上节点集合由服务端下发并带 <code>version</code>；各端用同一哈希函数与虚拟节点数计算</li>
+<li>扩缩容只影响相邻区间，迁移量约 <code>1/N</code>；关键是<strong>所有端同时使用同一版环</strong>，否则同一 key 落不同节点</li>
+<li>切换时需有"新旧环并存"的过渡窗口，配合双读/双写</li>
+</ul>
+<blockquote>
+<p>追问：为什么"环的版本"必须随数据一起下发？—— 端上缓存的旧环会把请求打到已下线节点；版本不匹配时应主动拉取新环，而不是继续用本地缓存。</p>
+</blockquote></div></details>
+<details class="q" id="ab-实验分组为什么必须用确定性哈希"><summary><span class="qn">Q20</span><span class="qt">AB 实验分组为什么必须用确定性哈希？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>分桶输入 <code>hash(userId + experimentId + salt) % 10000</code>，同一用户任何端、任何次都落同一桶</li>
+<li>用 <code>Random</code> 或 <code>hashCode</code>（带随机种子）会让用户在 iOS/Android 落入不同组，指标失效</li>
+<li>哈希函数必须跨语言一致（常用 MurmurHash3 32 位 / MD5 取前几位），并固定字节编码</li>
+<li>分层实验用不同 salt 保证正交；桶位与实验配置的映射由服务端统一下发</li>
+</ul>
+<blockquote>
+<p>追问：为什么"分层正交"要换 salt 而不是换用户 ID？—— 换 ID 会破坏"同一用户"的语义；换 salt 能在保持用户身份不变的前提下让各层分组独立。</p>
+</blockquote></div></details>
+<details class="q" id="虚拟节点数怎么定跨端为什么要一致"><summary><span class="qn">Q21</span><span class="qt">虚拟节点数怎么定？跨端为什么要一致？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>虚拟节点越多，环上分布越均匀、扩缩容时负载迁移越平滑；代价是元数据体积与计算量</li>
+<li>端上要缓存环数据，虚拟节点过多会增大离线包与内存占用</li>
+<li>各端虚拟节点数与哈希实现必须一致，否则同一 key 计算出的落点不同</li>
+<li>判据：模拟 N 个 key 的分布标准差、扩容时迁移比例、端上内存占用</li>
+</ul>
+<blockquote>
+<p>追问：为什么"端上算环"比"服务端直接返回落点"更常用？—— 省一次请求、离线可用；代价是环版本同步的复杂度，需要用版本号与灰度窗口管理。</p>
+</blockquote></div></details>
+<details class="q" id="灰度分桶与一致性哈希冲突时怎么设计"><summary><span class="qn">Q22</span><span class="qt">灰度分桶与一致性哈希冲突时怎么设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>灰度要"按用户稳定"且"可随时扩量"，一致性哈希要"按 key 稳定落节点"，两者目标不同</li>
+<li>常见做法：两层——先按用户哈希判是否在灰度桶，再对命中者用一致性哈希选节点/配置</li>
+<li>扩量时只调整灰度阈值（如 1%→10%），已命中用户不因阈值变化被移出</li>
+<li>回滚时要保证用户不会在桶间反复横跳（配置带版本与生效时间）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"阈值增大不能把已命中用户移出"？—— 因为阈值变化不改变哈希值，只扩大命中区间；若实现成重新分桶就会造成用户状态反复切换与数据错乱。</p>
+</blockquote></div></details>
+<details class="q" id="各语言哈希实现不同跨端怎么保证分桶一致"><summary><span class="qn">Q23</span><span class="qt">各语言哈希实现不同，跨端怎么保证分桶一致？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>陷阱：Java <code>String.hashCode()</code>、Dart/JS 的实现、Swift <code>Hasher</code>（随机种子）都不同，甚至同语言跨版本会变</li>
+<li>方案：协议层指定确定性哈希（MurmurHash3 x86_32 / FNV-1a / SHA-256 截取），各端用经过测试向量验证的实现</li>
+<li>输入统一为 UTF-8 字节 + 固定分隔符，数值统一为字符串</li>
+<li>验收：固定 key 集合在各端算出相同桶号（契约测试进 CI）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"Swift Hasher"绝对不能用于分桶？—— 它每个进程使用随机种子，同一字符串两次运行哈希值都不同；设计上就是为了防止哈希洪水，不是稳定哈希。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五共享状态与配额"></a>五、共享状态与配额</h2>
+<details class="q" id="登录态在多端同步算法层要注意什么"><summary><span class="qn">Q24</span><span class="qt">登录态在多端同步，算法层要注意什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>Token 刷新是典型并发竞态：多端同时用旧 refreshToken 刷新，后到者可能拿到已失效的 token</li>
+<li>机制：服务端支持单次刷新后的宽限期（旧 token 短暂仍可用）或返回同一新 token；端上用"单飞"合并并发刷新</li>
+<li>登出/踢下线事件要带单调 seq 与生效时间，端上按序应用并清理本地缓存</li>
+<li>状态表达用"覆盖 + 版本"，不用累加或本地时间判断</li>
+</ul>
+<blockquote>
+<p>追问：为什么"端上各自判断 token 是否过期"不可靠？—— 设备时钟不同步，可能提前刷新（浪费）或延后刷新（请求失败）；应以服务端返回的过期时间与错误码为准。</p>
+</blockquote></div></details>
+<details class="q" id="多端共享配额怎么算才不会超发"><summary><span class="qn">Q25</span><span class="qt">多端共享配额怎么算才不会超发？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>端上任何计数都不权威；必须由服务端原子扣减（<code>INCR</code> + Lua / 事务）并返回剩余额度</li>
+<li>离线期间的"预占"要有上限与过期，重连后与服务端对账冲正</li>
+<li>端上展示的剩余额度是缓存值，需标注时效并允许刷新</li>
+<li>判据：并发/离线/多设备三类场景下，总消耗量不超过配额</li>
+</ul>
+<blockquote>
+<p>追问：为什么"预占"要设过期时间？—— 设备可能长期离线或卸载，永久预占会锁死额度；过期释放配合对账能把误差限制在可控窗口内。</p>
+</blockquote></div></details>
+<details class="q" id="状态机在多端怎么保证转移一致"><summary><span class="qn">Q26</span><span class="qt">状态机在多端怎么保证转移一致？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>转移事件带 <code>(entityId, fromState, toState, version)</code>，端上只在当前状态 == fromState 且 version 连续时应用</li>
+<li>不匹配则判定缺口或并发冲突 → 拉取服务端权威状态重新对齐</li>
+<li>用覆盖语义（直接设成 toState）而非"按事件推演"，避免事件丢失导致状态错</li>
+<li>每个中间态必须有超时/取消的兜底转移，且各端超时规则一致</li>
+</ul>
+<blockquote>
+<p>追问：为什么"按事件推演"风险高？—— 任一事件丢失或乱序都会让端上状态永久偏离；直接采用服务端给出的目标状态，配合版本校验，收敛性更容易保证。</p>
+</blockquote></div></details>
+<details class="q" id="埋点去重在多端怎么做"><summary><span class="qn">Q27</span><span class="qt">埋点去重在多端怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>每条事件生成 <code>eventId</code>（UUID）并持久化到发送成功；重试复用同一 ID</li>
+<li>服务端按 <code>(userId, eventId)</code> 去重，窗口需覆盖最长重试周期</li>
+<li>跨端同账号的"同一操作"是否算两次，要在埋点口径里明确（通常按设备分别计）</li>
+<li>曝光类事件用 <code>(页面/组件 ID + 曝光序号 + 设备)</code> 构造稳定键，防重复曝光计数</li>
+</ul>
+<blockquote>
+<p>追问：为什么去重窗口不能太短？—— 弱网/离线上报可能延迟数小时；窗口短于延迟就会把迟到事件当成新事件重复计入。</p>
+</blockquote></div></details>
+<details class="q" id="失败重试的退避算法在多端怎么对齐"><summary><span class="qn">Q28</span><span class="qt">失败重试的退避算法在多端怎么对齐？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>指数退避 + 抖动（jitter）：<code>delay = min(base·2^k, cap) · random(0.5~1)</code>；抖动避免多端同时重试造成惊群</li>
+<li>各端参数（base/cap/最大次数/哪些错误可重试）由配置下发，避免端版本差异</li>
+<li>服务端下发 <code>Retry-After</code> 时优先采用；不可重试错误（4xx 参数错）立即终止并上报</li>
+<li>退避计时用单调时钟，后台恢复不追补全部重试</li>
+</ul>
+<blockquote>
+<p>追问：为什么"抖动"在多端比单端更重要？—— 一次服务端故障会让所有设备在同一时刻失败，若退避无抖动，恢复瞬间百万级请求同时打回，可能二次击垮服务。</p>
+</blockquote></div></details>
+<details class="q" id="离线队列的重放顺序怎么定"><summary><span class="qn">Q29</span><span class="qt">离线队列的重放顺序怎么定？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>按"本地生成序号 + 依赖关系"排序：有依赖的操作（先创建再修改）必须串行，无依赖可并发</li>
+<li>重放前先追平服务端状态（rebase），冲突项按预定义策略处理或提示用户</li>
+<li>每条操作带幂等键与 <code>baseVersion</code>，版本不符时标记为需人工/重新编辑</li>
+<li>成功后按序出队，失败保留并整体重试（不能跳过中间项）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"不能跳过中间项"？—— 后续操作可能依赖被跳过项的产物（如引用其 ID）；跳过会造成引用悬空，且错误难以回溯。</p>
+</blockquote></div></details>
+<details class="q" id="端云分工里哪些判定必须由服务端算"><summary><span class="qn">Q30</span><span class="qt">端云分工里，哪些判定必须由服务端算？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>三类必须服务端：① 需要全局状态（配额、唯一性、排行榜、去重）；② 涉及安全/合规裁决（权限、风控、签名验证）；③ 需要权威时钟（LWW 时间戳、TTL、过期）</li>
+<li>端上适合：与本地交互强相关、可降级的计算（列表过滤、本地排序、UI diff、临时缓存、预览态）</li>
+<li>端上结果一律标注为"本地/可能过期"，服务端结果才作为最终态</li>
+<li>验收：模拟端上给出错误/伪造结果，验证服务端能拒绝且不污染数据</li>
+</ul>
+<blockquote>
+<p>追问：为什么"端上算的排序"也要服务端给 sortKey？—— 端上可以自己排，但排序依据（权重、时间、置顶规则）必须同源，否则两端顺序不同且无法解释给用户。</p>
+</blockquote>
+<h1 id="附录--收敛方案机制实现与故障演练">附录 · 收敛方案、机制实现与故障演练</h1>
+<blockquote>
+<p><strong>本附录定位</strong>：正文给"参考要点 + 追问"，附录给<strong>能进设计评审的材料</strong>——端 A ↔ 服务端 ↔ 端 B 时序、状态与字段、收敛/一致性判据、可复用机制骨架、演练剧本。<br>
+顺序：附录 A 逐题方案深挖（Q01~Q30）→ 附录 B 十二个关键机制实现 → 附录 C 补充跨端题 20 道 → 附录 D 收敛性验证与失效场景库 → 附录 E 故障演练剧本与评审清单。<br>
+中级判据：每题必须能回答「<strong>乱序 / 重复 / 离线三种输入下结果是否收敛</strong>」与「<strong>收敛性怎么验证</strong>」。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-a--逐题方案深挖对应-q01q30"></a>附录 A · 逐题方案深挖（对应 Q01~Q30）</h2>
+<div class="md"><blockquote>
+<p>每题统一给：时序/结构 → 状态与字段 → 收敛规则 → 度量与验证 → 失效场景 → 追问。</p>
+</blockquote></div>
+<details class="q" id="a1-增量同步q01q06"><summary><span class="qt">A.1 增量同步（Q01~Q06）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--游标同步处理不了旧记录被修改">A-Q01 · 游标同步处理不了"旧记录被修改"</h4>
+<pre><code>端 A 水位 seq=100 → 服务端把 id=7（seq=12 创建）的标题改了，新事件 seq=101
+纯创建游标：只拉 seq&gt;100 且 createdSeq&gt;100 的记录 → id=7 不在区间 → 漏变更
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>做法</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>双水位</td>
+<td><code>created<wbr>Cursor</code> + <code>updated<wbr>Cursor</code>，各记录维护 createdAt/updatedAt</td>
+<td>两类事件要分别去重</td>
+</tr>
+<tr>
+<td>变更日志（CDC/oplog）</td>
+<td>每条带 <code>(seq, entity<wbr>Id, version, op)</code></td>
+<td>服务端需保留日志窗口</td>
+</tr>
+<tr>
+<td>定期全量对账</td>
+<td>快照 diff 兜底</td>
+<td>流量大、发现晚</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：修改类事件带 <code>version</code>，端上用 <code>version &lt;= local.version[id]</code> 跳过；水位缺口或长时间未同步触发一次快照拉取。<br>
+<strong>度量 / 验证</strong>：注入"旧记录更新"用例，两端收敛后字段一致率 100%；漏变更数 = 0；快照触发次数可观测。<br>
+<strong>失效场景</strong>：日志窗口短于端上离线时长 → 补拉拿不到完整历史，必须靠快照兜底。</p>
+<blockquote>
+<p>追问：为什么"双水位"仍不如变更日志？—— 一条记录可能被多次修改，双水位只能定位"最新更新位置"，中间版本与删除事件仍会丢；变更日志保留操作语义。</p>
+</blockquote>
+<h4 id="a-q02--版本向量">A-Q02 · 版本向量</h4>
+<pre><code>V1 = {A:3, B:2}   V2 = {A:3, B:3}  → V2 支配 V1（后者更新）
+V1 = {A:4, B:2}   V3 = {A:3, B:3}  → 各有大小 → 并发冲突
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>单一 version</th>
+<th>版本向量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>判新旧</td>
+<td>可以</td>
+<td>可以</td>
+</tr>
+<tr>
+<td>判并发</td>
+<td>不可以</td>
+<td>可以</td>
+</tr>
+<tr>
+<td>元数据</td>
+<td>1 个数</td>
+<td>随设备数增长</td>
+</tr>
+<tr>
+<td>成员管理</td>
+<td>无需</td>
+<td>设备注销后需裁剪</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：所有分量 ≥ 则前者更新；各有大小则并发 → 走字段级合并或交给用户；向量随每次写操作附带，服务端与端上用同一比较函数（契约向量）。<br>
+<strong>度量 / 验证</strong>：构造并发写用例，判为冲突而非静默覆盖；设备增减后向量裁剪不影响判定。<br>
+<strong>失效场景</strong>：设备 ID 复用会让两个写入者共用分量，把并发误判成先后 → 设备 ID 必须全局唯一且不复用。</p>
+<blockquote>
+<p>追问：为什么版本向量需要"裁剪"？—— 用户换机、注销设备会留下永久分量，向量随历史设备数线性增长；裁剪要保留"已合并到哪一版"的摘要，不能简单删分量。</p>
+</blockquote>
+<h4 id="a-q03--增量缺口检测与补齐">A-Q03 · 增量缺口检测与补齐</h4>
+<pre><code>收到 seq=105，本地 lastApplied=102 → 缺 103/104 → 105 进 buffer
+并发：from=103 补拉 → 按序应用 103,104,105 → 水位推进到 105
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>组件</th>
+<th>要求</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单调 seq</td>
+<td>服务端全局（或分片内）单调</td>
+</tr>
+<tr>
+<td>缓冲区</td>
+<td>有上限与超时，超限降级全量快照</td>
+</tr>
+<tr>
+<td>幂等集合</td>
+<td>已应用 seq 去重，防重复下发</td>
+</tr>
+<tr>
+<td>水位持久化</td>
+<td>与应用状态同事务</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：只有连续应用成功才推进水位；补拉失败的指数退避由配置统一下发。<br>
+<strong>度量 / 验证</strong>：注入乱序/重复/缺口三类事件，收敛后状态一致率 100%；缓冲区积压峰值可监控。<br>
+<strong>失效场景</strong>：seq 合法跳号（服务端过滤/撤回）被误判为永久缺口 → 需服务端返回 <code>expectedNext</code> 或显式缺口标记。</p>
+<blockquote>
+<p>追问：为什么缓冲区必须有上限？—— 一个长期缺口会让后续事件无限堆积，最终 OOM；超限改用快照重同步是"用一次大拉取换内存可控"。</p>
+</blockquote>
+<h4 id="a-q04--增量压缩算法选择">A-Q04 · 增量压缩算法选择</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类别</th>
+<th>适用</th>
+<th>约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>字段级差量</td>
+<td>结构化实体、schema 稳定</td>
+<td>字段字典与版本一致，各端解析相同</td>
+</tr>
+<tr>
+<td>二进制差分</td>
+<td>离线包、资源文件</td>
+<td>块大小/哈希/补丁版本对齐（见 L1 A-Q11）</td>
+</tr>
+<tr>
+<td>协议压缩</td>
+<td>通用文本</td>
+<td>gzip/brotli 参数与字典版本一致</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：补丁应用后必须校验整体摘要；压缩不改变逻辑内容；弱网优先"少传"（分页、按需字段、只下发 sortKey）而非"压缩"。<br>
+<strong>度量 / 验证</strong>：同一批变更在各端解压/应用后状态哈希一致；省流量比例与 CPU 增量成对统计。<br>
+<strong>失效场景</strong>：各端 brotli 字典版本不同导致解码结果差异；压缩后的字节被当作哈希输入造成跨端摘要分叉。</p>
+<blockquote>
+<p>追问：为什么"少传"优先于"压缩"？—— 不产生的数据既不耗流量也不耗 CPU；压缩是"已经决定要传"之后才谈的优化，且会引入新的版本对齐面。</p>
+</blockquote>
+<h4 id="a-q05--至少一次语义落地">A-Q05 · "至少一次"语义落地</h4>
+<pre><code>链路：发送失败重试（保证不丢）→ 服务端可能收到两次（必然可能重复）
+端上：按 (seq / eventId) 幂等集合去重；状态表达用&quot;覆盖&quot;（设值）而非&quot;累加&quot;（+1）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>操作类型</th>
+<th>表达</th>
+<th>重复到达</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>设标题 / 状态</td>
+<td><code>set(field, value)</code></td>
+<td>幂等</td>
+</tr>
+<tr>
+<td>点赞 / 收藏</td>
+<td><code>set(member, bool)</code></td>
+<td>幂等</td>
+</tr>
+<tr>
+<td>计数 +1</td>
+<td>必须带 <code>op<wbr>Id</code></td>
+<td>去重集合挡住</td>
+</tr>
+<tr>
+<td>未同步快照</td>
+<td>覆盖式</td>
+<td>幂等</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：定期与服务端快照对账，修正长期运行后的状态漂移；去重集合按最长重试周期设 TTL。<br>
+<strong>度量 / 验证</strong>：重放 100 次同一事件，状态偏差 = 0；离线提交成功率 ≥ 99%（埋 <code>queued/submitted/rejected</code>）。<br>
+<strong>失效场景</strong>：去重集合过期后旧事件重放 → 累加类被重复计数；靠业务唯一约束或快照对账兜底。</p>
+<blockquote>
+<p>追问：为什么"累加"必须单独处理？—— 覆盖语义天然幂等，而累加每一次到达都改变状态；只要链路是"至少一次"，累加就必须带操作 ID 才能收敛。</p>
+</blockquote>
+<h4 id="a-q06--离线多端操作的重放顺序">A-Q06 · 离线多端操作的重放顺序</h4>
+<pre><code>端 A 离线产生 [a1,a2]，端 B 离线产生 [b1]，服务端已有 [s1,s2]
+顺序：先按 serverSeq 应用服务端事件 → 追平 → 按本地 op 序号/依赖 rebase 本地队列
+     → 冲突项用版本向量判并发 → 能自动合并则合并 → 成功后清空本地队列
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>风险</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>依赖被破坏</td>
+<td>操作带 <code>base<wbr>Version + deps</code>，版本不符标 NEEDS_MERGE</td>
+</tr>
+<tr>
+<td>本地队列清空过早</td>
+<td>只在服务端确认后清空</td>
+</tr>
+<tr>
+<td>顺序不可复现</td>
+<td>本地序号持久化，重放使用同一序列</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛判据</strong>：两端重放同一事件集合后状态逐字段一致（与顺序无关的部分用 CRDT，有关的部分用统一 seq 定序）。<br>
+<strong>度量 / 验证</strong>：属性测试随机生成离线序列，任意置换下收敛；本地队列失败保留率 100%。<br>
+<strong>失效场景</strong>：设备时间参与本地排序 → 两端排序不同 → 重放结果不同；本地序号必须单调且持久化。</p>
+<blockquote>
+<p>追问：为什么"先追平再 rebase"？—— 离线期间服务端状态已变，按旧 <code>baseVersion</code> 直接提交要么被拒要么覆盖他人改动；追平后重放才能保留用户意图。</p>
+</blockquote></div></details>
+<details class="q" id="a2-冲突合并q07q12"><summary><span class="qt">A.2 冲突合并（Q07~Q12）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q07--lww-为什么会旧覆盖新">A-Q07 · LWW 为什么会"旧覆盖新"</h4>
+<pre><code>端 A 时钟慢 5 分钟，10:00 写入 v_A(ts=09:55)
+端 B 时钟正常，09:58 写入 v_B(ts=09:58)
+按 ts 取大 → v_B 胜，但真实更晚的是 v_A → 用户新写被旧内容覆盖
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>缓解</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>换时钟源</td>
+<td>服务端接收序号 / Lamport 时钟代替客户端时间</td>
+</tr>
+<tr>
+<td>tiebreaker</td>
+<td><code>(server<wbr>Seq, node<wbr>Id)</code> 全序，避免同 seq 漂移</td>
+</tr>
+<tr>
+<td>删除优先</td>
+<td>多数系统让删除获胜，并保留墓碑</td>
+</tr>
+<tr>
+<td>显式冲突</td>
+<td>无法判定时不静默覆盖</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：所有端用同一裁决函数，输入只含服务端 seq 与 nodeId。<br>
+<strong>度量 / 验证</strong>：构造"A 慢时钟后写、B 快时钟先写"，最终值应为 A 的写入；重放一致率 100%。<br>
+<strong>失效场景</strong>：老端仍上报客户端时间戳 → 新老端裁决口径不一致；需能力位 + baseline 兼容期。</p>
+<blockquote>
+<p>追问：为什么"删除优先"要配墓碑？—— 若删除事件过期后被清理，一次迟到的旧"新增/修改"会让已删元素复活；墓碑是删除语义的长期证据。</p>
+</blockquote>
+<h4 id="a-q08--crdt-为什么能收敛">A-Q08 · CRDT 为什么能收敛</h4>
+<pre><code>合并函数 merge 满足：交换律 merge(a,b)=merge(b,a)、结合律、幂等 merge(a,a)=a
+→ 状态构成半格(join-semilattice)，任意顺序/重复的 join 序列收敛到最小上界
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>传递内容</th>
+<th>要求</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>状态型 CvRDT</td>
+<td>整个状态</td>
+<td>merge 为 join，状态可全量传</td>
+</tr>
+<tr>
+<td>操作型 CmRDT</td>
+<td>操作</td>
+<td>操作可交换 + 因果投递</td>
+</tr>
+</tbody>
+</table></div>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>典型</th>
+<th>结构</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>G-Counter</td>
+<td>每节点分量取 max，求和</td>
+</tr>
+<tr>
+<td>PN-Counter</td>
+<td>两个 G-Counter</td>
+</tr>
+<tr>
+<td>LWW-Register</td>
+<td><code>(ts, node<wbr>Id)</code> 取大</td>
+</tr>
+<tr>
+<td>OR-Set</td>
+<td>add 带唯一 tag，remove 只删已观察 tag</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：同一操作集合、任意置换、任意重复 → 状态逐字段一致。<br>
+<strong>度量 / 验证</strong>：属性测试数千轮随机序列；不一致率目标 0；元数据增长速率可观测。<br>
+<strong>失效场景</strong>：CRDT 无法表达全局不变量（如"余额不能为负"），这类约束必须回到服务端强一致。</p>
+<blockquote>
+<p>追问：为什么"交换律"是核心？—— 多端投递顺序不可控，只要合并可交换，顺序就不再影响结果；结合律保证分批合并等价，幂等保证重复投递无害。</p>
+</blockquote>
+<h4 id="a-q09--lww-element-set-vs-or-set">A-Q09 · LWW-Element-Set vs OR-Set</h4>
+<pre><code>场景：端 A 删除元素 x；端 B 并发地重新添加 x
+LWW-Element-Set：比较 add/remove 时间戳，较新者胜 → 常丢掉一次写入
+OR-Set：add 生成新 tag，remove 只删&quot;当时观察到的 tag&quot; → 并发 add 存活（add-wins）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>LWW-Element-Set</th>
+<th>OR-Set</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>元数据</td>
+<td>每元素两个时间戳</td>
+<td>每元素一组 tag</td>
+</tr>
+<tr>
+<td>并发 add/remove</td>
+<td>丢一次</td>
+<td>保留 add</td>
+</tr>
+<tr>
+<td>墓碑</td>
+<td>需保留</td>
+<td>需保留 + GC</td>
+</tr>
+<tr>
+<td>实现难度</td>
+<td>低</td>
+<td>中</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：tag 全局唯一（含 nodeId + 本地序号），remove 携带"已观察 tag 集合"；合并为 tag 集合并集减已删集合。<br>
+<strong>度量 / 验证</strong>：删除与添加并发用例，OR-Set 保留元素且两端一致；墓碑 GC 后结果不变。<br>
+<strong>失效场景</strong>：tag 生成不唯一（时间戳 + 设备复用）→ 两个 add 被误判为同一个；GC 过早删掉仍被引用的 tag。</p>
+<blockquote>
+<p>追问：为什么 OR-Set 叫"更善意"？—— 它倾向保留信息而不是丢弃一次写入；在协同场景里，多保留一项通常比凭空丢失一项更容易被用户接受。</p>
+</blockquote>
+<h4 id="a-q10--计数类离线合并">A-Q10 · 计数类离线合并</h4>
+<pre><code>错误：各端同步&quot;当前值&quot;（A=5、B=7 互相覆盖 → 必丢增量）
+正确：同步操作或按节点分量 G-Counter {A:3, B:4}，merge = 逐分量 max，value = Σ
+减法：PN-Counter = (inc: G-Counter, dec: G-Counter)
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>要求</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>幂等</td>
+<td>按 <code>(node<wbr>Id, op<wbr>Id)</code> 去重</td>
+</tr>
+<tr>
+<td>分量稳定</td>
+<td>nodeId 唯一不复用</td>
+</tr>
+<tr>
+<td>收敛</td>
+<td>逐分量 max 天然满足三律</td>
+</tr>
+<tr>
+<td>适用</td>
+<td>点赞数、未读数、埋点计数</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量 / 验证</strong>：多端并发各 +N 次，最终值 = 总操作数；重放 100 次偏差 = 0。<br>
+<strong>失效场景</strong>：把"未读清零"实现成覆盖当前值 → 与其他端的增量互相覆盖；清零必须走 <code>dec</code> 分量。</p>
+<blockquote>
+<p>追问：为什么"同步当前值"必丢？—— 值是对历史的压缩，两端各自压缩后再互相同步，没有信息能还原被覆盖的增量；同步操作/分量才保留了可合并的信息。</p>
+</blockquote>
+<h4 id="a-q11--字段级合并">A-Q11 · 字段级合并</h4>
+<pre><code>记录 R：{title: (v, version, writer), cover: (v, version, writer), ...}
+端 A 改 title、端 B 改 cover → 逐字段比较，各自保留 → 0 冲突
+两端同改 title → 仅该字段判冲突
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>要点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>显式设置标记</td>
+<td>区分"未修改"与"置空"</td>
+</tr>
+<tr>
+<td>字段版本</td>
+<td>服务端 seq，不用客户端时间</td>
+</tr>
+<tr>
+<td>冲突策略</td>
+<td>服务端裁决 / 保留两份 / 按字段优先级</td>
+</tr>
+<tr>
+<td>契约</td>
+<td>字段字典 + 合并策略版本</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：同一记录的字段集合固定；未知字段按 schema 版本处理（忽略或保留）。<br>
+<strong>度量 / 验证</strong>：自动合并率 ≥ 99%、人工介入率 ≤ 1%；构造"同字段并发"用例验证确实进入冲突层。<br>
+<strong>失效场景</strong>：把 <code>null</code> 当"未修改"会让"清空字段"的操作丢失；必须区分三态（未设置/置空/有值）。</p>
+<blockquote>
+<p>追问：为什么字段级合并能大幅降冲突率？—— 真实业务里两端同时改同一字段的概率远低于改同一记录；整记录 LWW 把"改不同字段"也判成冲突，浪费了可自动合并的空间。</p>
+</blockquote>
+<h4 id="a-q12--验证一套合并规则收敛">A-Q12 · 验证一套合并规则"收敛"</h4>
+<pre><code>构造：多端并发 × 乱序投递 × 重复投递 × 离线后重连 × 删除/修改并发
+断言：① 所有端以任意顺序应用同一事件集合后状态逐字段一致
+     ② 业务不变量成立（无重复 ID、墓碑完备、计数正确）
+     ③ 输出最小失败序列（shrinking）便于复现
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>手段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>固定用例</td>
+<td>人工构造边界序列</td>
+</tr>
+<tr>
+<td>属性测试</td>
+<td>随机生成几千轮序列</td>
+</tr>
+<tr>
+<td>最小复现</td>
+<td>失败后自动 shrink</td>
+</tr>
+<tr>
+<td>线上回放</td>
+<td>真实事件序列双跑 diff</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量 / 验证</strong>：收敛一致率 100%、最小失败序列可复现、属性测试覆盖率（事件类型组合）。<br>
+<strong>失效场景</strong>：只测"顺序投递" → 乱序下不收敛的规则被漏过；只测"两端" → 三端并发的组合没覆盖。</p>
+<blockquote>
+<p>追问：为什么必须输出"最小失败序列"？—— 随机几千轮的原始序列太长，无法人工定位；shrink 到 3~5 个操作后，一眼能看出是哪条规则破坏了交换律。</p>
+</blockquote></div></details>
+<details class="q" id="a3-跨端-diffq13q18"><summary><span class="qt">A.3 跨端 diff（Q13~Q18）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q13--两端算出不同-diff-脚本">A-Q13 · 两端算出不同 diff 脚本</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>根因</th>
+<th>表现</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>身份 key 不一致</td>
+<td>一端按 ID、一端按内容 → 编辑被判成删除+新增</td>
+</tr>
+<tr>
+<td>比较函数不同</td>
+<td><code>null/<wbr>缺失</code>、浮点、Unicode 归一化差异</td>
+</tr>
+<tr>
+<td>最短编辑脚本不唯一</td>
+<td>先删后插 vs 先插后删，各库 tie-break 不同</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code>同一 old=[A,B,C] → new=[B,C,D]
+脚本甲：delete(0) + insert(3,D)
+脚本乙：insert(0,D) + delete(1,A)   // 等价最短，但应用顺序不同
+</code></pre>
+<p><strong>收敛规则</strong>：固定 diff 库/版本与 tie-break 规则（如"先 delete 倒序、再 insert 升序"）；或由服务端统一下发编辑脚本，端上只执行；脚本带 <code>baseVersion</code>。<br>
+<strong>度量 / 验证</strong>：同一新旧数据集在两端输出的 insert/delete/move 序列逐项一致；应用后结果序列一致。<br>
+<strong>失效场景</strong>：各端自行升级 diff 库版本 → 同一数据产出不同脚本；版本必须进协议并灰度。</p>
+<blockquote>
+<p>追问：为什么"服务端下发脚本"能根治？—— 端上不再做可能产生多解的计算，只剩确定性执行；代价是脚本体积与 <code>baseVersion</code> 校验。</p>
+</blockquote>
+<h4 id="a-q14--树-diff-里的移动">A-Q14 · 树 diff 里的"移动"</h4>
+<pre><code>工程做法：
+① 按 ID 做集合差 → 新增集合 / 删除集合（不依赖顺序）
+② 剩余节点比较 parentId 变化 → 标 move
+③ 检查循环（不能把父移到自己子树下）
+④ 输出有序脚本：先建父后建子
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>难点</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>移动需证明同一对象</td>
+<td>必须稳定 ID</td>
+</tr>
+<tr>
+<td>跨父移动</td>
+<td>用 <code>parent<wbr>Id</code> 变化显式表达</td>
+</tr>
+<tr>
+<td>无 ID 猜测</td>
+<td>禁止；内容相似度会误判"改内容"为"移动"</td>
+</tr>
+<tr>
+<td>状态错挂</td>
+<td>移动前后保持同一 ID 的实例引用</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：新旧树各端按同一 ID 集合与同一 parentId 比较函数处理；move 事件含 <code>(id, fromParent, toParent, index)</code>。<br>
+<strong>度量 / 验证</strong>：跨父移动、循环移动、同层重排用例各端脚本一致。<br>
+<strong>失效场景</strong>：ID 为 JS Number 且超 2^53 → 两个节点被误判为同一 ID → 移动判定错误。</p>
+<blockquote>
+<p>追问：为什么"先集合差、再比较 parentId"比直接 LCS 更稳？—— LCS 对树结构需要定义"相等"与"顺序"，分支多解；ID 集合差是唯一确定的，剩下只需处理父关系。</p>
+</blockquote>
+<h4 id="a-q15--结构共享immutable--持久化数据结构">A-Q15 · 结构共享（immutable + 持久化数据结构）</h4>
+<pre><code>端内优化：未变更子树保持同一引用 → diff 可用 identity 快速跳过整棵子树
+跨端限制：引用只在进程内有意义，跨端仍必须靠稳定 ID
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>收益</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>比较次数大幅下降</td>
+<td>写时复制带来分配与内存开销</td>
+</tr>
+<tr>
+<td>避免"原地改了却没触发 diff"</td>
+<td>大列表需控制粒度（分片）</td>
+</tr>
+<tr>
+<td>便于回滚与快照</td>
+<td>各端实现不同，不能作为跨端契约</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：结构共享只优化端内计算；跨端 diff 输出仍以 ID 与编辑脚本为准。<br>
+<strong>度量 / 验证</strong>：大列表 diff 耗时下降可度量；开启/关闭结构共享后脚本输出一致。<br>
+<strong>失效场景</strong>：把"引用相等"当跨端身份 → 两端对象地址不同，判定全错。</p>
+<blockquote>
+<p>追问：为什么"避免原地修改"也算跨端收益？—— 原地改会让端内 diff 漏刷新，进而让端上状态与服务端脚本基线不一致；不可变模型让基线可复现。</p>
+</blockquote>
+<h4 id="a-q16--大列表分片-diff">A-Q16 · 大列表分片 diff</h4>
+<pre><code>分片键 = hash(id) % S 或按固定 ID 区间（不能按当前下标，插入会漂移）
+每片带 (sectionKey, baseVersion) 独立 diff
+跨片移动：旧片标 delete、新片标 insert，归入同一 move 事件
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>要求</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>分片稳定</td>
+<td>按 ID 哈希/固定区间</td>
+</tr>
+<tr>
+<td>基线一致</td>
+<td>服务端与端上按同版本比较</td>
+</tr>
+<tr>
+<td>拼接一致</td>
+<td>分片结果与全量 diff 对拍</td>
+</tr>
+<tr>
+<td>跨片移动</td>
+<td>单独事件，不能丢一半</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：分片数 S 与哈希函数版本写进协议；各端用同一 S 计算归属。<br>
+<strong>度量 / 验证</strong>：分片拼接结果 = 全量 diff 结果；跨片移动后 ID 不重复、不丢失。<br>
+<strong>失效场景</strong>：一端按 64 片、一端按 128 片 → 同一 ID 落不同片，脚本完全对不上。</p>
+<blockquote>
+<p>追问：为什么不能按"当前下标"切？—— 列表头部插入一条会让所有元素的下标变化，分片整体漂移，baseVersion 失去意义。</p>
+</blockquote>
+<h4 id="a-q17--diff-脚本的应用顺序">A-Q17 · diff 脚本的应用顺序</h4>
+<pre><code>统一约定：① delete（按旧索引倒序，避免下标漂移）
+         ② insert / move（按目标索引升序）
+         ③ 字段更新（按 ID 定位，与索引无关）
+各 UI 框架批量事务：UIKit performBatchUpdates / RecyclerView DiffUtil / Flutter Sliver
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>风险</th>
+<th>后果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>顺序不一致</td>
+<td>一端抛一致性异常、另一端得到错误序列</td>
+</tr>
+<tr>
+<td>用索引定位字段更新</td>
+<td>删除后索引失效，更新挂到错误项</td>
+</tr>
+<tr>
+<td>版本不符</td>
+<td>用旧脚本套新基线 → 结果错乱</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：脚本带 <code>baseVersion</code>，端上版本不符拒用并重新拉取；应用后校验结果序列与服务端新序列逐条一致。<br>
+<strong>度量 / 验证</strong>：构造连续删除+插入用例，各端应用后序列哈希一致；框架异常次数 = 0。<br>
+<strong>失效场景</strong>：端上 UI 框架对批量更新的事务规则不同（尤其 move + delete 混合），需要端适配层把脚本翻译成各框架能接受的顺序。</p>
+<blockquote>
+<p>追问：为什么"先 delete 倒序"？—— 从后往前删不会改变前面元素的下标；正序删会让后续索引全部偏移，是 UI 批量更新最常见的崩溃来源。</p>
+</blockquote>
+<h4 id="a-q18--字段级变更表达">A-Q18 · 字段级变更表达</h4>
+<pre><code>structural: insert / delete / move（改结构）
+payload   : update（改字段，路径 /items/{id}/title）
+可选：JSON Patch RFC 6902 作为统一格式
+应用顺序：先结构后字段；字段更新前检查目标 ID 仍存在
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>表达</th>
+<th>优点</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>自定义路径</td>
+<td>紧凑</td>
+<td>路径语法各端解析需一致</td>
+</tr>
+<tr>
+<td>JSON Patch</td>
+<td>标准、库多</td>
+<td>数组索引语义易与并发冲突</td>
+</tr>
+<tr>
+<td>整项替换</td>
+<td>简单</td>
+<td>把改标题当重建，状态丢失</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：路径中的 ID 一律字符串；<code>null/缺失</code> 语义固定；字段字典带版本。<br>
+<strong>度量 / 验证</strong>：改标题只产生 <code>update</code> 不产生重建；同一脚本各端应用后状态哈希一致。<br>
+<strong>失效场景</strong>：JSON Patch 用数组下标定位，而另一端刚删除了前面元素 → 更新落到错误项；跨端应优先用 ID 路径。</p>
+<blockquote>
+<p>追问：为什么"先结构后字段"？—— 字段更新的目标可能在结构变更里刚被创建，或刚被删除；先定结构再更新，且更新时校验目标存在，结果才确定。</p>
+</blockquote></div></details>
+<details class="q" id="a4-一致性哈希与分桶q19q23"><summary><span class="qt">A.4 一致性哈希与分桶（Q19~Q23）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q19--一致性哈希在多端分桶">A-Q19 · 一致性哈希在多端分桶</h4>
+<pre><code>环数据由服务端下发并带 version：{nodes:[{id,weight,vnodes}], hash, version}
+各端用同一哈希函数与虚拟节点数计算 key → 顺时针找第一个节点
+扩缩容只影响相邻区间，迁移量 ≈ 1/N
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>风险</th>
+<th>对策</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>各端环版本不同</td>
+<td>同一 key 落不同节点；需"新旧环并存"过渡窗口</td>
+</tr>
+<tr>
+<td>哈希实现不同</td>
+<td>指定 Murmur3 + 固定字节编码</td>
+</tr>
+<tr>
+<td>离线端无新环</td>
+<td>缓存旧环并标"可能过期"，恢复后拉取</td>
+</tr>
+<tr>
+<td>切换瞬间</td>
+<td>双读/双写，按用户桶切</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：环 <code>version</code> 单调；所有端在同一生效时间后使用新环；过渡期结果按环版本分流并可归因。<br>
+<strong>度量 / 验证</strong>：模拟 N 个 key 的分布标准差 ≤ 均值 10%；扩容迁移比例 ≈ 1/(N+1)；跨端落点一致率 100%。<br>
+<strong>失效场景</strong>：端上缓存环但没带版本 → 服务端已扩容，端上仍按旧环算，请求打到已下线节点。</p>
+<blockquote>
+<p>追问：为什么扩缩容要"过渡窗口"？—— 端版本碎片化下发有延迟，一步切环必然出现"同一 key 两端落不同节点"；双读双写让两种结果都被接受，直到收敛。</p>
+</blockquote>
+<h4 id="a-q20--ab-分桶的确定性哈希">A-Q20 · AB 分桶的确定性哈希</h4>
+<pre><code>bucket = murmur3_32(utf8(userId + &quot;|&quot; + experimentId + &quot;|&quot; + salt)) % 10000
+配置下发桶区间 [(start,end,variant)]；扩量只调区间，不改哈希与 salt
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>错误做法</th>
+<th>后果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Random</code> 分配</td>
+<td>重装即换桶，实验数据污染</td>
+</tr>
+<tr>
+<td>语言内置 hashCode</td>
+<td>跨端落不同桶</td>
+</tr>
+<tr>
+<td>用设备 ID 与账号 ID 混用</td>
+<td>登录前后换桶</td>
+</tr>
+<tr>
+<td>扩量换 salt</td>
+<td>已曝光用户重新洗牌</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：明确分桶主体（账号 ID vs 设备 ID）与切换规则；salt 与算法版本进契约向量；跨端一致率 100%。<br>
+<strong>度量 / 验证</strong>：固定 key 集合在各端算出相同桶号（CI 对拍）；SRM 卡方检验；扩量后老用户迁移率 = 0。<br>
+<strong>失效场景</strong>：端上 <code>String.hashCode</code> 或 Swift <code>Hasher</code> 被误用 → 分桶完全失效，且指标看起来"正常"只是分组随机。</p>
+<blockquote>
+<p>追问：为什么 SRM 检出很重要？—— 分桶失配会让所有实验指标对比失去意义，而从指标曲线本身看不出异常；它是实验平台的第一道自检。</p>
+</blockquote>
+<h4 id="a-q21--虚拟节点数">A-Q21 · 虚拟节点数</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>虚拟节点数</th>
+<th>分布标准差</th>
+<th>元数据体积</th>
+<th>端上成本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>16</td>
+<td>大（明显倾斜）</td>
+<td>小</td>
+<td>低</td>
+</tr>
+<tr>
+<td>128</td>
+<td>中</td>
+<td>中</td>
+<td>可缓存</td>
+</tr>
+<tr>
+<td>256+</td>
+<td>小</td>
+<td>大</td>
+<td>内存/离线包变大</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：虚拟节点数、哈希函数、权重映射规则写进环配置并带版本；各端必须一致。<br>
+<strong>度量 / 验证</strong>：模拟 10 万 key 的分布标准差、扩容迁移比例、端上内存占用三项同时达标。<br>
+<strong>失效场景</strong>：端上为省内存擅自减少虚拟节点 → 分布与其他端不同，同一 key 落点分叉。</p>
+<blockquote>
+<p>追问：为什么"端上内存"也是约束？—— 环数据要进离线包并常驻内存，低端机上 256×节点数可能占用数 MB；平台化阶段要按端型下发不同密度并验证落点仍一致。</p>
+</blockquote>
+<h4 id="a-q22--灰度分桶与一致性哈希冲突">A-Q22 · 灰度分桶与一致性哈希冲突</h4>
+<pre><code>两层：① 按用户哈希判是否在灰度桶（可扩量、可随时关闭）
+     ② 命中者用一致性哈希选节点/配置版本
+扩量：只调灰度阈值（1%→10%），已命中用户不因阈值变化被移出
+回滚：配置带 version + effectiveAt，避免桶间反复横跳
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>目标</th>
+<th>稳定对象</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>灰度</td>
+<td>用户是否命中（按用户稳定）</td>
+</tr>
+<tr>
+<td>一致性哈希</td>
+<td>key 落哪个节点（按 key 稳定）</td>
+</tr>
+<tr>
+<td>混淆后果</td>
+<td>扩量时把节点也重排，迁移量远超预期</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：两层用不同 salt；阈值与环版本分别下发；每次变更只动一层。<br>
+<strong>度量 / 验证</strong>：扩量前后老用户桶号不变；回滚后 5min 内各端配置版本一致。<br>
+<strong>失效场景</strong>：把灰度阈值直接当作哈希环的虚拟节点数 → 扩量改变环结构，所有 key 重新分布。</p>
+<blockquote>
+<p>追问：为什么"每次只动一层"？—— 同时改阈值和环版本，出现问题时无法归因是分组变化还是路由变化；分层变更也让回滚粒度更细。</p>
+</blockquote>
+<h4 id="a-q23--各语言哈希实现对齐">A-Q23 · 各语言哈希实现对齐</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>实现</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Java <code>String.<wbr>hash<wbr>Code()</code></td>
+<td>算法固定但仅 32 位、与其他语言不同</td>
+</tr>
+<tr>
+<td>Swift <code>Hasher</code></td>
+<td>进程级随机种子</td>
+</tr>
+<tr>
+<td>Dart/JS 内置</td>
+<td>各引擎实现不同</td>
+</tr>
+<tr>
+<td>指定实现</td>
+<td>MurmurHash3 x86_32 / FNV-1a / SHA-256 截取</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：输入统一为 UTF-8 字节 + 固定分隔符；数值统一字符串；固定 seed 与字节序；契约向量进 CI。<br>
+<strong>度量 / 验证</strong>：固定 key 集合在各端算出相同桶号；哈希实现升级需全量回归向量。<br>
+<strong>失效场景</strong>：只验证了纯 ASCII 输入，中文/emoji 因编码差异分叉；向量必须含多字节字符。</p>
+<blockquote>
+<p>追问：为什么"固定字节编码"要单独强调？—— 同一字符串在 UTF-8 与 UTF-16 下字节完全不同，哈希必然不同；这是跨端分桶最高频的隐性 bug。</p>
+</blockquote></div></details>
+<details class="q" id="a5-共享状态与配额q24q30"><summary><span class="qt">A.5 共享状态与配额（Q24~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q24--登录态多端同步">A-Q24 · 登录态多端同步</h4>
+<pre><code>并发竞态：多端同时用旧 refreshToken 刷新 → 后到者拿到已失效 token
+对策：服务端单次刷新后给旧 token 短暂宽限期（或返回同一新 token）；
+      端上用&quot;单飞&quot;合并并发刷新；登出/踢下线事件带单调 seq
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>要点</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>状态表达</td>
+<td>覆盖 + 版本，不用累加</td>
+</tr>
+<tr>
+<td>事件顺序</td>
+<td>按 serverSeq 应用</td>
+</tr>
+<tr>
+<td>缓存清理</td>
+<td>登出事件到达时清本地 token/用户缓存</td>
+</tr>
+<tr>
+<td>并发刷新</td>
+<td>单飞 + 幂等</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：所有端以服务端最新 token 版本为准；旧版本请求被拒绝后触发一次重新刷新。<br>
+<strong>度量 / 验证</strong>：注入 10 个并发 401，刷新接口只被调用 1 次；登出后各端不可用时长 P95。<br>
+<strong>失效场景</strong>：端上用本地时间判断 token 是否过期 → 改表后提前刷新或永不刷新。</p>
+<blockquote>
+<p>追问：为什么"宽限期"比"让端上重试"更有效？—— 多端并发不可避免，靠端上重试只会制造更多无效刷新；服务端容忍旧 token 一小段时间是从根上消除竞态。</p>
+</blockquote>
+<h4 id="a-q25--多端共享配额">A-Q25 · 多端共享配额</h4>
+<pre><code>端上：任何计数都不权威，只做预占标记（上限 = 配额 1%，TTL 30s）
+服务端：原子扣减（Lua/事务）→ 返回 {allowed, remaining, resetAt, serverSeq}
+离线：预占仅影响展示，重连后对账冲正；业务唯一约束兜底防超发
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>并发</td>
+<td>两台设备同时消耗，总量不超配额</td>
+</tr>
+<tr>
+<td>离线</td>
+<td>预占过期自动作废，不产生真实权益</td>
+</tr>
+<tr>
+<td>时钟</td>
+<td>用服务端 <code>reset<wbr>At</code>，不用端上自然日</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：端上展示值标注"以服务端为准"并允许刷新；偏差时长 P95 可观测。<br>
+<strong>度量 / 验证</strong>：超发率 = 0、预占冲正率 ≤ 5%、展示偏差时长 P95 ≤ 3s。<br>
+<strong>失效场景</strong>：端上把预占当真实扣减并落库 → 重连后出现"已用额度"虚高。</p>
+<blockquote>
+<p>追问：为什么"展示偏差时长"也要度量？—— 用户看到"还剩 3 次"但实际已用完是最直接的投诉来源；它衡量的是乐观展示与权威值收敛的速度，不是正确性。</p>
+</blockquote>
+<h4 id="a-q26--状态机多端转移一致">A-Q26 · 状态机多端转移一致</h4>
+<pre><code>事件：(entityId, fromState, toState, version)
+端上：仅当 currentState == fromState 且 version 连续时应用
+不匹配 → 判缺口/并发冲突 → 拉取服务端权威状态重新对齐
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>要点</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>语义</td>
+<td>覆盖式设成 toState，不按事件推演</td>
+</tr>
+<tr>
+<td>中间态</td>
+<td>每个都有超时/取消兜底转移</td>
+</tr>
+<tr>
+<td>超时规则</td>
+<td>各端一致，或由服务端统一下发超时事件</td>
+</tr>
+<tr>
+<td>不可逆转移</td>
+<td>服务端裁决</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：连续 version + fromState 校验；缺口补拉后按序应用。<br>
+<strong>度量 / 验证</strong>：乱序/重复/缺口注入后各端状态一致；非法转移被拒绝且可观测。<br>
+<strong>失效场景</strong>：端上各自用本地计时器触发"超时转移" → 两端产生不同 version 的事件，服务端只能拒一个，用户看到状态闪回。</p>
+<blockquote>
+<p>追问：为什么用"覆盖"而不是"按事件推演"？—— 推演依赖事件完整，丢一条就永远算错；覆盖式设值让任何一条最新事件都能把状态拉回正确值。</p>
+</blockquote>
+<h4 id="a-q27--埋点去重多端">A-Q27 · 埋点去重多端</h4>
+<pre><code>eventId = uuid4()（随事件持久化，重试复用）
+服务端按 (userId, eventId) 去重，窗口覆盖最长重试/离线周期
+跨端同账号的&quot;同一操作&quot;是否算两次 → 口径里明确（通常按设备分别计，键含 deviceId）
+曝光类：稳定键 = 页面/组件 ID + 曝光序号 + 设备
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>风险</th>
+<th>对策</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>重试换 ID</td>
+<td>端上持久化复用</td>
+</tr>
+<tr>
+<td>去重窗口过短</td>
+<td>离线多日事件被当新事件</td>
+</tr>
+<tr>
+<td>键不含设备</td>
+<td>两台设备合法操作互相误合并</td>
+</tr>
+<tr>
+<td>曝光序号按当前下标</td>
+<td>插入后序号漂移</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：去重键、窗口、口径版本写进埋点协议；服务端为权威去重方。<br>
+<strong>度量 / 验证</strong>：重复上报率 ≤ 1%；跨端口径冲突数 = 0；离线 7 天回放不重复计数。<br>
+<strong>失效场景</strong>：Web 端把 eventId 放内存，刷新页面后重发 → 重复计数。</p>
+<blockquote>
+<p>追问：为什么"同一操作跨设备算几次"必须写进口径？—— 不定义就会让 iOS 与 Android 各按自己的理解发，数据团队无法把两台设备的数据合并成同一次用户行为。</p>
+</blockquote>
+<h4 id="a-q28--退避算法多端对齐">A-Q28 · 退避算法多端对齐</h4>
+<pre><code>delay = min(base·2^k, cap) · random(0.5~1)    // 抖动防惊群
+参数（base/cap/最大次数/可重试错误集）由配置下发，避免端版本差异
+服务端 Retry-After 优先；不可重试错误（4xx 参数错）立即终止
+计时用单调时钟；后台恢复不追补全部重试
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>端</th>
+<th>陷阱</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>iOS</td>
+<td>后台任务被挂起，恢复后一次性补发</td>
+</tr>
+<tr>
+<td>Android</td>
+<td>各厂商后台限制不同</td>
+</tr>
+<tr>
+<td>Web</td>
+<td>页面关闭即丢，需持久化队列</td>
+</tr>
+<tr>
+<td>Flutter</td>
+<td>平台通道定时器精度差异</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：同一配置版本下各端 <code>attempt</code> 分布相近；抖动生效时服务端瞬时 QPS 无同步尖峰。<br>
+<strong>度量 / 验证</strong>：重试放大倍数 ≤ 1.5×；多端同时失败时峰值 QPS 不超基线 2 倍。<br>
+<strong>失效场景</strong>：某端忽略 <code>Retry-After</code> 自顾自重试 → 服务端已过载时继续加压。</p>
+<blockquote>
+<p>追问：为什么"后台恢复不追补全部重试"？—— 挂起 30 分钟期间累积了几十次退避，恢复后一次性发出会形成尖峰；应只执行一次并重新计时。</p>
+</blockquote>
+<h4 id="a-q29--离线队列重放顺序">A-Q29 · 离线队列重放顺序</h4>
+<pre><code>排序：本地生成序号 + 依赖关系（先创建再修改必须串行，无依赖可并发）
+重放：先追平服务端（rebase）→ 按序提交 → 冲突项按预定义策略或提示用户
+每条带幂等键 + baseVersion；成功后按序出队，失败保留并整体重试
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>风险</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>跳过中间项</td>
+<td>依赖被破坏（修改作用于未创建对象）</td>
+</tr>
+<tr>
+<td>本地序号不持久</td>
+<td>重启后顺序变化</td>
+</tr>
+<tr>
+<td>队列清空过早</td>
+<td>服务端未确认就丢操作</td>
+</tr>
+<tr>
+<td>用设备时间排序</td>
+<td>改表后顺序错</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：序号单调持久化；重放结果可复现（同一队列在两端重放得到相同提交序列）。<br>
+<strong>度量 / 验证</strong>：离线提交成功率 ≥ 99%、顺序错误率 = 0；注入单条失败验证整体重试而非跳过。<br>
+<strong>失效场景</strong>：并发提交无依赖操作导致服务端版本交叉 → 需要依赖 DAG 拓扑序，不能只按本地序号。</p>
+<blockquote>
+<p>追问：为什么"失败保留并整体重试"？—— 跳过失败项会让后续操作的 <code>baseVersion</code> 建立在缺失前提上，产生更难修的数据分叉。</p>
+</blockquote>
+<h4 id="a-q30--端云分工">A-Q30 · 端云分工</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>必须服务端</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>配额、唯一性、排行榜、全局去重</td>
+<td>需要全局状态</td>
+</tr>
+<tr>
+<td>权限、风控、验签</td>
+<td>涉及安全/合规裁决</td>
+</tr>
+<tr>
+<td>LWW 时间戳、TTL、过期</td>
+<td>需要权威时钟</td>
+</tr>
+</tbody>
+</table></div>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>端上适合</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>列表过滤、本地排序、UI diff</td>
+<td>与本地交互强相关、可降级</td>
+</tr>
+<tr>
+<td>临时缓存、预览态、善意节流</td>
+<td>不影响权威结论</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>收敛规则</strong>：端上结果一律标注"本地/可能过期"，服务端结果作为最终态；接口契约明确谁能覆盖谁。<br>
+<strong>度量 / 验证</strong>：模拟端上给出错误/伪造结果，服务端能拒绝且不污染数据；端上标注覆盖率 100%。<br>
+<strong>失效场景</strong>：把"本地排序结果"直接提交给服务端作为顺序依据 → 端差异被写进持久化数据，之后所有端都读到错误顺序。</p>
+<blockquote>
+<p>追问：为什么"标注本地"不是纯 UI 细节？—— 用户会据此做决策（如"我还剩 3 次"）；没有标注，端上错误结论会被当成权威结论，投诉与事故都从这里开始。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-b--十二个关键机制实现骨架"></a>附录 B · 十二个关键机制实现骨架</h2>
+<div class="md"><blockquote>
+<p>本节的判据与 L1 不同：L1 看"同一输入各端一致"，L2 看"<strong>多端并发、乱序、重复、离线后仍收敛</strong>"。<br>
+每段附：并发语义、失败路径、跨端陷阱、验证向量。</p>
+</blockquote></div>
+<details class="q" id="b1-双水位增量同步"><summary><span class="qt">B.1 双水位增量同步</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">data class Watermark(val createdSeq: Long = 0, val updatedSeq: Long = 0)
+fun pull(w: Watermark): List&lt;Change&gt; {
+    val created = api.changesSince(&quot;create&quot;, w.createdSeq)
+    val updated = api.changesSince(&quot;update&quot;, w.updatedSeq)
+    return (created + updated).sortedBy { it.seq }.distinctBy { it.eventId }
+}
+fun apply(ch: Change) {
+    if (ch.version &lt;= versions[ch.entityId] ?: 0) return      // 幂等
+    store.upsert(ch.entityId, ch.payload, ch.version)
+    versions[ch.entityId] = ch.version
+    watermark = watermark.advance(ch)                          // 与 store 同事务
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>并发语义</td>
+<td>两个水位各按 channel 单调；应用与水位同事务</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>日志窗口不足 → <code>snapshot<wbr>Required</code> → 全量对账</td>
+</tr>
+<tr>
+<td>跨端陷阱</td>
+<td>一端只支持单水位 → 老端走 baseline 全量拉</td>
+</tr>
+<tr>
+<td>验证向量</td>
+<td>旧记录修改、删除事件、水位回退、长离线重连</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b2-版本向量比较与裁剪"><summary><span class="qt">B.2 版本向量比较与裁剪</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">enum class Relation { BEFORE, AFTER, EQUAL, CONCURRENT }
+fun compare(a: Map&lt;String, Long&gt;, b: Map&lt;String, Long&gt;): Relation {
+    val keys = a.keys + b.keys
+    var ge = true; var le = true
+    for (k in keys) { val x = a[k] ?: 0; val y = b[k] ?: 0
+        if (x &lt; y) ge = false; if (x &gt; y) le = false }
+    return when { ge &amp;&amp; le -&gt; EQUAL; ge -&gt; AFTER; le -&gt; BEFORE; else -&gt; CONCURRENT }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>并发语义</td>
+<td><code>CONCURRENT</code> 必须交给合并策略，禁止静默取大</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>设备注销后残留分量 → 定期裁剪并保留"已合并摘要"</td>
+</tr>
+<tr>
+<td>跨端陷阱</td>
+<td>各端分量默认值应统一为 0；nodeId 编码一致</td>
+</tr>
+<tr>
+<td>验证向量</td>
+<td><code>{A:<wbr>3,B:<wbr>2}</code> vs <code>{A:<wbr>3,B:<wbr>3}</code>、vs <code>{A:<wbr>4,B:<wbr>2}</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b3-缺口缓冲与补拉"><summary><span class="qt">B.3 缺口缓冲与补拉</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">fun onEvent(e: Change) {
+    if (e.seq &lt;= applied.max) return                      // 重复
+    if (e.seq &gt; applied.max + 1) {
+        buffer.add(e); if (buffer.size &gt; LIMIT) { snapshotResync(); return }
+        requestGap(from = applied.max + 1); return
+    }
+    apply(e); drainBuffer()
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>并发语义</td>
+<td>单分区单线程应用，避免水位竞态</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>补拉失败指数退避；缓冲超限降级快照</td>
+</tr>
+<tr>
+<td>跨端陷阱</td>
+<td>seq 合法跳号（撤回/过滤）需 <code>expected<wbr>Next</code> 区分</td>
+</tr>
+<tr>
+<td>验证向量</td>
+<td>乱序 105→103、重复 103、缺 104、跳号</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b4-g-counter--pn-counter"><summary><span class="qt">B.4 G-Counter / PN-Counter</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class PnCounter(val inc: MutableMap&lt;String, Long&gt; = mutableMapOf(),
+                val dec: MutableMap&lt;String, Long&gt; = mutableMapOf()) {
+    fun add(node: String, n: Long) { inc[node] = (inc[node] ?: 0) + n }
+    fun merge(o: PnCounter) {
+        (inc.keys + o.inc.keys).forEach { inc[it] = maxOf(inc[it] ?: 0, o.inc[it] ?: 0) }
+        (dec.keys + o.dec.keys).forEach { dec[it] = maxOf(dec[it] ?: 0, o.dec[it] ?: 0) }
+    }
+    val value: Long get() = inc.values.sum() - dec.values.sum()
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>并发语义</td>
+<td>逐分量 max 满足交换/结合/幂等</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>重复事件需 <code>(node<wbr>Id, op<wbr>Id)</code> 去重，否则分量被重复加</td>
+</tr>
+<tr>
+<td>跨端陷阱</td>
+<td>nodeId 复用会让两个写入者共分量</td>
+</tr>
+<tr>
+<td>验证向量</td>
+<td>三端各 +N 次、清零与增量并发、重放 100 次</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b5-or-set"><summary><span class="qt">B.5 OR-Set</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">data class Tag(val node: String, val seq: Long)
+class OrSet(val adds: MutableSet&lt;Pair&lt;String, Tag&gt;&gt; = mutableSetOf(),
+            val removed: MutableSet&lt;Tag&gt; = mutableSetOf()) {
+    fun add(node: String, seq: Long, x: String) { adds += x to Tag(node, seq) }
+    fun remove(x: String) { adds.filter { it.first == x }.forEach { removed += it.second } }
+    fun value(): Set&lt;String&gt; = adds.filter { it.second !in removed }.map { it.first }.toSet()
+    fun merge(o: OrSet) { adds += o.adds; removed += o.removed }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>并发语义</td>
+<td>并发 add 生成不同 tag，remove 只删已观察 tag → add-wins</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>tag 生成不唯一（时间戳复用）会让两个 add 合并成一个</td>
+</tr>
+<tr>
+<td>跨端陷阱</td>
+<td>GC 墓碑/tag 必须各端同策略，否则一端复活元素</td>
+</tr>
+<tr>
+<td>验证向量</td>
+<td>删除与并发重加、乱序投递、GC 前后状态一致</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b6-字段级合并器"><summary><span class="qt">B.6 字段级合并器</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">data class Field(val value: Any?, val version: Long, val writer: String, val explicitlySet: Boolean)
+fun merge(local: Map&lt;String, Field&gt;, remote: Map&lt;String, Field&gt;): MergeResult {
+    val out = local.toMutableMap(); val conflicts = mutableListOf&lt;String&gt;()
+    for ((k, r) in remote) {
+        val l = out[k]
+        when {
+            l == null -&gt; out[k] = r
+            l.version == r.version &amp;&amp; l.value == r.value -&gt; Unit
+            l.version &lt; r.version -&gt; out[k] = r
+            l.version &gt; r.version -&gt; Unit
+            else -&gt; conflicts += k                        // 同版本不同值 → 冲突层
+        }
+    }
+    return MergeResult(out, conflicts)
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>并发语义</td>
+<td>逐字段比较，只有同字段并发才冲突</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>无法自动合并时保留双方内容与版本，不静默覆盖</td>
+</tr>
+<tr>
+<td>跨端陷阱</td>
+<td><code>null / 缺失 / 置空</code> 三态必须区分，否则清空丢失</td>
+</tr>
+<tr>
+<td>验证向量</td>
+<td>不同字段并发、同字段并发、置空与未改</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b7-确定性-diff固定-tie-break"><summary><span class="qt">B.7 确定性 diff（固定 tie-break）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">fun diff(old: List&lt;Id&gt;, new: List&lt;Id&gt;): Script {
+    val removed = old.toSet() - new.toSet()
+    val added = new.toSet() - old.toSet()
+    val deletes = removed.map { Delete(old.indexOf(it)) }.sortedByDescending { it.index }
+    val inserts = added.map { Insert(new.indexOf(it)) }.sortedBy { it.index }
+    return Script(deletes + inserts, baseVersion = currentVersion)
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>并发语义</td>
+<td>结果与输入顺序无关（按 ID 集合差）</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td><code>base<wbr>Version</code> 不符 → 端上拒用并重新拉取</td>
+</tr>
+<tr>
+<td>跨端陷阱</td>
+<td>各端若用 Myers 最短脚本，等价多解会导致脚本不同</td>
+</tr>
+<tr>
+<td>验证向量</td>
+<td>等价最短脚本场景、ID 重复、空列表</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b8-分片-diff-与字段路径"><summary><span class="qt">B.8 分片 diff 与字段路径</span><span class="chev"></span></summary><div class="qb md"><pre><code>分片：section = murmur3(id) % S，片内带 (sectionKey, baseVersion)
+跨片移动：Move(id, fromSection, toSection, targetIndex)
+字段更新：Update(path=&quot;/items/{id}/title&quot;, op=&quot;replace&quot;, value=...)
+应用顺序：delete(倒序) → insert/move(升序) → update(按 ID 路径)
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>并发语义</td>
+<td>分片结果拼接后 = 全量 diff</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>跨片移动只完成一半 → 按事务回滚整条 move</td>
+</tr>
+<tr>
+<td>跨端陷阱</td>
+<td>S 值、哈希版本、路径语法必须一致</td>
+</tr>
+<tr>
+<td>验证向量</td>
+<td>跨片移动、连续删除+插入、字段更新目标已删除</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b9-一致性哈希环跨端版"><summary><span class="qt">B.9 一致性哈希环（跨端版）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class Ring(val version: Int, val vnodes: Int, val hash: (ByteArray) -&gt; Long) {
+    private val tree = TreeMap&lt;Long, String&gt;()
+    fun build(nodes: List&lt;Node&gt;) = nodes.forEach { n -&gt;
+        repeat(vnodes * n.weight) { i -&gt; tree[hash(utf8(&quot;${n.id}#$i&quot;))] = n.id } }
+    fun nodeOf(key: String): String =
+        (tree.ceilingEntry(hash(utf8(key))) ?: tree.firstEntry()).value
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>并发语义</td>
+<td>环只读；切换用原子引用 + 过渡期双读双写</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>端上环版本落后 → 请求打到旧节点，需按版本回源重试</td>
+</tr>
+<tr>
+<td>跨端陷阱</td>
+<td>哈希、vnodes、权重、字节编码任一不同就落点不同</td>
+</tr>
+<tr>
+<td>验证向量</td>
+<td>10 万 key 分布标准差、扩容迁移比例、跨端落点一致</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b10-确定性分桶--srm-自检"><summary><span class="qt">B.10 确定性分桶 + SRM 自检</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">fun bucket(userId: String, expId: String, salt: String, version: Int): Int =
+    (murmur3x8632(utf8(&quot;$userId|$expId|$salt|v$version&quot;)) and 0x7fffffff) % 10000
+// SRM：观察各变体样本数，与配置比例的卡方检验，p &lt; 0.001 报警
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>并发语义</td>
+<td>同用户跨端、重装、多次调用结果相同</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>配置区间重叠 → 发布前校验拦截</td>
+</tr>
+<tr>
+<td>跨端陷阱</td>
+<td>分桶主体（账号/设备 ID）切换规则未定义</td>
+</tr>
+<tr>
+<td>验证向量</td>
+<td>固定 key 集合桶号、扩量后老用户迁移率、SRM</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b11-配额原子扣减与预占冲正"><summary><span class="qt">B.11 配额原子扣减与预占冲正</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-lua">-- KEYS[1]=quota key; ARGV=[cost, limit, nowMs]
+local used = tonumber(redis.call('GET', KEYS[1]) or '0')
+if used + tonumber(ARGV[1]) &gt; tonumber(ARGV[2]) then return {0, used, 0} end
+used = redis.call('INCRBY', KEYS[1], ARGV[1])
+return {1, used, tonumber(ARGV[2]) - used}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>并发语义</td>
+<td>Lua 原子，多设备并发不超发</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>端上预占 TTL 到点作废，重连对账冲正</td>
+</tr>
+<tr>
+<td>跨端陷阱</td>
+<td>用端上"自然日"做 resetAt → 改表即可刷新配额</td>
+</tr>
+<tr>
+<td>验证向量</td>
+<td>并发扣减、离线预占、时钟篡改、重置时点</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b12-状态机转移与离线重放"><summary><span class="qt">B.12 状态机转移与离线重放</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">fun applyTransition(e: Transition) {
+    val cur = states[e.entityId]
+    if (cur.state != e.from || cur.version + 1 != e.version) { resync(e.entityId); return }
+    states[e.entityId] = State(e.to, e.version)            // 覆盖语义
+}
+fun replay(queue: List&lt;Op&gt;) {
+    val ready = topologicalSort(queue)                      // 依赖 DAG
+    for (op in ready) { if (!submit(op)) break }            // 失败保留，整体重试
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>并发语义</td>
+<td><code>from<wbr>State + version</code> 双校验，冲突即拉权威状态</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>单条失败不跳过，保留队列待重试</td>
+</tr>
+<tr>
+<td>跨端陷阱</td>
+<td>端上本地超时器各自触发转移 → 版本冲突</td>
+</tr>
+<tr>
+<td>验证向量</td>
+<td>乱序转移、重复转移、缺口、离线队列依赖</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b13-十二机制对照速查"><summary><span class="qt">B.13 十二机制对照速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>解决的失效</th>
+<th>关键不变量</th>
+<th>对应题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>双水位</td>
+<td>旧记录修改漏同步</td>
+<td>应用与水位同事务</td>
+<td>Q01</td>
+</tr>
+<tr>
+<td>版本向量</td>
+<td>并发写被静默覆盖</td>
+<td>CONCURRENT 必进合并层</td>
+<td>Q02 / Q06</td>
+</tr>
+<tr>
+<td>缺口缓冲</td>
+<td>乱序/丢事件</td>
+<td>连续应用才推进水位</td>
+<td>Q03</td>
+</tr>
+<tr>
+<td>PN-Counter</td>
+<td>各端计数互覆盖</td>
+<td>逐分量 max</td>
+<td>Q10</td>
+</tr>
+<tr>
+<td>OR-Set</td>
+<td>删除后重新添加被丢</td>
+<td>tag 唯一 + 墓碑</td>
+<td>Q09</td>
+</tr>
+<tr>
+<td>字段级合并</td>
+<td>整记录 LWW 冲突率过高</td>
+<td>三态区分</td>
+<td>Q11</td>
+</tr>
+<tr>
+<td>确定性 diff</td>
+<td>等价最短脚本分叉</td>
+<td>固定 tie-break</td>
+<td>Q13 / Q17</td>
+</tr>
+<tr>
+<td>分片 diff</td>
+<td>大列表全量计算</td>
+<td>分片键稳定</td>
+<td>Q16</td>
+</tr>
+<tr>
+<td>环形路由</td>
+<td>扩容全量迁移</td>
+<td>环版本一致</td>
+<td>Q19 / Q21</td>
+</tr>
+<tr>
+<td>确定性分桶</td>
+<td>跨端分组失效</td>
+<td>输入字节与算法固定</td>
+<td>Q20 / Q23</td>
+</tr>
+<tr>
+<td>原子配额</td>
+<td>多设备超发</td>
+<td>服务端唯一裁决</td>
+<td>Q25</td>
+</tr>
+<tr>
+<td>覆盖式状态机</td>
+<td>事件丢失导致算错状态</td>
+<td>fromState + version</td>
+<td>Q26 / Q29</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>追问：这十二个机制有什么共同点？—— 都在把"端上各自算对"改造成"多端并发后仍收敛"；L2 与 L1 的分水岭不在算法难度，而在是否显式处理乱序、重复、离线三类输入。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-c--补充跨端题-20-道子系统级"></a>附录 C · 补充跨端题 20 道（子系统级）</h2>
+<div class="md"><blockquote>
+<p>每题限时 12 分钟：必须画出"端 A ↔ 服务端 ↔ 端 B"时序，并说明乱序/重复/离线三种输入下的收敛结果。</p>
+</blockquote></div>
+<details class="q" id="c-q01-设计多端草稿冲突提示"><summary><span class="qt">C-Q01. 设计多端草稿冲突提示。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：两端同时编辑同一段文字，不能静默丢任何一端内容。</li>
+<li>方案骨架：版本向量判并发 → 同字段冲突保留两份 + 版本信息 → UI 提供并排选择与合并入口；操作日志可回放。</li>
+<li>度量 / 验证：数据丢失 = 0、人工介入率 ≤ 1%；属性测试随机并发序列验证两份都保留。</li>
+<li>追问：为什么整段文本不能用 LWW？—— 会丢掉另一端整段编辑；要么字符级 CRDT，要么显式保留冲突副本。</li>
+</ul></div></details>
+<details class="q" id="c-q02-设计跨端已读水位同步"><summary><span class="qt">C-Q02. 设计跨端已读水位同步。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：多台设备已读进度并发更新，收敛且不回退。</li>
+<li>方案骨架：<code>maxReadSeq</code> 单调水位 + 200ms 防抖合并 + 服务端按 <code>(userId, conversationId)</code> 存水位；端上只展示权威值。</li>
+<li>度量 / 验证：收敛 P95 ≤ 3s、回退次数 = 0；注入乱序回包验证。</li>
+<li>追问：为什么用水位而不是 ID 列表？—— 已读是前缀语义，一个整数即可表达全部状态，天然幂等。</li>
+</ul></div></details>
+<details class="q" id="c-q03-设计跨端收藏集合"><summary><span class="qt">C-Q03. 设计跨端收藏集合。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：一端删除、另一端并发重新收藏，不能让删除把新收藏吞掉。</li>
+<li>方案骨架：OR-Set（add 带唯一 tag，remove 只删已观察 tag）+ 墓碑 GC 策略 + 各端同版本合并器。</li>
+<li>度量 / 验证：并发 add/remove 后各端一致；GC 前后状态不变。</li>
+<li>追问：为什么 LWW-Element-Set 不够？—— 它按时间戳二选一，会丢掉一次合法写入；OR-Set 的 add-wins 更符合用户预期。</li>
+</ul></div></details>
+<details class="q" id="c-q04-设计跨端计数器清零"><summary><span class="qt">C-Q04. 设计跨端计数器清零。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：未读数在一端清零，其他端仍有离线增量，不能互相覆盖。</li>
+<li>方案骨架：PN-Counter（<code>inc</code> 与 <code>dec</code> 两个 G-Counter），清零写 <code>dec</code> 分量而非覆盖当前值；按 <code>(nodeId, opId)</code> 去重。</li>
+<li>度量 / 验证：清零与并发增量后两端值一致；重放 100 次偏差 = 0。</li>
+<li>追问：为什么"清零 = 覆盖 0"会出错？—— 其他端的增量事件随后到达会把值重新推高，或清零事件覆盖掉尚未合并的增量。</li>
+</ul></div></details>
+<details class="q" id="c-q05-设计分片-diff-的基线协商"><summary><span class="qt">C-Q05. 设计分片 diff 的基线协商。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：大列表分片计算，服务端与端上必须用同一版本基线。</li>
+<li>方案骨架：请求带 <code>baseVersion + sectionKey + S + hashVersion</code>；版本不符返回 <code>baselineMismatch</code>，端上拉全量快照。</li>
+<li>度量 / 验证：分片拼接与全量 diff 对拍一致率 100%；版本不符误用次数 = 0。</li>
+<li>追问：为什么 <code>S</code> 也要进请求？—— 一端按 64 片、一端按 128 片会让同一 ID 落不同片，脚本完全对不上。</li>
+</ul></div></details>
+<details class="q" id="c-q06-设计-diff-脚本的版本迁移"><summary><span class="qt">C-Q06. 设计 diff 脚本的版本迁移。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：diff 库升级会改变 tie-break，新老端脚本不兼容。</li>
+<li>方案骨架：脚本带 <code>scriptVersion</code>；服务端双版本产出；灰度按用户桶切；老端 sunset 后下线旧版本。</li>
+<li>度量 / 验证：迁移期间脚本应用成功率 100%；老端功能可用率 100%。</li>
+<li>追问：为什么不能直接"全端同一天升级"？—— 端版本碎片化无法强制；没有双版本窗口必然出现一段跨端不兼容期。</li>
+</ul></div></details>
+<details class="q" id="c-q07-设计跨端离线包补丁链"><summary><span class="qt">C-Q07. 设计跨端离线包补丁链。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：补丁依赖前序版本，端上可能缺中间版本。</li>
+<li>方案骨架：每个补丁带 <code>(fromDigest, toDigest, patchVersion)</code>；端上按链校验，缺环则请求全量包；应用后校验目标摘要。</li>
+<li>度量 / 验证：缺环场景回退全量成功率 100%；补丁链任一环损坏被摘要拒绝。</li>
+<li>追问：为什么必须校验 <code>fromDigest</code>？—— 补丁是相对某个字节序列的增量，套在错误基线上会产生"看似应用成功但内容错乱"的结果。</li>
+</ul></div></details>
+<details class="q" id="c-q08-设计实验分桶配置热更"><summary><span class="qt">C-Q08. 设计实验分桶配置热更。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：扩量不发版、已有用户桶不变、配置收敛有长尾。</li>
+<li>方案骨架：桶号与配置解耦（<code>hash(userId+salt)%10000</code> 固定）；配置只改区间并带单调版本；端上缓存带 TTL 与摘要。</li>
+<li>度量 / 验证：扩量后老用户迁移率 = 0；生效收敛 ≤ 5min（P95/P99 分区域看）。</li>
+<li>追问：为什么不能换 salt 扩量？—— 换 salt 会重新洗牌，已曝光用户重新分组，整段实验数据作废。</li>
+</ul></div></details>
+<details class="q" id="c-q09-设计一致性哈希环切换"><summary><span class="qt">C-Q09. 设计一致性哈希环切换。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：扩容时端版本不同，不能让同一 key 同时落新旧节点。</li>
+<li>方案骨架：环带 <code>version + effectiveAt</code>；过渡窗口双读双写；端上缓存环并校验版本；落错节点时按版本回源重试。</li>
+<li>度量 / 验证：迁移期间请求成功率 100%；跨端落点一致率 100%；迁移比例 ≈ 1/N。</li>
+<li>追问：为什么"双读双写"能覆盖碎片化？—— 过渡期两种落点都被接受，直到所有端收敛到新环，再停旧写回收。</li>
+</ul></div></details>
+<details class="q" id="c-q10-设计多端-token-刷新单飞"><summary><span class="qt">C-Q10. 设计多端 token 刷新单飞。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：多端同时 401，不能互相把对方的 token 弄失效。</li>
+<li>方案骨架：端上单飞合并并发刷新（同进程内）；服务端旧 refreshToken 短暂宽限期或返回同一新 token；登出事件带单调 seq。</li>
+<li>度量 / 验证：10 个并发 401 时刷新接口调用 1 次；各端最终 token 版本一致。</li>
+<li>追问：为什么单飞只在"端内"有效？—— 跨设备无法共享锁，必须靠服务端宽限期消除竞态。</li>
+</ul></div></details>
+<details class="q" id="c-q11-设计配额预占对账"><summary><span class="qt">C-Q11. 设计配额预占对账。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：离线预占只影响展示，重连后要冲正且不能产生真实权益。</li>
+<li>方案骨架：预占带上限与 TTL；重连拉服务端 <code>remaining/resetAt/serverSeq</code> 覆盖展示；差异埋 <code>reconciled</code> 量。</li>
+<li>度量 / 验证：超发率 = 0、预占冲正率 ≤ 5%、展示偏差时长 P95 ≤ 3s。</li>
+<li>追问：为什么预占必须有 TTL？—— 进程被杀或长期离线会让预占永久挂着，用户看到"还剩几次"但服务端早已用完。</li>
+</ul></div></details>
+<details class="q" id="c-q12-设计状态机的超时事件来源"><summary><span class="qt">C-Q12. 设计状态机的超时事件来源。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：各端本地计时器触发超时会产生冲突版本。</li>
+<li>方案骨架：超时由服务端统一生成事件并下发（带 seq）；端上计时器只用于 UI 倒计时提示，不产生状态转移。</li>
+<li>度量 / 验证：各端超时转移一致率 100%；并发转移冲突数 = 0。</li>
+<li>追问：为什么端上计时器不能裁决？—— 各端时钟与后台挂起行为不同，会同时产生多个 version 的事件，服务端只能拒其一，用户看到状态闪回。</li>
+</ul></div></details>
+<details class="q" id="c-q13-设计跨端埋点链路一致性"><summary><span class="qt">C-Q13. 设计跨端埋点链路一致性。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：一次操作跨端/跨进程，链路要完整且去重口径一致。</li>
+<li>方案骨架：<code>traceId</code> 头部透传 + 按 traceId 一致性采样；<code>eventId</code> 持久化复用；端上口径（是否按设备分别计）写进协议。</li>
+<li>度量 / 验证：链路完整率 ≥ 99%、重复上报率 ≤ 1%；口径冲突数 = 0。</li>
+<li>追问：为什么按条随机采样不行？—— 会把链路切成碎片，跨端排障时看到"有开始没结束"，比不采还误导。</li>
+</ul></div></details>
+<details class="q" id="c-q14-设计退避配置下发"><summary><span class="qt">C-Q14. 设计退避配置下发。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：各端网络库默认重试策略不同，弱网下放大倍数失控。</li>
+<li>方案骨架：配置下发 <code>base/cap/maxAttempts/retryableCodes/jitter</code>，带版本；<code>Retry-After</code> 优先；各端用单调钟计时。</li>
+<li>度量 / 验证：重试放大倍数 ≤ 1.5×；各端 <code>attempt</code> 分布相近；多端同时失败无同步尖峰。</li>
+<li>追问：为什么后台恢复要"只重试一次"？—— 挂起期间累积的退避若一次性补发会形成尖峰；重新计时才符合退避语义。</li>
+</ul></div></details>
+<details class="q" id="c-q15-设计离线队列依赖-dag"><summary><span class="qt">C-Q15. 设计离线队列依赖 DAG。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：先创建再修改必须串行，无依赖可并发；失败不能跳过中间项。</li>
+<li>方案骨架：操作带 <code>opId + deps + baseVersion</code>；Kahn 拓扑排序；提交失败保留整段队列；成功后按序出队。</li>
+<li>度量 / 验证：顺序错误率 = 0、离线提交成功率 ≥ 99%；注入单条失败验证整体重试。</li>
+<li>追问：为什么无依赖操作也要带版本？—— 并发提交会让服务端版本交叉，仍需 <code>baseVersion</code> 判定是否要 rebase。</li>
+</ul></div></details>
+<details class="q" id="c-q16-设计端云分工契约测试"><summary><span class="qt">C-Q16. 设计端云分工契约测试。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：要证明"端上伪造结果不会污染服务端数据"。</li>
+<li>方案骨架：契约向量含伪造/过期/错误端上结果；服务端必须拒绝并回权威值；端上结果强制带 <code>local/provisional</code> 标记。</li>
+<li>度量 / 验证：伪造结果被拒率 100%；端上标注覆盖率 100%。</li>
+<li>追问：为什么"标注"也算契约？—— 用户会据本地结果做决策；没有标注，错误结论会被当成权威，投诉从这里开始。</li>
+</ul></div></details>
+<details class="q" id="c-q17-设计增量日志窗口容量"><summary><span class="qt">C-Q17. 设计增量日志窗口容量。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：日志保留期有限，长离线端补拉会拿不到完整历史。</li>
+<li>方案骨架：按"最长离线时长 P99 × 峰值变更速率"定窗口；超窗口返回 <code>snapshotRequired</code> 并触发全量对账；窗口用量可监控。</li>
+<li>度量 / 验证：需重建用户占比 ≤ 1%；对账流量占比 ≤ 5%；缺口补拉成功率 ≥ 99%。</li>
+<li>追问：为什么窗口不能无限长？—— 存储与拉取成本随窗口线性增长；把快照作为权威基线，增量只是优化，才是可持续的模型。</li>
+</ul></div></details>
+<details class="q" id="c-q18-设计跨端属性测试脚本"><summary><span class="qt">C-Q18. 设计跨端属性测试脚本。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：要验证"任意顺序、任意重复都收敛"，人工用例不够。</li>
+<li>方案骨架：随机生成 <code>多端 × 操作类型 × 乱序 × 重复 × 离线</code> 事件集合，各端按不同置换应用，断言状态哈希一致；失败自动 shrink。</li>
+<li>度量 / 验证：数千轮不一致数 = 0；最小失败序列可复现；事件类型组合覆盖率可统计。</li>
+<li>追问：为什么要 shrink？—— 随机几千轮的原始序列无法人工定位；缩到 3~5 个操作后能一眼看出哪条规则破坏了交换律。</li>
+</ul></div></details>
+<details class="q" id="c-q19-设计跨端一致性看板"><summary><span class="qt">C-Q19. 设计跨端一致性看板。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：要能定位"哪一端、哪个版本、哪条规则算错了"。</li>
+<li>方案骨架：上报 <code>platform/osVersion/appVersion/ruleVersion/inputHash/outputHash/costMs</code>；同输入多输出自动告警；按端与版本分层。</li>
+<li>度量 / 验证：不一致发现到定位 P95 ≤ 30min；样本覆盖率 ≥ 99%（异常全采）。</li>
+<li>追问：为什么看 <code>inputHash → outputHash</code> 分布？—— 算法类事故常表现为"同输入不同输出"，只记耗时与错误率完全发现不了静默错误。</li>
+</ul></div></details>
+<details class="q" id="c-q20-设计老端-baseline-兼容"><summary><span class="qt">C-Q20. 设计老端 baseline 兼容。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：老端不支持新合并规则，又不能强制升级。</li>
+<li>方案骨架：请求带 <code>capabilitySet + ruleVersion</code>；服务端按能力选择返回格式；不支持走 baseline 全量覆盖；sunset 曲线跟踪占比。</li>
+<li>度量 / 验证：老端功能可用率 100%；兼容分支数 ≤ 上限；baseline 流量占比逐月下降。</li>
+<li>追问：为什么"能力下降"必须安全？—— 端可能被降级、配置可能丢失；服务端若假定能力一定存在，一次异常配置就让老端整体不可用。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-d--收敛性验证与失效场景库"></a>附录 D · 收敛性验证与失效场景库</h2>
+<details class="q" id="d1-收敛性测试金字塔"><summary><span class="qt">D.1 收敛性测试金字塔</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>手段</th>
+<th>能抓到</th>
+<th>局限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 固定用例</td>
+<td>人工构造边界序列</td>
+<td>已知边界回归</td>
+<td>覆盖不全</td>
+</tr>
+<tr>
+<td>2 属性测试</td>
+<td>随机序列 + 不变式</td>
+<td>乱序/重复/并发组合</td>
+<td>需定义不变式</td>
+</tr>
+<tr>
+<td>3 跨端对拍</td>
+<td>各端按不同置换应用</td>
+<td>端实现差异</td>
+<td>需共享向量</td>
+</tr>
+<tr>
+<td>4 线上回放</td>
+<td>真实事件双跑 diff</td>
+<td>真实分布下的问题</td>
+<td>事后发现</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-事件序列生成器骨架"><summary><span class="qt">D.2 事件序列生成器（骨架）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">fun genEvents(seed: Long, ends: Int = 3, rounds: Int = 200): List&lt;Event&gt; {
+    val rnd = Random(seed)
+    return (1..rounds).flatMap { i -&gt;
+        val end = rnd.nextInt(ends)
+        val op = listOf(SET, ADD, REMOVE, INC, DELETE, UPDATE)[rnd.nextInt(6)]
+        listOf(Event(node = &quot;end$end&quot;, seq = i.toLong(), op = op,
+                     entity = &quot;e${rnd.nextInt(10)}&quot;, value = rnd.nextInt(5)))
+    }
+}
+// 各端：permutation(events) 后应用 → assert(stateHash(A) == stateHash(B) == ...)
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>取值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>端数</td>
+<td>2 / 3 / 5</td>
+</tr>
+<tr>
+<td>操作类型</td>
+<td>set / add / remove / inc / delete / update</td>
+</tr>
+<tr>
+<td>投递</td>
+<td>顺序 / 乱序 / 重复 / 丢失后补拉</td>
+</tr>
+<tr>
+<td>离线</td>
+<td>一端暂停 N 轮后重连</td>
+</tr>
+<tr>
+<td>断言</td>
+<td>状态哈希一致 + 业务不变量</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d3-失效场景库现象--检测--兜底"><summary><span class="qt">D.3 失效场景库（现象 → 检测 → 兜底）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>场景</th>
+<th>表现</th>
+<th>检测指标</th>
+<th>兜底</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>旧记录被修改</td>
+<td>端上长期展示旧值</td>
+<td>快照对账差值</td>
+<td>双水位 / oplog</td>
+</tr>
+<tr>
+<td>2</td>
+<td>水位超前提交</td>
+<td>静默丢变更</td>
+<td>快照 count 差</td>
+<td>水位与应用同事务</td>
+</tr>
+<tr>
+<td>3</td>
+<td>日志窗口不足</td>
+<td>补拉拿不到历史</td>
+<td><code>snapshot<wbr>Required</code> 次数</td>
+<td>全量快照</td>
+</tr>
+<tr>
+<td>4</td>
+<td>乱序事件</td>
+<td>状态短暂错乱</td>
+<td>缓冲积压 P95</td>
+<td>缺口缓冲 + 补拉</td>
+</tr>
+<tr>
+<td>5</td>
+<td>重复事件</td>
+<td>计数被重复累加</td>
+<td><code>attempt/<wbr>op<wbr>Id</code> 分布</td>
+<td>幂等集合 + 覆盖语义</td>
+</tr>
+<tr>
+<td>6</td>
+<td>设备 ID 复用</td>
+<td>并发被误判为先后</td>
+<td>版本向量分量异常</td>
+<td>ID 唯一且不复用</td>
+</tr>
+<tr>
+<td>7</td>
+<td>客户端时钟慢</td>
+<td>新写被旧覆盖</td>
+<td>冲突判定来源分布</td>
+<td>服务端 seq 裁决</td>
+</tr>
+<tr>
+<td>8</td>
+<td>墓碑提前 GC</td>
+<td>已删元素复活</td>
+<td>复活计数</td>
+<td>GC 版本对齐</td>
+</tr>
+<tr>
+<td>9</td>
+<td>tag 生成碰撞</td>
+<td>两个 add 合并成一个</td>
+<td>tag 唯一性校验</td>
+<td>nodeId + 单调序号</td>
+</tr>
+<tr>
+<td>10</td>
+<td>diff 多解</td>
+<td>两端脚本不同</td>
+<td>脚本哈希 diff</td>
+<td>固定 tie-break / 服务端下发</td>
+</tr>
+<tr>
+<td>11</td>
+<td>分片数不一致</td>
+<td>脚本完全对不上</td>
+<td><code>section<wbr>Key</code> 版本</td>
+<td>S 与哈希版本进协议</td>
+</tr>
+<tr>
+<td>12</td>
+<td>环版本落后</td>
+<td>请求打到旧节点</td>
+<td>环版本分布</td>
+<td>双读双写过渡</td>
+</tr>
+<tr>
+<td>13</td>
+<td>分桶哈希不同</td>
+<td>跨端不同组</td>
+<td>SRM 卡方</td>
+<td>确定性哈希 + 向量</td>
+</tr>
+<tr>
+<td>14</td>
+<td>端上预占落库</td>
+<td>展示额度虚高</td>
+<td>冲正率</td>
+<td>预占只影响展示</td>
+</tr>
+<tr>
+<td>15</td>
+<td>退避无抖动</td>
+<td>多端重试尖峰</td>
+<td>瞬时 QPS 峰值</td>
+<td>抖动 + 配置下发</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d4-收敛判据速查"><summary><span class="qt">D.4 收敛判据速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>判据</th>
+<th>目标</th>
+<th>采集方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>状态逐字段一致率</td>
+<td>100%</td>
+<td>属性测试状态哈希</td>
+</tr>
+<tr>
+<td>重放一致率</td>
+<td>100%</td>
+<td>同一事件日志多次重放</td>
+</tr>
+<tr>
+<td>同步收敛时间</td>
+<td>P95 ≤ 3s</td>
+<td>变更产生 → 各端可见耗时</td>
+</tr>
+<tr>
+<td>离线提交成功率</td>
+<td>≥ 99%</td>
+<td><code>queued/<wbr>submitted/<wbr>rejected</code></td>
+</tr>
+<tr>
+<td>顺序错误率</td>
+<td>0</td>
+<td>依赖 DAG 提交日志</td>
+</tr>
+<tr>
+<td>重复消费率</td>
+<td>0</td>
+<td>幂等集合命中统计</td>
+</tr>
+<tr>
+<td>自动合并率</td>
+<td>≥ 99%</td>
+<td>冲突层计数</td>
+</tr>
+<tr>
+<td>人工介入率</td>
+<td>≤ 1%</td>
+<td>冲突 UI 曝光计数</td>
+</tr>
+<tr>
+<td>跨端落点一致率</td>
+<td>100%</td>
+<td>契约向量桶号比对</td>
+</tr>
+<tr>
+<td>超发率</td>
+<td>0</td>
+<td>服务端配额对账</td>
+</tr>
+<tr>
+<td>展示偏差时长</td>
+<td>P95 ≤ 3s</td>
+<td>端上展示值与权威值时间差</td>
+</tr>
+<tr>
+<td>缺口补齐时间</td>
+<td>P95 ≤ 2s</td>
+<td>补拉请求耗时</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d5-中级十项扣分点"><summary><span class="qt">D.5 中级十项扣分点</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>扣分项</th>
+<th>正确做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>只画单机时序</td>
+<td>必须画端 A ↔ 服务端 ↔ 端 B</td>
+</tr>
+<tr>
+<td>2</td>
+<td>没说乱序/重复/离线</td>
+<td>三类输入逐一给结果</td>
+</tr>
+<tr>
+<td>3</td>
+<td>用客户端时间判新旧</td>
+<td>服务端 seq / 版本向量</td>
+</tr>
+<tr>
+<td>4</td>
+<td>收敛性只靠"看起来一致"</td>
+<td>属性测试 + 状态哈希</td>
+</tr>
+<tr>
+<td>5</td>
+<td>累加类不带 opId</td>
+<td>覆盖语义或幂等集合</td>
+</tr>
+<tr>
+<td>6</td>
+<td>diff 依赖最短脚本</td>
+<td>固定 tie-break 或服务端下发</td>
+</tr>
+<tr>
+<td>7</td>
+<td>分桶用语言内置 hashCode</td>
+<td>确定性哈希 + 契约向量</td>
+</tr>
+<tr>
+<td>8</td>
+<td>端上计数当权威</td>
+<td>服务端原子裁决</td>
+</tr>
+<tr>
+<td>9</td>
+<td>降级改变数据契约</td>
+<td>只变新鲜度</td>
+</tr>
+<tr>
+<td>10</td>
+<td>验证只测顺序投递</td>
+<td>必须测任意置换</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>追问：为什么 L2 特别强调"任意置换"？—— 多端投递顺序永远不可控；只验证顺序到达等于没验证分布式场景，这是中级答题最常见的隐性失分。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="附录-e--故障演练剧本评审清单与索引"></a>附录 E · 故障演练剧本、评审清单与索引</h2>
+<div class="md"><blockquote>
+<p>演练原则：<strong>先注入、再观测、最后判据</strong>。跨端场景必须至少涉及两个端 + 服务端，单端注入不足以暴露收敛问题。</p>
+</blockquote></div>
+<details class="q" id="e1-十个故障演练剧本"><summary><span class="qt">E.1 十个故障演练剧本</span><span class="chev"></span></summary><div class="qb md"><h4 id="e-01-旧记录被修改">E-01 旧记录被修改</h4>
+<ul>
+<li>注入：端 A 同步到 seq=100 后，服务端修改一条 seq=12 创建的旧记录。</li>
+<li>观测：端 A/B 的该字段值、双水位推进、<code>snapshotRequired</code> 次数。</li>
+<li>判据：两端 3s 内收敛到新值；漏变更数 = 0。</li>
+<li>失败说明：仅用创建游标 → 修改事件不在新增区间，永久看不到。</li>
+<li>恢复：补跑 oplog 或触发一次快照对账。</li>
+</ul>
+<h4 id="e-02-水位超前提交">E-02 水位超前提交</h4>
+<ul>
+<li>注入：在"应用变更成功、写水位前"杀端上进程，重启后重放该批消息。</li>
+<li>观测：快照 count 差、幂等集合命中、重复应用次数。</li>
+<li>判据：不一致率 = 0；重复应用被挡住。</li>
+<li>失败说明：水位与应用不同事务 → 崩溃点决定是丢还是重。</li>
+<li>恢复：把水位纳入同一事务；已有脏数据用快照修复。</li>
+</ul>
+<h4 id="e-03-乱序事件投递">E-03 乱序事件投递</h4>
+<ul>
+<li>注入：让 seq=105 先到、103/104 延迟 3s，并重复投递 104。</li>
+<li>观测：缓冲区大小、补拉次数、应用顺序日志。</li>
+<li>判据：最终状态与顺序投递一致；重复事件不产生额外副作用。</li>
+<li>失败说明：无缺口缓冲 → 105 直接应用，103 到达时被当成旧事件丢弃。</li>
+<li>恢复：按 <code>from=last+1</code> 补拉并连续应用后释放缓冲。</li>
+</ul>
+<h4 id="e-04-重复累加">E-04 重复累加</h4>
+<ul>
+<li>注入：把"点赞 +1"事件重放 100 次（模拟弱网重试与推送重复）。</li>
+<li>观测：计数值、<code>opId</code> 去重命中、各端状态哈希。</li>
+<li>判据：计数值 = 1；各端一致。</li>
+<li>失败说明：用"当前值覆盖"或"无 opId 累加" → 偏差 99。</li>
+<li>恢复：改为 PN-Counter + <code>(nodeId, opId)</code> 去重。</li>
+</ul>
+<h4 id="e-05-慢时钟导致旧覆盖新">E-05 慢时钟导致旧覆盖新</h4>
+<ul>
+<li>注入：端 A 时钟调慢 5 分钟后写入，端 B 正常时钟先写。</li>
+<li>观测：最终值属于哪一端、冲突判定来源分布。</li>
+<li>判据：最终值为 A（真实更晚）的写入。</li>
+<li>失败说明：LWW 依赖客户端时间戳 → B 覆盖 A。</li>
+<li>恢复：改用服务端接收 seq；老端走 baseline 兼容期。</li>
+</ul>
+<h4 id="e-06-墓碑提前-gc">E-06 墓碑提前 GC</h4>
+<ul>
+<li>注入：删除元素后立刻清理墓碑，再让一条迟到的旧"新增"事件到达。</li>
+<li>观测：元素是否复活、墓碑版本、各端状态哈希。</li>
+<li>判据：元素保持删除状态；各端一致。</li>
+<li>失败说明：GC 策略各端不一致 → 一端复活，长期漂移。</li>
+<li>恢复：统一 GC 版本与保留窗口，并用快照对账修正。</li>
+</ul>
+<h4 id="e-07-diff-等价多解">E-07 diff 等价多解</h4>
+<ul>
+<li>注入：构造 <code>[A,B,C] → [B,C,D]</code>，让两端使用不同 diff 库版本。</li>
+<li>观测：两端输出的 insert/delete 序列、应用后序列哈希。</li>
+<li>判据：脚本逐项一致；应用后结果一致。</li>
+<li>失败说明：最短编辑脚本不唯一，各库 tie-break 不同。</li>
+<li>恢复：固定 tie-break 或改为服务端统一下发脚本。</li>
+</ul>
+<h4 id="e-08-环版本落后">E-08 环版本落后</h4>
+<ul>
+<li>注入：服务端扩容并发布新环，端 B 仍缓存旧环 5 分钟。</li>
+<li>观测：同一 key 在两端的落点、双读命中率、请求失败率。</li>
+<li>判据：过渡期间请求成功率 100%；收敛后落点一致。</li>
+<li>失败说明：无双读双写 → 打到已下线节点，直接 5xx。</li>
+<li>恢复：按环版本回源重试，并强制拉取最新环。</li>
+</ul>
+<h4 id="e-09-分桶哈希跨端不一致">E-09 分桶哈希跨端不一致</h4>
+<ul>
+<li>注入：让 Web 端误用 <code>String.hashCode</code>，iOS/Android 用 Murmur3。</li>
+<li>观测：同一 userId 在三端的桶号、SRM 卡方值。</li>
+<li>判据：CI 契约向量阻断发布；修复后跨端一致率 100%。</li>
+<li>失败说明：分组随机化，实验指标完全不可比。</li>
+<li>恢复：统一确定性哈希实现 + 补固定 key 集合向量。</li>
+</ul>
+<h4 id="e-10-多端配额并发与离线预占">E-10 多端配额并发与离线预占</h4>
+<ul>
+<li>注入：两台设备同时消耗配额 + 一端离线 30 分钟后带预占重连。</li>
+<li>观测：服务端实际扣减总量、预占冲正率、端上展示偏差时长。</li>
+<li>判据：超发率 = 0；冲正率 ≤ 5%；偏差时长 P95 ≤ 3s。</li>
+<li>失败说明：端上把预占落库当真实扣减 → 展示额度虚高。</li>
+<li>恢复：预占只影响展示，重连以服务端 <code>remaining/resetAt</code> 覆盖。</li>
+</ul></div></details>
+<details class="q" id="e2-设计评审清单十五项"><summary><span class="qt">E.2 设计评审清单（十五项）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>检查项</th>
+<th>判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>是否画了端 A ↔ 服务端 ↔ 端 B 时序</td>
+<td>三角色齐全</td>
+</tr>
+<tr>
+<td>2</td>
+<td>是否说明乱序/重复/离线三类输入</td>
+<td>逐类给结果</td>
+</tr>
+<tr>
+<td>3</td>
+<td>是否指定身份 key 与编码</td>
+<td>字符串 ID、UTF-8</td>
+</tr>
+<tr>
+<td>4</td>
+<td>顺序基准是否权威</td>
+<td>服务端 seq / 版本向量</td>
+</tr>
+<tr>
+<td>5</td>
+<td>是否使用客户端时间裁决</td>
+<td>应为"否"</td>
+</tr>
+<tr>
+<td>6</td>
+<td>合并函数是否满足三律</td>
+<td>交换/结合/幂等</td>
+</tr>
+<tr>
+<td>7</td>
+<td>累加类是否带 opId</td>
+<td>幂等集合</td>
+</tr>
+<tr>
+<td>8</td>
+<td>删除是否有墓碑与 GC 策略</td>
+<td>版本一致</td>
+</tr>
+<tr>
+<td>9</td>
+<td>diff 是否固定 tie-break</td>
+<td>或服务端下发脚本</td>
+</tr>
+<tr>
+<td>10</td>
+<td>分片键是否稳定</td>
+<td>按 ID 哈希，不按下标</td>
+</tr>
+<tr>
+<td>11</td>
+<td>哈希是否确定性且带版本</td>
+<td>契约向量进 CI</td>
+</tr>
+<tr>
+<td>12</td>
+<td>配额是否服务端原子裁决</td>
+<td>端上仅预占</td>
+</tr>
+<tr>
+<td>13</td>
+<td>收敛性是否有可执行验证</td>
+<td>属性测试 + 状态哈希</td>
+</tr>
+<tr>
+<td>14</td>
+<td>降级是否改变数据契约</td>
+<td>只变新鲜度</td>
+</tr>
+<tr>
+<td>15</td>
+<td>老端是否有 baseline 路径</td>
+<td>sunset 曲线可跟踪</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e3-术语索引"><summary><span class="qt">E.3 术语索引</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>定义</th>
+<th>出处</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>双水位</td>
+<td>创建游标 + 更新游标</td>
+<td>A-Q01</td>
+</tr>
+<tr>
+<td>oplog / CDC</td>
+<td>带操作类型的变更日志</td>
+<td>A-Q01</td>
+</tr>
+<tr>
+<td>版本向量</td>
+<td>每写入者一个分量的因果元数据</td>
+<td>A-Q02 / B.2</td>
+</tr>
+<tr>
+<td>CONCURRENT</td>
+<td>版本向量各有大小 → 并发冲突</td>
+<td>B.2</td>
+</tr>
+<tr>
+<td>缺口缓冲</td>
+<td>存放乱序事件等待补拉</td>
+<td>A-Q03 / B.3</td>
+</tr>
+<tr>
+<td>幂等集合</td>
+<td>已应用 seq/opId 的去重集合</td>
+<td>A-Q05</td>
+</tr>
+<tr>
+<td>覆盖语义</td>
+<td><code>set</code> 而非 <code>+1</code>，天然幂等</td>
+<td>A-Q05</td>
+</tr>
+<tr>
+<td>LWW</td>
+<td>最后写入获胜，依赖时钟</td>
+<td>A-Q07</td>
+</tr>
+<tr>
+<td>Lamport seq</td>
+<td>服务端接收序号作为逻辑时钟</td>
+<td>A-Q07</td>
+</tr>
+<tr>
+<td>半格 join</td>
+<td>CRDT 合并的代数结构</td>
+<td>A-Q08</td>
+</tr>
+<tr>
+<td>CvRDT / CmRDT</td>
+<td>状态型 / 操作型 CRDT</td>
+<td>A-Q08</td>
+</tr>
+<tr>
+<td>G/PN-Counter</td>
+<td>只增 / 可增减的分量计数器</td>
+<td>A-Q10 / B.4</td>
+</tr>
+<tr>
+<td>OR-Set</td>
+<td>add 带唯一 tag 的集合</td>
+<td>A-Q09 / B.5</td>
+</tr>
+<tr>
+<td>墓碑</td>
+<td>延迟物理删除的删除标记</td>
+<td>A-Q09</td>
+</tr>
+<tr>
+<td>字段级合并</td>
+<td>逐字段比较而非整记录 LWW</td>
+<td>A-Q11 / B.6</td>
+</tr>
+<tr>
+<td>属性测试</td>
+<td>随机序列 + 不变式断言</td>
+<td>A-Q12 / D.2</td>
+</tr>
+<tr>
+<td>shrink</td>
+<td>失败序列最小化</td>
+<td>D.2</td>
+</tr>
+<tr>
+<td>最短编辑脚本多解</td>
+<td>diff 等价多解导致跨端分叉</td>
+<td>A-Q13</td>
+</tr>
+<tr>
+<td>结构共享</td>
+<td>immutable + 持久化数据结构</td>
+<td>A-Q15</td>
+</tr>
+<tr>
+<td>分片基线</td>
+<td><code>section<wbr>Key + base<wbr>Version</code></td>
+<td>A-Q16</td>
+</tr>
+<tr>
+<td>JSON Patch</td>
+<td>RFC 6902 字段级变更格式</td>
+<td>A-Q18</td>
+</tr>
+<tr>
+<td>虚拟节点</td>
+<td>哈希环上物理节点的多映射点</td>
+<td>A-Q21</td>
+</tr>
+<tr>
+<td>SRM</td>
+<td>实验样本比例失配检验</td>
+<td>A-Q20 / B.10</td>
+</tr>
+<tr>
+<td>单飞</td>
+<td>同进程内并发刷新合并</td>
+<td>A-Q24</td>
+</tr>
+<tr>
+<td>预占冲正</td>
+<td>离线展示值与权威值对账</td>
+<td>A-Q25</td>
+</tr>
+<tr>
+<td>覆盖式状态机</td>
+<td>事件直接设成 toState</td>
+<td>A-Q26 / B.12</td>
+</tr>
+<tr>
+<td><code>Retry-<wbr>After</code></td>
+<td>服务端下发、优先于本地退避</td>
+<td>A-Q28</td>
+</tr>
+<tr>
+<td>依赖 DAG</td>
+<td>离线操作拓扑排序</td>
+<td>A-Q29</td>
+</tr>
+<tr>
+<td>端云分工</td>
+<td>哪些判定必须服务端裁决</td>
+<td>A-Q30</td>
+</tr>
+<tr>
+<td>baseline</td>
+<td>老端可用的最小功能集</td>
+<td>C-Q20</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e4-正文-30-题与附录对照索引"><summary><span class="qt">E.4 正文 30 题与附录对照索引</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>深挖</th>
+<th>机制</th>
+<th>演练</th>
+<th>变体题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01</td>
+<td>旧记录修改</td>
+<td>A-Q01</td>
+<td>B.1</td>
+<td>E-01</td>
+<td>C-Q17</td>
+</tr>
+<tr>
+<td>Q02</td>
+<td>版本向量</td>
+<td>A-Q02</td>
+<td>B.2</td>
+<td>E-05</td>
+<td>C-Q01</td>
+</tr>
+<tr>
+<td>Q03</td>
+<td>缺口补齐</td>
+<td>A-Q03</td>
+<td>B.3</td>
+<td>E-03</td>
+<td>C-Q17</td>
+</tr>
+<tr>
+<td>Q04</td>
+<td>增量压缩</td>
+<td>A-Q04</td>
+<td>B.8</td>
+<td>E-01</td>
+<td>C-Q07</td>
+</tr>
+<tr>
+<td>Q05</td>
+<td>至少一次</td>
+<td>A-Q05</td>
+<td>B.4</td>
+<td>E-04</td>
+<td>C-Q04</td>
+</tr>
+<tr>
+<td>Q06</td>
+<td>离线重放</td>
+<td>A-Q06</td>
+<td>B.12</td>
+<td>E-02</td>
+<td>C-Q15</td>
+</tr>
+<tr>
+<td>Q07</td>
+<td>LWW 失效</td>
+<td>A-Q07</td>
+<td>B.2</td>
+<td>E-05</td>
+<td>C-Q01</td>
+</tr>
+<tr>
+<td>Q08</td>
+<td>CRDT</td>
+<td>A-Q08</td>
+<td>B.4 / B.5</td>
+<td>D.2</td>
+<td>C-Q03</td>
+</tr>
+<tr>
+<td>Q09</td>
+<td>OR-Set</td>
+<td>A-Q09</td>
+<td>B.5</td>
+<td>E-06</td>
+<td>C-Q03</td>
+</tr>
+<tr>
+<td>Q10</td>
+<td>计数合并</td>
+<td>A-Q10</td>
+<td>B.4</td>
+<td>E-04</td>
+<td>C-Q04</td>
+</tr>
+<tr>
+<td>Q11</td>
+<td>字段级合并</td>
+<td>A-Q11</td>
+<td>B.6</td>
+<td>D.2</td>
+<td>C-Q01</td>
+</tr>
+<tr>
+<td>Q12</td>
+<td>收敛验证</td>
+<td>A-Q12</td>
+<td>D.2</td>
+<td>D.1</td>
+<td>C-Q18</td>
+</tr>
+<tr>
+<td>Q13</td>
+<td>diff 多解</td>
+<td>A-Q13</td>
+<td>B.7</td>
+<td>E-07</td>
+<td>C-Q06</td>
+</tr>
+<tr>
+<td>Q14</td>
+<td>树 diff 移动</td>
+<td>A-Q14</td>
+<td>B.8</td>
+<td>E-07</td>
+<td>C-Q05</td>
+</tr>
+<tr>
+<td>Q15</td>
+<td>结构共享</td>
+<td>A-Q15</td>
+<td>B.7</td>
+<td>—</td>
+<td>C-Q05</td>
+</tr>
+<tr>
+<td>Q16</td>
+<td>分片 diff</td>
+<td>A-Q16</td>
+<td>B.8</td>
+<td>E-07</td>
+<td>C-Q05</td>
+</tr>
+<tr>
+<td>Q17</td>
+<td>应用顺序</td>
+<td>A-Q17</td>
+<td>B.7</td>
+<td>E-07</td>
+<td>C-Q06</td>
+</tr>
+<tr>
+<td>Q18</td>
+<td>字段级变更</td>
+<td>A-Q18</td>
+<td>B.8</td>
+<td>—</td>
+<td>C-Q06</td>
+</tr>
+<tr>
+<td>Q19</td>
+<td>一致性哈希</td>
+<td>A-Q19</td>
+<td>B.9</td>
+<td>E-08</td>
+<td>C-Q09</td>
+</tr>
+<tr>
+<td>Q20</td>
+<td>AB 分桶</td>
+<td>A-Q20</td>
+<td>B.10</td>
+<td>E-09</td>
+<td>C-Q08</td>
+</tr>
+<tr>
+<td>Q21</td>
+<td>虚拟节点</td>
+<td>A-Q21</td>
+<td>B.9</td>
+<td>E-08</td>
+<td>C-Q09</td>
+</tr>
+<tr>
+<td>Q22</td>
+<td>灰度与哈希</td>
+<td>A-Q22</td>
+<td>B.9 / B.10</td>
+<td>E-09</td>
+<td>C-Q08</td>
+</tr>
+<tr>
+<td>Q23</td>
+<td>哈希实现</td>
+<td>A-Q23</td>
+<td>B.10</td>
+<td>E-09</td>
+<td>C-Q19</td>
+</tr>
+<tr>
+<td>Q24</td>
+<td>登录态</td>
+<td>A-Q24</td>
+<td>B.11</td>
+<td>—</td>
+<td>C-Q10</td>
+</tr>
+<tr>
+<td>Q25</td>
+<td>共享配额</td>
+<td>A-Q25</td>
+<td>B.11</td>
+<td>E-10</td>
+<td>C-Q11</td>
+</tr>
+<tr>
+<td>Q26</td>
+<td>状态机</td>
+<td>A-Q26</td>
+<td>B.12</td>
+<td>—</td>
+<td>C-Q12</td>
+</tr>
+<tr>
+<td>Q27</td>
+<td>埋点去重</td>
+<td>A-Q27</td>
+<td>B.3</td>
+<td>E-04</td>
+<td>C-Q13</td>
+</tr>
+<tr>
+<td>Q28</td>
+<td>退避对齐</td>
+<td>A-Q28</td>
+<td>B.12</td>
+<td>—</td>
+<td>C-Q14</td>
+</tr>
+<tr>
+<td>Q29</td>
+<td>离线队列</td>
+<td>A-Q29</td>
+<td>B.12</td>
+<td>E-02</td>
+<td>C-Q15</td>
+</tr>
+<tr>
+<td>Q30</td>
+<td>端云分工</td>
+<td>A-Q30</td>
+<td>B.11</td>
+<td>E-10</td>
+<td>C-Q16 / C-Q20</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e5-三刷自查"><summary><span class="qt">E.5 三刷自查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>轮次</th>
+<th>自查内容</th>
+<th>通过标准</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首刷</td>
+<td>三角色时序齐全、六段要点能复述</td>
+<td>30 题逐题勾完</td>
+</tr>
+<tr>
+<td>二刷</td>
+<td>乱序/重复/离线三类输入逐类给结果</td>
+<td>每题 ≥ 1 个收敛判据</td>
+</tr>
+<tr>
+<td>三刷</td>
+<td>十个演练能口述"注入→观测→判据"</td>
+<td>E.1 抽 5 个达标</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>衔接提示：L3 会把本册的"收敛规则"放进组织与演进尺度——规则变成带版本的协议资产、属性测试变成跨团队契约门禁、演练变成灰度与回滚流程、端云分工变成可信度模型。看到一套机制时，试着问一句"新增一个端、换一版规则，还成立吗"。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s12"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q06</td>
+<td>增量同步</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q07~Q12</td>
+<td>冲突合并</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q13~Q18</td>
+<td>跨端 diff</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q19~Q23</td>
+<td>一致性哈希与分桶</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q24~Q30</td>
+<td>共享状态与配额</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s5-d05-f01.html">L1 初级</a> ｜ <a href="s5-d05-f03.html">L3 高级</a> ｜ <a href="s1-d05-f02.html">基础题库 算法</a> ｜ <a href="../s5/index.html">跨端题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s5-d05-f01.html"><i>上一篇</i><b>算法 初级</b></a><a class="home" href="../s5/index.html">目录</a><a href="s5-d05-f03.html" class="nx"><i>下一篇</i><b>算法 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

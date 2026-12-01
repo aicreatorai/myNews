@@ -1,0 +1,2463 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>跨端题库 · 设计模式与代码质量 · 中级（L2） · 跨端题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s5/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">设计模式 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s5-d08-f01.html">设计模式_初级</a><a href="s5-d08-f03.html">设计模式_高级</a><a href="s5-d08-readme.html">README</a></div>
+<h1 class="pt">跨端题库 · 设计模式与代码质量 · 中级（L2）</h1>
+<div class="meta">跨端题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p>共 30 题｜目标岗位：中级 → 高级（3-6 年）｜考察重点：跨端框架的<strong>内部实现层</strong>（Flutter Engine 通信、RN Bridge/JSI、动态化容器）、多端一致性工程、混合栈架构模式</p>
+<p>配套：<a href="s5-d08-f01.html">初级</a>（Q01-30）｜ <a href="s5-d08-f03.html">高级</a>（Q61-85）</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 9 节 / 45 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、框架实现层（Q31-Q42）</span><i>12</i></a><a href="#s3"><span>二、一致性与工程化（Q43-Q52）</span><i>10</i></a><a href="#s4"><span>三、模式进阶应用（Q53-Q60）</span><i>8</i></a><a href="#s5"><span>附录 A · 逐题设计稿（对应 Q31~Q60）</span><i>4</i></a><a href="#s6"><span>附录 B · 跨端六大机制专题</span><i>6</i></a><a href="#s7"><span>附录 C · 补充设计题 25 道（跨端 L2 难度）</span></a><a href="#s8"><span>附录 D · 评审清单、术语与自测</span><i>5</i></a><a href="#s9"><span>自查清单</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>回答必须落到"框架真名 + 真机制"：<code>FlutterEngine</code>、<code>JSI</code>、<code>TurboModule</code>、<code>JSBundle</code> 等。</li>
+<li>中级分水岭：从"会用跨端框架"到"理解它的实现选型并能仿写"。</li>
+<li>自查标准：能画出 Flutter 三大 Channel 的调用链与线程模型。</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一框架实现层q31-q42"></a>一、框架实现层（Q31-Q42）</h2>
+<details class="q" id="flutter-三大-channel-的实现差异与线程模型"><summary><span class="qn">Q31</span><span class="qt">Flutter 三大 Channel 的实现差异与线程模型？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — MethodChannel（请求响应，codec 校验）、EventChannel（流订阅，包装 StreamHandler 生命周期）、BasicMessageChannel（双向自由消息）；三者本质同一条 <code>BinaryMessenger</code>，差异只在消息封包与 handler 签名；平台线程（UI 线程）与 Dart isolate 不共享内存，全靠消息循环投递</p>
+<blockquote>
+<p>追问：原生端在子线程回复消息安全吗？—— handler 在 platform 线程回调，回复前需切回主线程，否则触发线程检查断言。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-与原生通信为什么选消息传递而非共享内存ffi-直调"><summary><span class="qn">Q32</span><span class="qt">Flutter 与原生通信为什么选&quot;消息传递&quot;而非&quot;共享内存/FFI 直调&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — Dart isolate 无共享内存（GC 独立堆），只能消息复制；FFI 可绕过但失去异步调度与生命周期管理；取舍：消息安全但有序列化成本，大数据走 <code>BasicMessageChannel + 二进制 codec</code> 或共享内存方案</p>
+<blockquote>
+<p>追问：高频传感器数据怎么优化？—— 直接 FFI 读共享内存缓冲区，或端侧原生聚合后按节流频率投递。</p>
+</blockquote></div></details>
+<details class="q" id="react-native-的-bridge-与-jsi-的架构差异"><summary><span class="qn">Q33</span><span class="qt">React Native 的 Bridge 与 JSI 的架构差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — 老 Bridge：JSON 序列化 + 异步批量，双队列解耦但延迟高；JSI：JS 持有 C++ HostObject 引用，同步直调原生，无序列化；TurboModule 即 JSI 化的模块系统（懒加载 + 类型codegen）</p>
+<blockquote>
+<p>追问：JSI 为什么能做到同步调用？—— JS 引擎（Hermes/JSC/V8）与原生同进程，JSI 只是稳定的 C++ 抽象层，天然同线程可达。</p>
+</blockquote></div></details>
+<details class="q" id="混合栈native--flutter-页面互跳的容器设计模式"><summary><span class="qn">Q34</span><span class="qt">混合栈（Native + Flutter 页面互跳）的容器设计模式？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — 每个业务页一个 <code>FlutterActivity/FlutterViewController</code>（多引擎或多页面单引擎 + 路由映射）；核心模式：容器外观 + 引擎单例享元 + 页面路由表适配；engine 复用与页面栈映射是两套关键机制</p>
+<blockquote>
+<p>追问：多引擎模式内存代价与隔离收益怎么权衡？—— 每引擎独立 isolate/GC（隔离好但内存翻倍），主流做法是"多页面共享单引擎 + 路由表管理页面栈"。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-路由navigator-20与原生路由桥接的适配层实现"><summary><span class="qn">Q35</span><span class="qt">Flutter 路由（Navigator 2.0）与原生路由桥接的适配层实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — 深链统一入口（channel/method）→ 映射表查 Flutter route 名 → <code>RouterDelegate</code> 状态驱动；原生返回键映射为 <code>didPopRoute</code> 回调；模式：命令（路由事件）+ 适配器（两端路由语义互译）</p>
+<blockquote>
+<p>追问：为什么返回手势/物理返回键要显式桥接？—— Flutter 内部路由栈与原生页面栈是两个独立栈，语义同步必须双向显式处理。</p>
+</blockquote></div></details>
+<details class="q" id="rn-的原生模块turbomodule注册与懒加载实现"><summary><span class="qn">Q36</span><span class="qt">RN 的原生模块（TurboModule）注册与懒加载实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — codegen 生成模块规格（interface）→ ModuleProvider 注册表 → 首次访问 JS 侧代理才实例化原生模块；对比老架构：全量注册启动即扫</p>
+<blockquote>
+<p>追问：懒加载对启动性能的量化意义？—— 模块注册从 O(全量) 降为 O(首屏使用)，冷启动初始化成本可按需分摊。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-platformview-的实现模式与代价"><summary><span class="qn">Q37</span><span class="qt">Flutter PlatformView 的实现模式与代价？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — 原生 View 载入虚拟显示/图层合成（Android VirtualDisplay/HC、iOS UiKitView）；模式：适配器（原生 View 包装为 widget）+ 代理（手势/事件桥接）；代价：合成开销、手势竞争、文本输入桥接复杂</p>
+<blockquote>
+<p>追问：地图/相机类为什么必须 PlatformView 而不能 texture 化？—— 需要原生交互（手势/覆盖物/权限 UI），纯纹理渲染无法承载交互事件。</p>
+</blockquote></div></details>
+<details class="q" id="小程序容器webview-双线程模型的实现模式"><summary><span class="qn">Q38</span><span class="qt">小程序容器（WebView 双线程模型）的实现模式？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — 渲染线程（WebView）与逻辑线程（JS 引擎）分离，数据经桥同步；模式：中介者（native 协调两线程）+ 消息队列（setData 批量）+ 沙箱（API 白名单）</p>
+<blockquote>
+<p>追问：为什么小程序不让 JS 直接操作 DOM？—— 安全管控（审核模型）+ 双线程让渲染可被托管优化（原生组件混排）。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-引擎初始化链路中的单例与注册表模式"><summary><span class="qn">Q39</span><span class="qt">Flutter 引擎初始化链路中的单例与注册表模式？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — <code>FlutterEngine</code> 单例管理 isolate 与 plugin 注册表（<code>GeneratedPluginRegistrant</code> 全量注册）；<code>FlutterEngineGroup</code> 享元思路：多引擎共享同一内核资源（JIT 数据/字体等）</p>
+<blockquote>
+<p>追问：<code>FlutterEngineGroup</code> 与多 engine 实例的差异？—— spawn 出的引擎共享大部分内核快照，内存显著低于独立创建，且 Dart 状态仍隔离。</p>
+</blockquote></div></details>
+<details class="q" id="跨端事件循环的差异与统一封装"><summary><span class="qn">Q40</span><span class="qt">跨端事件循环的差异与统一封装？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code> — Android 主线程 Looper / iOS main runloop / Dart microtask+event queue / JS 单线程事件循环；封装：任务调度接口（<code>postToMain</code>/<code>delay</code>），各端适配实现；禁止在跨端层假设任务时序</p>
+<blockquote>
+<p>追问：Dart 的 microtask 与 event queue 差异会导致什么跨端 bug？—— microtask 优先于 UI 帧，滥排队会阻塞渲染；调度语义与原生 handler 不同需显式区分。</p>
+</blockquote></div></details>
+<details class="q" id="kotlinnative-与-c-互操作的实现模式kmp-语境"><summary><span class="qn">Q41</span><span class="qt">Kotlin/Native 与 C++ 互操作的实现模式（KMP 语境）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — K/N 编译为原生框架，<code>expect/actual</code> 平台实现选择（编译期多态）；模式：策略（actual 替换）+ 适配器（平台类型桥接 Kotlin 类型）</p>
+<blockquote>
+<p>追问：KMP 的 <code>expect/actual</code> 与运行时平台判断的本质差异？—— 编译期就把平台差异固化到二进制，运行时零判断成本，但包体按端裁剪后才生效。</p>
+</blockquote></div></details>
+<details class="q" id="跨端序列化框架protobufflatbuffers在通信层的模式角色"><summary><span class="qn">Q42</span><span class="qt">跨端序列化框架（protobuf/flatbuffers）在通信层的模式角色？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — protobuf = 编解码策略可替换 + Schema 单一来源；flatbuffers 零拷贝直读（适合高频大对象）；模式组合：策略（codec 选择）+ 工厂（生成类）+ 契约（schema 即契约层实现）</p>
+<blockquote>
+<p>追问：为什么高频路径偏好 flatbuffers？—— 省去解码 allocation，字段访问是偏移读取，GC 压力小；代价是 Schema 维护复杂度高。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二一致性与工程化q43-q52"></a>二、一致性与工程化（Q43-Q52）</h2>
+<details class="q" id="多端-ui-还原一致性的工程化手段"><summary><span class="qn">Q43</span><span class="qt">多端 UI 还原一致性的工程化手段？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>L2</code> — 设计 token 单一来源 → 代码生成；视觉走查基线（截图 diff）；组件级"跨端 parity 清单"（每个组件标注两端完成度）；度量：parity 率纳入迭代验收</p>
+<blockquote>
+<p>追问：截图 diff 的阈值怎么定？—— 像素级 diff 噪声大，按区域分块 + 感知哈希（pHash）相似度，超阈值人工复核。</p>
+</blockquote></div></details>
+<details class="q" id="多端业务逻辑一致性的保障共享层还是契约测试"><summary><span class="qn">Q44</span><span class="qt">多端业务逻辑一致性的保障：共享层还是契约测试？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>L2</code> — 优先共享（KMP/Dart 纯逻辑层物理上不可能不一致）；不能共享处（原生能力）用契约测试 + 双端同一用例集；组合拳：共享消灭 80% 漂移面，契约测试守住剩余 20%</p>
+<blockquote>
+<p>追问：什么时候共享逻辑反而错？—— 逻辑本质是平台行为镜像（如安全策略、合规审查），两端规则不同强行共享会引入错误分支。</p>
+</blockquote></div></details>
+<details class="q" id="跨端灰度与-ab-实验的统一封装"><summary><span class="qn">Q45</span><span class="qt">跨端灰度与 AB 实验的统一封装？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — 实验平台下发统一实验配置 → 各端 SDK 适配（分组算法一致：同一 deviceId 哈希两端同组）；埋点统一 schema 关联实验字段</p>
+<blockquote>
+<p>追问：为什么分组算法必须两端一致实现？—— 用户跨端切换时实验分组漂移会污染实验数据，哈希函数与分桶边界必须锁版本。</p>
+</blockquote></div></details>
+<details class="q" id="多端崩溃异常监控的统一模型"><summary><span class="qn">Q46</span><span class="qt">多端崩溃/异常监控的统一模型？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — 统一异常分类（native crash/js error/dart exception/ANR）→ 各端采集适配器 → 上报统一 Schema（符号化字段/设备指纹/会话关联）；聚合平台做跨端检索</p>
+<blockquote>
+<p>追问：跨端异常怎么关联用户行为链路？—— 传 session/trace ID 贯穿容器与原生，聚合平台按 ID 拼时间线。</p>
+</blockquote></div></details>
+<details class="q" id="混合栈的内存与生命周期治理容器复用模式"><summary><span class="qn">Q47</span><span class="qt">混合栈的内存与生命周期治理：容器复用模式？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — FlutterActivity 复用（<code>FlutterEngineCache</code> 预热引擎）+ 页面销毁不销毁引擎；iOS 用 <code>FlutterViewController</code> 生命周期对齐（<code>viewDidAppear</code> 触发 resume）；模式：对象池 + 状态机（引擎 idle/attached/detached）</p>
+<blockquote>
+<p>追问：引擎常驻的风险？—— isolate 持续占内存且页面路由栈错乱风险，需路由表清理 + 内存告警时销毁重建。</p>
+</blockquote></div></details>
+<details class="q" id="动态化容器bundle-加载热更新的降级与回滚模式"><summary><span class="qn">Q48</span><span class="qt">动态化容器（bundle 加载/热更新）的降级与回滚模式？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — 版本清单 + 灰度放量 + 校验失败自动回退（版本快照回滚）；模式：策略（加载源选择：CDN/本地兜底）+ 备忘录（上一版本快照）+ 熔断（崩溃率超阈值自动禁用新 bundle）</p>
+<blockquote>
+<p>追问：动态化产物校验失败线上怎么自动处置？—— 哈希/签名校验失败即拒绝加载并回落稳定版本，同时上报告警，禁止"试跑"。</p>
+</blockquote></div></details>
+<details class="q" id="跨端接口的版本演进管理api-兼容层怎么实现"><summary><span class="qn">Q49</span><span class="qt">跨端接口的版本演进管理：API 兼容层怎么实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>L2</code> — 接口版本号随消息传递（<code>method</code> 带 v 前缀或 header）→ 适配器按版本分派到不同 handler；deprecated 双跑一个宿主版本周期；API diff 报告进 CI</p>
+<blockquote>
+<p>追问：双跑期怎么验证新旧实现等价？—— 影子流量（同请求双发，diff 结果，只记录不生效）。</p>
+</blockquote></div></details>
+<details class="q" id="混合工程flutter-add-to-app的构建配置模式"><summary><span class="qn">Q50</span><span class="qt">混合工程（Flutter add-to-app）的构建配置模式？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>L2</code> — 源码集成 vs AAR 集成两档（配置开关切换）；本地配置（local.properties/签名）与仓库配置分离；CI 用 AAR 档保证稳定，开发者本地可切源码档调试</p>
+<blockquote>
+<p>追问：为什么本地配置文件绝不能进版本库？—— 路径/签名每台机器不同，进库会让全组构建失败（Windows/mac 路径互踩是经典事故）。</p>
+</blockquote></div></details>
+<details class="q" id="跨端团队协作的代码所有权模型"><summary><span class="qn">Q51</span><span class="qt">跨端团队协作的代码所有权模型？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>L2</code> — 契约层 Owner 制（接口变更需两端 Owner 会签）；平台实现层各自 Owner；CODEOWNERS 文件 + 分方向评审模板落地</p>
+<blockquote>
+<p>追问：契约变更评审流程怎么设计？—— 提 RFC（影响面/迁移方案）→ 双端 Owner 评审 → 合入前 API diff 报告 → deprecated 宽限期声明。</p>
+</blockquote></div></details>
+<details class="q" id="跨端性能基线启动内存帧率的度量与防劣化"><summary><span class="qn">Q52</span><span class="qt">跨端性能基线（启动/内存/帧率）的度量与防劣化？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>L2</code> — 两端各自基线 + 跨端链路专项（容器初始化/首帧）；CI 性能门禁：新包对比基线超阈值拦截；灰度期性能看板监控真实用户数据</p>
+<blockquote>
+<p>追问：跨端链路性能数据怎么归因？—— 分段打点（原生初始化/引擎启动/首帧渲染）各自出耗时，看板分段显示。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三模式进阶应用q53-q60"></a>三、模式进阶应用（Q53-Q60）</h2>
+<details class="q" id="跨端状态管理reduxbloomb在多端一致的实现要点"><summary><span class="qn">Q53</span><span class="qt">跨端状态管理（Redux/BLoomb）在多端一致的实现要点？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code> — Action/State 定义共享（KMP/Dart），reducer 纯函数跨端复用；副作用层各端适配（网络/存储）；模式：状态机 + 适配器组合</p>
+<blockquote>
+<p>追问：为什么 reducer 必须纯函数才能跨端复用？—— 纯函数无环境依赖，物理上消灭平台分支，副作用隔离后测试也简单。</p>
+</blockquote></div></details>
+<details class="q" id="跨端列表长列表的虚拟化差异与统一封装"><summary><span class="qn">Q54</span><span class="qt">跨端列表（长列表）的虚拟化差异与统一封装？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — Android RecyclerView 复用池 / iOS UICollectionView 预取 / Flutter Sliver 按需 build；统一封装只约定"item 模型 + 高度估算"，虚拟化细节留给各端</p>
+<blockquote>
+<p>追问：为什么高度估算接口必须暴露给跨端层？—— 虚拟化布局依赖高度预测，不提供会掉帧；两端实现各自优化估算精度。</p>
+</blockquote></div></details>
+<details class="q" id="多端图片加载链路的统一策略"><summary><span class="qn">Q55</span><span class="qt">多端图片加载链路的统一策略？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — 统一请求描述（url/尺寸/占位/优先级）→ 各端映射本地方案（Glide/SDWebImage/CacheManager）；磁盘策略统一口径（容量/过期），缓存 key 规则一致（同 URL 两端命中同一资源版本）</p>
+<blockquote>
+<p>追问：缓存 key 不一致的实际危害？—— 服务端更新资源后两端命中不同版本，出现"iOS 新图 Android 旧图"类诡异 bug。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-插件开发的接口最小化--能力协商实践"><summary><span class="qn">Q56</span><span class="qt">Flutter 插件开发的&quot;接口最小化 + 能力协商&quot;实践？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — 插件 API 只暴露业务语义方法（<code>startScan()</code>），内部自行协商原生能力；<code>SystemChrome</code>/权限差异插件内消化；Pigeon 生成类型安全接口消灭手写 codec</p>
+<blockquote>
+<p>追问：Pigeon 相比手写 MethodChannel 的本质改进？—— Schema 即代码：两端接口与消息结构由一份定义生成，漂移在编译期报错。</p>
+</blockquote></div></details>
+<details class="q" id="多端埋点事件的声明式注册实现"><summary><span class="qn">Q57</span><span class="qt">多端埋点事件的&quot;声明式注册&quot;实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — 事件定义表（Schema/注解）→ codegen 或运行时注册表 → 触发点只调语义方法（<code>trackAddCart(itemId)</code>）；公共参数自动注入；lint 校验事件名合法</p>
+<blockquote>
+<p>追问：声明式相对手写埋点的防错点？—— 事件名/参数拼写编译期可见、Schema 可 diff、下线事件自动报废弃警告。</p>
+</blockquote></div></details>
+<details class="q" id="跨端配置中心客户端的设计拉取缓存生效三段实现"><summary><span class="qn">Q58</span><span class="qt">跨端配置中心客户端的设计：拉取/缓存/生效三段实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — 拉取（启动+定时，带退避）→ 缓存（本地持久化+版本号）→ 生效（观察者广播，支持立即/下次启动两档）；模式：策略（拉取时机）+ 观察者（生效通知）+ 备忘录（回滚到旧配置）</p>
+<blockquote>
+<p>追问：配置格式错误如何防雪崩？—— schema 校验失败拒用新配置保持旧值，并告警；关键字段带默认值兜底。</p>
+</blockquote></div></details>
+<details class="q" id="混合栈页面参数传递的统一封装类型安全怎么做"><summary><span class="qn">Q59</span><span class="qt">混合栈页面参数传递的统一封装：类型安全怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> — 路由参数定义 Pigeon/protobuf 结构化对象，两端 codegen；路由表带参数 Schema 校验（缺字段/类型错路由层报错）；避免裸 Map 裸传</p>
+<blockquote>
+<p>追问：裸 Map 传参的典型线上事故形态？—— 字段名拼写错静默 null、类型变了运行时才炸、无从静态追踪引用。</p>
+</blockquote></div></details>
+<details class="q" id="跨端自动化测试矩阵从单测到-e2e-的分层"><summary><span class="qn">Q60</span><span class="qt">跨端自动化测试矩阵：从单测到 E2E 的分层？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>L2</code> — L1 纯逻辑共享单测；L2 通道契约测试（两端跑同用例）；L3 容器集成测试（engine 初始化/页面互跳）；L4 E2E（Appium/Maestro 一套脚本两端跑）；ROI 递减，按业务风险配比</p>
+<blockquote>
+<p>追问：E2E 不稳定怎么办？—— 关键路径少而精、等待条件用语义断言不用 sleep、失败自动截图+重试一次后告警。</p>
+</blockquote>
+<h1 id="附录--逐题设计稿机制专题与评审清单">附录 · 逐题设计稿、机制专题与评审清单</h1>
+<blockquote>
+<p><strong>本附录的定位</strong>：正文给"框架真名 + 一句话机制"，附录给"能直接落进技术方案的调用链、线程模型、数据结构、代价与度量"。<br>
+中级分水岭是<strong>从会用框架到能仿写框架</strong>：每题必须回答「消息怎么走」「在哪条线程」「序列化在哪发生」「失败会怎样」「怎么度量」。<br>
+固定答法：<strong>机制真名 → 调用链与线程 → 数据结构 → 取舍与代价 → 失败路径 → 度量</strong>。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="附录-a--逐题设计稿对应-q31q60"></a>附录 A · 逐题设计稿（对应 Q31~Q60）</h2>
+<details class="q" id="a1-框架实现层对应-q31q40"><summary><span class="qt">A.1 框架实现层（对应 Q31~Q40）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q31--flutter-三大-channel-的实现差异与线程模型">A-Q31 · Flutter 三大 Channel 的实现差异与线程模型</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：说清三者只是同一条 <code>BinaryMessenger</code> 上的不同"封包与 handler 签名"。</li>
+<li>约束：平台线程（主线程）与 Dart isolate 不共享内存；回复必须恰好一次；codec 两端一致。</li>
+</ul>
+<p><strong>调用链（MethodChannel）</strong></p>
+<pre><code>Dart isolate                  Platform thread (main)
+  invokeMethod(method,args)
+      │ StandardMethodCodec.encode → ByteData
+      ▼
+  BinaryMessenger.send ──(JNI/消息循环投递)──▶ Handler on platform thread
+                                                 │ decode → 平台实现执行
+                                                 ▼
+  Future&lt;T&gt; complete ◀── codec.decode ◀── result.success/error (必须切回 platform 线程)
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Channel</th>
+<th>封包语义</th>
+<th>Handler 签名</th>
+<th>生命周期</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MethodChannel</td>
+<td>请求-响应</td>
+<td><code>on<wbr>Method<wbr>Call(call, result)</code></td>
+<td>调用即结束</td>
+<td>登录、取配置</td>
+</tr>
+<tr>
+<td>EventChannel</td>
+<td>流订阅</td>
+<td><code>Stream<wbr>Handler.<wbr>on<wbr>Listen/<wbr>on<wbr>Cancel</code></td>
+<td>显式订阅与取消</td>
+<td>定位、网络状态</td>
+</tr>
+<tr>
+<td>BasicMessageChannel</td>
+<td>双向自由消息</td>
+<td><code>Message<wbr>Handler.<wbr>on<wbr>Message → reply</code></td>
+<td>自行管理</td>
+<td>高频/二进制</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>线程模型要点</strong></p>
+<ul>
+<li>Dart 侧代码运行在 isolate 的事件循环；原生 handler 默认在 <strong>platform 主线程</strong>回调。</li>
+<li>原生若在子线程执行耗时任务，<strong>回复前必须切回主线程</strong>（否则触发线程检查断言/未定义行为）。</li>
+<li>消息是异步投递的，Dart 侧 <code>await</code> 的是 Future，不阻塞 isolate；但消息循环本身有顺序保证（同一 channel 的发送顺序）。</li>
+<li>Dart isolate 与原生不共享堆 → 所有参数都要序列化复制，大对象有内存峰值（Q32）。</li>
+</ul>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>平台侧只写 <code>result.success</code> 却在异常分支忘记回复 → Dart Future 永久悬挂；必须用 <code>try/catch</code> 包裹并保证三条终态路径（success / error / notImplemented）恰好一次。</li>
+<li>未注册 handler → <code>MissingPluginException</code>，需能力协商前置（初级 Q19）。</li>
+<li>codec 不一致 → 解码异常，握手时校验 codecVersion。</li>
+<li>引擎 detach 后在飞消息：<code>ChannelUnavailable</code> 显式完成，不要让业务等超时。</li>
+</ul>
+<p><strong>度量</strong>：channel 调用量、P90 往返耗时、codec 解码失败数、<code>MissingPluginException</code> 数、未回复的悬挂请求数（应为 0）。</p>
+<blockquote>
+<p>追问：原生端在子线程回复消息安全吗？—— handler 与 messenger 绑定在 platform 线程，跨线程直接回复会触发线程检查或竞态；正确做法是子线程执行耗时逻辑、切回主线程调用 result。</p>
+</blockquote>
+<h4 id="a-q32--为什么选消息传递而非共享内存--ffi-直调">A-Q32 · 为什么选消息传递而非共享内存 / FFI 直调</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：解释"序列化成本"是换来了什么。</li>
+<li>约束：Dart isolate 有独立 GC 堆，没有线程间共享可变对象；跨语言对象生命周期无法互相管理。</li>
+</ul>
+<p><strong>三种通路对比</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>通路</th>
+<th>机制</th>
+<th>优点</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Channel 消息传递</td>
+<td>codec 序列化 + 异步投递</td>
+<td>隔离安全、生命周期清晰、异步不阻塞</td>
+<td>复制成本、大对象峰值、只能传值</td>
+</tr>
+<tr>
+<td>FFI 直调</td>
+<td>Dart FFI 调用 C/C++ 符号</td>
+<td>同步、零序列化</td>
+<td>失去异步调度、需自行管内存、阻塞 isolate</td>
+</tr>
+<tr>
+<td>共享内存 / mmap</td>
+<td>双方映射同一缓冲区</td>
+<td>高频大数据零拷贝</td>
+<td>需要同步原语、跨语言内存布局约定、调试困难</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="language-dart">// 高频传感器：原生端聚合 + 节流后按帧投递，而不是每来一个点就过通道
+class SensorAggregator {
+  void onNativeSample(Sample s) {
+    buffer.add(s);
+    if (clock.elapsedRealtime() - lastFlush &gt;= 16) { flushToChannel(buffer); buffer.clear(); }
+  }
+}
+</code></pre>
+<p><strong>关键决策</strong>：默认走 Channel；只有"每秒上千次 + 数据量大"的路径才考虑 FFI/共享内存，并且把同步与内存所有权写进契约；二进制 codec（<code>StandardMessageCodec</code> 的 ByteData 直传、<code>BinaryCodec</code>、protobuf/flatbuffers）是中间档。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>FFI 调用阻塞 isolate：UI 掉帧 → 只在独立 isolate 或短耗时同步调用中使用。</li>
+<li>共享内存缺同步：读到半写状态 → 双缓冲 + 序号/版本号校验。</li>
+<li>大 ByteData 过通道：序列化时两份内存同时存在 → 超阈值改文件路径或共享缓冲区。</li>
+<li>跨语言对象被提前释放：FFI 场景用显式 <code>NativeFinalizer</code> / 引用计数。</li>
+</ul>
+<p><strong>度量</strong>：单次消息序列化耗时、峰值内存、每秒消息数、帧率（高频路径下）、FFI 调用阻塞时长。</p>
+<blockquote>
+<p>追问：高频传感器数据怎么优化？—— 原生侧先聚合与节流（按帧率或 16ms 批量），再投递；若仍不够，用 FFI 读共享缓冲区并带序号校验，避免每个采样点都序列化过通道。</p>
+</blockquote>
+<h4 id="a-q33--rn-bridge-与-jsi-的架构差异">A-Q33 · RN Bridge 与 JSI 的架构差异</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：说清"异步批量 JSON"与"同步 C++ 引用直调"的本质差别。</li>
+<li>约束：JSI 与 JS 引擎（Hermes/JSC）同进程，C++ 层是稳定 ABI 抽象。</li>
+</ul>
+<p><strong>老 Bridge 链路</strong></p>
+<pre><code>JS ──(调用序列化为 JSON 消息)──▶ Bridge 队列 ──(批量 flush)──▶ 原生模块
+JS ◀──(回调 JSON)──────────── Bridge 队列 ◀── 原生结果
+特点：异步、批量、跨线程；所有 NativeModule 启动即全量注册；序列化是主要开销
+</code></pre>
+<p><strong>新架构（JSI + TurboModule + Fabric）</strong></p>
+<pre><code>JS 持有 C++ HostObject 引用 ──同步直调──▶ 原生方法（无 JSON）
+TurboModule：模块规格 codegen → 懒加载（首次访问才实例化）
+Fabric：渲染层也走 JSI，Shadow Tree 在 C++ 侧统一
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>老 Bridge</th>
+<th>JSI</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>调用语义</td>
+<td>异步（返回 Promise）</td>
+<td>可同步</td>
+</tr>
+<tr>
+<td>序列化</td>
+<td>每次 JSON 编解码</td>
+<td>无（直接 C++ 对象）</td>
+</tr>
+<tr>
+<td>模块注册</td>
+<td>启动全量</td>
+<td>TurboModule 懒加载</td>
+</tr>
+<tr>
+<td>类型安全</td>
+<td>运行时约定</td>
+<td>codegen 生成 spec</td>
+</tr>
+<tr>
+<td>代价</td>
+<td>延迟高、启动慢</td>
+<td>C++ 层复杂度、调试难、ABI 兼容</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键决策</strong>：JSI 能做到同步是因为 JS 引擎与原生在同一进程，JSI 只是稳定的 C++ 接口层；但"能同步"不等于"应该同步"，长耗时仍要异步化避免阻塞 JS 线程。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>同步调用里做 IO：JS 线程阻塞、UI 卡死 → 明确哪些方法允许同步（读取配置/常量），其余异步。</li>
+<li>C++ 对象生命周期错：JS 持有悬空 HostObject → 弱引用 + 生命周期绑定。</li>
+<li>新旧架构混用期：Bridge 与 JSI 模块并存，需要兼容层与迁移顺序（先懒加载，再迁渲染）。</li>
+<li>codegen spec 与实现不一致：编译期/启动期校验，禁止手写绕过。</li>
+</ul>
+<p><strong>度量</strong>：JS→原生调用延迟 P90、启动期模块实例化数、JS 线程阻塞时长、序列化 CPU 占比。</p>
+<blockquote>
+<p>追问：JSI 为什么能做到同步调用？—— JS 引擎与原生同进程，JSI 以 C++ HostObject 暴露宿主对象，JS 侧持有引用即可直接调用方法，无需跨线程消息队列与 JSON 编解码。</p>
+</blockquote>
+<h4 id="a-q34--混合栈容器设计模式native--flutter-互跳">A-Q34 · 混合栈容器设计模式（Native + Flutter 互跳）</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：页面互跳时路由栈、生命周期、引擎归属三者都可解释。</li>
+<li>约束：每个引擎有独立 isolate 与内存；引擎数与页面数不必一一对应。</li>
+</ul>
+<p><strong>三种方案</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>做法</th>
+<th>内存</th>
+<th>隔离</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>每页一引擎</td>
+<td>每 FlutterActivity 新建 engine</td>
+<td>高（每引擎数十 MB 量级）</td>
+<td>好</td>
+<td>早期/低频页面</td>
+</tr>
+<tr>
+<td>单引擎多页面</td>
+<td>共享 engine，attach/detach 切换</td>
+<td>低</td>
+<td>差（Dart 状态共享）</td>
+<td>主流</td>
+</tr>
+<tr>
+<td>EngineGroup / 引擎池</td>
+<td>spawn 共享内核快照 + 预热 LRU</td>
+<td>中</td>
+<td>较好</td>
+<td>多业务并行</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>核心机制（单引擎多页面）</strong></p>
+<pre><code>FlutterEngineCache（预热并缓存 engine）
+   ↓ Activity/VC 创建 → engine.attachToActivity? / attach
+页面路由表：path → Dart entrypoint + route args
+   ↓ Dart 侧 Navigator 栈与原生栈双向同步
+返回事件：原生 onBackPressed → channel → didPopRoute → Dart pop
+          Dart 栈空 → 通知原生 finish()
+</code></pre>
+<p><strong>关键决策</strong>：引擎生命周期长于页面（页面销毁不销毁引擎）；Dart 路由栈必须在页面切换时清理，否则"上一个页面残留路由"；多引擎要评估内存预算（Q64/Q70）。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>页面 A detach 时 Dart 栈未清：进入页面 B 直接落到 A 的旧页面 → 路由表绑定 engine 生命周期 + 每次 attach 重置路由状态。</li>
+<li>原生 finish 未同步 Dart 栈：返回键行为错乱 → 双向显式桥接（Q35）。</li>
+<li>引擎常驻内存告警：按水位销毁空闲引擎（Q70）。</li>
+<li>多引擎插件重复注册：注册表按 engine 维度隔离，不能全局共享可变状态。</li>
+</ul>
+<p><strong>度量</strong>：页面互跳首帧 P90、引擎数量与常驻内存、路由栈错乱上报数、attach/detach 耗时。</p>
+<blockquote>
+<p>追问：多引擎内存代价与隔离收益怎么权衡？—— 每引擎独立 isolate/GC 堆，隔离好但内存近似翻倍；主流选择是单引擎 + 严格路由表，或 EngineGroup spawn 共享内核快照以兼顾两者。</p>
+</blockquote>
+<h4 id="a-q35--navigator-20-与原生路由桥接">A-Q35 · Navigator 2.0 与原生路由桥接</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：深链、原生返回、Flutter 内部栈三者语义一致。</li>
+<li>约束：原生页面栈与 Dart Navigator 栈是两个独立栈。</li>
+</ul>
+<p><strong>适配层结构</strong></p>
+<pre><code>深链 / 通知 / H5 → 统一 RouteRequest（初级 Q22）
+   ↓ MethodChannel: pushRoute(route, args)
+RouterDelegate（状态驱动：List&lt;Page&gt; 为唯一状态源）
+   ↓ setNewRoutePath / parseRouteInformation
+Dart 页面栈
+   ↕ 返回键：原生 → didPopRoute；Dart 栈空 → popToNative()
+</code></pre>
+<pre><code class="language-dart">class AppRouterDelegate extends RouterDelegate&lt;RouteSpec&gt; {
+  final List&lt;Page&gt; _pages = [];
+  @override Future&lt;void&gt; setNewRoutePath(RouteSpec cfg) { /* 状态驱动重建 pages */ }
+  bool popRoute() {
+    if (_pages.length &gt; 1) { _pages.removeLast(); notifyListeners(); return true; }
+    nativeRouteChannel.invokeMethod('popNative');  // Dart 栈空 → 交还原生
+    return true;
+  }
+}
+</code></pre>
+<p><strong>关键决策</strong>：路由状态用声明式 <code>List&lt;Page&gt;</code>（单一状态源），而不是命令式 <code>push/pop</code> 散落；深链解析集中在 <code>RouteInformationParser</code>；返回事件必须双向显式处理。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>只处理原生 → Dart，不处理 Dart → 原生：Dart 栈空后按返回键无反应或白屏。</li>
+<li>iOS 侧滑返回与 Android 物理返回语义不同：各端适配器统一转成 <code>popRoute()</code> 意图。</li>
+<li>深链参数丢失：RouteRequest 完整序列化后再重放（含 from 等埋点字段）。</li>
+<li>冷启动时 Dart 未就绪：pending 路由入队，engine attach 后重放。</li>
+</ul>
+<p><strong>度量</strong>：深链落地成功率、返回路径异常上报、冷启动 pending 等待时长、页面栈深度分布。</p>
+<blockquote>
+<p>追问：为什么返回手势/物理返回键要显式桥接？—— 两个栈互相不知道对方状态，不显式翻译就会出现"返回一次退了两个页面"或"Dart 栈空了但页面还在"。</p>
+</blockquote>
+<h4 id="a-q36--turbomodule-注册与懒加载">A-Q36 · TurboModule 注册与懒加载</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：解释"启动成本从 O(全量) 降为 O(首屏使用)"的实现。</li>
+<li>约束：codegen spec 是契约；懒加载不能改变调用语义。</li>
+</ul>
+<p><strong>链路</strong></p>
+<pre><code>JS 侧 require('NativeXxx') → TurboModuleRegistry.get('Xxx')
+   ↓ 首次访问 → ModuleProvider（C++/Java 注册表）→ 实例化原生模块
+   ↓ 之后复用同一实例
+codegen：TS spec → 生成 C++ / Java / ObjC 接口骨架（类型在编译期对齐）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>老 NativeModules</th>
+<th>TurboModule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>注册</td>
+<td>启动时全量构造</td>
+<td>首次访问才构造</td>
+</tr>
+<tr>
+<td>查找</td>
+<td>运行时字符串查表</td>
+<td>编译期 spec + 懒加载代理</td>
+</tr>
+<tr>
+<td>类型</td>
+<td>靠约定</td>
+<td>codegen 强类型</td>
+</tr>
+<tr>
+<td>调用</td>
+<td>Bridge 异步</td>
+<td>JSI 同步/异步可选</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键决策</strong>：<code>ModuleProvider</code> 是注册表模式的落地；实例生命周期与 ReactContext 绑定；模块构造不能做耗时 IO（否则懒加载把耗时从启动挪到了首屏交互）。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>懒加载首次访问正好在首屏关键路径：把必要模块显式预热（白名单），其余保持懒加载。</li>
+<li>spec 与原生实现签名不一致：codegen + 启动期校验，禁止手写绕过。</li>
+<li>模块持有 Activity 引用：懒加载后更易泄漏 → 用 Application Context + 生命周期监听。</li>
+<li>新旧模块并存期：兼容层按名字分流，迁移要有开关与回滚。</li>
+</ul>
+<p><strong>度量</strong>：冷启动模块实例化数（应显著下降）、首屏调用延迟 P90、启动耗时、模块构造耗时 TopN。</p>
+<blockquote>
+<p>追问：懒加载对启动性能的量化意义？—— 模块构造从全量 O(N) 变为首屏使用 O(k)，把初始化成本摊到实际使用时刻；但要给首屏必需模块留预热白名单，否则只是把卡顿搬家。</p>
+</blockquote>
+<h4 id="a-q37--platformview-的实现模式与代价">A-Q37 · PlatformView 的实现模式与代价</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：把原生 View 包装成 Flutter widget，同时说清合成与手势代价。</li>
+<li>约束：原生 View 与 Flutter 的 Skia/Impeller 渲染管线不同，需要图层合成。</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>Dart: UiKitView / AndroidView（widget，带 viewType + creationParams）
+   ↓ PlatformViewFactory（原生侧按 viewType 创建真实 View）
+   ↓ 图层合成
+      Android：VirtualDisplay / Hybrid Composition / TextureLayer（版本相关）
+      iOS：UiKitView → UIView 加入视图层级，经合成层参与帧
+   ↓ 手势：Flutter 手势竞技场 ↔ 原生 View 手势识别，需转发与仲裁
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>代价</th>
+<th>表现</th>
+<th>缓解</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>合成开销</td>
+<td>每帧多一次图层合并、GPU 拷贝</td>
+<td>减少 PlatformView 数量，避免放在滚动列表里</td>
+</tr>
+<tr>
+<td>手势竞争</td>
+<td>滑动被原生 View 吞掉或反之</td>
+<td>显式手势仲裁策略、必要时改用 texture</td>
+</tr>
+<tr>
+<td>文本输入</td>
+<td>输入法桥接复杂、键盘遮挡</td>
+<td>尽量避免原生输入框嵌入</td>
+</tr>
+<tr>
+<td>内存</td>
+<td>原生 View 与 widget 双重持有</td>
+<td>detach 时释放、避免缓存 View</td>
+</tr>
+<tr>
+<td>版本差异</td>
+<td>Android 不同模式行为不同</td>
+<td>能力协商 + 真机矩阵回归</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键决策</strong>：交互型原生组件（地图、相机预览、广告、WebView）才用 PlatformView；纯展示型优先 texture/图片；<code>viewType</code> 走注册表，创建参数用结构化对象（Pigeon）。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>列表里嵌多个 PlatformView：滚动掉帧 → 改为单实例 + 截图占位。</li>
+<li>引擎 detach 未释放原生 View：泄漏 → <code>onDetached</code> 显式销毁。</li>
+<li>手势失效：按平台写仲裁规则并做契约测试（两端行为登记差异）。</li>
+</ul>
+<p><strong>度量</strong>：PlatformView 数量、合成耗时、帧率 P90、手势冲突上报、内存增量。</p>
+<blockquote>
+<p>追问：地图/相机类为什么必须 PlatformView？—— 它们需要原生交互（手势、覆盖物、权限 UI、系统相机会话），纯纹理只承载像素，无法把触摸事件与系统 UI 语义传回原生组件。</p>
+</blockquote>
+<h4 id="a-q38--小程序容器双线程模型">A-Q38 · 小程序容器双线程模型</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：解释"逻辑与渲染分离"带来的安全与性能收益，以及 <code>setData</code> 的代价。</li>
+<li>约束：JS 不能直接操作 DOM；所有能力经白名单桥。</li>
+</ul>
+<p><strong>架构</strong></p>
+<pre><code>逻辑层（JS 引擎 / JSCore / V8）          渲染层（WebView / 原生渲染）
+   Page.setData(patch)                     ┌─ 视图树（含原生组件混排）
+        │ 序列化 + 批量合并                  │
+        ▼                                   ▼
+   ───────── Native 中介者（native bridge）─────────
+        ├─ 消息队列（合并同一帧内多次 setData）
+        ├─ 沙箱（API 白名单、域名白名单）
+        └─ 能力调用（相机/定位/支付）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>模式</th>
+<th>落点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>中介者</td>
+<td>Native 层协调两个线程，任何跨层通信都过它</td>
+</tr>
+<tr>
+<td>消息队列</td>
+<td>setData 批量提交，避免每次变更跨线程</td>
+</tr>
+<tr>
+<td>沙箱</td>
+<td>API 白名单 + 域名白名单，支撑审核模型</td>
+</tr>
+<tr>
+<td>适配器</td>
+<td>同一 DSL 在不同宿主（微信/自建容器）映射到不同原生实现</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键决策</strong>：<code>setData</code> 传的是差量 patch 而非整棵树；同一事件循环内多次 setData 合并；大数据走原生组件或文件，不走 setData。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>setData 传大对象 / 高频调用：序列化与跨线程投递成为瓶颈 → 差量 + 合并 + 节流。</li>
+<li>JS 逻辑层异常：容器级 error boundary，不能让 WebView 白屏无提示。</li>
+<li>白名单遗漏导致能力不可用：能力矩阵随容器版本发布（初级 Q23）。</li>
+<li>双线程状态不同步（渲染层显示旧值）：以逻辑层状态为准 + 版本号校验。</li>
+</ul>
+<p><strong>度量</strong>：setData 次数/数据量、首帧 P90、逻辑层 JS 异常率、桥调用耗时、内存占用。</p>
+<blockquote>
+<p>追问：为什么小程序不让 JS 直接操作 DOM？—— 一是安全与审核（任意 DOM 操作可绕过管控），二是让渲染可被容器托管优化（批量提交、原生组件混排），代价是所有跨层通信都要过桥。</p>
+</blockquote>
+<h4 id="a-q39--flutterengine-单例注册表与享元">A-Q39 · FlutterEngine 单例、注册表与享元</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：说清引擎内部有什么，以及 EngineGroup "共享什么、隔离什么"。</li>
+<li>约束：插件注册表按引擎维度隔离；共享的是内核资源而非 Dart 状态。</li>
+</ul>
+<p><strong>引擎内部</strong></p>
+<pre><code>FlutterEngine
+   ├─ DartExecutor / isolate（Dart 堆，独立）
+   ├─ PlatformViewsController
+   ├─ PluginRegistry（GeneratedPluginRegistrant 全量注册到该 engine）
+   ├─ FlutterRenderer / Surface 绑定
+   └─ BinaryMessenger（所有 channel 的底座）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>概念</th>
+<th>模式</th>
+<th>共享</th>
+<th>隔离</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单例 Engine</td>
+<td>单例</td>
+<td>单份 Dart 状态</td>
+<td>—</td>
+</tr>
+<tr>
+<td>多个独立 Engine</td>
+<td>每份独立</td>
+<td>无</td>
+<td>Dart 堆、插件注册表全隔离</td>
+</tr>
+<tr>
+<td><code>Flutter<wbr>Engine<wbr>Group.<wbr>spawn</code></td>
+<td>享元</td>
+<td>内核快照（JIT 数据、字体、ICU 等）</td>
+<td>Dart isolate 与状态仍隔离</td>
+</tr>
+<tr>
+<td>EngineCache / Pool</td>
+<td>对象池</td>
+<td>已预热引擎复用</td>
+<td>按页面清理路由栈</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键决策</strong>：预热要放在首页首帧后的空闲期，避免抢启动主线程；池大小由内存预算与首帧延迟倒推；低内存设备关闭预热（Q69/Q70）。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>插件把全局可变状态放在静态单例里：多引擎下互相污染 → 状态按 engine 绑定。</li>
+<li>引擎复用但路由栈未清：进入新页面落到旧路由（Q34）。</li>
+<li>常驻引擎在低内存时被系统回收：水位响应 + 重建时恢复最小状态。</li>
+<li><code>GeneratedPluginRegistrant</code> 注册过多插件：启动耗时与包体上升（初级 Q29）。</li>
+</ul>
+<p><strong>度量</strong>：引擎数量、单引擎常驻内存、spawn 耗时、预热命中率、插件注册耗时。</p>
+<blockquote>
+<p>追问：EngineGroup 与多 engine 实例的差异？—— spawn 出的引擎共享大部分内核快照，内存显著低于独立创建；但每个引擎的 Dart isolate 与业务状态仍彼此隔离，因此不能假设"共享引擎就共享状态"。</p>
+</blockquote>
+<h4 id="a-q40--跨端事件循环差异与统一封装">A-Q40 · 跨端事件循环差异与统一封装</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：把"任务调度语义"收敛到一个契约，禁止跨端层假设时序。</li>
+<li>约束：四个运行时的队列优先级与帧对齐方式都不同。</li>
+</ul>
+<p><strong>差异对照</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>运行时</th>
+<th>调度单元</th>
+<th>特点</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Android 主线程</td>
+<td>Looper + Handler</td>
+<td><code>post<wbr>Delayed</code> 受前后台/省电影响</td>
+<td>后台任务堆积后回前台齐发</td>
+</tr>
+<tr>
+<td>iOS 主线程</td>
+<td>RunLoop / DispatchQueue.main</td>
+<td>与 CADisplayLink 帧对齐</td>
+<td>mode 切换时回调不触发</td>
+</tr>
+<tr>
+<td>Dart isolate</td>
+<td>microtask queue + event queue</td>
+<td>microtask 优先于 event/帧</td>
+<td>滥排 microtask 阻塞渲染</td>
+</tr>
+<tr>
+<td>JS</td>
+<td>单线程事件循环 + 微任务</td>
+<td>Promise 微任务清空后才渲染</td>
+<td>长任务阻塞 UI</td>
+</tr>
+<tr>
+<td>Flutter 帧</td>
+<td>SchedulerBinding</td>
+<td><code>add<wbr>Post<wbr>Frame<wbr>Callback</code></td>
+<td>跨端层不应直接依赖帧回调</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="language-dart">abstract class TaskScheduler {
+  void postToMain(void Function() task);
+  void postDelayed(Duration d, void Function() task);
+  void postFrame(void Function() task);          // 由各端映射到帧回调
+  Cancelable cancel(String taskId);
+}
+</code></pre>
+<p><strong>关键决策</strong>：<code>postToMain</code> 语义是"下一个主线程任务"，不保证与帧对齐；需要帧对齐用 <code>postFrame</code>；跨端层禁止假定 <code>postDelayed(0)</code> 与 microtask 等价。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>Dart 里用 <code>scheduleMicrotask</code> 做批量计算：饿死帧回调 → 改用 event queue / isolate。</li>
+<li>定时器在后台被暂停：回前台按 deadline 重算（与初级 Q06 一致）。</li>
+<li>跨线程调用平台 API：统一由 <code>postToMain</code> 包装，避免线程检查断言。</li>
+<li>任务未取消：页面销毁后回调落地 → Cancelable + 生命周期绑定。</li>
+</ul>
+<p><strong>度量</strong>：主线程任务耗时分布、掉帧率、微任务队列长度、跨线程违例上报数。</p>
+<blockquote>
+<p>追问：Dart 的 microtask 与 event queue 差异会导致什么跨端 bug？—— microtask 在当前事件结束前清空且优先于帧，批量排队会让 UI 长时间不刷新；而原生 handler/JS 微任务语义不同，同一段"延迟 0"的代码在两端时序不一致。</p>
+</blockquote></div></details>
+<details class="q" id="a1-补--序列化与编译期方案对应-q41q42"><summary><span class="qt">A.1 补 · 序列化与编译期方案（对应 Q41~Q42）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q41--kmp-expectactual-与-c-互操作">A-Q41 · KMP <code>expect/actual</code> 与 C++ 互操作</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：说清"编译期平台多态"与运行时平台判断的本质差异。</li>
+<li>约束：<code>expect</code> 声明在 commonMain，<code>actual</code> 在各平台 sourceSet 提供；编译产物按端裁剪。</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>commonMain:  expect fun platformStorage(): StorageContract
+androidMain: actual fun platformStorage() = AndroidStorage(...)
+iosMain:     actual fun platformStorage() = IosStorage(...)   // Kotlin/Native → ObjC/Swift 框架
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th><code>expect/<wbr>actual</code></th>
+<th>运行时 <code>if (platform)</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>决策时机</td>
+<td>编译期</td>
+<td>运行期</td>
+</tr>
+<tr>
+<td>二进制</td>
+<td>各端只含本端实现</td>
+<td>含全部分支</td>
+</tr>
+<tr>
+<td>成本</td>
+<td>零判断开销</td>
+<td>每次判断 + 分支</td>
+</tr>
+<tr>
+<td>代价</td>
+<td>需要 sourceSet 结构、接口设计前置</td>
+<td>灵活但易泄漏到业务层</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键决策</strong>：<code>expect</code> 面尽量小（只声明真正依赖平台的能力），纯逻辑留在 commonMain；平台类型（Android <code>Context</code>、iOS <code>UIViewController</code>）不要出现在 common 签名里，用 <code>actual</code> 内部消化或传轻量句柄。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li><code>actual</code> 缺失某平台：编译期直接报错（这是优点），需补齐或声明 <code>@OptionalExpectation</code>。</li>
+<li>把平台类型泄漏进 common：iOS 侧编译失败或生成难用的 ObjC 头文件。</li>
+<li>Kotlin/Native 与 Swift 互操作的内存管理差异：注意对象生命周期与冻结（旧内存模型）约束。</li>
+<li>第三方库无 common 版本：用 <code>expect/actual</code> 包一层适配器，不把依赖差异扩散。</li>
+</ul>
+<p><strong>度量</strong>：commonMain 代码占比、<code>expect</code> 数量趋势、各端编译通过率、包体按端裁剪效果。</p>
+<blockquote>
+<p>追问：<code>expect/actual</code> 与运行时平台判断的本质差异？—— 编译期就把平台差异固化进各自二进制，运行时零判断成本；代价是需要提前设计接口，且新增平台要补 actual。</p>
+</blockquote>
+<h4 id="a-q42--protobuf--flatbuffers-在通信层的模式角色">A-Q42 · protobuf / flatbuffers 在通信层的模式角色</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：说清 Schema 即契约、codec 可替换、零拷贝的适用边界。</li>
+<li>约束：Schema 是唯一真源；生成物不可手改；字段只增不删。</li>
+</ul>
+<p><strong>模式组合</strong></p>
+<pre><code>Schema（.proto / .fbs）= 契约层的可执行实现
+   ├─ 策略：codec 可替换（JSON / protobuf / flatbuffers）
+   ├─ 工厂：由 Schema 生成各语言模型与编解码器
+   └─ 桥接：业务通道 × codec 两维正交（初级 Q04）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>protobuf</th>
+<th>flatbuffers</th>
+<th>JSON</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>解码</td>
+<td>需解析 + allocation</td>
+<td>零拷贝偏移直读</td>
+<td>文本解析最慢</td>
+</tr>
+<tr>
+<td>体积</td>
+<td>小</td>
+<td>较大（含 vtable/对齐）</td>
+<td>大</td>
+</tr>
+<tr>
+<td>可读性</td>
+<td>差（需工具）</td>
+<td>差</td>
+<td>好（调试友好）</td>
+</tr>
+<tr>
+<td>Schema 演进</td>
+<td>成熟（字段号 + 默认值）</td>
+<td>需谨慎（vtable 兼容规则）</td>
+<td>靠约定</td>
+</tr>
+<tr>
+<td>适用</td>
+<td>通用跨端通信</td>
+<td>高频大对象、游戏/渲染数据</td>
+<td>低频/调试</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键决策</strong>：默认 protobuf（生态与演进好）；只有"每秒大量读取 + 大对象 + GC 敏感"的路径用 flatbuffers；debug 保留 JSON codec 便于抓包；握手时协商 codecVersion，老宿主回落 JSON/Standard。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>字段号复用 / 删除字段：老数据被错误解析 → 字段号只用一次，删除改 <code>reserved</code> + deprecated 周期。</li>
+<li>两端生成物版本不同：解码异常 → 生成物 hash 与 Schema 版本一起进握手。</li>
+<li>大对象仍走值传递：即使零拷贝也要注意跨进程/跨线程传递时的内存所有权。</li>
+<li>flatbuffers 构造复杂导致业务误用：封装成 Builder 工具类并限制使用范围。</li>
+</ul>
+<p><strong>度量</strong>：编解码 CPU 占比、消息体积、GC 次数（高频路径）、codec 不匹配失败数、Schema 变更的 API diff 拦截数。</p>
+<blockquote>
+<p>追问：为什么高频路径偏好 flatbuffers？—— 字段访问是缓冲区偏移读取，无需解码分配对象，GC 压力与延迟都低；代价是 Schema 与构造代码更复杂、体积略大，不适合所有通道。</p>
+</blockquote></div></details>
+<details class="q" id="a2-一致性与工程化对应-q43q52"><summary><span class="qt">A.2 一致性与工程化（对应 Q43~Q52）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q43--多端-ui-还原一致性的工程化手段">A-Q43 · 多端 UI 还原一致性的工程化手段</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：把"看起来一样"变成可度量、可门禁的指标。</li>
+<li>约束：像素级 diff 噪声大；合理差异（平台范式）必须被登记而非强行消除。</li>
+</ul>
+<p><strong>链路</strong></p>
+<pre><code>设计 token 单一真源 → codegen 各端样式（初级 Q24）
+   ↓ 组件 parity 清单：每个 L0/L1 组件标注两端完成度与差异项
+   ↓ 视觉基线：各端关键页面截图 → 区域分块 + 感知哈希(pHash)
+   ↓ CI：新构建 vs 基线相似度，超阈值人工复核
+   ↓ 度量：parity 率纳入迭代验收
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>手段</th>
+<th>解决什么</th>
+<th>局限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>token codegen</td>
+<td>色值/字号/间距漂移</td>
+<td>解决不了结构与交互差异</td>
+</tr>
+<tr>
+<td>parity 清单</td>
+<td>组件完成度与"合理差异"登记</td>
+<td>需要人工维护</td>
+</tr>
+<tr>
+<td>截图 diff</td>
+<td>视觉回归</td>
+<td>字体渲染、状态栏、动画帧造成噪声</td>
+</tr>
+<tr>
+<td>人工走查</td>
+<td>交互与体验</td>
+<td>成本高，放在发版前</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键决策</strong>：阈值按区域分块（不同区域容忍度不同），用 pHash/SSIM 而非全像素相等；只对 L0/L1 组件强约束，业务页面允许差异但必须登记（Q78）。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>基线截图过期：设计改版后大量误报 → 基线随版本管理，改版时统一更新。</li>
+<li>动态内容（时间、用户昵称）导致 diff：截图前固定 mock 数据与时间。</li>
+<li>把平台合理差异当 bug 修：parity 清单里登记"允许差异"，避免体验劣化。</li>
+<li>只比亮色模式：暗黑/大字/RTL 各跑一套基线。</li>
+</ul>
+<p><strong>度量</strong>：parity 率、截图 diff 告警准确率、人工复核通过率、未登记差异项数量。</p>
+<blockquote>
+<p>追问：截图 diff 阈值怎么定？—— 按区域分块给不同容忍度，用 pHash/SSIM 相似度而非逐像素相等，固定 mock 数据消除动态噪声，超阈值才转人工复核。</p>
+</blockquote>
+<h4 id="a-q44--业务逻辑一致性共享层-vs-契约测试">A-Q44 · 业务逻辑一致性：共享层 vs 契约测试</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：用"物理共享消灭大部分漂移 + 契约测试守住剩余部分"。</li>
+<li>约束：有些逻辑本质就是平台行为镜像，强行共享反而是错的。</li>
+</ul>
+<p><strong>决策表</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>逻辑类型</th>
+<th>策略</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>纯计算（价格、校验、状态机 reducer）</td>
+<td>下沉 <code>shared/</code>，两端直接复用</td>
+<td>物理上不可能不一致</td>
+</tr>
+<tr>
+<td>依赖原生能力的流程（登录、支付、权限）</td>
+<td>契约 + 双端用例集</td>
+<td>实现必然分叉，靠测试守语义</td>
+</tr>
+<tr>
+<td>平台行为镜像（安全策略、合规规则、审核逻辑）</td>
+<td>各端实现 + 差异登记</td>
+<td>规则本就不同，共享会引入错误分支</td>
+</tr>
+<tr>
+<td>UI 交互</td>
+<td>各端实现</td>
+<td>范式由系统约定</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>组合拳</strong>：共享层消灭约 80% 的漂移面（纯逻辑），契约测试守住剩余 20%（能力相关）；再用埋点/日志的"两端行为对比告警"兜住线上残留。</p>
+<p><strong>关键决策</strong>：共享层的边界用"是否依赖 IO / 平台 API / 时钟随机"判定；共享层必须可纯单测（无需模拟器）；契约用例集与实现分离。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>共享层混入网络请求或平台 API：CI lint 拦截（Q75）。</li>
+<li>只共享不算测试：共享层自身有 bug 会两端同时错 → 共享层单测覆盖要求更高。</li>
+<li>契约用例只在 CI 一端跑：必须双端都跑并产出可 diff 报告。</li>
+<li>两端规则本就不同却强行共享：出现"为了统一而加的平台分支"，比不共享更糟。</li>
+</ul>
+<p><strong>度量</strong>：共享层代码占比、契约测试双端通过率、线上"两端行为不一致"缺陷数、契约测试拦截记录数。</p>
+<blockquote>
+<p>追问：什么时候共享逻辑反而错？—— 当逻辑本质是平台规则镜像（安全策略、合规、审核口径），两端规则不同；强行共享会逼出 <code>if (platform)</code> 分支，把差异变成隐式行为。</p>
+</blockquote>
+<h4 id="a-q45--跨端灰度与-ab-实验统一封装">A-Q45 · 跨端灰度与 AB 实验统一封装</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：同一用户跨端/跨容器落在同一分组，实验口径不漂移。</li>
+<li>约束：哈希算法与桶边界必须锁版本；曝光时机两端一致。</li>
+</ul>
+<p><strong>链路</strong></p>
+<pre><code>实验平台下发统一配置（layer / salt / 桶边界 / 白名单 / 参数）
+   ↓ 各端 SDK 适配执行（算法由平台下发，端上不自定义）
+bucket = hash(userId + layerSalt) % 10000
+   ↓ 参数获取 API（默认值必须是对照组行为）
+   ↓ 曝光：功能真正触达时上报（带 expId + 版本 + 容器版本）
+   ↓ 埋点 Schema 统一关联实验字段
+</code></pre>
+<p><strong>跨端特有风险</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>风险</th>
+<th>表现</th>
+<th>收口</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>哈希实现差异</td>
+<td>Dart int 与 JS number 精度不同、字符串编码不同</td>
+<td>平台下发算法 spec + 固定 UTF-8 + 64 位定义，双端契约测试</td>
+</tr>
+<tr>
+<td>用户标识不一致</td>
+<td>一端用 deviceId、一端用 userId</td>
+<td>统一身份契约，未登录场景明确口径</td>
+</tr>
+<tr>
+<td>曝光时机差异</td>
+<td>生命周期语义不同（初级 Q14）</td>
+<td>Schema 定义语义触发点"可见且停留 ≥1s"</td>
+</tr>
+<tr>
+<td>容器版本混入</td>
+<td>同一实验在原生页与 Flutter 页表现不同</td>
+<td>上报 containerVersion，按容器切片分析</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键决策</strong>：同一 domain 的实验互斥、跨 domain 正交；配置拉取失败全部返回对照组默认值并上报"配置缺失"（与"对照组"区分）；会话内锁定分组避免中途变组。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>分组即上报曝光：把从未接触实验的用户计入分母 → 只在功能触达时上报。</li>
+<li>配置缺失却默认打开新功能：默认值必须是对照组。</li>
+<li>两端事件量不对齐：先查触发条件差异，再查公共字段，最后查采样策略。</li>
+</ul>
+<p><strong>度量</strong>：分组分布均匀性、曝光/分组比、默认值命中率、两端参数一致性（契约测试）、实验字段埋点完整率。</p>
+<blockquote>
+<p>追问：为什么分组算法必须两端一致实现？—— 用户跨端切换或同一业务在原生/跨端页各算一次时，任何哈希细节差异都会让其落到不同组，实验数据被污染且难以察觉。</p>
+</blockquote>
+<h4 id="a-q46--多端崩溃--异常监控统一模型">A-Q46 · 多端崩溃 / 异常监控统一模型</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：不同语言、不同容器的异常进入同一套分类与检索体系。</li>
+<li>约束：符号化方式不同；同一进程内难以直接区分"容器 bug"与"宿主 bug"。</li>
+</ul>
+<p><strong>分类与采集</strong></p>
+<pre><code>异常来源 → 统一分类
+  native crash (SIGSEGV/ANR)  |  JS error (RN/小程序)
+  Dart exception / Flutter framework error  |  OC/Swift exception
+  WebView JS error            |  容器级白屏/超时
+   ↓ 各端采集适配器（符号表/堆栈格式归一）
+   ↓ 统一上报 Schema：
+      { category, signature, stack, hostVersion, containerVersion,
+        engineVersion, sessionId, traceId, deviceTier, ... }
+   ↓ 聚合平台按 session/trace 拼时间线
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>差异</th>
+<th>Android</th>
+<th>iOS</th>
+<th>Flutter</th>
+<th>JS</th>
+<th>收口</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>堆栈</td>
+<td>Java/Kotlin + tombstone</td>
+<td>符号化 dSYM</td>
+<td>Dart 符号 + engine 帧</td>
+<td>minified bundle + sourcemap</td>
+<td>统一 signature 算法</td>
+</tr>
+<tr>
+<td>ANR/卡顿</td>
+<td>主线程阻塞</td>
+<td>watchdog</td>
+<td>isolate 阻塞</td>
+<td>长任务</td>
+<td>归到同一"无响应"类</td>
+</tr>
+<tr>
+<td>版本号</td>
+<td>versionCode</td>
+<td>build</td>
+<td>pubspec</td>
+<td>bundleVersion</td>
+<td>上报三套版本字段</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键决策</strong>：异常分类有限枚举且稳定；<code>signature</code> 由统一算法生成（不要各端自定）；<code>containerVersion</code> 必填（Q72 归因容器 bug 的前提）；日志与埋点共用 sessionId/traceId。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>容器异常冒泡到宿主：容器边界 catch + 上报后自行销毁，不让宿主崩。</li>
+<li>符号表缺失：看板标记"未符号化"，CI 校验符号表随版本归档。</li>
+<li>同进程无法归因：靠容器边界 catch 记录 + 版本维度对比（容器升级前后 crash 率变化）。</li>
+<li>隐私：堆栈可能含路径/用户信息，上报前脱敏。</li>
+</ul>
+<p><strong>度量</strong>：符号化成功率、按容器版本切片的 crash 率、异常分类覆盖率、跨端链路关联成功率。</p>
+<blockquote>
+<p>追问：跨端异常怎么关联用户行为链路？—— sessionId / traceId 在容器启动时由宿主下发并透传到 JS/Dart/WebView，所有异常与埋点都带它，聚合平台按 id 拼时间线。</p>
+</blockquote>
+<h4 id="a-q47--混合栈内存与容器复用对象池--状态机">A-Q47 · 混合栈内存与容器复用（对象池 + 状态机）</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：引擎常驻降低首帧，但要有明确的生命周期状态与回收策略。</li>
+<li>约束：页面销毁不等于引擎销毁；内存告警时必须能降级。</li>
+</ul>
+<p><strong>引擎状态机</strong></p>
+<pre><code>PREWARMING → IDLE（预热完成，可被复用）
+   → ATTACHED（绑定 Activity/VC，Dart 栈有效）
+   → DETACHED（页面销毁，清理路由栈，引擎保留）
+   → IDLE ──(LRU 淘汰 / 内存告警)──▶ DESTROYED
+非法转移：IDLE → DETACHED、DESTROYED → ATTACHED（显式拒绝并上报）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>做法</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>引擎缓存</td>
+<td><code>Flutter<wbr>Engine<wbr>Cache</code> 按 id 缓存预热引擎</td>
+<td>缓存 key 冲突、常驻内存</td>
+</tr>
+<tr>
+<td>复用</td>
+<td>页面 attach 时按 id 取，不新建</td>
+<td>路由栈残留（需重置）</td>
+</tr>
+<tr>
+<td>生命周期对齐</td>
+<td>iOS <code>view<wbr>Did<wbr>Appear</code> 触发 resume；Android <code>on<wbr>Resume</code> 对齐</td>
+<td>两端语义不同，需显式映射</td>
+</tr>
+<tr>
+<td>回收</td>
+<td>LRU + 内存水位</td>
+<td>回收过早反而拖慢首帧</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>引擎常驻但路由栈没清：进入新页面落到旧页（Q34）。</li>
+<li>内存告警仍预热：低内存设备必须关预热开关（Q70）。</li>
+<li>isolate 后台仍在跑定时器：detach 时暂停周期性任务。</li>
+<li>多引擎插件状态互污：状态按 engine id 隔离，禁止静态单例存业务态。</li>
+</ul>
+<p><strong>度量</strong>：首帧 P90（复用 vs 新建）、引擎常驻内存、复用命中率、非法转移上报数、水位触发销毁次数。</p>
+<blockquote>
+<p>追问：引擎常驻的风险？—— isolate 持续占内存、后台任务不暂停、路由栈错乱；需要路由表清理 + 生命周期对齐 + 内存告警时销毁重建。</p>
+</blockquote>
+<h4 id="a-q48--动态化容器bundle降级与回滚">A-Q48 · 动态化容器（bundle）降级与回滚</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：产物校验、灰度、熔断、回滚形成闭环。</li>
+<li>约束：校验失败绝不能"试跑"；老宿主可能不兼容新 bundle。</li>
+</ul>
+<p><strong>链路</strong></p>
+<pre><code>服务端版本清单（bundleVersion / minHostVersion / 签名 / hash / 灰度规则）
+   ↓ 客户端下载 → 校验（签名 + hash + 版本兼容 + Schema 兼容）
+        └─ 任一失败 → 丢弃、上报、回落稳定版本
+   ↓ 原子落盘（临时目录 → 校验 → rename，保留上一版快照）
+   ↓ 加载策略：本地优先，miss 回线上
+   ↓ 灰度放量 + 崩溃率/性能熔断（超阈值自动禁用新版本）
+   ↓ 一键回滚：服务端下架 + 客户端禁用指令（带 TTL）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>模式</th>
+<th>落点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>策略</td>
+<td>加载源选择（CDN / 本地兜底 / 上一版快照）</td>
+</tr>
+<tr>
+<td>备忘录</td>
+<td>上一版本快照与配置保存</td>
+</tr>
+<tr>
+<td>熔断</td>
+<td>容器独立 crash 率超阈值自动停用</td>
+</tr>
+<tr>
+<td>观察者</td>
+<td>版本切换事件广播给各模块</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键决策</strong>："本地优先 + 校验前置 + 快照回滚"三件套；灰度按宿主版本分流（不满足 minHostVersion 不投）；规则带 TTL，防止服务端故障时客户端永远卡在坏版本。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>写一半进程被杀：损坏包被加载 → 原子 rename 保证磁盘上永远完整。</li>
+<li>校验失败仍运行：必须拒绝加载，禁止降级为"忽略校验"。</li>
+<li>回滚指令到不了离线客户端：规则 TTL 到期自动回落内置稳定版本。</li>
+<li>bundle 与宿主契约不匹配：版本清单里带 minHostVersion 与契约版本，发布前校验。</li>
+</ul>
+<p><strong>度量</strong>：校验失败率、离线包命中率、更新时效、回滚耗时、容器 crash 率按 bundle 版本切片。</p>
+<blockquote>
+<p>追问：动态化产物校验失败线上怎么自动处置？—— 立即拒绝加载并回滚到上一稳定版本，同时上报告警与宿主/容器版本；绝不允许"先试跑看看"，安全校验的失败没有降级空间。</p>
+</blockquote>
+<h4 id="a-q49--跨端接口版本演进与兼容层">A-Q49 · 跨端接口版本演进与兼容层</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：接口改动对老宿主可解释、可灰度、可回滚。</li>
+<li>约束：只增不改；双跑期要有等价性证据。</li>
+</ul>
+<p><strong>实现</strong></p>
+<pre><code>method 带版本：channel.invokeMethod('wallet.pay.v2', args)
+   或 header：{ apiVersion: 2, ... }
+   ↓ 原生侧 VersionedDispatcher：按 apiVersion 分派到 handlerV1 / handlerV2
+   ↓ deprecated 双跑一个宿主版本周期（影子流量：同请求双发，diff 结果只记录不生效）
+   ↓ API diff 报告进 CI（契约快照比对）
+   ↓ 调用量归零 → 物理删除（Q76）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>变更类型</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>新增方法</td>
+<td>新 method 名 + 能力协商，老宿主走降级</td>
+</tr>
+<tr>
+<td>新增可选字段</td>
+<td>带默认值，老实现忽略未知字段</td>
+</tr>
+<tr>
+<td>改语义 / 改类型</td>
+<td>视为新版本方法，不原地改</td>
+</tr>
+<tr>
+<td>删除</td>
+<td>deprecated → 双跑 → 调用量归零 → 删</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键决策</strong>：版本分派在原生侧（它知道宿主能力）；影子流量验证新旧实现等价；API diff 报告作为 PR 必附工件。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>双跑期只跑不算 diff：等价性无证据 → 记录 diff 率并设置阈值。</li>
+<li>老宿主收到 v2 请求：能力协商前置，缺失 handler 返回 Unsupported 而非崩溃。</li>
+<li>契约快照没更新：CI 拦截漏更新的 PR。</li>
+<li>删除过早：调用量监控必须按宿主版本切片（旧宿主可能长期存在）。</li>
+</ul>
+<p><strong>度量</strong>：API diff 拦截数、影子流量 diff 率、deprecated 方法调用量趋势、Unsupported 命中数按宿主版本。</p>
+<blockquote>
+<p>追问：双跑期怎么验证新旧实现等价？—— 影子流量：同一请求同时走新旧 handler，只记录新实现结果并 diff，不影响真实响应；diff 率达标后才切流。</p>
+</blockquote>
+<h4 id="a-q50--flutter-add-to-app-构建配置模式">A-Q50 · Flutter add-to-app 构建配置模式</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：源码集成与 AAR/Framework 集成两档可切换，且本机配置不进版本库。</li>
+<li>约束：不同机器 SDK/JDK/签名路径不同；CI 与本地需求不同。</li>
+</ul>
+<p><strong>两档配置</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>档</th>
+<th>用途</th>
+<th>特点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>源码档</td>
+<td>本地调试 Flutter 代码</td>
+<td>编译慢、能改 Dart 即时生效</td>
+</tr>
+<tr>
+<td>AAR / Framework 档</td>
+<td>CI 与正式构建</td>
+<td>稳定、快、产物是预编译产物</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code>配置开关（gradle.properties / xcconfig）：
+  build_flutter_source = false（CI 默认） / true（本地可切）
+本机配置文件（不入库）：
+  Android：local.properties（sdk.dir / flutter.sdk）、gradle.properties 的 JDK 路径
+  iOS：Podfile 指向 Flutter module 路径、Generated.xcconfig、签名配置
+</code></pre>
+<p><strong>关键决策</strong>：本机路径、签名、JDK 等必须走 gitignore/SVN ignore，仓库里只放模板（<code>.example</code>）与说明；CI 用 AAR 档保证可复现；开发者切源码档需文档化步骤（含 <code>flutter pub get</code>、pod install、引擎版本对齐）。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>把 <code>local.properties</code> 提交进库：Windows/mac 路径互踩，全组构建失败（经典事故）。</li>
+<li>只编译原生却以为带上了 Flutter 改动：AAR 档下 Dart 改动不会生效，需重新打 AAR 或切源码档。</li>
+<li>Flutter SDK 版本不一致：用 <code>.fvmrc</code> / 版本文件锁定，CI 与本地用同一 SDK。</li>
+<li>iOS 侧 <code>.symlinks/plugins</code> 缺失：pod install 前重建软链接，否则头文件找不到。</li>
+</ul>
+<p><strong>度量</strong>：CI 构建成功率、两档切换耗时、本地配置误提交拦截数、Flutter/引擎版本一致性检查通过率。</p>
+<blockquote>
+<p>追问：为什么本地配置文件绝不能进版本库？—— 路径、JDK、签名每台机器都不同，提交后其他人拉取即构建失败；正确做法是仓库放模板 + 忽略规则，本机文件各自生成。</p>
+</blockquote>
+<h4 id="a-q51--跨端团队代码所有权模型">A-Q51 · 跨端团队代码所有权模型</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：契约层的每次变更都有明确责任人与双端会签。</li>
+<li>约束：评审不能只看自己那端（初级 Q28）。</li>
+</ul>
+<p><strong>模型</strong></p>
+<pre><code>CODEOWNERS:
+  /contracts/**        @android-owner @ios-owner @flutter-owner
+  /platform/android/** @android-owner
+  /platform/ios/**     @ios-owner
+  /shared/**           @shared-owner @android-owner @ios-owner
+  /generated/**        @toolchain-owner（禁止手改）
+流程：
+  RFC（影响面 + 迁移方案）→ 双端 Owner 评审 → API diff 报告
+  → deprecated 宽限期声明 → 合入 → 契约测试双端跑
+</code></pre>
+<p><strong>关键决策</strong>：契约目录必须双端会签；自动生成物单独 Owner（避免被当业务代码手改）；变更通知自动化（契约 PR 自动 @ 另一端）。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>Owner 只是挂名：评审可由任一人 approve → 强制 required reviewers 按目录生效。</li>
+<li>契约变更没有迁移方案：另一端在不知情的情况下失效 → RFC 模板强制填写影响面与迁移步骤。</li>
+<li>紧急修复绕过流程：例外通道 + 事后补票 + 复盘。</li>
+<li>工具链 Owner 缺失：生成器改动无人审，全端生成物被悄悄改变。</li>
+</ul>
+<p><strong>度量</strong>：契约 PR 双端会签率、契约变更引发的线上缺陷数、RFC 平均评审时长、例外通道使用次数。</p>
+<blockquote>
+<p>追问：契约变更评审流程怎么设计？—— 提 RFC（影响面/迁移方案/兼容基线）→ 双端 Owner 评审 → 合入前 API diff 报告 → deprecated 宽限期声明 → 契约测试双端通过。</p>
+</blockquote>
+<h4 id="a-q52--跨端性能基线与防劣化">A-Q52 · 跨端性能基线与防劣化</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：把"冷启动、内存、帧率"变成可门禁的分段指标。</li>
+<li>约束：跨端链路的耗时必须能归因到具体段。</li>
+</ul>
+<p><strong>分段打点</strong></p>
+<pre><code>App 进程创建 ─▶ 容器初始化(engine/bridge) ─▶ attach ─▶ 首帧 ─▶ 内容可用 ─▶ 可交互
+   ↑ 原生段          ↑ 跨端段                ↑ 渲染段
+每段独立计时，打点带 hostVersion/containerVersion/设备档位/冷热启动
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>指标</th>
+<th>门禁位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单端基线</td>
+<td>各端冷启动 P90、内存水位、帧率</td>
+<td>PR / 合主干</td>
+</tr>
+<tr>
+<td>跨端专项</td>
+<td>引擎预热、attach、首帧、通道往返</td>
+<td>集成测试</td>
+</tr>
+<tr>
+<td>真实用户</td>
+<td>灰度期性能看板（分位数 + 分层）</td>
+<td>放量观察期</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键决策</strong>：分位数而非平均值；按设备档位/冷热启/容器版本分层对比，避免结构性假劣化；门禁阈值有迟滞（防抖动导致反复拦截）；低开销采集（监控自身也要有预算）。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>只看整包启动耗时：无法判断是原生段还是容器段变慢 → 分段埋点 + 瀑布图。</li>
+<li>新采集 SDK 让指标假性劣化：采集开销纳入基线并对比 SDK 版本。</li>
+<li>灰度用户非随机：性能看着正常、全量后劣化 → 随机抽样 + 全量前 shadow（Q81）。</li>
+<li>门禁太严导致频繁误拦：先 warning 观察一个迭代，再升级为 error。</li>
+</ul>
+<p><strong>度量</strong>：分段 P50/P90、门禁拦截率与逃逸率、灰度期真实用户 P90、采集自身开销。</p>
+<blockquote>
+<p>追问：跨端链路性能数据怎么归因？—— 按"原生初始化 / 引擎启动 / attach / 首帧渲染 / 内容可用"分段打点，每段独立出耗时并在看板里以瀑布图展示，同时带容器版本用于版本对比。</p>
+</blockquote></div></details>
+<details class="q" id="a3-模式进阶应用对应-q53q60"><summary><span class="qt">A.3 模式进阶应用（对应 Q53~Q60）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q53--跨端状态管理redux--bloc的一致实现">A-Q53 · 跨端状态管理（Redux / BLoC）的一致实现</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：Action / State / reducer 物理共享，副作用各端适配。</li>
+<li>约束：reducer 必须纯函数；共享层不得依赖 IO、时钟、随机数、平台 API。</li>
+</ul>
+<p><strong>结构</strong></p>
+<pre><code>shared/（纯 Dart / KMP commonMain）
+   Action（sealed）   State（不可变）
+   reducer(State, Action) -&gt; State    ← 纯函数，两端完全一致
+   ↓
+副作用层（各端适配）
+   Android: WorkManager / Room    iOS: URLSession / CoreData
+   Flutter: Isolate / shared_preferences   JS: fetch / IndexedDB
+   ↓
+UI 层订阅 State（各端渲染）
+</code></pre>
+<pre><code class="language-dart">State reducer(State s, Action a) =&gt; switch (a) {
+  AddItem(:final item) =&gt; s.copyWith(items: [...s.items, item]),
+  RemoveItem(:final id) =&gt; s.copyWith(items: s.items.where((e) =&gt; e.id != id).toList()),
+  _ =&gt; s,
+};
+</code></pre>
+<p><strong>关键决策</strong>：把"什么时候发起网络请求"放进副作用层（Middleware / Bloc 的 event handler），共享层只定义"请求发出/成功/失败"三个 Action；时间、随机、id 生成通过接口注入（可测）。</p>
+<p><strong>跨端特有风险</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>风险</th>
+<th>表现</th>
+<th>收口</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>状态序列化差异</td>
+<td>一端把时间戳转成本地时间再存</td>
+<td>State 全用契约格式（UTC/统一单位）</td>
+</tr>
+<tr>
+<td>副作用顺序差异</td>
+<td>两端事件循环不同导致 action 顺序不同</td>
+<td>不假设时序，用版本号/请求 id</td>
+</tr>
+<tr>
+<td>一次性事件</td>
+<td>Toast/导航放进 State 会重放</td>
+<td>独立 Effect 通道</td>
+</tr>
+<tr>
+<td>状态恢复</td>
+<td>页面重建/进程被杀后状态丢失</td>
+<td>只持久化稳定态，中间态重做初始化</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>reducer 里读 <code>DateTime.now()</code>：两端结果不同且不可测 → 注入 Clock。</li>
+<li>副作用直接改 State：绕过 reducer，两端行为漂移 → 单向数据流 + lint。</li>
+<li>状态对象可变：一处修改影响所有订阅者 → 不可变模型 + copyWith。</li>
+<li>共享状态被平台代码直接引用：依赖方向被破坏 → 只通过订阅/Action 交互。</li>
+</ul>
+<p><strong>度量</strong>：共享层代码占比、两端 reducer 用例通过率（同一套用例表）、状态恢复成功率、Effect 重复消费数（应为 0）。</p>
+<blockquote>
+<p>追问：为什么 reducer 必须纯函数才能跨端复用？—— 纯函数无环境依赖与平台分支，物理上消灭了不一致的来源；副作用隔离后既能在两端跑同一套用例，也让状态可预测、可恢复。</p>
+</blockquote>
+<h4 id="a-q54--长列表虚拟化的差异与统一封装">A-Q54 · 长列表虚拟化的差异与统一封装</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：跨端层只约定"item 模型 + 高度估算"，虚拟化细节留给各端。</li>
+<li>约束：高度预测精度直接决定掉帧；两端回收池机制不同。</li>
+</ul>
+<p><strong>两端实现差异</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>平台</th>
+<th>复用机制</th>
+<th>预取</th>
+<th>高度策略</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Android</td>
+<td>RecyclerView ViewHolder 复用池</td>
+<td><code>set<wbr>Item<wbr>View<wbr>Cache<wbr>Size</code> / 预取</td>
+<td>固定 / 测量缓存</td>
+</tr>
+<tr>
+<td>iOS</td>
+<td>UICollectionView cell 复用</td>
+<td><code>prefetch<wbr>Data<wbr>Source</code></td>
+<td>estimatedItemSize</td>
+</tr>
+<tr>
+<td>Flutter</td>
+<td>Sliver 按需 build + LazyListView</td>
+<td><code>cache<wbr>Extent</code></td>
+<td>itemExtent / prototype</td>
+</tr>
+<tr>
+<td>Web</td>
+<td>虚拟滚动</td>
+<td>IntersectionObserver</td>
+<td>估算 + 修正</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="language-dart">// 跨端层只给这些
+class ListItemSpec {
+  final String itemId;           // 稳定 id，用于 diff 与选中态
+  final double estimatedHeight;  // 逻辑单位，各端自己换算
+  final String viewType;         // 注册表中的类型
+}
+abstract class ListContract {
+  Stream&lt;ListDiff&gt; observe(String listId);
+  Future&lt;void&gt; loadMore(String cursor);
+}
+</code></pre>
+<p><strong>关键决策</strong>：<code>estimatedHeight</code> 必须由跨端层提供（否则各端默认策略不同导致滚动跳动）；<code>stableId</code> 用于局部刷新与动画；分页游标在共享层，渲染在平台层。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>高度估算偏差大：滚动条抖动、预取失效 → 允许实现层回传"实测高度"修正估算。</li>
+<li>两类列表高度差异大：按 <code>viewType</code> 分组估算，不用全局单一值。</li>
+<li>分页与虚拟化叠加：预取阈值与 <code>loadMore</code> 触发点要统一，避免同时抢 IO。</li>
+<li>跨端层试图统一管理 ViewHolder：把平台机制抽象掉反而拖慢 → 只约定数据契约。</li>
+</ul>
+<p><strong>度量</strong>：滚动帧率 P90、高度估算偏差、预取命中率、loadMore 触发次数（避免重复）、内存峰值。</p>
+<blockquote>
+<p>追问：为什么高度估算接口必须暴露给跨端层？—— 虚拟化的布局与预取依赖高度预测，各端若自行猜测会出现滚动跳动与预取失效；由数据层给出估算值、平台层回传实测修正，两者结合最稳。</p>
+</blockquote>
+<h4 id="a-q55--多端图片加载链路统一策略">A-Q55 · 多端图片加载链路统一策略</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：统一请求描述与缓存口径，各端映射到本地加载库。</li>
+<li>约束：缓存 key 规则必须一致，否则两端命中不同资源版本。</li>
+</ul>
+<p><strong>结构</strong></p>
+<pre><code>跨端层：ImageRequest(url, size, placeholder, priority, signature)
+   ↓ 各端适配器
+      Android → Glide/Coil    iOS → SDWebImage/Kingfisher
+      Flutter → cached_network_image   Web → &lt;img&gt; + CDN
+   ↓ 统一策略口径：磁盘容量、TTL、下采样规则、缓存 key 指纹
+</code></pre>
+<pre><code class="language-dart">String cacheKey(ImageRequest r) =&gt;
+  '${r.url}|${r.size.width}x${r.size.height}|${r.transformFingerprint}|${r.signature}';
+</code></pre>
+<p><strong>关键决策</strong>：<code>signature</code> 来自服务端资源版本/etag，解决"同 URL 内容更新但缓存不失效"；尺寸与变换参与 key（不同尺寸是不同资源）；优先级语义统一（首屏 &gt; 预取）。</p>
+<p><strong>跨端特有风险</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>风险</th>
+<th>后果</th>
+<th>收口</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>key 规则不一致</td>
+<td>iOS 新图 Android 旧图</td>
+<td>key 生成函数放进 shared 层，契约测试断言</td>
+</tr>
+<tr>
+<td>TTL 各端不同</td>
+<td>同一资源两端新鲜度不同</td>
+<td>策略口径集中定义，各端实现</td>
+</tr>
+<tr>
+<td>占位/错误图不同</td>
+<td>视觉 parity 问题</td>
+<td>token 化占位样式</td>
+</tr>
+<tr>
+<td>内存水位响应不同</td>
+<td>一端 OOM 一端正常</td>
+<td>统一三档水位动作（清缓存/降采样/停预取）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>只按 url 做 key：尺寸不同互相污染、内容更新不生效。</li>
+<li>大图不下采样：两端内存峰值不同 → 统一 <code>maxSide</code> 与采样规则。</li>
+<li>磁盘缓存无上限：各端实现差异导致一端吃满存储 → 字节水位统一。</li>
+<li>列表复用后旧回调回填：绑定 itemId，回填前校验（两端都要）。</li>
+</ul>
+<p><strong>度量</strong>：两端缓存命中率对比、key 生成一致性（契约测试）、解码耗时 P90、内存峰值、OOM 关联数。</p>
+<blockquote>
+<p>追问：缓存 key 不一致的实际危害？—— 服务端更新资源后，一端因 key 含版本而拉到新图、另一端命中旧缓存，出现"iOS 新图 Android 旧图"这类极难复现且用户可见的不一致。</p>
+</blockquote>
+<h4 id="a-q56--flutter-插件接口最小化--能力协商--pigeon">A-Q56 · Flutter 插件：接口最小化 + 能力协商 + Pigeon</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：插件对外只暴露业务语义方法，内部消化平台差异。</li>
+<li>约束：手写 MethodChannel 的字符串 method 与 Map 参数无类型保护。</li>
+</ul>
+<p><strong>分层</strong></p>
+<pre><code>插件 API（业务语义）      startScan() / stopScan() / Stream&lt;ScanResult&gt;
+   ↓ Pigeon 生成的类型安全接口（Dart ↔ Kotlin/Swift）
+插件内部
+   ├─ 能力协商：宿主/系统版本、蓝牙权限、硬件支持
+   ├─ 差异消化：Android 需前台服务 / iOS 需 Info.plist 描述
+   └─ 错误映射：统一 ErrorCode（初级 Q07）
+</code></pre>
+<pre><code class="language-dart">// Pigeon 定义文件（唯一真源）
+@HostApi()
+abstract class ScanApi {
+  @TaskQueue(type: TaskQueueType.serialBackgroundQueue)
+  void startScan(ScanConfig config);
+  void stopScan();
+}
+@FlutterApi()
+abstract class ScanCallback { void onResult(ScanResult result); }
+</code></pre>
+<p><strong>关键决策</strong>：Pigeon 生成两端接口与消息结构，字段漂移编译期报错；<code>@TaskQueue</code> 显式声明耗时任务不在平台主线程；插件内部做能力协商，业务层零平台判断。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>生成物被手改：下次生成覆盖 → 生成目录只读 + hash 校验。</li>
+<li>插件 API 暴露平台参数（如 <code>activity</code>）：抽象泄漏 → 只暴露业务语义。</li>
+<li>能力缺失静默返回空列表：调用方无法区分"没扫到"与"不支持" → Unsupported 显式返回。</li>
+<li>回调在后台线程更新 UI：统一切主线程并写进接口文档。</li>
+</ul>
+<p><strong>度量</strong>：手写 channel 调用数（应趋零）、生成物一致性检查通过率、Unsupported 命中数、插件 API 方法数（最小面）。</p>
+<blockquote>
+<p>追问：Pigeon 相比手写 MethodChannel 的本质改进？—— Schema 即代码：一份定义生成两端接口与消息结构，字段名/类型漂移在编译期报错，而不是运行时 <code>MissingPluginException</code> 或 null。</p>
+</blockquote>
+<h4 id="a-q57--多端埋点的声明式注册">A-Q57 · 多端埋点的声明式注册</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：触发点只调语义方法，事件名/参数由 Schema 生成。</li>
+<li>约束：两端生成的 API 必须同名同参；下线事件要有废弃告警。</li>
+</ul>
+<p><strong>链路</strong></p>
+<pre><code>事件定义表（Schema / 注解：name, params, trigger, version, owner）
+   ↓ codegen 或运行时注册表
+      ├─ Dart: Tracker.trackAddCart(itemId: ...)
+      ├─ Kotlin / Swift / TS：同名方法
+   ↓ 触发点只调语义方法
+   ↓ 公共字段注入（hostVersion/containerVersion/session/trace）
+   ↓ lint：禁止裸字符串事件名、校验参数类型
+   ↓ Schema 校验（服务端拒绝 → 死信队列）
+</code></pre>
+<p><strong>关键决策</strong>：事件字典单一真源（初级 Q14）；<code>trigger</code> 写语义触发条件而非平台回调名；公共字段注入器各端实现但字段表统一。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>手写 <code>track("add_cart")</code>：拼写错、参数漏、下线无告警 → lint 禁止裸字符串。</li>
+<li>两端生成时机不同：一端用新 Schema 一端用旧 → 生成物版本进握手与埋点公共字段。</li>
+<li>事件下线但触发点还在：codegen 对 deprecated 事件产生编译警告，调用量归零后删除。</li>
+<li>曝光事件在后台触发：统一 <code>AppVisibility</code> 契约（初级 Q14）。</li>
+</ul>
+<p><strong>度量</strong>：裸字符串埋点命中数（应为 0）、两端事件量对比偏差、Schema 拒绝率、deprecated 事件存量。</p>
+<blockquote>
+<p>追问：声明式相对手写埋点的防错点？—— 事件名/参数拼写编译期可见、Schema 可 diff 与评审、下线事件自动告警；手写埋点的错误只会在数据仓里以"某事件量为 0"的形式被发现。</p>
+</blockquote>
+<h4 id="a-q58--跨端配置中心拉取--缓存--生效三段">A-Q58 · 跨端配置中心：拉取 / 缓存 / 生效三段</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：配置在两端表现一致，格式错误不引发雪崩。</li>
+<li>约束：容器与宿主可能各自读一份配置，要避免双源。</li>
+</ul>
+<p><strong>三段实现</strong></p>
+<pre><code>拉取：启动 + 定时 + 推送触发；带 version/etag；退避 + jitter
+   ↓ 校验：Schema + 类型 + 值域 + 依赖一致性（失败整包丢弃保旧值）
+   ↓ 缓存：内存（原子引用替换）+ 磁盘持久化 + 版本号
+   ↓ 生效：观察者广播，两档 IMMEDIATE / NEXT_LAUNCH
+   ↓ 回滚：备忘录保存上一版配置快照；灰度规则带 TTL
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>模式</th>
+<th>落点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>策略</td>
+<td>拉取时机 / 生效档位 / 灰度判定</td>
+</tr>
+<tr>
+<td>观察者</td>
+<td>配置变更广播给各端模块</td>
+</tr>
+<tr>
+<td>备忘录</td>
+<td>上一版本快照与一键回滚</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>跨端特有风险</strong>：同一份配置若在宿主与容器各读一次，可能出现"一半新一半旧" → 由宿主统一拉取并下发给容器（单一读取方），或明确按 key 划分归属。</p>
+<p><strong>关键决策</strong>：配置校验失败保旧值（不是回默认值，默认值常是旧行为）；<code>IMMEDIATE</code> 只给安全项，路由/主题类用 <code>NEXT_LAUNCH</code> 防闪变；灰度判定算法由平台下发，端上只执行（Q45）。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>半包替换：逐字段写入导致一次读取看到新旧混合值 → 整包原子替换。</li>
+<li>配置导致容器崩溃：crash 率按配置版本切片，自动回滚。</li>
+<li>容器重启后配置丢失：磁盘缓存 + 版本号，启动时先读缓存再刷新。</li>
+<li>平台/容器生效档位不同：档位写进配置元数据，两端按同一份规则执行。</li>
+</ul>
+<p><strong>度量</strong>：拉取成功率、生效延迟 P90、校验失败率、配置版本分布、回滚耗时、容器与宿主配置一致性抽检。</p>
+<blockquote>
+<p>追问：配置格式错误如何防雪崩？—— 整包 Schema 校验失败即拒绝使用并保旧值，同时告警；关键字段带内置默认值兜底，绝不让"解析异常"扩散成大面积崩溃。</p>
+</blockquote>
+<h4 id="a-q59--混合栈页面参数传递的类型安全">A-Q59 · 混合栈页面参数传递的类型安全</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：参数结构化且两端生成，杜绝裸 Map。</li>
+<li>约束：原生栈、Dart 栈、H5 可能都要传参。</li>
+</ul>
+<p><strong>方案</strong></p>
+<pre><code>参数定义（Pigeon / protobuf / 路由 Schema）→ 两端 codegen
+   ↓ 路由表带参数 Schema：字段 / 类型 / 必填 / 默认值 / 版本
+   ↓ 路由层解析并校验：缺字段 / 类型错 → 明确错误页 + 上报
+   ↓ 页面拿强类型 Args 对象（不可变）
+</code></pre>
+<pre><code class="language-dart">@HostApi()
+abstract class RouteArgs {
+  void openDetail(DetailArgs args);
+}
+class DetailArgs {
+  final String itemId;             // 必填
+  final EntrySource from;          // 枚举，不传裸字符串
+  final bool autoPlay = false;     // 可选带默认值 → 向后兼容
+}
+</code></pre>
+<p><strong>关键决策</strong>：新增字段带默认值；必填字段缺失在路由层阻断而不是页面里 <code>!!</code>；参数对象不可变（页面创建后被改会导致状态不一致）；深链字符串参数在路由层一次性强转。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>裸 Map 传参：字段名拼错静默 null、类型变了运行时才炸、无法静态追踪引用。</li>
+<li>老宿主只认识旧参数结构：新增字段用默认值，路由 Schema 带版本协商。</li>
+<li>参数过大（塞了整个列表）：只传 id + 必要上下文，页面重新查。</li>
+<li>登录态不足：路由层保存完整原请求，登录后原样重放（不丢 from 等埋点字段）。</li>
+</ul>
+<p><strong>度量</strong>：路由参数校验失败数、裸 Map 传参命中数（应为 0）、深链落地成功率、参数 Schema 的 API diff 拦截数。</p>
+<blockquote>
+<p>追问：裸 Map 传参的典型线上事故形态？—— 字段名拼写错得到 null 却不报错；类型从 int 变 string 后只有特定页面才炸；全仓无法搜到"谁在用这个字段"，改字段时必漏。</p>
+</blockquote>
+<h4 id="a-q60--跨端自动化测试矩阵单测--e2e">A-Q60 · 跨端自动化测试矩阵（单测 → E2E）</h4>
+<p><strong>边界与约束</strong></p>
+<ul>
+<li>目标：按 ROI 配置四层测试，而不是全押 E2E。</li>
+<li>约束：E2E 不稳定；容器集成测试成本高。</li>
+</ul>
+<p><strong>分层</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>内容</th>
+<th>运行成本</th>
+<th>覆盖目标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L1 单测</td>
+<td>共享层纯逻辑（reducer / 校验）</td>
+<td>秒级</td>
+<td>逻辑正确性</td>
+</tr>
+<tr>
+<td>L2 契约测试</td>
+<td>同一套用例跑两端实现、codec 往返</td>
+<td>秒~分钟</td>
+<td>跨端一致性</td>
+</tr>
+<tr>
+<td>L3 容器集成</td>
+<td>engine 初始化、页面互跳、通道通信</td>
+<td>分钟</td>
+<td>容器链路</td>
+</tr>
+<tr>
+<td>L4 E2E</td>
+<td>Appium/Maestro 一套脚本跑两端</td>
+<td>十分钟~小时</td>
+<td>核心用户路径</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键决策</strong>：ROI 递减，按业务风险配比（核心链路多投、边缘功能靠 L1/L2）；契约测试是跨端独有的"必选层"；E2E 用例要准入评审，防只增不删。</p>
+<p><strong>失败路径</strong></p>
+<ul>
+<li>E2E 用 <code>sleep</code> 等待：环境慢就误判 → 语义断言（等待某元素出现）。</li>
+<li>flaky 用例不隔离：毒化整个门禁信任 → 失败率超阈值自动 quarantine。</li>
+<li>两端脚本各写一套：行为口径漂移 → 一套脚本 + 平台差异用 tag 参数化。</li>
+<li>容器版本变化导致集成测试全红：测试环境锁定引擎/Flutter SDK 版本。</li>
+</ul>
+<p><strong>度量</strong>：各层用例数与执行时长、门禁拦截率与逃逸率、flaky 率、契约测试拦截的漂移数、E2E 用例 ROI（拦截缺陷数 / 维护成本）。</p>
+<blockquote>
+<p>追问：E2E 不稳定怎么办？—— 关键路径少而精、等待用语义断言不用 sleep、失败自动截图 + 重试一次后告警、flaky 用例自动隔离并限期修复，季度审计删除低价值用例。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-b--跨端六大机制专题"></a>附录 B · 跨端六大机制专题</h2>
+<div class="md"><blockquote>
+<p>中级 30 题拆到底都在反复考这六个机制。把六节吃透，答题时只需判断"这道题主要考哪两个机制 + 哪个框架真名"。</p>
+</blockquote></div>
+<details class="q" id="b1-通道与线程模型"><summary><span class="qt">B.1 通道与线程模型</span><span class="chev"></span></summary><div class="qb md"><p><strong>必答四问</strong></p>
+<ol>
+<li>消息走哪条通路？（BinaryMessenger / Bridge 队列 / JSI / WebView bridge）</li>
+<li>在哪个线程回调？（platform main / JS thread / Dart isolate / 渲染线程）</li>
+<li>回复几次、谁负责终态？（恰好一次；success/error/notImplemented）</li>
+<li>取消时释放了什么？（EventChannel onCancel、callbackId 表、在飞 Future）</li>
+</ol>
+<p><strong>典型链路模板</strong></p>
+<pre><code>调用方 → codec.encode → messenger → 平台线程 handler → 平台实现
+   → 切回平台线程 → result.success/error → codec.decode → Future 完成
+</code></pre>
+<p><strong>高频失分</strong>：只说"用 MethodChannel"，不说线程、不说终态、不说 detach 后的在飞消息。</p>
+<p><strong>判据</strong>：能画出一条完整往返链路，并指出"哪一步会序列化、哪一步会切线程、哪一步可能悬挂"。</p></div></details>
+<details class="q" id="b2-序列化边界与成本"><summary><span class="qt">B.2 序列化边界与成本</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>边界</th>
+<th>传什么</th>
+<th>不能传</th>
+<th>替代</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Channel</td>
+<td>基本类型/Map/List/ByteData</td>
+<td>函数、句柄、原生对象</td>
+<td>callbackId / 逻辑 id</td>
+</tr>
+<tr>
+<td>Bridge</td>
+<td>JSON 消息差量</td>
+<td>DOM 节点、原生 View</td>
+<td>setData patch</td>
+</tr>
+<tr>
+<td>JSI</td>
+<td>C++ HostObject 引用</td>
+<td>跨进程对象</td>
+<td>同进程内直调</td>
+</tr>
+<tr>
+<td>大对象</td>
+<td>文件路径 / 共享缓冲区</td>
+<td>MB 级 ByteData</td>
+<td>原子落盘 + 引用</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>三条纪律</strong></p>
+<ul>
+<li>Schema 即契约：字段号/类型/默认值只增不改，生成物不可手改。</li>
+<li>握手协商 codecVersion：老宿主回落易兼容的 codec。</li>
+<li>数值精度：JS 53 位与 Dart/Kotlin 64 位不同，大整数用字符串。</li>
+</ul>
+<p><strong>成本账</strong>：序列化 CPU、内存峰值（编码时两份同时存在）、GC 次数、消息体积、跨线程投递延迟。优化顺序：先减调用次数（聚合/节流），再减数据量（差量），最后才换 codec。</p></div></details>
+<details class="q" id="b3-引擎与容器生命周期"><summary><span class="qt">B.3 引擎与容器生命周期</span><span class="chev"></span></summary><div class="qb md"><p><strong>状态机骨架</strong></p>
+<pre><code>PREWARMING → IDLE → ATTACHED → DETACHED → IDLE → DESTROYED
+（非法转移显式拒绝并上报：IDLE→DETACHED、DESTROYED→ATTACHED）
+</code></pre>
+<p><strong>三个必须绑定的东西</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>绑定</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>插件注册表</td>
+<td>按 engine 维度隔离，禁止静态单例存业务态</td>
+</tr>
+<tr>
+<td>路由栈</td>
+<td>attach 时重置，detach 时清理，防"落到旧页面"</td>
+</tr>
+<tr>
+<td>在飞消息/订阅</td>
+<td>detach 时以 ChannelUnavailable 完成并反注册</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>内存权衡</strong>：单引擎省内存但共享 Dart 状态；多引擎隔离好但内存近似翻倍；EngineGroup/引擎池是折中（共享内核快照、隔离 isolate）。水位响应必须能销毁空闲引擎。</p></div></details>
+<details class="q" id="b4-一致性与契约治理"><summary><span class="qt">B.4 一致性与契约治理</span><span class="chev"></span></summary><div class="qb md"><p><strong>三层防线</strong></p>
+<pre><code>① 物理共享：纯逻辑下沉 shared/（消灭大部分漂移）
+② 契约测试：同一套用例跑两端实现（守住能力相关部分）
+③ 线上对比：埋点/日志按平台与容器版本切片，偏差告警（兜住残留）
+</code></pre>
+<p><strong>契约变更四件事</strong>：只增不改 → API diff CI → 双跑/影子流量验证等价 → deprecated 宽限期后调用量归零才删。</p>
+<p><strong>两条红线</strong>：业务层零平台分支；生成物零手改。</p>
+<p><strong>典型反例</strong>：两端各手写一份模型/token/缓存 key，靠"人肉对齐"；这类漂移一定会在数据或视觉上以诡异 bug 出现，且历史数据无法修复。</p></div></details>
+<details class="q" id="b5-动态化灰度与回滚"><summary><span class="qt">B.5 动态化、灰度与回滚</span><span class="chev"></span></summary><div class="qb md"><p><strong>闭环</strong></p>
+<pre><code>版本清单(签名/hash/minHostVersion/灰度规则) → 下载 → 校验(失败即拒绝) →
+原子落盘(临时目录+rename，保留上一版快照) → 本地优先加载 →
+灰度放量(按宿主版本分流) → 崩溃/性能熔断 → 一键回滚(禁用指令 + TTL)
+</code></pre>
+<p><strong>三要素</strong>：校验前置（绝不试跑）、快照可用（回滚有目标）、规则带 TTL（服务端故障时端上能自动回落）。</p>
+<p><strong>跨端特有</strong>：<code>minHostVersion</code> 决定能不能投；容器 crash 率要按 bundleVersion 与 hostVersion 双维切片；宿主与容器不能各存一份互相矛盾的配置版本。</p></div></details>
+<details class="q" id="b6-性能包体与可观测"><summary><span class="qt">B.6 性能、包体与可观测</span><span class="chev"></span></summary><div class="qb md"><p><strong>分段打点</strong>：进程创建 / 容器初始化 / attach / 首帧 / 内容可用 / 可交互，每段独立耗时 + hostVersion + containerVersion + 设备档位 + 冷热启。</p>
+<p><strong>包体成本</strong>：每个带原生代码的插件都进宿主包；CI 输出按模块归因的 diff；预算超限阻断发版。</p>
+<p><strong>可观测三件套</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类别</th>
+<th>跨端指标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>正确性</td>
+<td>契约测试双端通过率、codec 不匹配数、Unsupported 命中数、两端事件量偏差</td>
+</tr>
+<tr>
+<td>性能</td>
+<td>分段 P90、通道往返 P90、帧率、包体增量、引擎常驻内存</td>
+</tr>
+<tr>
+<td>治理</td>
+<td>API diff 拦截数、parity 率、deprecated 调用量趋势、容器 crash 率按版本</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>纪律</strong>：分位数 + 分层（版本/机型/容器/冷热启）；监控自身开销有预算；静默丢弃必须计数上报。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-c--补充设计题-25-道跨端-l2-难度"></a>附录 C · 补充设计题 25 道（跨端 L2 难度）</h2>
+<div class="md"><blockquote>
+<p>每题限时 10 分钟，产出「机制真名 + 调用链/线程 + 一个失败路径 + 两个度量指标」。</p>
+</blockquote>
+<p><strong>C-Q01. 设计一个跨端通道的调用追踪（每个 method 打 traceId）？</strong><br>
+要点：context 注入 + 两端透传 + 瀑布图；度量：链路完整率、通道往返 P90。</p>
+<p><strong>C-Q02. 设计一个 Flutter 插件的多引擎隔离方案？</strong><br>
+要点：状态按 engineId 分桶、禁止静态业务态；度量：跨引擎状态污染上报数。</p>
+<p><strong>C-Q03. 设计一个通道消息的背压与限流？</strong><br>
+要点：有界队列 + 丢弃低优先级 + 聚合；度量：队列水位、丢弃量。</p>
+<p><strong>C-Q04. 设计一个跨端大文件传输通道（不走序列化）？</strong><br>
+要点：临时文件 + 逻辑 id + 原子 rename + 生命周期清理；度量：峰值内存、传输成功率。</p>
+<p><strong>C-Q05. 设计一个 codec 迁移（JSON → protobuf）的灰度方案？</strong><br>
+要点：握手协商 codecVersion + 双支持期 + 影子对比；度量：解码失败率、体积/耗时收益。</p>
+<p><strong>C-Q06. 设计一个跨平台 schema 的字段兼容性 CI 检查？</strong><br>
+要点：字段号只用一次、删除 reserved、默认值齐全；度量：兼容性违规拦截数。</p>
+<p><strong>C-Q07. 设计一个混合栈返回键的统一仲裁器？</strong><br>
+要点：两栈状态查询 + 优先级规则 + 超时兜底；度量：返回路径异常率。</p>
+<p><strong>C-Q08. 设计一个引擎池的容量自适应策略？</strong><br>
+要点：内存预算倒推 + 首帧 P90 反馈 + 低端机关预热；度量：复用命中率、常驻内存。</p>
+<p><strong>C-Q09. 设计一个跨端页面栈快照与恢复（进程被杀）？</strong><br>
+要点：只存稳定路由 + 参数、重建时重放；度量：恢复成功率、恢复耗时。</p>
+<p><strong>C-Q10. 设计一个 PlatformView 的手势仲裁策略？</strong><br>
+要点：竞技场规则 + 原生侧转发 + 差异登记；度量：手势冲突上报、帧率。</p>
+<p><strong>C-Q11. 设计一个小程序 setData 的批量合并器？</strong><br>
+要点：同一事件循环合并、差量 patch、大对象拒绝；度量：setData 次数/数据量、首帧 P90。</p>
+<p><strong>C-Q12. 设计一个 RN 新旧架构迁移期的兼容层？</strong><br>
+要点：按模块名分流 + 开关灰度 + 回滚；度量：迁移模块数、JS 线程阻塞时长。</p>
+<p><strong>C-Q13. 设计一个跨端 token 的暗黑/高对比度扩展？</strong><br>
+要点：语义 token 版本化 + 老宿主回退默认；度量：token 覆盖率、截图 diff 告警准确率。</p>
+<p><strong>C-Q14. 设计一个跨端截图 diff 的降噪方案？</strong><br>
+要点：区域分块 + pHash + 固定 mock 数据 + 状态分组；度量：告警准确率、人工复核量。</p>
+<p><strong>C-Q15. 设计一个契约用例集的报告 diff 工具？</strong><br>
+要点：统一报告格式 + 双端逐条比对 + CI 门禁；度量：拦截漂移数、报告可读率。</p>
+<p><strong>C-Q16. 设计一个跨端 AB 实验的分组一致性校验？</strong><br>
+要点：平台下发算法 spec + 固定编码 + 双端契约测试；度量：分组偏差率。</p>
+<p><strong>C-Q17. 设计一个容器异常的隔离边界（不让宿主崩）？</strong><br>
+要点：容器级 catch + 销毁重建 + 版本维度归因；度量：容器独立 crash 率、宿主崩溃率变化。</p>
+<p><strong>C-Q18. 设计一个跨端 SDK 版本的最低准入（老宿主不给新包）？</strong><br>
+要点：发布平台按 hostVersion 分流 + 端上二次校验；度量：误投率、Unsupported 命中数。</p>
+<p><strong>C-Q19. 设计一个离线包与线上版本的双轨回滚？</strong><br>
+要点：上一版快照 + 禁用指令 + TTL + 校验前置；度量：回滚耗时、命中率。</p>
+<p><strong>C-Q20. 设计一个跨端性能基线的分层对比看板？</strong><br>
+要点：版本/机型/容器/冷热启分层 + 分位数；度量：假性劣化误报率、归因准确率。</p>
+<p><strong>C-Q21. 设计一个 add-to-app 的引擎版本一致性检查？</strong><br>
+要点：Flutter SDK / engine / AAR 版本三方对齐 + CI 校验；度量：版本不一致拦截数。</p>
+<p><strong>C-Q22. 设计一个跨端日志的统一检索（sessionId 贯穿容器）？</strong><br>
+要点：宿主下发 id、容器透传、公共字段注入；度量：链路关联成功率。</p>
+<p><strong>C-Q23. 设计一个跨端包体预算的按模块归因？</strong><br>
+要点：构建产物 diff → 模块映射 → 超限阻断；度量：预算执行率、超限拦截数。</p>
+<p><strong>C-Q24. 设计一个契约 deprecated 的调用量监控？</strong><br>
+要点：按宿主版本切片 + 硬期限 + 批量迁移工具；度量：调用量归零周期。</p>
+<p><strong>C-Q25. 设计一个跨端 E2E 用例的 flaky 治理？</strong><br>
+要点：语义等待 + 一次重试 + 自动隔离 + 季度审计；度量：flaky 率、逃逸率。</p></div>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-d--评审清单术语与自测"></a>附录 D · 评审清单、术语与自测</h2>
+<details class="q" id="d1-中级跨端方案评审清单20-条"><summary><span class="qt">D.1 中级跨端方案评审清单（20 条）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>检查项</th>
+<th>不通过信号</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>用框架真名与真机制描述</td>
+<td>只说"用个桥/用个通道"</td>
+</tr>
+<tr>
+<td>2</td>
+<td>画出完整调用链</td>
+<td>只有模块名没有消息流</td>
+</tr>
+<tr>
+<td>3</td>
+<td>说清线程模型</td>
+<td>不提 platform 主线程 / isolate / JS 线程</td>
+</tr>
+<tr>
+<td>4</td>
+<td>说清序列化发生的位置与成本</td>
+<td>不提复制、codec、大对象</td>
+</tr>
+<tr>
+<td>5</td>
+<td>终态恰好一次</td>
+<td>异常分支不回复导致 Future 悬挂</td>
+</tr>
+<tr>
+<td>6</td>
+<td>订阅/回调有取消与清理</td>
+<td>EventChannel 无 onCancel</td>
+</tr>
+<tr>
+<td>7</td>
+<td>detach 后在飞消息有归宿</td>
+<td>页面销毁后回调落地</td>
+</tr>
+<tr>
+<td>8</td>
+<td>契约由 Schema/codegen 生成</td>
+<td>手写字符串 method + Map</td>
+</tr>
+<tr>
+<td>9</td>
+<td>契约只增不改 + 版本协商</td>
+<td>改签名、老宿主崩</td>
+</tr>
+<tr>
+<td>10</td>
+<td>codecVersion 参与握手</td>
+<td>老宿主解码失败</td>
+</tr>
+<tr>
+<td>11</td>
+<td>一致策略有物理共享 + 契约测试双保险</td>
+<td>只靠"人肉对齐"</td>
+</tr>
+<tr>
+<td>12</td>
+<td>两端差异被登记而非被强行抹平</td>
+<td>平台规则不同却强行共享</td>
+</tr>
+<tr>
+<td>13</td>
+<td>引擎生命周期有状态机</td>
+<td>页面销毁即销毁引擎/路由栈不清</td>
+</tr>
+<tr>
+<td>14</td>
+<td>内存水位有响应动作</td>
+<td>常驻引擎永不回收</td>
+</tr>
+<tr>
+<td>15</td>
+<td>动态化产物校验前置 + 快照回滚</td>
+<td>"先试跑看看"</td>
+</tr>
+<tr>
+<td>16</td>
+<td>灰度按 hostVersion 分流且有熔断</td>
+<td>一刀切全量下发</td>
+</tr>
+<tr>
+<td>17</td>
+<td>性能分段打点 + 分层分位数</td>
+<td>只看整包平均启动耗时</td>
+</tr>
+<tr>
+<td>18</td>
+<td>包体 diff 按模块归因 + 预算门禁</td>
+<td>引入插件不评估成本</td>
+</tr>
+<tr>
+<td>19</td>
+<td>监控带 hostVersion/containerVersion</td>
+<td>无法归因容器 bug</td>
+</tr>
+<tr>
+<td>20</td>
+<td>本机配置不进版本库</td>
+<td>提交 local.properties / 签名路径</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-中级术语速查"><summary><span class="qt">D.2 中级术语速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>一句话</th>
+<th>关联题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>BinaryMessenger</td>
+<td>Flutter 三大 Channel 共用的二进制消息底座</td>
+<td>Q31</td>
+</tr>
+<tr>
+<td>StandardMethodCodec</td>
+<td>Flutter 默认 codec，握手需校验版本</td>
+<td>Q31/Q42</td>
+</tr>
+<tr>
+<td>EventChannel / StreamHandler</td>
+<td>流订阅，onListen/onCancel 成对</td>
+<td>Q31</td>
+</tr>
+<tr>
+<td>PlatformView</td>
+<td>原生 View 包装成 widget，代价是合成与手势</td>
+<td>Q37</td>
+</tr>
+<tr>
+<td>Hybrid Composition</td>
+<td>Android 平台视图合成方式之一，版本相关</td>
+<td>Q37</td>
+</tr>
+<tr>
+<td>FlutterEngine / DartExecutor</td>
+<td>引擎与 isolate 宿主，插件按引擎注册</td>
+<td>Q39</td>
+</tr>
+<tr>
+<td>FlutterEngineGroup</td>
+<td>享元：共享内核快照、隔离 Dart 状态</td>
+<td>Q39/Q64</td>
+</tr>
+<tr>
+<td>EngineCache / 引擎池</td>
+<td>对象池：预热 + 复用 + LRU 回收</td>
+<td>Q47</td>
+</tr>
+<tr>
+<td>attach / detach</td>
+<td>引擎与页面宿主的绑定与解绑</td>
+<td>Q34/Q47</td>
+</tr>
+<tr>
+<td>Bridge（RN 老架构）</td>
+<td>JSON 序列化 + 异步批量 + 全量注册</td>
+<td>Q33</td>
+</tr>
+<tr>
+<td>JSI</td>
+<td>C++ HostObject 引用，JS 可同步直调原生</td>
+<td>Q33</td>
+</tr>
+<tr>
+<td>TurboModule</td>
+<td>codegen spec + 懒加载的模块系统</td>
+<td>Q36</td>
+</tr>
+<tr>
+<td>Fabric</td>
+<td>RN 新渲染器，Shadow Tree 走 C++</td>
+<td>Q33</td>
+</tr>
+<tr>
+<td>小程序双线程</td>
+<td>逻辑层与渲染层分离，setData 批量</td>
+<td>Q38</td>
+</tr>
+<tr>
+<td>setData 差量</td>
+<td>跨线程提交变更 patch 而非整棵树</td>
+<td>Q38</td>
+</tr>
+<tr>
+<td>中介者模式</td>
+<td>Native 协调小程序两线程</td>
+<td>Q38</td>
+</tr>
+<tr>
+<td>expect/actual</td>
+<td>KMP 编译期平台多态</td>
+<td>Q41</td>
+</tr>
+<tr>
+<td>Kotlin/Native</td>
+<td>编译为原生框架与 Swift/ObjC 互操作</td>
+<td>Q41</td>
+</tr>
+<tr>
+<td>protobuf / flatbuffers</td>
+<td>编解码策略；后者零拷贝偏移直读</td>
+<td>Q42</td>
+</tr>
+<tr>
+<td>Schema 字段号</td>
+<td>只增不删、删除要 reserved</td>
+<td>Q42/Q49</td>
+</tr>
+<tr>
+<td>Pigeon</td>
+<td>一份定义生成两端类型安全接口</td>
+<td>Q56/Q59</td>
+</tr>
+<tr>
+<td>TaskQueue</td>
+<td>Pigeon 声明 handler 运行线程</td>
+<td>Q56</td>
+</tr>
+<tr>
+<td>parity 清单</td>
+<td>组件级两端完成度与差异登记</td>
+<td>Q43</td>
+</tr>
+<tr>
+<td>截图 pHash</td>
+<td>区域分块 + 感知哈希降噪</td>
+<td>Q43</td>
+</tr>
+<tr>
+<td>契约测试</td>
+<td>一套用例跑两端实现，报告可 diff</td>
+<td>Q44/Q60</td>
+</tr>
+<tr>
+<td>影子流量</td>
+<td>新旧实现双跑、diff 结果只记录不生效</td>
+<td>Q49</td>
+</tr>
+<tr>
+<td>API diff CI</td>
+<td>契约快照差异检测并贴到 PR</td>
+<td>Q49/Q51</td>
+</tr>
+<tr>
+<td>CODEOWNERS</td>
+<td>契约目录双端会签</td>
+<td>Q51</td>
+</tr>
+<tr>
+<td>add-to-app</td>
+<td>Flutter 以 module 集成进原生工程</td>
+<td>Q50</td>
+</tr>
+<tr>
+<td>源码档 / AAR 档</td>
+<td>本地调试 vs CI 稳定构建两档</td>
+<td>Q50</td>
+</tr>
+<tr>
+<td>版本清单</td>
+<td>bundleVersion + minHostVersion + 签名 + hash</td>
+<td>Q48</td>
+</tr>
+<tr>
+<td>原子 rename</td>
+<td>临时目录写完后一次性替换</td>
+<td>Q48/Q67</td>
+</tr>
+<tr>
+<td>熔断 / 快照回滚</td>
+<td>crash 超阈值自动禁用并回上一版</td>
+<td>Q48</td>
+</tr>
+<tr>
+<td>分段打点</td>
+<td>启动按原生/引擎/首帧/可交互拆分</td>
+<td>Q52/Q69</td>
+</tr>
+<tr>
+<td>设备档位分层</td>
+<td>性能对比按机型分层防假劣化</td>
+<td>Q52</td>
+</tr>
+<tr>
+<td>容器版本切片</td>
+<td>崩溃/性能指标按 containerVersion 归因</td>
+<td>Q46/Q72</td>
+</tr>
+<tr>
+<td>reduce 纯函数</td>
+<td>共享状态计算无 IO 无平台依赖</td>
+<td>Q53</td>
+</tr>
+<tr>
+<td>Effect 通道</td>
+<td>一次性事件不重放</td>
+<td>Q53</td>
+</tr>
+<tr>
+<td>高度估算 / stableId</td>
+<td>长列表虚拟化的跨端契约</td>
+<td>Q54</td>
+</tr>
+<tr>
+<td>缓存 key 指纹</td>
+<td>url+尺寸+变换+signature 统一口径</td>
+<td>Q55</td>
+</tr>
+<tr>
+<td>声明式埋点</td>
+<td>Schema/codegen 生成语义方法</td>
+<td>Q57</td>
+</tr>
+<tr>
+<td>原子配置替换</td>
+<td>整包校验后一次性切换，防半新半旧</td>
+<td>Q58</td>
+</tr>
+<tr>
+<td>契约用例集</td>
+<td>与实现分离的共享用例表</td>
+<td>Q60</td>
+</tr>
+<tr>
+<td>flaky quarantine</td>
+<td>不稳定用例自动隔离修复</td>
+<td>Q60</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d3-中级常见失分点-15-条跨端专属"><summary><span class="qt">D.3 中级常见失分点 15 条（跨端专属）</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>只说"用 MethodChannel"，不说线程与终态。</li>
+<li>把三大 Channel 说成三套不同通信机制（其实共用 BinaryMessenger）。</li>
+<li>不解释为什么消息传递有序列化成本、以及大对象怎么绕开。</li>
+<li>JSI 说成"更快的 Bridge"，没讲 C++ HostObject 与同步直调。</li>
+<li>混合栈不谈引擎归属与路由栈清理。</li>
+<li>EventChannel 忘记 onCancel，回调表不清理。</li>
+<li>契约改签名当"小改动"，忽略老宿主长期在线。</li>
+<li>两端手写模型/token/key，还认为能对上。</li>
+<li>只测自己那端，没有共享契约用例集。</li>
+<li>动态化产物校验失败还"试跑"。</li>
+<li>灰度不按 hostVersion 分流，把新 bundle 投给不兼容宿主。</li>
+<li>性能只看整包平均值，无法归因到容器段。</li>
+<li>引擎常驻无水位响应，低内存设备被拖垮。</li>
+<li>本机配置（路径/JDK/签名）提交进版本库。</li>
+<li>监控不带 hostVersion/containerVersion，容器 bug 无法归因。</li>
+</ol></div></details>
+<details class="q" id="d4-模拟面试卷3-套每套-35-分钟"><summary><span class="qt">D.4 模拟面试卷（3 套，每套 35 分钟）</span><span class="chev"></span></summary><div class="qb md"><p><strong>卷 A · 框架实现层（35 min）</strong></p>
+<ol>
+<li>Q31 三大 Channel（12 min，必须画往返链路 + 线程）</li>
+<li>Q33 Bridge vs JSI（12 min，必须讲同步直调与懒加载）</li>
+<li>Q37 PlatformView（8 min，必须说合成与手势代价）</li>
+<li>追问轮（3 min）：codec、detach、大对象</li>
+</ol>
+<p><strong>卷 B · 一致性与工程（35 min）</strong></p>
+<ol>
+<li>Q44 共享层 + 契约测试（12 min）</li>
+<li>Q48 动态化降级回滚（12 min，必须给校验前置与 TTL）</li>
+<li>Q50 add-to-app 两档（8 min，必须说本机配置不入库）</li>
+<li>追问轮（3 min）：半包替换、版本一致性、误提交</li>
+</ol>
+<p><strong>卷 C · 模式与质量（35 min）</strong></p>
+<ol>
+<li>Q53 跨端状态管理（10 min，必须说 reducer 纯函数）</li>
+<li>Q55 图片缓存 key（10 min，必须给 key 组成）</li>
+<li>Q60 测试矩阵（10 min，必须说 ROI 与 flaky 隔离）</li>
+<li>追问轮（5 min）：契约用例报告、E2E 不稳定、包体预算</li>
+</ol></div></details>
+<details class="q" id="d5-自评量表"><summary><span class="qt">D.5 自评量表</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>0 分</th>
+<th>1 分</th>
+<th>2 分</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>机制真名</td>
+<td>泛泛而谈</td>
+<td>说出框架名</td>
+<td>真名 + 调用链 + 线程</td>
+</tr>
+<tr>
+<td>序列化与成本</td>
+<td>未提</td>
+<td>提了序列化</td>
+<td>位置 + 成本 + 大对象替代</td>
+</tr>
+<tr>
+<td>生命周期</td>
+<td>未提</td>
+<td>提了 attach</td>
+<td>状态机 + 在飞消息 + 清理</td>
+</tr>
+<tr>
+<td>契约与兼容</td>
+<td>未提</td>
+<td>提了版本</td>
+<td>只增不改 + 握手 + 影子流量</td>
+</tr>
+<tr>
+<td>一致性</td>
+<td>未提</td>
+<td>提了共享层</td>
+<td>物理共享 + 契约测试 + 线上对比</td>
+</tr>
+<tr>
+<td>灰度与回滚</td>
+<td>未提</td>
+<td>提了灰度</td>
+<td>校验前置 + 熔断 + TTL 回滚</td>
+</tr>
+<tr>
+<td>度量</td>
+<td>未提</td>
+<td>1 个指标</td>
+<td>分段 P90 + 分层 + 容器版本切片</td>
+</tr>
+<tr>
+<td>表达</td>
+<td>超时跑题</td>
+<td>讲完但散</td>
+<td>结论先行、可被追问、按时收尾</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>计分：≥12 / 16 可进入高级卷；8~11 分按 D.3 专项补；≤7 分回到附录 B 六大机制重练一轮。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="自查清单"></a>自查清单</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>自查项</th>
+<th>通过标准</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Flutter 通信（Q31/Q32/Q35）</td>
+<td>三 Channel + 线程模型 + 返回键桥接讲清</td>
+</tr>
+<tr>
+<td>RN/JSM 体系（Q33/Q36）</td>
+<td>Bridge vs JSI 差异与懒加载机制</td>
+</tr>
+<tr>
+<td>混合栈（Q34/Q47）</td>
+<td>引擎复用模式与生命周期对齐</td>
+</tr>
+<tr>
+<td>一致性工程（Q43-Q46）</td>
+<td>共享层 + 契约测试的组合逻辑能复述</td>
+</tr>
+<tr>
+<td>动态化与配置（Q48/Q58）</td>
+<td>灰度/校验/回滚三段式完整</td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<nav class="pager"><a href="s5-d08-f01.html"><i>上一篇</i><b>设计模式 初级</b></a><a class="home" href="../s5/index.html">目录</a><a href="s5-d08-f03.html" class="nx"><i>下一篇</i><b>设计模式 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

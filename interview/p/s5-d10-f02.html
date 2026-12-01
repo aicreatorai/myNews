@@ -1,0 +1,1324 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>跨端题库 · 构建与发布工程 · L2 中级（2 ~ 5 年） · 跨端题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s5/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">构建 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s5-d10-f01.html">构建_初级</a><a href="s5-d10-f03.html">构建_高级</a><a href="s5-d10-readme.html">README</a></div>
+<h1 class="pt">跨端题库 · 构建与发布工程 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">跨端题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p>30 题 ｜ 维度 <code>D17</code> ｜ 目标：讲清跨端工具链内部机制、混合工程治理、跨端 CI 与符号闭环<br>
+通过线：21/30</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 10 节 / 86 题</summary><nav><a href="#s1"><span>目录</span><i>30</i></a><a href="#s2"><span>附录 · 深度展开与实战手册</span><i>5</i></a><a href="#s3"><span>附录 B · 补充实战题 20 道</span><i>20</i></a><a href="#s4"><span>附录 C · 脚本与配置模板</span><i>9</i></a><a href="#s5"><span>附录 D · 术语速查 / 作答模板 / 自测卡</span><i>5</i></a><a href="#s6"><span>附录 E · 机制类实战案例 4 例</span><i>4</i></a><a href="#s7"><span>附录 F · 机制对比与命令速查</span><i>7</i></a><a href="#s8"><span>附录 G · 常见机制误解 15 条</span></a><a href="#s9"><span>附录 H · 跨端构建工程自查清单 30 项</span><i>6</i></a><a href="#s10"><span>附录 I · 一页纸速记（面试前 5 分钟）</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="目录"></a>目录</h2>
+<div class="md"><ul>
+<li>一、Flutter 构建内部（Q01-Q08）</li>
+<li>二、RN 构建内部（Q09-Q15）</li>
+<li>三、混合工程治理（Q16-Q22）</li>
+<li>四、跨端 CI 与发布（Q23-Q30）</li>
+</ul></div>
+<details class="q" id="flutter-构建时-dart-aot-的完整流水线是什么"><summary><span class="qn">Q01</span><span class="qt">Flutter 构建时 Dart AOT 的完整流水线是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D03</code> <code>L2</code></p>
+<ul>
+<li>链路：Dart 源 → CFE（Common Front End）产出 kernel IR（dill）→ <code>gen_snapshot</code> AOT 编译 → ELF <code>libapp.so</code>（instructions + rodata）</li>
+<li>tree shaker：从入口（main + 反射标注）可达性裁剪，未用代码不进快照</li>
+<li>验证：<code>--trace-precompiler-to=out.json</code> 看 AOT 各阶段耗时</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Dart 的 tree shaking 比 JS 打包器更"敢删"？—— Dart AOT 快照由自家引擎加载、语言禁用运行期字符串类加载；可达性分析没有 JS 的 <code>eval</code>/动态属性逃逸口，裁剪可以激进——语言静态性直接决定优化强度。</p>
+</blockquote></div></details>
+<details class="q" id="--obfuscate-的实现机制与限制"><summary><span class="qn">Q02</span><span class="qt">--obfuscate 的实现机制与限制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>机制：AOT 阶段重命名 Dart 符号（类/函数名进快照前改名），调试信息抽到 <code>--split-debug-info</code> 目录</li>
+<li>限制：反射式调用（<code>dart:mirrors</code> 已移除但字符串构造少见）、日志中的类名变乱码、第三方插件日志不可读</li>
+<li>还原：<code>flutter symbolize -d app.android-arm64.symbols -i stack.txt</code></li>
+</ul>
+<blockquote>
+<p>追问：为什么 obfuscate 必须与 split-debug-info 配套？—— 混淆后崩溃栈只剩偏移地址，无符号文件不可还原；两者是"开关+凭据"关系，只开混淆不开符号归档等于把线上崩溃变盲盒。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-插件的原生依赖注入机制flutter-plugins-dependencies"><summary><span class="qn">Q03</span><span class="qt">Flutter 插件的原生依赖注入机制（.flutter-plugins-dependencies）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li><code>flutter pub get</code> 扫描插件清单 → 生成 <code>.flutter-plugins-dependencies</code>（JSON：各平台插件与依赖树）</li>
+<li>Android：Flutter Gradle 插件读该文件 → settings 自动 include 插件工程</li>
+<li>iOS：<code>podhelper.rb</code> 读 → 动态生成 pod 集成</li>
+<li>一致性：清单是唯一事实来源，手工改 Pods/gradle 会被下次 get 覆盖</li>
+</ul>
+<blockquote>
+<p>追问：为什么手动在 Podfile 写插件 pod 会"暂时可用但必坏"？—— 绕过了生成清单的注册链，插件版本与清单脱节；下次 pub get 后清单更新与手写声明冲突（重复类/双实例），机制上手工改生成物注定漂移。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-多-flavor-怎么配"><summary><span class="qn">Q04</span><span class="qt">Flutter 多 flavor 怎么配？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>Android：<code>android/flavors.gradle</code> 定义 productFlavors（dev/prod），<code>flutter build apk --flavor prod</code></li>
+<li>iOS：Xcode 多 Configuration + <code>--flavor</code> 映射 scheme；<code>flutter build ipa --flavor prod</code></li>
+<li>注意：flavor 名与 Xcode configuration 名对齐；无 flavor 时 <code>flutter run</code> 报"Gradle project does not define a task"</li>
+</ul>
+<blockquote>
+<p>追问：为什么加了 flavor 后 <code>flutter run</code> 必须带 <code>--flavor</code>？—— flavor 改变了任务名（<code>assembleProdDebug</code>），CLI 无法猜测你要哪个变体；这与原生 Gradle 行为同构——多变体后所有命令都必须显式指定。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-的-assets-与字体打包机制"><summary><span class="qn">Q05</span><span class="qt">Flutter 的 assets 与字体打包机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li><code>pubspec.yaml</code> 声明 → 拷入 <code>flutter_assets/</code> → <code>AssetManifest.json</code> 记录清单</li>
+<li>运行时 <code>rootBundle.load</code> 按清单 key 读取；字体经 <code>FontManifest.json</code> 注册进引擎</li>
+<li>注意：assets 不参与 AOT 裁剪（运行期动态路径访问不到静态分析的路径会缺文件）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"拼接路径加载 asset"会失败？—— AssetManifest 记录的是声明路径，运行期拼出的路径若未在清单中则不存在；Flutter 无文件系统遍历 API 暴露给业务，动态路径必须用 <code>AssetManifest</code> 反查。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-热重载的机制与边界"><summary><span class="qn">Q06</span><span class="qt">Flutter 热重载的机制与边界？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D03</code> <code>L2</code></p>
+<ul>
+<li>机制：改源码 → 前端编译为 kernel → DevTools/IDE 经 VM service 推送 → Dart VM 热替换类与方法定义 → 重建 widget 树</li>
+<li>边界：改 <code>main()</code>、静态字段初始化、<code>initState</code> 前逻辑需热重启；平台侧代码（Kotlin/Swift）改动必须全量重装</li>
+</ul>
+<blockquote>
+<p>追问：为什么平台侧改动不支持热重载？—— 热重载只作用于 Dart VM 内的类定义；原生层（Activity/ViewController/插件）在宿主进程已实例化，替换需要重启进程——VM 边界即热重载边界。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-的-deferred-components延迟加载组件机制"><summary><span class="qn">Q07</span><span class="qt">Flutter 的 deferred components（延迟加载组件）机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>用途：Play 分发下把 Dart 代码/资源拆为按需下载组件（<code>DeferredComponent</code>）</li>
+<li>机制：AAB 打包时组件独立模块；运行时 <code>loadLibrary()</code> 触发 Play Core 下载安装，加载动态库</li>
+<li>限制：仅 Play 渠道；国内不可用；资源型需求优先用运行期下载</li>
+</ul>
+<blockquote>
+<p>追问：为什么 deferred components 与原生 Dynamic Feature 机制同构？—— 两者都是"包拆模块+运行期下载+加载新代码"；Flutter 在 AAB 层复用 Play 的 split 基础设施，Dart 快照拆分只是打包装载层的适配——平台分发能力决定跨端动态化上限。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-的构建缓存gradlebuildpub-cache怎么优化-ci"><summary><span class="qn">Q08</span><span class="qt">Flutter 的构建缓存（~/.gradle、build/、pub cache）怎么优化 CI？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>三层缓存：Flutter SDK（固定版本镜像）、pub 缓存（<code>~/.pub-cache</code>，key=pubspec.lock）、Gradle 缓存（key=gradle 文件哈希）</li>
+<li>Flutter module 的 kernel/AOT 任务可命中 Gradle build cache</li>
+<li>度量：CI 时长 P50 前后对比；缓存命中任务列表（Build Scan）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 pub 缓存的 key 用 lock 文件而不是 pubspec？—— pubspec 是约束声明（可解析出不同结果），lock 是确定解析结果；以 lock 为 key 保证缓存内容与"将要安装的依赖集"严格对应。</p>
+</blockquote></div></details>
+<details class="q" id="rn-的-metro-配置要点resolvertransformerserializer"><summary><span class="qn">Q09</span><span class="qt">RN 的 Metro 配置要点（resolver/transformer/serializer）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>resolver：模块解析规则（alias、平台后缀 <code>.ios.js</code>/<code>.android.js</code>、扩展名优先级）</li>
+<li>transformer：Babel/SWC 转换配置（<code>babel.config.js</code> 的 preset）</li>
+<li>serializer：模块序列化策略（可做模块过滤/内联），用于拆 bundle 与瘦身</li>
+<li>缓存：<code>metro-cache</code>（transform 结果缓存，key=源码+配置哈希）</li>
+</ul>
+<blockquote>
+<p>追问：为什么平台后缀解析（<code>.ios.js</code>）是跨端分叉的常用机制？—— Metro resolver 在解析时按目标平台选文件，实现"同 import 不同实现"的平台适配层；机制上与 KMP 的 expect/actual 同构——都是"声明处统一、解析处分叉"。</p>
+</blockquote></div></details>
+<details class="q" id="rn-新架构fabricturbomodulecodegen对构建流程的改变"><summary><span class="qn">Q10</span><span class="qt">RN 新架构（Fabric/TurboModule/Codegen）对构建流程的改变？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D03</code> <code>L2</code></p>
+<ul>
+<li>Codegen：从 JS 规范文件（TS/Flow 类型）生成 C++/ObjC/Java 胶水 → pod install / gradle 配置期执行</li>
+<li>影响：构建新增"生成代码"任务；接口类型错误从运行期前移到构建期</li>
+<li>配置：<code>newArchEnabled=true</code>（gradle.properties）；Podfile <code>ENV['RCT_NEW_ARCH_ENABLED']</code></li>
+</ul>
+<blockquote>
+<p>追问：为什么 Codegen 失败常报"找不到类型规范文件"？—— Codegen 按 <code>codegenConfig</code> 的 <code>jsSrcsDir</code> 扫描库的 spec 文件；路径/类型导出方式不规范即扫描失败——新架构把"JS-原生接口"变成强约束的构建期契约。</p>
+</blockquote></div></details>
+<details class="q" id="rn-的-autolinking-在-android-端的实现链路"><summary><span class="qn">Q11</span><span class="qt">RN 的 autolinking 在 Android 端的实现链路？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>链路：settings.gradle 调 <code>react-native-gradle-plugin</code> 的自动链接 → 扫描 <code>node_modules</code> 生成模块清单 → 注入 <code>include</code> 与依赖</li>
+<li>iOS：<code>use_native_modules!</code> 宏读 <code>node_modules/.cache/...</code> 清单生成 pod 声明</li>
+<li>排查：<code>npx react-native config</code> 输出完整解析结果（autolinking 视角）</li>
+</ul>
+<blockquote>
+<p>追问：为什么排 autolinking 问题第一步是 <code>react-native config</code>？—— 它展示"CLI 实际看到的模块清单与配置"，把"扫描黑盒"变成可读数据；与 Flutter 的 <code>.flutter-plugins-dependencies</code> 同理——生成物清单是一切注入的起点。</p>
+</blockquote></div></details>
+<details class="q" id="rn-的版本升级rn-07x实操要点"><summary><span class="qn">Q12</span><span class="qt">RN 的版本升级（RN 0.7x）实操要点？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>工具：upgrade-helper（diff 模板）+ <code>npx react-native upgrade</code>（文件级智能合并）</li>
+<li>三同步：package.json / gradle 配置（hermes、codegen、reactSettingsPlugin）/ Podfile.lock</li>
+<li>新架构升级额外项：TurboModule 迁移、Fabric 组件适配、codegen 配置</li>
+<li>回归重点：启动、推送、热更（bundle 加载路径可能变化）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 RN 升级后"推送收不到"是高频问题？—— 通知/后台任务的注册链（原生 Service/Delegate）在模板更新中易被遗漏（手改过的原生文件不自动合并）；升级 diff 审查必须覆盖原生生命周期注册点。</p>
+</blockquote></div></details>
+<details class="q" id="rn-的-bundle-拆分与动态加载简易方案"><summary><span class="qn">Q13</span><span class="qt">RN 的 bundle 拆分与动态加载（简易方案）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>方案：多入口 bundle（主 bundle + 业务 bundle），<code>RCTBridge</code>/<code>RCTBundleURLProvider</code> 运行时加载</li>
+<li>机制：<code>require</code> 边界切分 + Metro 多次构建（不同 entry）；原生侧按路由加载对应 bundle</li>
+<li>风险：公共模块重复打入（无官方共享 chunk）；需要 serializer 定制去重</li>
+</ul>
+<blockquote>
+<p>追问：为什么 RN 拆 bundle 后体积反而可能变大？—— 每个子 bundle 独立打包会把公共依赖（react、公共组件）各带一份；与小程序"主包公共+分包引用"模型不同，RN 无官方运行时共享机制，去重全靠构建期定制。</p>
+</blockquote></div></details>
+<details class="q" id="小程序的构建产物wxapkg生成与代码保护"><summary><span class="qn">Q14</span><span class="qt">小程序的构建产物（wxapkg）生成与代码保护？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>构建：<code>miniprogram-ci</code> 的 <code>compileQuickly</code>/上传时编译；es6→es5、样式转换、<code>codeProtect</code>（变量名混淆压缩）</li>
+<li>产物结构：<code>wxapkg</code> 容器（代码+页面配置+资源），<code>app-config.json</code> 汇总页面路由</li>
+<li>反编译风险：wxapkg 可被解包还原（社区工具多），敏感逻辑需服务端化</li>
+</ul>
+<blockquote>
+<p>追问：为什么"小程序前端可被解包"要影响架构设计？—— 容器生态的分发格式是公开解析的（客户端必须能解），反编译门槛低；密钥/算法/策略必须服务端持有，前端只留 UI 与展示——这是分发格式决定的信任边界。</p>
+</blockquote></div></details>
+<details class="q" id="小程序的自定义构建npm-构建--miniprogram-ci-集成"><summary><span class="qn">Q15</span><span class="qt">小程序的&quot;自定义构建&quot;（npm 构建 + miniprogram-ci 集成）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>npm 支持：<code>project.config.json</code> 的 <code>setting.packNpmManually</code> + <code>packNpmRelationList</code> 指定构建目录</li>
+<li>CI 集成：<code>ci.packNpm</code> 先构建 npm → <code>ci.upload</code> 上传；或改用自定义预处理（gulp 脚本生成 miniprogram_npm）</li>
+<li>注意：<code>miniprogram_npm</code> 目录是构建产物，需提交或 CI 生成保持一致</li>
+</ul>
+<blockquote>
+<p>追问：为什么小程序的 npm 构建产物目录要"显式声明关系"而不是自动扫描？—— 小程序工程根目录与源码目录常分离（miniprogramRoot），自动扫描歧义大；显式映射（src→dist）是构建系统的确定性要求。</p>
+</blockquote></div></details>
+<details class="q" id="混合工程flutter-module的版本化管理怎么做"><summary><span class="qn">Q16</span><span class="qt">混合工程（Flutter module）的版本化管理怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>模式 A：module 源码进主仓 monorepo（同仓同版本，简单）</li>
+<li>模式 B：module 独立仓 → CI 产出 aar/xcframework 入制品库 → 宿主按版本引用</li>
+<li>B 模式配套：module 版本号 + changelog + 兼容矩阵（module ↔ 宿主最低版本）</li>
+<li>防漂移：CI 校验宿主声明版本与制品库哈希一致</li>
+</ul>
+<blockquote>
+<p>追问：为什么模式 B 必须配"兼容矩阵"？—— module 与宿主的 Flutter SDK 版本、插件依赖可独立变化；没有矩阵，"module 2.3 需要 SDK 3.19+"这类约束只在出事后才知道——矩阵是跨仓集成的契约文档。</p>
+</blockquote></div></details>
+<details class="q" id="混合工程的符号管理flutter--原生怎么统一"><summary><span class="qn">Q17</span><span class="qt">混合工程的符号管理（Flutter + 原生）怎么统一？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>归档物：原生 dSYM/mapping + Flutter symbols + （若有）原生插件的 so 符号</li>
+<li>键设计：<code>{hostVersion, hostBuild, flutterModuleVersion, arch}</code> 全集才能唯一定位</li>
+<li>平台侧：崩溃平台按 crash 里的多标识自动匹配；Flutter 引擎自身崩溃用官方 symbols（SDK 版本对应）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"Flutter 引擎崩溃"要用 SDK 官方符号？—— libflutter.so 是预编译产物，符号随 SDK 版本发布；自归档只覆盖你的 libapp.so——符号体系必须区分"自研产物"与"依赖产物"两个来源。</p>
+</blockquote></div></details>
+<details class="q" id="混合工程的内存与引擎治理构建视角"><summary><span class="qn">Q18</span><span class="qt">混合工程的内存与引擎治理（构建视角）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>引擎池：预创建 1-2 个 FlutterEngine，页面复用；构建无关但发布前需压测（内存上限）</li>
+<li>多 module 场景：每 module 每引擎的 libapp.so 都进包（体积=module 数 × 快照大小），构建时需合并决策</li>
+<li>度量：内存水位（各机型）、包体中快照占比</li>
+</ul>
+<blockquote>
+<p>追问：为什么"多个 Flutter module"是体积陷阱？—— 每个 module 独立 AOT 快照（业务代码+框架引用），且无法共享 tree shaking 结果；架构上应收敛为单 module + 内部路由分层，module 数量是快照体积的乘数。</p>
+</blockquote></div></details>
+<details class="q" id="kmp-的-kotlinnative-编译慢怎么优化"><summary><span class="qn">Q19</span><span class="qt">KMP 的 Kotlin/Native 编译慢怎么优化？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>手段：只编目标平台需要的 target（<code>kotlin.native.enableKlibsCrossCompilation</code>）、<code>kotlin.native.cacheKind=static</code>（默认）、复用编译缓存（CI 缓存 <code>~/.konan</code>）</li>
+<li>架构裁剪：debug 只编模拟器架构，release 才出全架构 xcframework</li>
+<li>度量：link 任务耗时分布（<code>./gradlew --profile</code>）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 K/N 的"每个 ABI 一个产物"让 CI 成本倍增？—— framework 按（架构 × configuration）笛卡尔积产出，4 架构×2 配置=8 次 link；裁剪为"开发只出 sim/真机各一、CI 出 xcframework 聚合"，是投入产出比最高的裁剪。</p>
+</blockquote></div></details>
+<details class="q" id="kmp-的-expectactual-对构建的影响"><summary><span class="qn">Q20</span><span class="qt">KMP 的 expect/actual 对构建的影响？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>机制：commonMain 声明 expect，各 target 源集（iosMain/androidMain）提供 actual；编译期校验签名匹配</li>
+<li>构建影响：actual 变化只触发对应 target 重编；common 变化全 target 重编</li>
+<li>设计原则：公共层放数据与逻辑，平台层薄（减少 common 变更频率）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"common 层改动"是 KMP 构建的成本中心？—— common 是所有 target 的上游，ABI 变化沿每条 target 链传播；与原生模块化"公共库最小化"原则同构——上游越稳定，并行收益越大。</p>
+</blockquote></div></details>
+<details class="q" id="uni-app-的条件编译与平台产物差异"><summary><span class="qn">Q21</span><span class="qt">uni-app 的条件编译与平台产物差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>条件编译：<code>#ifdef APP-PLUS / MP-WEIXIN / H5</code> 注释指令，编译期裁剪</li>
+<li>产物：App 端走 uni-app 原生引擎（v3）、小程序端转 WXML/WXSS、H5 转 SPA</li>
+<li>风险：条件编译散布导致平台行为分叉难审计；约定"平台差异集中到 adapter 层"</li>
+</ul>
+<blockquote>
+<p>追问：为什么"差异集中到 adapter"比散布 ifdef 好？—— ifdef 把平台差异摊进业务代码，每处都是潜在分叉点且无法静态统计差异面；adapter 层让差异可枚举可测试——条件编译是能力，差异治理才是工程问题。</p>
+</blockquote></div></details>
+<details class="q" id="跨端容器的离线包资源包发布机制"><summary><span class="qn">Q22</span><span class="qt">跨端容器的离线包（资源包）发布机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>模型：离线包=业务代码+资源压缩包（带版本+hash+签名）→ 服务端下发 → 客户端校验后落盘 → 容器按路由加载本地包</li>
+<li>关键点：验签（HMAC/RSA 防篡改）、版本回滚（保留 N 版）、强制更新（接口变更兼容）</li>
+<li>与小程序对比：小程序由平台托管，自研容器自己承担下发与版本治理</li>
+</ul>
+<blockquote>
+<p>追问：为什么离线包必须验签而 CDN 下载 App 内嵌资源可以不验？—— 容器代码会被执行（等价于热更代码），CDN 图片只是数据；执行代码的下发链路必须有信任链（签名→校验→拒绝不合法包），这是自研动态化方案的合规与安全底线。</p>
+</blockquote></div></details>
+<details class="q" id="跨端项目的-ci-双端产物一致性怎么校验"><summary><span class="qn">Q23</span><span class="qt">跨端项目的 CI 双端产物一致性怎么校验？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>一致性锚点：同一 commit、同一依赖 lock（pubspec.lock/yarn.lock/Podfile.lock）、同一环境配置集</li>
+<li>校验手段：产物元数据对比（版本号、commit、dart-define 哈希）；关键行为自检（启动后上报环境标识）</li>
+<li>失败处理：不一致即阻断（宁可晚发不可错发）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"行为自检上报"比产物哈希对比更实用？—— 跨端产物含大量时间戳/编译路径噪声，哈希难一致；行为自检（版本+环境+功能标识上报到后台）验证的是"语义一致性"，工程上更可落地。</p>
+</blockquote></div></details>
+<details class="q" id="跨端灰度bundle-级怎么实现"><summary><span class="qn">Q24</span><span class="qt">跨端灰度（bundle 级）怎么实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>方案：RN/Flutter 业务模块做成动态资源（RN bundle 可下发、Flutter 用资源/配置灰度），按设备圈选下发</li>
+<li>灰度维度：设备号哈希/地域/版本段；对照组留旧版本</li>
+<li>监控：bundle 版本维度的崩溃率独立统计（不能只看 App 版本聚合）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"bundle 灰度要求独立崩溃维度"？—— 同一 App 版本可跑多个 bundle 版本，聚合统计会互相污染；监控的分组键必须与灰度的分组键一致，否则灰度判断失去意义。</p>
+</blockquote></div></details>
+<details class="q" id="跨端工程怎么跑体积基线三端产物对比怎么做"><summary><span class="qn">Q25</span><span class="qt">跨端工程怎么跑&quot;体积基线&quot;？三端产物对比怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>基线工具：Flutter <code>--analyze-size</code>、RN bundle 分析（source-map-explorer）、小程序体积面板</li>
+<li>对比口径：统一"新增量"视角（与上个 tag 的产物 diff）</li>
+<li>专项：快照体积（Flutter）、bundle 体积（RN）、主包体积（小程序）各设预算</li>
+</ul>
+<blockquote>
+<p>追问：为什么跨端体积要"分栈预算"而不是全局预算？—— 各栈体积结构不同（快照/bundle/wxapkg），混在一起超支时无法归因到栈；分栈预算让"Flutter 模块胖了"直接落到 Flutter 侧治理，责任清晰。</p>
+</blockquote></div></details>
+<details class="q" id="跨端项目的接口契约怎么进构建流程"><summary><span class="qn">Q26</span><span class="qt">跨端项目的&quot;接口契约&quot;怎么进构建流程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>方案：API schema（OpenAPI/GraphQL schema）作为构建输入，codegen 生成 Dart/TS/Kotlin 客户端</li>
+<li>门禁：schema 变更 CI 校验兼容性（删字段/改类型=破坏性变更需版本号 bump）</li>
+<li>好处：多端类型一致由生成保证，手写 model 的漂移消失</li>
+</ul>
+<blockquote>
+<p>追问：为什么 schema codegen 在跨端场景收益最大？—— 原生单端手写 model 只有一份漂移面；跨端 N 份手写是 N 倍漂移概率，且端间不一致极难排查——生成的单一样本让"N 份一致"变成构建期保证。</p>
+</blockquote></div></details>
+<details class="q" id="跨端热更新的合规边界怎么把握"><summary><span class="qn">Q27</span><span class="qt">跨端热更新的合规边界怎么把握？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>红线：不得"引入或改变 App 功能"的代码下发（App Store 2.5.2、Play 政策）</li>
+<li>允许：bug 修复（不改变功能面）、资源/文案更新、配置下发</li>
+<li>实践：热更通道仅在 P0 修复启用、每次热更留档（diff 范围）、审核期关闭热更开关</li>
+</ul>
+<blockquote>
+<p>追问：为什么"热更修复 bug"也可能违规？—— 若修复实质改变了功能行为（如支付逻辑），即落入"改变功能"定义；合规判断看"下发的代码是否超出原审核版本的功能边界"，而不是"动机是否正当"。</p>
+</blockquote></div></details>
+<details class="q" id="跨端工程的本地开发环境统一方案"><summary><span class="qn">Q28</span><span class="qt">跨端工程的本地开发环境统一方案？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>工具：fvm（Flutter 版本）、nvm/volta（Node）、<code>mise</code>/<code>asdf</code> 统一管理 + 仓库内 <code>.tool-versions</code>/<code>.fvmrc</code></li>
+<li>CI 与本地同源：CI 镜像按版本文件构建</li>
+<li>自检：<code>make doctor</code>（脚本校验各工具版本），不匹配即提示</li>
+</ul>
+<blockquote>
+<p>追问：为什么跨端工程的"环境问题"比原生更多？—— 每个栈一个运行时（Flutter/Node/Kotlin），版本组合是乘积关系；环境统一必须"文件化+工具强制"，靠口头约定在跨端团队必然失控。</p>
+</blockquote></div></details>
+<details class="q" id="跨端包的启动性能怎么对齐原生基线"><summary><span class="qn">Q29</span><span class="qt">跨端包的启动性能怎么对齐原生基线？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>预热：Flutter 引擎预创建、RN 引擎预加载、Hermes 预编译（构建期完成）</li>
+<li>首屏数据：bundle/快照 mmap 加载（避免解压）、资源预取</li>
+<li>度量：与原生页同口径（冷启动→首帧），分位数看板，劣化门禁</li>
+</ul>
+<blockquote>
+<p>追问：为什么跨端启动优化重心在"预"字上？—— 跨端运行时初始化（VM/引擎）是固定大额成本，无法压缩只能前移（App 启动时并行预热）；把"用户点击时的成本"转移为"启动时的后台成本"是跨端启动优化的核心策略。</p>
+</blockquote></div></details>
+<details class="q" id="跨端工程怎么做一个统一发布看板"><summary><span class="qn">Q30</span><span class="qt">跨端工程怎么做一个&quot;统一发布看板&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D11</code> <code>L2</code></p>
+<ul>
+<li>数据源：双端 CI（版本/构建状态）、制品库（产物+符号）、崩溃平台（按模块版本）、灰度平台（bundle 版本）</li>
+<li>视图：一个版本号下聚合双端包状态、符号完整度、崩溃率、灰度进度</li>
+<li>价值：消除"iOS 什么状态？Flutter 模块发了吗？"这类沟通成本</li>
+</ul>
+<blockquote>
+<p>追问：为什么看板要先统一"标识体系"再聚合？—— 双端与模块各有版本号，聚合键不统一则数据对不上（经典的多源 join 噩梦）；先定义版本标识模型（宿主版本+模块版本+commit），看板才有可信任的聚合基础。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="附录--深度展开与实战手册"></a>附录 · 深度展开与实战手册</h2>
+<div class="md"><blockquote>
+<p>中级档要求"讲清内部机制、治理与 CI"。本附录为 30 道正文题的深入展开：原理深挖 + 实战命令 + 踩坑 + 判据 + 追问链。<br>
+标注维度 <code>D17</code>；内容以通用跨端工程实践为准。</p>
+</blockquote></div>
+<details class="q" id="附录索引"><summary><span class="qt">附录索引</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>附录</th>
+<th>内容</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td>逐题深度展开（Q01~Q30）</td>
+<td>机制深挖、面试延展、排障</td>
+</tr>
+<tr>
+<td>B</td>
+<td>补充实战题 20 道</td>
+<td>正文未覆盖场景</td>
+</tr>
+<tr>
+<td>C</td>
+<td>脚本与配置模板</td>
+<td>直接复用的 CI / 构建脚本</td>
+</tr>
+<tr>
+<td>D</td>
+<td>术语速查 / 作答模板 / 自测卡</td>
+<td>临场检索与练习</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="a1-flutter-构建内部q01q08"><summary><span class="qt">A.1 Flutter 构建内部（Q01~Q08）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--dart-aot-的完整流水线">A-Q01 · Dart AOT 的完整流水线</h4>
+<p><strong>五阶段</strong>：① CFE（Common Front End）把 Dart 源码编译成 Kernel IR（<code>.dill</code>，带类型与 AST）；② 前端服务器/树摇（tree shaker）以 <code>main</code> + 反射标注为根做可达性裁剪；③ <code>gen_snapshot</code> 把 Kernel 编译成架构相关机器码，产出 <code>libapp.so</code>（instructions + rodata + 数据段）；④ 引擎把 <code>libapp.so</code> 与 <code>flutter.jar</code>/framework 打包；⑤ 资源经 <code>AssetManifest</code> 打包进 <code>assets</code>。</p>
+<p><strong>tree shaking 为什么激进</strong>：Dart AOT 由自家引擎加载，语言层面禁止运行期字符串类加载（<code>dart:mirrors</code> 已移除），可达性分析无 JS 的 <code>eval</code>/动态属性逃逸口，所以敢删。</p>
+<p><strong>实战验证</strong>：<code>--trace-precompiler-to=out.json</code> 看各阶段耗时；<code>flutter build apk --split-debug-info</code> 抽出符号；<code>objdump -d libapp.so</code> 看实际符号（混淆后变乱码）。</p>
+<p><strong>踩坑</strong>：① 用 <code>dart:mirrors</code> 或字符串反射会让 tree shaker 保守（保留大量代码）；② <code>--split-debug-info</code> 路径与构建机器不符 → 符号还原失败；③ 不同 Flutter 版本 gen_snapshot 行为差异导致体积波动。</p>
+<p><strong>判据</strong>：能画出"Kernel → tree shake → gen_snapshot → libapp.so → 打包"并解释 tree shaking 的激进度来源。</p>
+<blockquote>
+<p>追问链：① 为什么 Flutter 体积可控？—— 激进 tree shake + AOT。② 反射会怎样？—— 保守保留，体积涨。③ 怎么验证裁剪效果？—— trace-precompiler + 反编译对比。</p>
+</blockquote>
+<h4 id="a-q02----obfuscate-的实现机制与限制">A-Q02 · <code>--obfuscate</code> 的实现机制与限制</h4>
+<p><strong>机制</strong>：AOT 阶段把 Dart 符号（类名/函数名）在进快照前重命名；调试信息（含原始符号映射）抽到 <code>--split-debug-info</code> 目录的 <code>.symbols</code> 文件。两者是"开关 + 凭据"关系。</p>
+<p><strong>限制</strong>：① 反射式调用（保留的入口）类名仍可能被保留；② 日志中的类名变乱码，第三方插件日志也乱；③ 字符串常量不会被混淆（配置/文案仍在）；④ 只混淆 Dart，原生层（Kotlin/ObjC/Swift）需各自 R8/混淆。</p>
+<p><strong>还原</strong>：<code>flutter symbolize -d app.android-arm64.symbols -i stack.txt</code>。iOS 用 dSYM（见符号管理 Q17）。</p>
+<p><strong>踩坑</strong>：① 只开混淆不开符号 → 崩溃变盲盒；② 符号文件与 build_id 不匹配（换机器/换版本编）→ 还原失败；③ 把 <code>.symbols</code> 误提交仓库（应归档到平台，不入库）。</p>
+<p><strong>判据</strong>：能说清"混淆 = 改名 + 抽符号，二者必须配套，且只管 Dart 层"。</p>
+<blockquote>
+<p>追问链：① 字符串能混淆吗？—— 不能（文案/配置保留）。② 插件日志乱码怎么办？—— 平台层单独日志，或保留关键插件符号。③ build_id 怎么保证一致？—— 同一构建产物与符号文件同源。</p>
+</blockquote>
+<h4 id="a-q03--flutter-plugins-dependencies-的注入机制">A-Q03 · <code>.flutter-plugins-dependencies</code> 的注入机制</h4>
+<p><strong>作用</strong>：这是 Flutter 生成的"插件依赖清单"（JSON），记录每个插件在各平台（android/ios/linux…）的源码路径、依赖项、标志位（如 <code>flutterXxxEnable</code>）。<code>flutter pub get</code> 后生成，<code>flutter build</code> 时 <code>flutter.gradle</code> / CocoaPods 脚本读取它决定注入哪些原生源码与 pod。</p>
+<p><strong>与 autolinking 关系</strong>：iOS 侧 <code>pod install</code> 时由 <code>Flutter.podspec</code> 的脚本读取该文件，为每个插件注入 pod 与 <code>GeneratedPluginRegistrant</code>；Android 侧 <code>settings.gradle</code> 用 <code>includeBuild</code> / <code>apply from</code> 注入 plugin 的 gradle。</p>
+<p><strong>实战坑</strong>：① 该文件被改/提交导致 CI 用了错的插件集；② monorepo 里路径不对 → 插件找不到；③ 插件升级后该文件没更新（pub get 没重跑）。</p>
+<p><strong>判据</strong>：能说清"它是 pub get 生成的清单、是原生注入的事实来源、与 autolink 协同"。</p>
+<blockquote>
+<p>追问链：① 为什么要这个文件而不是直接读 pubspec？—— 插件原生部分 pubspec 描述不了，需要平台映射。② 改了插件要重跑什么？—— <code>flutter pub get</code>（重生成）+ pod install / gradle sync。③ 文件能提交吗？—— 通常生成物，建议 gitignore 或随 lock 保持一致。</p>
+</blockquote>
+<h4 id="a-q04--flutter-多-flavor-怎么配">A-Q04 · Flutter 多 flavor 怎么配</h4>
+<p><strong>配置三层</strong>：① <code>pubspec</code> 无 flavor 概念，靠 <code>--flavor</code> 参数 + <code>dart-define</code> 注入环境；② Android <code>productFlavors</code> 配 <code>applicationIdSuffix</code>、资源、<code>resValue</code>；③ iOS 用 scheme + configuration + <code>xcconfig</code>，各 scheme 对应不同 dart-define。</p>
+<p><strong>联动要点</strong>：<code>flutter run/build --flavor prod --dart-define-from-file=config/prod.json</code>；flutter.gradle 会把 flavor 映射到 Android 的 flavor；iOS 要建对应 scheme 并在 <code>Generated.xcconfig</code> 注入。注意"flavor 与 dart-define 必须配对"，否则运行期读错环境。</p>
+<p><strong>实战坑</strong>：① 只配 dart-define 没配证书/bundleId → 测试包连生产；② iOS scheme 与 flavor 名不一致 → 找不到配置；③ flavor 维度与其他维度（abi）叠加写错。</p>
+<p><strong>判据</strong>：能画出"android productFlavors / ios scheme / flutter --flavor + dart-define"三层联动。</p>
+<blockquote>
+<p>追问链：① 不同 flavor 能同机共存吗？—— 用 applicationIdSuffix + bundleId 区分。② 为什么 flavor 必须配对 dart-define？—— 原生侧读不到 dart-define，环境靠 flavor 的原生资源。③ 多 flavor 构建缓存怎么隔离？—— 按 flavor 维度命中子目录。</p>
+</blockquote>
+<h4 id="a-q05--assets-与字体打包机制">A-Q05 · assets 与字体打包机制</h4>
+<p><strong>机制</strong>：<code>pubspec.yaml</code> 的 <code>flutter.assets</code> 声明目录/文件，构建时拷到 <code>AssetManifest.json</code>（含每个 asset 的 hash 与 variant），运行时 <code>rootBundle.load</code> 按路径取。字体在 <code>fonts:</code> 声明 family + <code>asset</code> 路径，编进 <code>FontManifest</code>。</p>
+<p><strong>变体（variant）</strong>：同一 asset 的 <code>2.0x/3.0x</code> 变体按需匹配设备 DPI；未声明变体则用主资源。</p>
+<p><strong>实战坑</strong>：① asset 路径大小写错（Android 敏感）→ 运行时加载失败；② 大资源全打进包 → 首屏体积涨（应 CDN）；③ 字体 family 名与代码不一致 → 字体不生效；④ <code>AssetManifest</code> 被误删/缓存 → 资源缺失。</p>
+<p><strong>判据</strong>：能说清"AssetManifest + FontManifest 是资源清单，运行期按路径加载，变体按 DPI 匹配"。</p>
+<blockquote>
+<p>追问链：① 资源能懒加载吗？—— 用 <code>deferred</code> 或按需下载（非打包）。② 字体子集化怎么做？—— 用 <code>flutter_font_optimizer</code> 或 iconfont 子集。③ 资源缓存策略？—— 引擎按 hash 缓存，更新文件要变 hash。</p>
+</blockquote>
+<h4 id="a-q06--热重载的机制与边界">A-Q06 · 热重载的机制与边界</h4>
+<p><strong>机制</strong>：<code>flutter run</code> 起一个 Dart VM 服务；改代码后 <code>hot reload</code> 把增量 kernel 通过 RPC 注入运行 VM，保留原 state（不重建 main）；<code>hot restart</code> 重建 main 但保留 VM（state 重置）。增量基于"修改的库"计算。</p>
+<p><strong>边界（热重载不生效）</strong>：① 改 <code>main()</code> 入口逻辑常需 restart；② 改全局变量初始化/静态字段需 restart；③ 改 <code>initState</code> / 枚举/泛型签名可能需 restart；④ 原生代码（Kotlin/ObjC）改动必须重编原生。</p>
+<p><strong>实战坑</strong>：① 以为热重载能替代真机 profile 验证 → 性能问题漏掉；② 原生改了只 hot reload → 没生效；③ 状态残留导致"看起来没改"（需 restart）。</p>
+<p><strong>判据</strong>：能区分"hot reload（保 state）/ hot restart（重置 state）/ 原生改动需重编"。</p>
+<blockquote>
+<p>追问链：① 为什么改 initState 不生效？—— state 已创建，热重载不重新 init。② 原生改动能热重载吗？—— 不能，需重编。③ 热重载失败常见？—— 泛型/枚举/全局初始化变更。</p>
+</blockquote>
+<h4 id="a-q07--deferred-components延迟加载组件">A-Q07 · deferred components（延迟加载组件）</h4>
+<p><strong>机制</strong>：Flutter 的 <code>deferred import</code> 把某些库编译成独立 <code>.so</code> 组件，主包不含其代码；运行时按需从 Play（Android App Bundle 的 dynamic feature）下载装载，减少首屏体积。</p>
+<p><strong>约束</strong>：① 仅 Android（Play）支持，iOS 无等价机制；② 需 <code>android:isSplitRequired</code> + dynamic feature 模块；③ 组件下载需网络，失败要降级；④ 入口必须是 <code>deferred import</code>。</p>
+<p><strong>实战坑</strong>：① 在非 Play 分发（国内直发）用不了；② 组件加载时机不当导致白屏；③ 依赖关系复杂导致组件过大。</p>
+<p><strong>判据</strong>：能说清"deferred = 拆 .so 组件 + Play 动态下发 + 仅 Android + 需降级"。</p>
+<blockquote>
+<p>追问链：① 为什么 iOS 不支持？—— 无 Apple 等效动态下发机制。② 首屏怎么受益？—— 非首屏库移出主包。③ 失败怎么办？—— 降级走主包或提示。</p>
+</blockquote>
+<h4 id="a-q08--构建缓存gradlebuildpub-cache优化-ci">A-Q08 · 构建缓存（<code>~/.gradle</code>、<code>build/</code>、pub cache）优化 CI</h4>
+<p><strong>三层缓存</strong>：① <code>pub cache</code>（<code>~/.pub-cache</code>）：依赖快照，按 package 版本哈希，CI 用 <code>flutter-action cache:true</code> 或自缓存；② Gradle 缓存（<code>~/.gradle/caches</code>）：编译任务输出，按输入哈希命中，CI 用 <code>actions/cache</code> 配 key=<code>hash(pubspec.lock, gradle-wrapper, *.gradle)</code>；③ <code>build/</code> 与 <code>derived data</code>：增量产物，命中可省数分钟。</p>
+<p><strong>优化点</strong>：① 缓存 key 必须含依赖锁，否则命中旧依赖；② <code>--no-build-cache</code> 用于排查损坏（见初级 E.1 类案例）；③ 缓存校验一致性，避免错命中；④ pub cache 与 gradle cache 分开缓存，缩短 key 长度。</p>
+<p><strong>踩坑</strong>：① 缓存命中了损坏产物（全局 build-cache 存坏 snapshot）→ 编译报诡异错；② 缓存 key 不含 lock → 依赖漂移；③ 缓存无限增长 → 定期清理。</p>
+<p><strong>判据</strong>：能区分"依赖缓存（pub/gradle）vs 产物缓存（build）vs 密钥（不缓存）"并给 key 设计。</p>
+<blockquote>
+<p>追问链：① 怎么判断缓存坏？—— <code>compileDebugKotlin --no-build-cache --rerun-tasks</code> 通过则缓存坏。② key 怎么设计？—— 依赖锁 + 工具版本。③ 缓存和安全冲突？—— 密钥不入缓存，产物缓存可含但不含签名。</p>
+</blockquote></div></details>
+<details class="q" id="a2-rn-构建内部q09q15"><summary><span class="qt">A.2 RN 构建内部（Q09~Q15）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q09--metro-配置要点resolvertransformerserializer">A-Q09 · Metro 配置要点（resolver/transformer/serializer）</h4>
+<p><strong>三大件</strong>：① <code>resolver</code> 决定模块解析（node_modules 路径、平台扩展名 <code>.ios.js</code>/<code>.android.js</code>、monorepo 的 <code>extraNodeModules</code> 与 <code>haste</code> 配置）；② <code>transformer</code> 把 JS 转译（babel、Hermes 字节码编译、minify、inline requires）；③ <code>serializer</code> 输出 bundle（模块 ID 工厂、打包顺序、sourcemap）。</p>
+<p><strong>monorepo 关键</strong>：<code>watchFolders</code> / <code>extraNodeModules</code> 让 Metro 找到根 node_modules；<code>createModuleIdFactory</code> 保证多 bundle 的 moduleId 不冲突（拆包必配）。</p>
+<p><strong>实战坑</strong>：① 路径解析错导致 <code>Cannot find module</code>；② 多 bundle moduleId 重复 → 运行时错乱；③ transformer 缓存导致旧代码。</p>
+<p><strong>判据</strong>：能说清"resolver 找模块 / transformer 转译 / serializer 打包 + moduleId 去重"。</p>
+<blockquote>
+<p>追问链：① 为什么拆包要自定义 moduleId？—— 多 bundle 合并时 ID 冲突。② monorepo 如何配？—— watchFolders + extraNodeModules。③ sourcemap 作用？—— 线上 JS 错误还原。</p>
+</blockquote>
+<h4 id="a-q10--rn-新架构fabricturbomodulecodegen对构建的改变">A-Q10 · RN 新架构（Fabric/TurboModule/Codegen）对构建的改变</h4>
+<p><strong>改变</strong>：① <strong>Fabric</strong>（新渲染）：原生组件直接桥接，去掉 shadow tree 异步；② <strong>TurboModule</strong>：原生模块按需懒加载，JS 调用同步化（JSI 取代 bridge）；③ <strong>Codegen</strong>：根据 JS/TS 的 <code>NativeModule</code>/<code>NativeComponent</code> 类型声明，构建期自动生成原生骨架代码（C++/Swift/Kotlin），消除手写桥与运行期校验。</p>
+<p><strong>构建影响</strong>：① 构建期多一步 codegen（需 React 配置 <code>codegenConfig</code>）；② TurboModule 要求原生模块实现生成的接口；③ 新架构默认开（0.7x+），老桥代码需迁移；④ C++ 层带来额外编译。</p>
+<p><strong>实战坑</strong>：① codegen 类型声明错 → 生成代码编译失败；② 混用新/老架构原生模块 → 运行期桥不匹配；③ 升级 0.7x 时原 bridge 模块未迁移 → crash。</p>
+<p><strong>判据</strong>：能说清"新架构 = JSI 同步桥 + codegen 生成原生骨架，构建期新增 codegen 步骤"。</p>
+<blockquote>
+<p>追问链：① 为什么 codegen 重要？—— 类型安全 + 消除手写桥 + 编译期校验。② 老架构能共存吗？—— 有兼容层但迟早要迁。③ 构建慢在哪？—— C++ + codegen。</p>
+</blockquote>
+<h4 id="a-q11--rn-autolinking-在-android-端的实现链路">A-Q11 · RN autolinking 在 Android 端的实现链路</h4>
+<p><strong>链路</strong>：① <code>react-native config</code> 读取各依赖的 <code>react-native.config.js</code> 与 <code>podspec</code>/<code>build.gradle</code> 元数据；② 生成 <code>ReactNativeConfig</code> 与 <code>autolink</code> 脚本；③ Android 侧 <code>settings.gradle</code> 里 <code>apply from: .../autolink.gradle</code> 自动 <code>include</code> 各插件 module；④ 各插件通过 <code>build.gradle</code> 的 <code>react</code> 闭包注册。</p>
+<p><strong>与 iOS 差异</strong>：iOS 在 <code>pod install</code> 时由 Ruby 脚本读 config 注入 pod；Android 在 gradle 配置阶段注入 module。两者都替代老式 <code>react-native link</code>（手动改原生文件）。</p>
+<p><strong>实战坑</strong>：① 老项目手动 link 残留与新 autolink 冲突（重复注册/编译）；② 依赖无 <code>react-native.config.js</code> → 无法 autolink 需手动补；③ monorepo 路径不对 → 找不到 node_modules。</p>
+<p><strong>判据</strong>：能说清"Android 走 gradle 配置期 include、iOS 走 pod install 注入，都源于 <code>react-native config</code>"。</p>
+<blockquote>
+<p>追问链：① 残留手动 link 怎么清？—— 删手动改的原生引用 + 依赖 autolink。② 无 config.js 的库？—— 手动配置或补 config。③ monorepo 怎么修？—— 配置 root/project 路径。</p>
+</blockquote>
+<h4 id="a-q12--rn-版本升级07x实操要点">A-Q12 · RN 版本升级（0.7x）实操要点</h4>
+<p><strong>破坏性来源</strong>：① 新架构默认开（Fabric/TurboModule/Codegen）；② 原生依赖大版本（AGP、Xcode、pods）；③ 废弃 API 移除；④ 第三方库适配进度参差。</p>
+<p><strong>步骤</strong>：① <code>npx react-native upgrade</code> 或按 release note 手动改模板；② 升级 <code>package.json</code> 与 lock；③ 逐个迁 TurboModule（补 codegen 配置）；④ 升原生（AGP/JDK/Xcode）；⑤ 跑双端 release 验证；⑥ 依赖库逐一适配。</p>
+<p><strong>实战坑</strong>：① 只升 JS 不升原生 → 桥不匹配；② peerDeps 导致双 RN 实例；③ 第三方库没适配新架构 → 卡住；④ iOS pod 缓存导致旧版本。</p>
+<p><strong>判据</strong>：能说清"升级是整链动作（JS+原生+工具链+三方库），且新架构是最大变量"。</p>
+<blockquote>
+<p>追问链：① 为什么不能只升 JS？—— 原生桥协议绑定。② 双 RN 实例怎么来？—— 依赖树两份 react-native。③ 卡在三方库怎么办？—— 提 PR / fork / 暂时退版本。</p>
+</blockquote>
+<h4 id="a-q13--rn-bundle-拆分与动态加载简易方案">A-Q13 · RN bundle 拆分与动态加载（简易方案）</h4>
+<p><strong>动机</strong>：首屏 bundle 过大、热更粒度粗。拆分 = 主包（基础库 + 首屏）+ 业务包（按需）。</p>
+<p><strong>方案</strong>：① Metro <code>createModuleIdFactory</code> + <code>processModuleFilter</code> 把指定模块切到子 bundle；② 子 bundle 独立文件，运行时由原生加载器按需合并（保证 moduleId 全局唯一）；③ 资源随 bundle 拆分或走 CDN。</p>
+<p><strong>动态加载</strong>：原生侧（okhttp/interceptor）拦截 bundle 请求，从本地/下发文件返回；或 RN 的 <code>RamBundle</code> / <code>MultiBundle</code> 方案。</p>
+<p><strong>实战坑</strong>：① moduleId 冲突导致错乱；② 子包依赖主包未导出模块 → 运行缺；③ 差量更新要按 bundle 维度。</p>
+<p><strong>判据</strong>：能说清"拆分靠 Metro filter + moduleId 去重，加载靠原生拦截/多 bundle 方案"。</p>
+<blockquote>
+<p>追问链：① 和 CodePush 关系？—— CodePush 是整 bundle 差量，拆分是更细粒度。② moduleId 为何全局唯一？—— 多 bundle 合并进同一 JS 上下文。③ 资源怎么跟？—— 随包或 CDN。</p>
+</blockquote>
+<h4 id="a-q14--小程序的-wxapkg-生成与代码保护">A-Q14 · 小程序的 wxapkg 生成与代码保护</h4>
+<p><strong>生成</strong>：微信开发者工具/CI 编译源码（+ npm 构建）为 <code>wxapkg</code>（加密包，含 JS、WXML、WXSS、资源）；上传后平台托管。包结构含 <code>app-service.js</code>（逻辑）、<code>page-frame</code>（渲染）、资源。</p>
+<p><strong>代码保护</strong>：① 小程序代码本就经微信编译，非明文；② 但 JS 仍可被逆向（工具可解包），敏感逻辑应放服务端；③ 可用 JS 混淆（uglify/自研）增加逆向成本；④ 密钥/算法不下发前端。</p>
+<p><strong>实战坑</strong>：① 以为小程序代码安全 → 敏感逻辑泄露；② 主包超 2MB 被拒；③ 上传密钥泄露 → 他人冒充上传。</p>
+<p><strong>判据</strong>：能说清"wxapkg 是加密包但可逆向，保护靠不把敏感逻辑放前端 + 混淆 + 密钥服务端"。</p>
+<blockquote>
+<p>追问链：① 为什么不能靠小程序安全？—— 可解包逆向。② 混淆有用吗？—— 增加成本非绝对。③ 密钥怎么管？—— 平台侧 + 服务端代理。</p>
+</blockquote>
+<h4 id="a-q15--小程序的自定义构建npm-构建--miniprogram-ci">A-Q15 · 小程序的"自定义构建"（npm 构建 + miniprogram-ci）</h4>
+<p><strong>流程</strong>：① <code>npm install</code> + <code>npm run build</code>（如 Taro/uni 编译、小程序原生 npm 构建）；② 开发者工具"构建 npm"会把 node_modules 编译进 <code>miniprogram_npm</code>；③ CI 用 <code>miniprogram-ci</code> 代替工具，做 <code>upload</code>/<code>preview</code> + 体积检查 + 代码质量。</p>
+<p><strong>自定义点</strong>：① 用 Webpack/Gulp 定制（tree-shaking、压缩、资源处理）；② 多环境（dev/prod）通过构建变量注入；③ 分包/预下载在 <code>app.json</code> 配。</p>
+<p><strong>实战坑</strong>：① 没构建 npm 就上传 → 依赖缺失；② 体积门禁没接 CI → 审核被拒；③ 密钥/小程序私有依赖未配置。</p>
+<p><strong>判据</strong>：能说清"小程序构建 = npm 构建 + miniprogram_npm + miniprogram-ci 自动化上传/门禁"。</p>
+<blockquote>
+<p>追问链：① miniprogram-ci 比工具好在哪？—— 可 CI、可门禁、可批量。② 体积门禁怎么做？—— 解析 wxapkg / 用工具依赖分析。③ 多环境怎么注入？—— 构建变量 + 配置。</p>
+</blockquote></div></details>
+<details class="q" id="a3-混合工程治理q16q22"><summary><span class="qt">A.3 混合工程治理（Q16~Q22）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q16--flutter-module-的版本化管理">A-Q16 · Flutter module 的版本化管理</h4>
+<p><strong>核心问题</strong>：宿主（Android/iOS）引用 Flutter module 的"哪个版本"。两种产物形态：① aar/xcframework（预编，带版本号/commit）入制品库；② 源码（includeBuild/path，跟 commit）。</p>
+<p><strong>版本策略</strong>：① 制品库按 <code>version + commit</code> 命名，宿主显式引用；② 源码模式用 gradle 属性 <code>-PflutterModule=source</code> 切换（见初级 A-Q17、高级 Q02）；③ CI 校验"本地源码 commit 与引用的制品 commit"，不一致强提示（防静默漂移）。</p>
+<p><strong>实战坑</strong>：① 宿主引用了旧 aar → 看不到新 Flutter 代码；② 源码模式改了没编 → 跑的是老二进制；③ 多宿主引用不同 module 版本 → 行为分裂。</p>
+<p><strong>判据</strong>：能设计"制品版本化 + 源码切换 + commit 一致性校验"的版本模型。</p>
+<blockquote>
+<p>追问链：① 为什么带 commit？—— 二进制与源码可溯源对应。② 切换开关核心是什么？—— commit 一致性校验（非开关本身）。③ 多宿主怎么对齐？—— 统一制品版本基线。</p>
+</blockquote>
+<h4 id="a-q17--混合工程的符号管理flutter--原生统一">A-Q17 · 混合工程的符号管理（Flutter + 原生）统一</h4>
+<p><strong>多栈符号</strong>：① Flutter 用 <code>split-debug-info</code> 的 <code>.symbols</code>（按 build_id）；② Android 原生用 R8 <code>mapping.txt</code>；③ iOS 用 dSYM（UUID）。三者都要在 release 后归档。</p>
+<p><strong>统一平台</strong>：符号平台按 <code>appId + version + build_id/UUID + 平台 + ABI</code> 索引；崩溃时按标识自动匹配还原（Flutter 栈用 symbols、原生栈用 mapping/dSYM）。CI 在构建后自动上传。</p>
+<p><strong>实战坑</strong>：① 只传 dSYM 漏 Flutter symbols → Dart 栈仍是偏移；② build_id 与符号错配（换机编）；③ mapping 丢失 → 原生栈乱码；④ 上传失败没拦截 → 上线后盲。</p>
+<p><strong>判据</strong>：能列出"三栈符号 + 统一索引 + 自动上传 + build_id 配对"闭环。</p>
+<blockquote>
+<p>追问链：① 为什么 build_id 关键？—— 符号按它索引。② 上传失败怎么办？—— 构建失败拦截。③ 渠道包符号几份？—— 同 build_id 一份（除非加固改二进制）。</p>
+</blockquote>
+<h4 id="a-q18--混合工程的内存与引擎治理构建视角">A-Q18 · 混合工程的内存与引擎治理（构建视角）</h4>
+<p><strong>引擎实例</strong>：每个 Flutter <code>FlutterEngine</code> 实例占一份 Dart VM + isolate + 资源。多页面各建 engine = 内存乘数（尤其 Android 多 Activity）。</p>
+<p><strong>治理</strong>：① 单 engine 复用（engine pool，预热 1~2 个）；② 路由层做页面栈复用（一个 engine 多 Flutter 页面）；③ 控制预热时机（启动/进 Flutter 前）；④ 不用的 engine 主动销毁。</p>
+<p><strong>构建视角</strong>：① 构建期保证 engine 产物（framework/aar）版本一致；② 用 <code>flutter build aar</code> 控制产物体积；③ 多 module 反模式（多快照）→ 强制单 module + 内部分包。</p>
+<p><strong>判据</strong>：能说清"engine 实例 = 内存乘数，治理靠单 engine 复用 + 页面栈复用 + 预热控制"。</p>
+<blockquote>
+<p>追问链：① 为什么多 module 反模式？—— 多快照多引擎。② 预热几个？—— 1~2，平衡启动与内存。③ 构建怎么配合？—— 单 module + 版本一致。</p>
+</blockquote>
+<h4 id="a-q19--kmp-kotlinnative-编译慢怎么优化">A-Q19 · KMP Kotlin/Native 编译慢怎么优化</h4>
+<p><strong>慢因</strong>：Kotlin/Native 要跨平台编译 + 链接 Objective-C 运行时 + 无 JVM 热路径；iOS 目标尤其慢（每次 clean 全量）。</p>
+<p><strong>优化</strong>：① 增量编译（K/N 已支持，避免 clean）；② 缓存：Gradle 远程缓存 + 本地 build cache + CI 缓存；③ 并发编译多目标（<code>iosArm64</code>/<code>iosX64</code> 并行）；④ 减少 <code>expect/actual</code> 与 cinterop 数量（cinterop 生成慢）；⑤ 拆分模块，只编受影响目标。</p>
+<p><strong>实战坑</strong>：① 频繁 clean 抹掉增量；② cinterop 多导致生成慢；③ CI 没缓存 → 每次全量数分钟。</p>
+<p><strong>判据</strong>：能说清"慢在跨平台编译与链接，优化靠增量 + 缓存 + 并发 + 减 cinterop"。</p>
+<blockquote>
+<p>追问链：① 为什么 iOS 比 Android 慢？—— K/N 编译 + 链接 ObjC 运行时。② 缓存安全？—— 按输入哈希，校验一致性。③ 和 Flutter 比？—— Flutter 有 AOT 缓存，K/N 链接更重。</p>
+</blockquote>
+<h4 id="a-q20--kmp-的-expectactual-对构建的影响">A-Q20 · KMP 的 expect/actual 对构建的影响</h4>
+<p><strong>机制</strong>：<code>commonMain</code> 放平台无关代码；<code>expect</code> 声明在 common，<code>actual</code> 在各平台实现（androidMain/iosMain/jvmMain）。构建时每个目标只编对应 actual。</p>
+<p><strong>构建影响</strong>：① <code>expect</code> 必须有每个目标 <code>actual</code>，缺一个该目标失败；② 依赖关系要平台感知（androidMain 才能用 Android SDK）；③ <code>actual</code> 类型必须与 <code>expect</code> 一致（编译期校验）；④ 跨平台共享逻辑零 bridge，但 UI 仍原生。</p>
+<p><strong>实战坑</strong>：① 新增平台忘了补 actual → 编译失败；② commonMain 误引平台 API → 其他目标失败；③ actual 类型不一致 → 编译错误。</p>
+<p><strong>判据</strong>：能说清"expect/actual 是编译期平台分流，缺 actual 即失败，且类型强一致"。</p>
+<blockquote>
+<p>追问链：① 与 Flutter 比 KMP 代价？—— KMP 只共享逻辑无 UI 引擎。② 类型不一致会怎样？—— 编译期报错。③ 依赖怎么分层？—— common/android/ios 各自依赖。</p>
+</blockquote>
+<h4 id="a-q21--uni-app-的条件编译与平台产物差异">A-Q21 · uni-app 的条件编译与平台产物差异</h4>
+<p><strong>条件编译</strong>：<code>// #ifdef APP-PLUS</code> / <code>#ifdef MP-WEIXIN</code> / <code>#ifdef H5</code> 等，编译期裁剪平台代码（Vue SFC 的 <code>&lt;style&gt;</code>/<code>&lt;script&gt;</code> 也支持平台块）。不同平台产物不同：App 走原生壳、H5 走 Web、小程序走对应编译器。</p>
+<p><strong>产物差异</strong>：① App（离线/云打包）→ apk/ipa，含原生容器；② H5 → 标准 Web；③ 小程序 → wxapkg 各平台不同；④ 条件编译决定"某平台包含什么代码"。</p>
+<p><strong>实战坑</strong>：① 条件编译写错平台标识 → 该平台缺代码；② 共用逻辑误用平台 API 未条件编译 → 其他平台崩；③ 离线打包版本与 SDK 不匹配。</p>
+<p><strong>判据</strong>：能说清"条件编译 = 编译期平台裁剪，决定产物平台差异"。</p>
+<blockquote>
+<p>追问链：① 条件编译 vs 运行时判断？—— 前者编译期裁掉，后者包体含全部。② 小程序多平台差异？—— 各平台编译器不同。③ 离线打包注意？—— 版本匹配。</p>
+</blockquote>
+<h4 id="a-q22--跨端容器的离线包资源包发布机制">A-Q22 · 跨端容器的离线包（资源包）发布机制</h4>
+<p><strong>场景</strong>：宿主原生 App 内嵌跨端容器（RN/小程序/自研），容器资源（JS/页面/资源）以"离线包"形式下发，绕开商店更新。</p>
+<p><strong>机制</strong>：① 资源包按版本 + 平台 + 渠道打包（manifest 描述文件列表、hash、依赖）；② 发布平台下发到 CDN；③ 客户端拉取 → 校验完整性（hash/签名）→ 合并到本地缓存；④ 命中则直用离线包，未命中走线上。</p>
+<p><strong>合规</strong>：iOS 禁绕开商店的可执行代码更新，离线包若含 JS/动态逻辑需谨慎（见 Q27）。离线包应是"资源/页面"而非"可执行二进制替换"。</p>
+<p><strong>判据</strong>：能说清"manifest + CDN 下发 + 完整性校验 + 命中策略"，并指出合规边界。</p>
+<blockquote>
+<p>追问链：① 离线包与热更区别？—— 离线包是资源/页面，热更是可执行代码。② 完整性怎么保证？—— hash + 签名。③ iOS 合规怎么把握？—— 不更新可执行代码。</p>
+</blockquote></div></details>
+<details class="q" id="a4-跨端-ci-与发布q23q30"><summary><span class="qt">A.4 跨端 CI 与发布（Q23~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q23--跨端-ci-双端产物一致性校验">A-Q23 · 跨端 CI 双端产物一致性校验</h4>
+<p><strong>问题</strong>：同一份 Flutter 代码，Android（aab）与 iOS（ipa）的产物在版本号、环境、符号、体积上是否一致？不一致会导致"双端表现不同"。</p>
+<p><strong>校验维度</strong>：① versionName/Code 一致（来自同一 <code>BUILD_NUMBER</code>）；② 环境配置（dart-define/flavor）一致；③ 符号文件（symbols/mapping/dSYM）双双归档；④ 体积达标；⑤ 依赖 lock 一致。</p>
+<p><strong>实现</strong>：CI 在双端构建后跑统一校验脚本（读 manifest / plist / aab 元数据），不一致则 fail。制品库按 <code>appId + version + platform</code> 存双端产物，发布单聚合。</p>
+<p><strong>实战坑</strong>：① 双端用不同 <code>BUILD_NUMBER</code> 生成 → 版本漂移；② iOS 忘了传 dSYM 而 Android 传了 → 还原能力不对称；③ 环境 dart-define 漏一个 → 一端连错环境。</p>
+<p><strong>判据</strong>：能设计"统一 BUILD_NUMBER + 构建后元数据校验 + 制品库聚合"一致性保障。</p>
+<blockquote>
+<p>追问链：① 为什么版本必须同号？—— 排障时两端对应。② 校验在哪一步？—— 构建后、发布前。③ 制品库怎么聚合？—— 按版本+平台索引。</p>
+</blockquote>
+<h4 id="a-q24--跨端灰度bundle-级怎么实现">A-Q24 · 跨端灰度（bundle 级）怎么实现</h4>
+<p><strong>与整包灰度区别</strong>：整包灰度是商店/渠道分批；bundle 级灰度是"下发不同版本的 JS/资源包给不同用户"，粒度更细、回滚更快。</p>
+<p><strong>实现</strong>：① bundle 版本与宿主 App 版本解耦（bundle 有独立版本号 + 兼容矩阵）；② 发布平台按用户分桶下发不同 bundle；③ 监控按 bundle 版本聚类崩溃/指标；④ 回滚 = 切回旧 bundle（无需发版）。</p>
+<p><strong>约束</strong>：① bundle 必须声明兼容的宿主最低版本（接口/字段）；② 接口契约要稳定（见 Q26）；③ iOS 合规（bundle 若含可执行代码需谨慎）。</p>
+<p><strong>判据</strong>：能说清"bundle 版本解耦 + 分桶下发 + 监控聚类 + 快速回滚"，区别于整包灰度。</p>
+<blockquote>
+<p>追问链：① 为什么 bundle 级更快回滚？—— 不需商店审核/发版。② 兼容性怎么保？—— bundle 声明最低宿主版本。③ iOS 风险？—— 可执行代码更新合规。</p>
+</blockquote>
+<h4 id="a-q25--跨端工程怎么跑体积基线三端产物对比">A-Q25 · 跨端工程怎么跑"体积基线"？三端产物对比</h4>
+<p><strong>基线方法</strong>：① 同 env/variant/渠道下取最近 N 个成功构建的中位数作基线；② 本次构建 diff 基线，超阈值（如 +500KB）告警/阻断；③ 排除一次性的构建噪声（取中位数）。</p>
+<p><strong>三端对比</strong>：① Flutter（aab/ipa 体积、引擎+快照占比）；② RN（bundle + Hermes so + 原生桥）；③ KMP（纯 native framework 增量）；④ 小程序（主包/整包上限）。各端关注指标不同，需分别基线。</p>
+<p><strong>实战坑</strong>：① 基线取均值被单次异常污染 → 用中位数；② 不同渠道包混比 → 按渠道分组；③ 资源 CDN 化后包体下降但首屏网络成本上升（要一起看）。</p>
+<p><strong>判据</strong>：能设计"中位数基线 + 分端分组 + 阈值告警"，并说明三端关注点差异。</p>
+<blockquote>
+<p>追问链：① 为什么中位数？—— 抗异常构建。② 三端为什么分开？—— 体积来源不同。③ 阈值设多少？—— 按历史分布分位。</p>
+</blockquote>
+<h4 id="a-q26--跨端项目的接口契约怎么进构建流程">A-Q26 · 跨端项目的"接口契约"怎么进构建流程</h4>
+<p><strong>问题</strong>：跨端客户端（Flutter/RN/小程序）与服务端接口字段不一致，运行时才暴露。</p>
+<p><strong>机制</strong>：① 用 IDL（OpenAPI/Protobuf/TS 类型）定义契约；② 构建期用 codegen 生成客户端类型 + 服务端校验；③ 契约变更需 PR 评审，破坏性变更自动检测；④ 多端共享同一份契约生成。</p>
+<p><strong>价值</strong>：编译期发现字段不匹配，而非线上；多端类型一致（避免 Android 对、iOS 错）。</p>
+<p><strong>实战坑</strong>：① 契约只在文档里 → 漂移；② codegen 生成的类型被手改 → 失去意义；③ 破坏性变更无检测 → 线上错。</p>
+<p><strong>判据</strong>：能说清"IDL + 构建期 codegen + 破坏性变更检测 + 多端共享"。</p>
+<blockquote>
+<p>追问链：① 为什么进构建期？—— 编译期发现而非线上。② 破坏性变更怎么检？—— diff 契约 + 告警。③ 多端怎么共享？—— 同一 IDL 生成各端类型。</p>
+</blockquote>
+<h4 id="a-q27--跨端热更新的合规边界怎么把握">A-Q27 · 跨端热更新的合规边界怎么把握</h4>
+<p><strong>红线</strong>：① iOS 禁止绕开 App Store 的可执行代码更新（含 JS bundle 动态替换）；② Flutter/RN 不可动态换 Dart/可执行代码；③ 仅资源/配置动态化（非代码）通常可接受；④ 小程序在平台内更新走平台通道，合规。</p>
+<p><strong>落地</strong>：① 把"热更"限定为资源/配置/页面（离线包），不做可执行代码替换；② 苹果的 JIT/动态代码条款要逐条核对；③ 国内小程序平台内允许，但要过平台审核。</p>
+<p><strong>判据</strong>：能画出"Flutter/RN 不可换可执行代码、iOS 红线、小程序平台内允许"的边界图。</p>
+<blockquote>
+<p>追问链：① RN 的 CodePush 现在能用吗？—— iOS 需谨慎，苹果条款收紧。② 为什么 Flutter 不能热更 Dart？—— AOT 快照不可动态换。③ 资源动态化算违规吗？—— 通常不算，但要区分。</p>
+</blockquote>
+<h4 id="a-q28--跨端工程的本地开发环境统一方案">A-Q28 · 跨端工程的本地开发环境统一方案</h4>
+<p><strong>版本锁</strong>：① Flutter 用 <code>fvm</code> + <code>.fvmrc</code>（无 fvmrc 会回退全局 SDK 导致依赖求解失败）；② RN 用 <code>.nvmrc</code>/<code>.ruby-version</code>；③ KMP 用 gradle/kotlin 版本；④ 统一用 <code>asdf</code> 或容器化镜像。</p>
+<p><strong>一键脚本</strong>：README + <code>setup.sh</code> 装依赖、生成 <code>local.properties</code>、跑 <code>pub get</code>/<code>pod install</code>。降低新人环境成本。</p>
+<p><strong>实战坑</strong>：① 无 fvmrc → 用全局 Flutter 3.44 解析失败（如 intl 约束）；② 多人环境不一致 → "在我机器能编"；③ iOS 证书/Profile 本地差异。</p>
+<p><strong>判据</strong>：能列"版本锁（fvm/nvm/asdf）+ 一键脚本 + 容器镜像"三件套。</p>
+<blockquote>
+<p>追问链：① 为什么必须锁 Flutter？—— 不同 SDK 依赖求解不同。② 容器镜像价值？—— CI 与本地一致。③ 证书怎么统一？—— 托管 + 文档，不入库。</p>
+</blockquote>
+<h4 id="a-q29--跨端包的启动性能怎么对齐原生基线">A-Q29 · 跨端包的启动性能怎么对齐原生基线</h4>
+<p><strong>差距来源</strong>：① 引擎初始化（Flutter/Dart VM、RN Hermes/JSC）；② 首屏 Dart/JS 执行量；③ 资源加载。原生无引擎开销。</p>
+<p><strong>对齐手段</strong>：① 引擎预热（engine pool，进 Flutter 前预热 1~2 个）；② 启动图兜底引擎窗口期（见初级 Q08）；③ 首屏懒加载，减少首帧执行；④ 用 profile 真机量化（debug 数字无用）。</p>
+<p><strong>实战坑</strong>：① 只在 debug 测性能 → 误判；② 引擎没预热 → 首次进入卡；③ 启动图没配 → 白屏。</p>
+<p><strong>判据</strong>：能说清"预热 + 启动图 + 懒加载 + 真机 profile 度量"四件套。</p>
+<blockquote>
+<p>追问链：① 为什么真机 profile？—— iOS 禁 JIT、模拟器架构不同。② 预热几个？—— 1~2 平衡内存。③ 启动图何时消失？—— 引擎 ready 后无缝切。</p>
+</blockquote>
+<h4 id="a-q30--跨端工程怎么做一个统一发布看板">A-Q30 · 跨端工程怎么做一个"统一发布看板"</h4>
+<p><strong>汇聚</strong>：① 双端构建状态（Android/iOS/RN bundle/小程序）统一视图；② 版本映射（App 版本 ↔ 小程序版本 ↔ bundle 版本）；③ 门禁结果（体积/符号/合规）；④ 灰度/监控状态；⑤ 发布单聚合（包 + 配置 + 渠道）。</p>
+<p><strong>指标</strong>：构建时长、失败率、双端一致性通过率、符号还原率、灰度拦截数。按团队/版本切分。</p>
+<p><strong>实现</strong>：发布单系统聚合各子任务（artifact + 符号 + 渠道 + 配置），看板从发布单拉数据。告警与发布状态联动。</p>
+<p><strong>判据</strong>：能设计"发布单聚合 + 多端状态 + 指标切分 + 告警联动"的看板。</p>
+<blockquote>
+<p>追问链：① 为什么聚合到发布单？—— 单包/单 bundle 的孤立视图无意义。② 版本映射为什么重要？—— 排障时跨端对应。③ 指标怎么防假？—— 交叉校验（见高级）。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="附录-b--补充实战题-20-道"></a>附录 B · 补充实战题 20 道</h2>
+<details class="q" id="b-q01-flutter-gen_snapshot-产物怎么分析体积"><summary><span class="qt">B-Q01. Flutter gen_snapshot 产物怎么分析体积？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：<code>libapp.so</code> 用 <code>bloaty</code>/<code>objdump</code> 分析 functions/data 占比；tree shake 效果看未引用代码是否被剔除。<strong>判据</strong>：能用工具定位体积热点。</p></div></details>
+<details class="q" id="b-q02-r8proguard-与-flutter-混淆如何配合"><summary><span class="qt">B-Q02. R8/Proguard 与 Flutter 混淆如何配合？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：Android 原生层用 R8（mapping.txt），Dart 用 <code>--obfuscate</code>；两层符号分别归档（mapping + symbols）。<strong>判据</strong>：能区分原生/Dart 两层混淆与还原。</p></div></details>
+<details class="q" id="b-q03-ios-bitcode-现在还要吗"><summary><span class="qt">B-Q03. iOS bitcode 现在还要吗？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：新 Xcode 已弃用，plist 别开；历史包需重编。<strong>判据</strong>：知道 bitcode 弃用事实。</p></div></details>
+<details class="q" id="b-q04-rn-codegen-失败怎么排查"><summary><span class="qt">B-Q04. RN Codegen 失败怎么排查？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：检查 JS/TS 的 <code>NativeModule</code>/<code>NativeComponent</code> 类型声明；<code>codegenConfig</code> 路径；生成代码编译错误定位。<strong>判据</strong>：能说 codegen 类型声明是源头。</p></div></details>
+<details class="q" id="b-q05-小程序代码质量检查在-ci-怎么接"><summary><span class="qt">B-Q05. 小程序&quot;代码质量&quot;检查在 CI 怎么接？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：miniprogram-ci 的 <code>preview</code>/<code>upload</code> 带质量检查；自定义 Webpack 跑 lint/体积。<strong>判据</strong>：能在 CI 阶段卡质量。</p></div></details>
+<details class="q" id="b-q06-kmp-多目标并发编译怎么配"><summary><span class="qt">B-Q06. KMP 多目标并发编译怎么配？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：Gradle 并行编 <code>iosArm64</code>/<code>iosX64</code>/<code>jvm</code>；CI 缓存按目标。<strong>判据</strong>：能说并发 + 缓存。</p></div></details>
+<details class="q" id="b-q07-flutter-deferred-components-国内分发怎么办"><summary><span class="qt">B-Q07. Flutter deferred components 国内分发怎么办？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：Play 动态下发仅海外；国内直发需自研分片下载 + 加载。<strong>判据</strong>：能区分 Play vs 自研。</p></div></details>
+<details class="q" id="b-q08-混合工程单-engine架构怎么落地"><summary><span class="qt">B-Q08. 混合工程&quot;单 engine&quot;架构怎么落地？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：engine pool + 路由复用页面栈；预热时机；销毁策略。<strong>判据</strong>：能讲 engine 复用而非每页新建。</p></div></details>
+<details class="q" id="b-q09-跨端依赖-supply-chain-审计怎么做"><summary><span class="qt">B-Q09. 跨端依赖 supply-chain 审计怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：私有源 + lock + <code>npm audit</code>/<code>pub</code> 审查 + 禁止未审三方插件。<strong>判据</strong>：能说 lock + 审计 + 最小权限。</p></div></details>
+<details class="q" id="b-q10-小程序分包与主包循环依赖怎么解"><summary><span class="qt">B-Q10. 小程序分包与主包循环依赖怎么解？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：用"分包异步化"或抽到主包公共层；避免子包回引用主包未声明模块。<strong>判据</strong>：能说循环依赖处理。</p></div></details>
+<details class="q" id="b-q11-rn-多-bundle-的-moduleid-去重怎么做"><summary><span class="qt">B-Q11. RN 多 bundle 的 moduleId 去重怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：<code>createModuleIdFactory</code> 全局唯一 + <code>processModuleFilter</code> 切分。<strong>判据</strong>：能说 moduleId 全局唯一原理。</p></div></details>
+<details class="q" id="b-q12-flutter-引擎版本与宿主绑定怎么管理"><summary><span class="qt">B-Q12. Flutter 引擎版本与宿主绑定怎么管理？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：engine 版本随 Flutter SDK；宿主记录 engine 版本；升级 Flutter 需重编 native。<strong>判据</strong>：能说 engine 版本链。</p></div></details>
+<details class="q" id="b-q13-跨端包环境配置泄漏怎么防"><summary><span class="qt">B-Q13. 跨端包&quot;环境配置&quot;泄漏怎么防？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：prod 配置不进仓库；dart-define-from-file 用 secret；运行时远程配置 + 启动自检。<strong>判据</strong>：能说编译期/运行期双层隔离。</p></div></details>
+<details class="q" id="b-q14-小程序体积门禁阈值怎么定"><summary><span class="qt">B-Q14. 小程序体积门禁阈值怎么定？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：主包 &lt; 1.8MB 告警、2MB 阻断；整包按平台上限；随优化动态调。<strong>判据</strong>：能给阈值与依据。</p></div></details>
+<details class="q" id="b-q15-kmp-swift-互调的内存边界"><summary><span class="qt">B-Q15. KMP Swift 互调的内存边界？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：Kotlin/Native GC vs Swift ARC；挂起函数桥接；避免跨边界循环引用。<strong>判据</strong>：能说并发/内存模型差异。</p></div></details>
+<details class="q" id="b-q16-uni-app-离线打包版本怎么对齐-sdk"><summary><span class="qt">B-Q16. uni-app 离线打包版本怎么对齐 SDK？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：离线打包需 uni-app 版本与 SDK 匹配；锁版本；原生插件适配。<strong>判据</strong>：能说版本匹配重要性。</p></div></details>
+<details class="q" id="b-q17-跨端灰度指标怎么防止假绿"><summary><span class="qt">B-Q17. 跨端灰度指标怎么防止&quot;假绿&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：数据新鲜度守卫 + 分层（机型/渠道）判定 + 独立信号。<strong>判据</strong>：能说防假绿机制（见高级）。</p></div></details>
+<details class="q" id="b-q18-符号上传失败为什么必须拦截构建"><summary><span class="qt">B-Q18. 符号上传失败为什么必须拦截构建？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：上传失败 = 线上崩溃不可还原；构建失败比线上盲盒成本低。<strong>判据</strong>：能说"失败拦截 &gt; 事后补救"。</p></div></details>
+<details class="q" id="b-q19-跨端双端一致性自动化校验脚本写哪些检查"><summary><span class="qt">B-Q19. 跨端&quot;双端一致性&quot;自动化校验脚本写哪些检查？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：版本号、环境、符号、体积、lock 五项（见 A-Q23）。<strong>判据</strong>：能落到可执行脚本。</p></div></details>
+<details class="q" id="b-q20-发布看板如何避免信息孤岛"><summary><span class="qt">B-Q20. 发布看板如何避免&quot;信息孤岛&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：聚合到发布单、跨端版本映射、指标交叉校验、告警联动。<strong>判据</strong>：能说聚合而非分散。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="附录-c--脚本与配置模板"></a>附录 C · 脚本与配置模板</h2>
+<div class="md"><blockquote>
+<p>中级模板偏"机制与治理"：缓存 key 设计、拆包配置、混合工程集成、双端一致性校验。</p>
+</blockquote></div>
+<details class="q" id="c1-flutter-双端构建--符号归档"><summary><span class="qt">C.1 Flutter 双端构建 + 符号归档</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash">#!/usr/bin/env bash
+# scripts/build_flutter_release.sh
+set -euo pipefail
+VER=$(git describe --tags --abbrev=0 | sed 's/^v//')
+CODE=$(git rev-list --count HEAD)
+SYM=build/symbols; mkdir -p &quot;$SYM&quot;
+
+flutter pub get
+flutter build appbundle --release \
+  --build-name=&quot;$VER&quot; --build-number=&quot;$CODE&quot; \
+  --obfuscate --split-debug-info=&quot;$SYM&quot;
+flutter build ipa --release \
+  --build-name=&quot;$VER&quot; --build-number=&quot;$CODE&quot; \
+  --export-options-plist=ios/ExportOptions.plist
+
+test -f &quot;$SYM/app.android-arm64.symbols&quot; || { echo &quot;符号缺失&quot;; exit 1; }
+./scripts/upload_symbols.sh &quot;$VER&quot; &quot;$CODE&quot;
+</code></pre></div></details>
+<details class="q" id="c2-metro-拆包配置moduleid-去重"><summary><span class="qt">C.2 Metro 拆包配置（moduleId 去重）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-js">// metro.config.js
+const path = require('path');
+let moduleId = 0;
+const idByPath = new Map();
+
+module.exports = {
+  projectRoot: __dirname,
+  watchFolders: [path.resolve(__dirname, '../shared')],
+  resolver: {
+    extraNodeModules: { '@shared': path.resolve(__dirname, '../shared') },
+    platforms: ['ios', 'android'],
+  },
+  serializer: {
+    createModuleIdFactory: () =&gt; (p) =&gt; {
+      if (!idByPath.has(p)) idByPath.set(p, moduleId++);
+      return idByPath.get(p);            // 全局唯一，多 bundle 合并安全
+    },
+    processModuleFilter: (m) =&gt;
+      !m.path.includes('/business/') || m.path.includes('/business/home/'),
+  },
+};
+</code></pre></div></details>
+<details class="q" id="c3-混合工程-gradle-集成源码二进制切换"><summary><span class="qt">C.3 混合工程 Gradle 集成（源码/二进制切换）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-groovy">// settings.gradle
+def flutterModule = providers.gradleProperty('flutterModule').orElse('binary').get()
+if (flutterModule == 'source') {
+  include ':flutter_module'
+  project(':flutter_module').projectDir = file('../flutter_module/android')
+  // 一致性校验：源码 commit 必须与制品 commit 匹配
+  def localCommit = 'git -C ../flutter_module rev-parse HEAD'.execute().text.trim()
+  def artifactCommit = providers.gradleProperty('flutterArtifactCommit').orElse('').get()
+  if (artifactCommit &amp;&amp; localCommit != artifactCommit) {
+    throw new GradleException(&quot;Flutter 源码($localCommit) 与制品($artifactCommit) 不一致&quot;)
+  }
+} else {
+  dependencies { implementation &quot;com.example:flutter_module:$flutterVersion&quot; }
+}
+</code></pre></div></details>
+<details class="q" id="c4-kmp-构建配置"><summary><span class="qt">C.4 KMP 构建配置</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">// shared/build.gradle.kts
+kotlin {
+  androidTarget()
+  iosArm64(); iosX64(); iosSimulatorArm64()
+  sourceSets {
+    val commonMain by getting { dependencies { /* 平台无关 */ } }
+    val androidMain by getting { dependencies { /* Android SDK */ } }
+    val iosMain by creating { dependsOn(commonMain) }
+  }
+  targets.withType&lt;org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget&gt; {
+    binaries.framework { baseName = &quot;shared&quot;; isStatic = true }
+  }
+}
+// ./gradlew :shared:assembleXCFramework
+</code></pre></div></details>
+<details class="q" id="c5-ci-缓存-key-设计"><summary><span class="qt">C.5 CI 缓存 key 设计</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-yaml">- uses: actions/cache@v4
+  with:
+    path: |
+      ~/.pub-cache
+      ~/.gradle/caches
+      ios/Pods
+    key: deps-${{ runner.os }}-${{ hashFiles('pubspec.lock','android/**/*.gradle*','ios/Podfile.lock') }}
+    restore-keys: deps-${{ runner.os }}-
+
+# 关键：key 含依赖锁；产物缓存单独 key（按 flavor/abi）
+# 密钥、签名文件永不进缓存
+</code></pre></div></details>
+<details class="q" id="c6-双端一致性校验脚本"><summary><span class="qt">C.6 双端一致性校验脚本</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash">#!/usr/bin/env bash
+# scripts/verify_parity.sh —— 读 aab + plist 元数据比对
+set -euo pipefail
+AAB_VER=$(bundletool dump manifest --bundle app-release.aab | grep -o 'versionName=&quot;[^&quot;]*&quot;' | cut -d'&quot;' -f2)
+IOS_VER=$(/usr/libexec/PlistBuddy -c &quot;Print CFBundleShortVersionString&quot; build/ios/ipa/Payload/Runner.app/Info.plist)
+[ &quot;$AAB_VER&quot; = &quot;$IOS_VER&quot; ] || { echo &quot;版本不一致: $AAB_VER vs $IOS_VER&quot;; exit 1; }
+test -f build/symbols/app.android-arm64.symbols || exit 1
+echo &quot;双端一致性通过&quot;
+</code></pre></div></details>
+<details class="q" id="c7-三栈符号归档与上传"><summary><span class="qt">C.7 三栈符号归档与上传</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash">#!/usr/bin/env bash
+# scripts/upload_symbols.sh &lt;ver&gt; &lt;code&gt;
+set -euo pipefail
+APP=$1; CODE=$2
+# ① Flutter symbols
+tar czf &quot;flutter-$APP-$CODE.tgz&quot; -C build/symbols .
+# ② Android mapping
+cp android/app/build/outputs/mapping/release/mapping.txt &quot;mapping-$APP-$CODE.txt&quot;
+# ③ iOS dSYM
+zip -r &quot;dsym-$APP-$CODE.zip&quot; build/ios/archive/*.dSYM
+# 上传（带 build_id/UUID 索引）
+for f in flutter-$APP-$CODE.tgz mapping-$APP-$CODE.txt dsym-$APP-$CODE.zip; do
+  ./symbol-cli upload --file &quot;$f&quot; --app &quot;$APP&quot; --build &quot;$CODE&quot; || exit 1
+done
+</code></pre></div></details>
+<details class="q" id="c8-体积基线与报告"><summary><span class="qt">C.8 体积基线与报告</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash">#!/usr/bin/env bash
+# scripts/size_report.sh —— 与最近 3 次中位数基线对比
+set -euo pipefail
+CUR=$(stat -f%z build/app/outputs/bundle/release/app-release.aab)
+BASE=$(cat .size-baseline 2&gt;/dev/null || echo &quot;$CUR&quot;)
+DIFF=$((CUR - BASE))
+echo &quot;aab 体积: $((CUR/1024/1024))MB 基线: $((BASE/1024/1024))MB 差: $((DIFF/1024))KB&quot;
+[ &quot;$DIFF&quot; -gt 524288 ] &amp;&amp; { echo &quot;超过 500KB 阈值&quot;; exit 1; }
+exit 0
+</code></pre></div></details>
+<details class="q" id="c9-本地环境一键-setup"><summary><span class="qt">C.9 本地环境一键 setup</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash">#!/usr/bin/env bash
+# scripts/setup.sh
+set -euo pipefail
+command -v fvm &gt;/dev/null || { echo &quot;请先装 fvm&quot;; exit 1; }
+fvm use 3.16.9              # 生成 .fvmrc，避免回退全局 SDK
+fvm flutter pub get
+[ -f android/local.properties ] || {
+  echo &quot;sdk.dir=$ANDROID_HOME&quot; &gt; android/local.properties
+  echo &quot;flutter.sdk=$(fvm flutter --version 2&gt;/dev/null | grep -o '/[^ ]*' | head -1)&quot; &gt;&gt; android/local.properties
+}
+(cd ios &amp;&amp; LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 pod install)
+echo &quot;环境就绪&quot;
+</code></pre></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="附录-d--术语速查--作答模板--自测卡"></a>附录 D · 术语速查 / 作答模板 / 自测卡</h2>
+<details class="q" id="d1-术语表中级"><summary><span class="qt">D.1 术语表（中级）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>一句话</th>
+<th>易混点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CFE</td>
+<td>Dart 前端编译器，产出 Kernel IR</td>
+<td>不是 AOT 编译器</td>
+</tr>
+<tr>
+<td>gen_snapshot</td>
+<td>Dart AOT 编译器，产 <code>libapp.<wbr>so</code></td>
+<td>与 CFE 分工不同</td>
+</tr>
+<tr>
+<td>tree shaking</td>
+<td>可达性裁剪未用代码</td>
+<td>Dart 比 JS 激进（无动态逃逸）</td>
+</tr>
+<tr>
+<td>Kernel IR (dill)</td>
+<td>中间表示</td>
+<td>热重载增量也基于它</td>
+</tr>
+<tr>
+<td>AssetManifest</td>
+<td>资源清单（含 hash/变体）</td>
+<td>运行时按路径取</td>
+</tr>
+<tr>
+<td>FontManifest</td>
+<td>字体清单</td>
+<td>family 名要与代码一致</td>
+</tr>
+<tr>
+<td>deferred components</td>
+<td>延迟加载 .so 组件</td>
+<td>仅 Android/Play</td>
+</tr>
+<tr>
+<td>engine pool</td>
+<td>引擎预热复用池</td>
+<td>多 engine = 内存乘数</td>
+</tr>
+<tr>
+<td>Fabric</td>
+<td>RN 新渲染器</td>
+<td>与 TurboModule 配套</td>
+</tr>
+<tr>
+<td>TurboModule</td>
+<td>RN 新原生模块（JSI）</td>
+<td>需 codegen 生成接口</td>
+</tr>
+<tr>
+<td>Codegen</td>
+<td>构建期生成原生骨架</td>
+<td>类型声明错则编译失败</td>
+</tr>
+<tr>
+<td>moduleId factory</td>
+<td>Metro 模块 ID 生成</td>
+<td>拆包必须全局唯一</td>
+</tr>
+<tr>
+<td>wxapkg</td>
+<td>小程序编译产物</td>
+<td>加密但可逆向</td>
+</tr>
+<tr>
+<td>miniprogram-ci</td>
+<td>小程序 CI 工具</td>
+<td>需上传密钥</td>
+</tr>
+<tr>
+<td>expect/actual</td>
+<td>KMP 平台分流</td>
+<td>缺 actual 即编译失败</td>
+</tr>
+<tr>
+<td>cinterop</td>
+<td>K/N 互操作生成</td>
+<td>数量多则编译慢</td>
+</tr>
+<tr>
+<td>离线包</td>
+<td>资源/页面包</td>
+<td>不等于可执行代码热更</td>
+</tr>
+<tr>
+<td>双端一致性</td>
+<td>双端版本/环境/符号对齐</td>
+<td>需脚本校验</td>
+</tr>
+<tr>
+<td>mapping.txt</td>
+<td>R8 混淆映射</td>
+<td>与 Dart symbols 分开</td>
+</tr>
+<tr>
+<td>build_id</td>
+<td>符号索引键</td>
+<td>错配则还原失败</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-机制故障速查"><summary><span class="qt">D.2 机制故障速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>机制原因</th>
+<th>第一步</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>体积暴涨</td>
+<td>tree shake 失效/反射保留</td>
+<td>查反射与间接依赖</td>
+</tr>
+<tr>
+<td>热重载不生效</td>
+<td>改了 initState/全局/原生</td>
+<td>hot restart 或重编原生</td>
+</tr>
+<tr>
+<td>RN 拆包运行错乱</td>
+<td>moduleId 冲突</td>
+<td>检查 createModuleIdFactory</td>
+</tr>
+<tr>
+<td>codegen 失败</td>
+<td>类型声明/配置错</td>
+<td>看生成的 C++ 报错</td>
+</tr>
+<tr>
+<td>autolink 找不到</td>
+<td>路径/无 config.js</td>
+<td>检查 react-native config</td>
+</tr>
+<tr>
+<td>KMP 编译慢</td>
+<td>cinterop 多/无缓存</td>
+<td>增量 + 缓存 + 减 cinterop</td>
+</tr>
+<tr>
+<td>符号还原失败</td>
+<td>build_id/文件错配</td>
+<td>用同源 symbols</td>
+</tr>
+<tr>
+<td>双端版本不一致</td>
+<td>未统一 BUILD_NUMBER</td>
+<td>统一注入 + 校验脚本</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d3-中级六段式作答模板"><summary><span class="qt">D.3 中级六段式作答模板</span><span class="chev"></span></summary><div class="qb md"><pre><code>1. 机制：先讲清&quot;内部怎么走&quot;（如 AOT 链路、autolink 链路、codegen 流程）
+2. 约束：哪些场景失效（如 deferred 仅 Android、expect 缺 actual 失败）
+3. 取舍：为什么这样设计（如激进 tree shake 的收益/风险）
+4. 度量：怎么验证（trace-precompiler、体积 diff、符号还原率）
+5. 治理：CI 怎么卡（lock、一致性校验、符号上传拦截）
+6. 兜底：失败怎么办（降级、重建、回滚）
+</code></pre>
+<p><strong>减分信号</strong>：只背命令不画链路；混淆与符号分开说；拆包不提 moduleId；热更不谈合规；符号上传失败不拦截。</p></div></details>
+<details class="q" id="d4-自测卡"><summary><span class="qt">D.4 自测卡</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>检查</th>
+<th>分</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>能画链路</td>
+<td>AOT/autolink/codegen 链路完整</td>
+<td>1</td>
+</tr>
+<tr>
+<td>懂失效</td>
+<td>说清 1~2 个失效场景</td>
+<td>1</td>
+</tr>
+<tr>
+<td>能取舍</td>
+<td>解释设计理由</td>
+<td>1</td>
+</tr>
+<tr>
+<td>会度量</td>
+<td>给出验证手段</td>
+<td>1</td>
+</tr>
+<tr>
+<td>有治理</td>
+<td>CI 卡点与兜底</td>
+<td>1</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d5-高频追问链"><summary><span class="qt">D.5 高频追问链</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>AOT 链路五步？tree shake 为什么激进？</li>
+<li>混淆与符号为什么必须配套？build_id 错配会怎样？</li>
+<li><code>.flutter-plugins-dependencies</code> 谁生成、谁读？</li>
+<li>flavor 与 dart-define 为什么必须配对？</li>
+<li>deferred 为什么仅 Android？国内分发怎么办？</li>
+<li>RN 新架构 codegen 在构建期多了什么？</li>
+<li>autolink 在 Android 与 iOS 的实现差异？</li>
+<li>KMP 编译慢在哪、怎么优化？</li>
+<li>双端一致性校验查哪五项？</li>
+<li>bundle 级灰度与整包灰度的区别与风险？</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-e--机制类实战案例-4-例"></a>附录 E · 机制类实战案例 4 例</h2>
+<details class="q" id="e1-flutter-体积异常暴涨tree-shake-失效"><summary><span class="qt">E.1 Flutter 体积异常暴涨（tree shake 失效）</span><span class="chev"></span></summary><div class="qb md"><p><strong>时间线</strong>：某版本 aab 从 42MB 涨到 58MB → 用 <code>--trace-precompiler-to</code> + bloaty 分析 <code>libapp.so</code>，发现大量未引用类被保留 → 定位到一处"字符串反射构造类名"的旧代码 + 一个插件全量保留。</p>
+<p><strong>根因</strong>：① 反射式字符串构造类名让 tree shaker 无法判定可达，保守保留整棵类型树；② 插件用间接注册导致大量未用代码进入根集。</p>
+<p><strong>修复</strong>：删反射构造（改为显式注册）；插件改按需引入；重测体积回落到 43MB。</p>
+<p><strong>预防</strong>：CI 加体积基线（中位数 + 阈值）；新增反射用法需评审；<code>--trace-precompiler</code> 定期巡检。</p></div></details>
+<details class="q" id="e2-rn-拆包后页面错乱moduleid-冲突"><summary><span class="qt">E.2 RN 拆包后页面错乱（moduleId 冲突）</span><span class="chev"></span></summary><div class="qb md"><p><strong>时间线</strong>：拆成主包 + 业务包后，进入业务页白屏并报"模块未定义" → 查两个 bundle 的 moduleId 有重叠（各自从 0 编号）→ 运行时合并进同一 JS 上下文后互相覆盖。</p>
+<p><strong>根因</strong>：<code>createModuleIdFactory</code> 各自独立生成 ID，未做全局唯一；<code>processModuleFilter</code> 切分时也未考虑共享模块。</p>
+<p><strong>修复</strong>：全局单例工厂 + 共享模块（react/native 基础库）只进主包，业务包引用主包已注册 ID。</p>
+<p><strong>预防</strong>：拆包必须配 moduleId 唯一性单测；CI 校验两 bundle ID 集合无交集。</p></div></details>
+<details class="q" id="e3-kmp-编译从-6-分钟降到-90-秒"><summary><span class="qt">E.3 KMP 编译从 6 分钟降到 90 秒</span><span class="chev"></span></summary><div class="qb md"><p><strong>时间线</strong>：iOS 目标每次全量编 6 分钟，CI 排队严重 → 排查发现：① 频繁 <code>clean</code> 抹掉增量；② cinterop 生成 20+ 个 ObjC 头；③ CI 无缓存。</p>
+<p><strong>根因</strong>：增量被破坏 + cinterop 数量多 + 无缓存。</p>
+<p><strong>优化</strong>：去掉无谓 clean；合并重复 cinterop；CI 缓存 <code>.konan</code> 与 gradle cache；多目标并行编译。结果 6min → 90s。</p>
+<p><strong>预防</strong>：<code>konan</code> 目录进 CI 缓存；禁止在脚本里无条件 clean；cinterop 数量纳入评审。</p></div></details>
+<details class="q" id="e4-混合工程崩溃无法还原符号缺失"><summary><span class="qt">E.4 混合工程崩溃无法还原（符号缺失）</span><span class="chev"></span></summary><div class="qb md"><p><strong>时间线</strong>：线上 Flutter 崩溃堆栈全是地址偏移 → 平台按 build_id 找不到符号 → 查 CI：只上传了 iOS dSYM，Flutter <code>.symbols</code> 没归档（因 <code>--split-debug-info</code> 路径写在临时目录，构建后被清）。</p>
+<p><strong>根因</strong>：① 符号目录是临时路径；② CI 未把"符号上传"作为构建后置步骤；③ 上传失败不阻断构建。</p>
+<p><strong>修复</strong>：符号目录固定到 <code>build/symbols</code>；上传失败即构建失败；平台按 <code>build_id + version + flavor</code> 索引，还原率恢复 99%。</p>
+<p><strong>预防</strong>：符号归档进 CI 流水线必过项；定期注入测试崩溃验证还原（见高级符号闭环）。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-f--机制对比与命令速查"></a>附录 F · 机制对比与命令速查</h2>
+<details class="q" id="f1-四种跨端技术的构建机制对比"><summary><span class="qt">F.1 四种跨端技术的构建机制对比</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>Flutter</th>
+<th>RN</th>
+<th>KMP</th>
+<th>小程序</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>产物核心</td>
+<td><code>libapp.<wbr>so</code>（AOT 快照）</td>
+<td>JS bundle（可 Hermes 字节码）</td>
+<td>原生 framework/aar</td>
+<td>wxapkg</td>
+</tr>
+<tr>
+<td>编译期</td>
+<td>gen_snapshot AOT</td>
+<td>Metro 转译 + 字节码</td>
+<td>K/N + JVM 编译</td>
+<td>平台编译器</td>
+</tr>
+<tr>
+<td>体积大头</td>
+<td>引擎 + 快照 + ICU</td>
+<td>Hermes so + 桥 + bundle</td>
+<td>业务逻辑本身</td>
+<td>JS + 资源</td>
+</tr>
+<tr>
+<td>热更能力</td>
+<td>仅资源/配置</td>
+<td>JS bundle（合规受限）</td>
+<td>无（原生）</td>
+<td>平台通道</td>
+</tr>
+<tr>
+<td>混淆方式</td>
+<td><code>-<wbr>-<wbr>obfuscate</code></td>
+<td>JS 混淆/Uglify</td>
+<td>R8/ProGuard</td>
+<td>微信编译 + 混淆</td>
+</tr>
+<tr>
+<td>符号</td>
+<td><code>.<wbr>symbols</code></td>
+<td>sourcemap</td>
+<td>mapping/dSYM</td>
+<td>平台自带</td>
+</tr>
+<tr>
+<td>首屏开销</td>
+<td>引擎初始化</td>
+<td>JS 引擎 + bundle 执行</td>
+<td>近原生</td>
+<td>容器 + 首屏页</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="f2-flutter-内部命令"><summary><span class="qt">F.2 Flutter 内部命令</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash">flutter build apk --obfuscate --split-debug-info=build/symbols --trace-precompiler-to=aot.json
+flutter symbolize -i crash.txt -d build/symbols/app.android-arm64.symbols
+dart --print-snapshot-shaper=...           # 体积/快照分析辅助
+flutter pub deps --style=compact            # 依赖树
+</code></pre></div></details>
+<details class="q" id="f3-rn--metro-命令"><summary><span class="qt">F.3 RN / Metro 命令</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash">npx react-native config                     # 看 autolink 解析结果
+npx react-native bundle --dev false --platform ios --entry-file index.js \
+  --bundle-output ios/main.jsbundle
+npx react-native-clean-project --clean-all  # 清缓存（慎用）
+cd ios &amp;&amp; pod install --verbose             # iOS 冲突详情
+</code></pre></div></details>
+<details class="q" id="f4-kmp-命令"><summary><span class="qt">F.4 KMP 命令</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash">./gradlew :shared:assembleXCFramework
+./gradlew :shared:compileKotlinIosArm64
+./gradlew :shared:dependencies --configuration commonMainCompileClasspath
+# 缓存目录：~/.konan / ~/.gradle
+</code></pre></div></details>
+<details class="q" id="f5-小程序命令"><summary><span class="qt">F.5 小程序命令</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash">miniprogram-ci upload --pkp ./key --appid wxX --uv 1.0.0 -p ./dist
+# 依赖分析（体积）：开发者工具「代码依赖分析」或用 wxapkg 解析脚本
+</code></pre></div></details>
+<details class="q" id="f6-环境与版本矩阵示例基线"><summary><span class="qt">F.6 环境与版本矩阵（示例基线）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>基线</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Flutter</td>
+<td>3.16.9（fvm）</td>
+<td>与依赖 pin 匹配</td>
+</tr>
+<tr>
+<td>Dart</td>
+<td>3.2.x</td>
+<td>随 Flutter</td>
+</tr>
+<tr>
+<td>AGP</td>
+<td>8.x</td>
+<td>与 JDK 17 匹配</td>
+</tr>
+<tr>
+<td>JDK</td>
+<td>17</td>
+<td>部分老工程需 11</td>
+</tr>
+<tr>
+<td>Xcode</td>
+<td>15/16</td>
+<td>真机 profile 验证</td>
+</tr>
+<tr>
+<td>CocoaPods</td>
+<td>1.14+</td>
+<td>LANG=UTF-8</td>
+</tr>
+<tr>
+<td>RN</td>
+<td>0.7x</td>
+<td>新架构默认</td>
+</tr>
+<tr>
+<td>Kotlin</td>
+<td>1.9+</td>
+<td>K/N 版本一致</td>
+</tr>
+<tr>
+<td>Node</td>
+<td>18/20（nvm 锁）</td>
+<td>RN/小程序</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="f7-机制问题速答模板面试用"><summary><span class="qt">F.7 机制问题速答模板（面试用）</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li><strong>问 AOT 流程</strong> → "CFE 出 dill → tree shake 裁可达 → gen_snapshot 出 libapp.so → 引擎打包 → 资源 AssetManifest"。</li>
+<li><strong>问混淆还原</strong> → "AOT 期改名 + 抽 symbols，崩溃用 build_id 匹配 <code>flutter symbolize</code>，原生层另需 mapping/dSYM"。</li>
+<li><strong>问插件注入</strong> → "pub get 生成 <code>.flutter-plugins-dependencies</code>，gradle 与 pod 读它注入原生源码"。</li>
+<li><strong>问 RN 新架构</strong> → "Fabric 新渲染 + TurboModule JSI 同步桥 + Codegen 构建期生成原生骨架"。</li>
+<li><strong>问 autolink</strong> → "<code>react-native config</code> 采集元数据，Android 在 gradle 配置期 include，iOS 在 pod install 注入"。</li>
+<li><strong>问 KMP 慢</strong> → "跨平台编译 + 链接 ObjC 运行时，优化靠增量/缓存/并发/减 cinterop"。</li>
+<li><strong>问拆包</strong> → "Metro 的 moduleId 工厂保证全局唯一 + processModuleFilter 切分 + 原生加载器合并"。</li>
+<li><strong>问离线包合规</strong> → "资源/页面可动态化，可执行代码不可（iOS 红线）"。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-g--常见机制误解-15-条"></a>附录 G · 常见机制误解 15 条</h2>
+<div class="md"><blockquote>
+<p>面试中"听起来对但会被追问崩"的说法。每条给出误解、实际与原因。</p>
+</blockquote>
+<ol>
+<li><strong>误解</strong>：Flutter 编译就是"把 Dart 转成 Java/Kotlin"。<strong>实际</strong>：AOT 编成机器码 <code>libapp.so</code>，与 JVM 无关。<strong>原因</strong>：Flutter 自带引擎直接执行快照。</li>
+<li><strong>误解</strong>：开混淆就能保护代码。<strong>实际</strong>：只能改名，字符串仍在；保护靠不把敏感逻辑放前端。<strong>原因</strong>：混淆非加密。</li>
+<li><strong>误解</strong>：<code>flutter clean</code> 清所有缓存。<strong>实际</strong>：只删 build/ 与 .dart_tool，pub cache、gradle 缓存仍在。<strong>原因</strong>：缓存分层。</li>
+<li><strong>误解</strong>：热重载能替代真机验证。<strong>实际</strong>：性能/原生/启动问题必须 profile/release 真机。<strong>原因</strong>：JIT vs AOT 差异。</li>
+<li><strong>误解</strong>：iOS 和 Android 产物体积应一致。<strong>实际</strong>：引擎/资源/架构不同，只需版本与环境一致。<strong>原因</strong>：平台差异客观。</li>
+<li><strong>误解</strong>：RN 拆包就是把 bundle 切两半。<strong>实际</strong>：必须保证 moduleId 全局唯一，否则运行错乱。<strong>原因</strong>：多 bundle 进同一 JS 上下文。</li>
+<li><strong>误解</strong>：升 RN 只改 package.json。<strong>实际</strong>：原生、pods、AGP、三方库整链升级。<strong>原因</strong>：桥协议版本绑定。</li>
+<li><strong>误解</strong>：Hermes 只是"更快的 JS 引擎"。<strong>实际</strong>：AOT 字节码改变启动/内存/热更形态。<strong>原因</strong>：编译时机前移。</li>
+<li><strong>误解</strong>：autolink 是运行时链接。<strong>实际</strong>：构建期读取配置并注入原生工程。<strong>原因</strong>：gradle/pod 配置阶段。</li>
+<li><strong>误解</strong>：KMP 会像 Flutter 一样共享 UI。<strong>实际</strong>：KMP 只共享逻辑，UI 仍原生。<strong>原因</strong>：无 UI 引擎。</li>
+<li><strong>误解</strong>：离线包等于热更新可执行代码。<strong>实际</strong>：离线包应是资源/页面，代码热更有合规红线。<strong>原因</strong>：商店政策。</li>
+<li><strong>误解</strong>：小程序代码是安全的。<strong>实际</strong>：wxapkg 可逆向，敏感逻辑必须服务端。<strong>原因</strong>：客户端代码不可信。</li>
+<li><strong>误解</strong>：符号上传成功就万事大吉。<strong>实际</strong>：build_id 错配仍无法还原，必须端到端验证。<strong>原因</strong>：索引键匹配。</li>
+<li><strong>误解</strong>：CI 缓存越多越快。<strong>实际</strong>：错缓存会污染产物，需一致性校验与定期清理。<strong>原因</strong>：缓存命中不等于正确。</li>
+<li><strong>误解</strong>：双端版本号各自维护没关系。<strong>实际</strong>：必然漂移，需统一 BUILD_NUMBER 注入。<strong>原因</strong>：多来源必不一致。</li>
+</ol></div>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-h--跨端构建工程自查清单-30-项"></a>附录 H · 跨端构建工程自查清单 30 项</h2>
+<div class="md"><blockquote>
+<p>上线或交接时逐项过一遍。适用 Flutter / RN / 小程序 / KMP 混合工程。</p>
+</blockquote></div>
+<details class="q" id="h1-flutter8-项"><summary><span class="qt">H.1 Flutter（8 项）</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>[ ] <code>pubspec.lock</code> 已提交，CI 只 <code>pub get</code> 不 upgrade</li>
+<li>[ ] Flutter SDK 版本锁定（<code>.fvmrc</code> / CI 镜像）</li>
+<li>[ ] <code>--obfuscate</code> 与 <code>--split-debug-info</code> 同时开启，符号归档</li>
+<li>[ ] 符号目录固定（非临时目录），上传失败阻断构建</li>
+<li>[ ] 混合工程 <code>local.properties</code> 已 gitignore，SDK 路径本机化</li>
+<li>[ ] 源码/二进制切换有一致性校验（commit 匹配）</li>
+<li>[ ] 单 module + 内部分包（避免多快照多引擎）</li>
+<li>[ ] 真机 profile 验证过启动与首屏</li>
+</ul></div></details>
+<details class="q" id="h2-rn8-项"><summary><span class="qt">H.2 RN（8 项）</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>[ ] RN 版本 JS/原生/pods 一致，无双实例</li>
+<li>[ ] Hermes 开关与热更包形态匹配（字节码）</li>
+<li>[ ] Metro resolver 覆盖 monorepo 路径（watchFolders/extraNodeModules）</li>
+<li>[ ] 拆包时 <code>createModuleIdFactory</code> 全局唯一</li>
+<li>[ ] codegen 类型声明与 <code>codegenConfig</code> 正确</li>
+<li>[ ] autolink 无手动 link 残留</li>
+<li>[ ] bundle 产物进原生 assets 且资源路径正确</li>
+<li>[ ] sourcemap 已归档用于线上错误还原</li>
+</ul></div></details>
+<details class="q" id="h3-小程序7-项"><summary><span class="qt">H.3 小程序（7 项）</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>[ ] 主包 &lt; 1.8MB（告警）/ &lt; 2MB（硬限）</li>
+<li>[ ] 分包边界合理，tabBar 页在主包</li>
+<li>[ ] npm 按需引入，无全量依赖</li>
+<li>[ ] 图片/字体走 CDN 或子集化</li>
+<li>[ ] 上传密钥由 CI secret 注入，不落盘</li>
+<li>[ ] 隐私合规：权限/上报/声明一致</li>
+<li>[ ] 版本号与 App 版本有映射</li>
+</ul></div></details>
+<details class="q" id="h4-kmp-与-ci7-项"><summary><span class="qt">H.4 KMP 与 CI（7 项）</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>[ ] <code>expect/actual</code> 全平台补齐，类型一致</li>
+<li>[ ] cinterop 数量可控，编译缓存命中</li>
+<li>[ ] xcframework 含真机 + 模拟器架构</li>
+<li>[ ] 双端 <code>BUILD_NUMBER</code> 统一注入</li>
+<li>[ ] 双端一致性校验（版本/环境/符号/体积）脚本进 CI</li>
+<li>[ ] 缓存 key 含依赖锁，密钥不入缓存</li>
+<li>[ ] 发布看板聚合双端产物与符号状态</li>
+</ul></div></details>
+<details class="q" id="h5-交接与评审要点5-条"><summary><span class="qt">H.5 交接与评审要点（5 条）</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li><strong>能复现</strong>：新人按 README 与 <code>setup.sh</code> 能在 1 小时内出包；不能复现的工程视为未交付。</li>
+<li><strong>可回滚</strong>：产物、符号、配置三者版本绑定，出问题能定位到"哪次构建哪份产物"。</li>
+<li><strong>有门禁</strong>：体积、符号、合规、一致性至少各一道自动卡口，且误报可治理。</li>
+<li><strong>有文档</strong>：坑点写进 Runbook（如"symlinks 重建""SDK 路径本机化"），而非只存在某人脑子里。</li>
+<li><strong>有度量</strong>：构建时长、失败率、符号还原率可查，作为后续优化依据。</li>
+</ol>
+<blockquote>
+<p>这 5 条对应面试中的"可落地"考察：能说清"别人接手能否跑起来"，比罗列技术名词更有说服力。</p>
+</blockquote></div></details>
+<details class="q" id="h6-初级中级能力跃迁对照"><summary><span class="qt">H.6 初级→中级能力跃迁对照</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>初级表现</th>
+<th>中级表现</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>命令</td>
+<td>会敲 build 命令、知道产物</td>
+<td>能解释产物怎么生成（AOT/Metro/K-N）</td>
+</tr>
+<tr>
+<td>排障</td>
+<td>按现象试错</td>
+<td>按机制定位（moduleId/symlink/codegen）</td>
+</tr>
+<tr>
+<td>配置</td>
+<td>会配 flavor/签名</td>
+<td>能设计环境隔离与版本一致性</td>
+</tr>
+<tr>
+<td>治理</td>
+<td>手动检查</td>
+<td>CI 门禁（体积/符号/一致性）</td>
+</tr>
+<tr>
+<td>失败</td>
+<td>出问题找同事</td>
+<td>能设计兜底与降级</td>
+</tr>
+<tr>
+<td>表达</td>
+<td>讲"怎么做"</td>
+<td>讲"为什么这样、错了会怎样"</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>自检问句</strong>：如果面试官追问"为什么"，你能连续答三层还不崩，就到中级了；如果只能答一层，说明还停在"背命令"。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-i--一页纸速记面试前-5-分钟"></a>附录 I · 一页纸速记（面试前 5 分钟）</h2>
+<div class="md"><p><strong>八条机制</strong></p>
+<ol>
+<li>Flutter：dill → tree shake → gen_snapshot → libapp.so → 打包。</li>
+<li>混淆：改名 + 抽 symbols，靠 build_id 还原，只管 Dart 层。</li>
+<li>插件注入：<code>.flutter-plugins-dependencies</code> 由 pub get 生成，gradle/pod 读取注入。</li>
+<li>RN 新架构：Fabric + TurboModule(JSI) + Codegen（构建期生成原生骨架）。</li>
+<li>autolink：<code>react-native config</code> 采集，Android 走 gradle、iOS 走 pod install。</li>
+<li>Metro：resolver 找模块 / transformer 转译 / serializer 打包，拆包需 moduleId 唯一。</li>
+<li>小程序：npm 构建 → miniprogram_npm → wxapkg → miniprogram-ci 上传。</li>
+<li>KMP：commonMain + expect/actual 分流，产出 framework/aar 无引擎。</li>
+</ol>
+<p><strong>八条治理</strong></p>
+<ol>
+<li>lock 必提交，CI 只 get 不 upgrade。</li>
+<li>SDK 版本锁（fvm/nvm/asdf），否则依赖求解失败。</li>
+<li>符号上传失败即构建失败（否则线上盲盒）。</li>
+<li>双端统一 BUILD_NUMBER，构建后校验一致性。</li>
+<li>体积基线用中位数，按端/渠道分组。</li>
+<li>缓存 key 含依赖锁，密钥不入缓存。</li>
+<li>热更只做资源/配置，可执行代码有合规红线。</li>
+<li>发布看板聚合到发布单，跨端版本建立映射。</li>
+</ol>
+<p><strong>本册附录完</strong> ｜ 返回 <a href="#目录">正文 30 题</a> ｜ 回看：<a href="s5-d10-f01.html">01_构建_初级</a> ｜ 进阶：<a href="s5-d10-f03.html">03_构建_高级</a></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>分区</th>
+<th>题号</th>
+<th>掌握度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Flutter 内部</td>
+<td>Q01-Q08</td>
+<td></td>
+</tr>
+<tr>
+<td>RN 内部</td>
+<td>Q09-Q15</td>
+<td></td>
+</tr>
+<tr>
+<td>混合治理</td>
+<td>Q16-Q22</td>
+<td></td>
+</tr>
+<tr>
+<td>CI 与发布</td>
+<td>Q23-Q30</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s5-d10-f01.html">01_构建_初级</a> · <a href="s5-d10-f03.html">03_构建_高级</a> · <a href="s1-d10-f02.html">基础题库</a> · <a href="../s5/index.html">跨端题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s5-d10-f01.html"><i>上一篇</i><b>构建 初级</b></a><a class="home" href="../s5/index.html">目录</a><a href="s5-d10-f03.html" class="nx"><i>下一篇</i><b>构建 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>
