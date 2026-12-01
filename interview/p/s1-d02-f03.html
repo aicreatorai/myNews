@@ -1,0 +1,3183 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>Android 面试题库 · L3 高级（5 年以上） · 基础题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s1/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">Android 高级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s1-d02-f01.html">初级</a><a href="s1-d02-f02.html">中级</a></div>
+<h1 class="pt">Android 面试题库 · L3 高级（5 年以上）</h1>
+<div class="meta">基础题库 · 25 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 25 题</strong> ｜ 目标岗位：Android 资深 / 技术专家 / 架构师<br>
+<strong>考察重点：</strong> 系统级链路、体系建设、架构演进、技术决策的代价与边界<br>
+<strong>配套：</strong> <a href="s1-d02-f01.html">L1 初级</a> ｜ <a href="s1-d02-f02.html">L2 中级</a><br>
+<strong>附录：</strong> A 逐题落地方案（25 题） ｜ B 补充高频题（15 题） ｜ C 体系模板与量化口径 ｜ D 选型矩阵与二刷路径</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 11 节 / 54 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、系统底层</span><i>5</i></a><a href="#s3"><span>二、性能与稳定性体系</span><i>6</i></a><a href="#s4"><span>三、架构与技术演进</span><i>7</i></a><a href="#s5"><span>四、架构与工程效能</span><i>3</i></a><a href="#s6"><span>五、工程与决策</span><i>4</i></a><a href="#s7"><span>附录 A · 逐题落地方案（对应 Q01~Q25）</span><i>5</i></a><a href="#s8"><span>附录 B · 补充高频题 15 道（L3 边长考点）</span><i>15</i></a><a href="#s9"><span>附录 C · 体系模板与量化口径（可直接复用）</span><i>5</i></a><a href="#s10"><span>附录 D · 选型矩阵、技术雷达与二刷路径</span><i>4</i></a><a href="#s11"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>L3 评分不在"知不知道"，而在<strong>边界、代价、度量、兜底</strong></li>
+<li>回答模型：<code>结论 → 链路 → 边界/代价 → 度量 → 兜底</code></li>
+<li>通过线：25 题答对 17 题（67%），至少 4 题能给出可落地方案</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一系统底层"></a>一、系统底层</h2>
+<details class="q" id="一次-binder-调用的完整链路是怎样的"><summary><span class="qn">Q01</span><span class="qt">一次 Binder 调用的完整链路是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>初始化（服务注册）</strong><ol>
+<li><code>ServiceManager</code> 是 Binder 机制的"总管家"，由 <code>init</code> 进程启动，对应 <code>/dev/binder</code> 的 context manager（handle 0）</li>
+<li>服务端调 <code>defaultServiceManager()-&gt;addService(name, binder)</code>，把 <code>binder_node</code> 注册进驱动</li>
+<li>客户端 <code>getService(name)</code> 拿到一个 <code>binder_ref</code>（句柄），通过 handle 引用远端</li>
+</ol>
+</li>
+<li><strong>调用链</strong><ol>
+<li>客户端 <code>Proxy.method()</code> → 写 <code>Parcel</code>（接口描述符 + 方法号 + 参数）</li>
+<li><code>BpBinder::transact()</code> → <code>IPCThreadState::talkWithDriver()</code> → <code>ioctl(BINDER_WRITE_READ)</code></li>
+<li><strong>驱动</strong>：<code>copy_from_user</code> 把数据拷到内核 <code>binder_buffer</code>（<strong>一次拷贝</strong>）；找到目标 <code>binder_node</code>，把 <code>binder_transaction</code> 入队到目标进程</li>
+<li>目标进程的 Binder 线程（<code>IPCThreadState</code>）阻塞在 <code>ioctl</code> 上被唤醒，<code>BR_TRANSACTION</code> 命令</li>
+<li>执行 <code>BBinder::onTransact()</code> → <code>Stub.onTransact()</code> 分发到实现</li>
+<li>返回值反向走一遍</li>
+</ol>
+</li>
+<li><strong>关键数据结构</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>binder_<wbr>proc</code></td>
+<td>每个进程在内核的表示（含 <code>mmap</code> 区域、线程列表）</td>
+</tr>
+<tr>
+<td><code>binder_<wbr>thread</code></td>
+<td>每个 Binder 线程</td>
+</tr>
+<tr>
+<td><code>binder_<wbr>node</code></td>
+<td>服务实体（服务端）</td>
+</tr>
+<tr>
+<td><code>binder_<wbr>ref</code></td>
+<td>引用（客户端），按 <code>handle</code> 索引</td>
+</tr>
+<tr>
+<td><code>binder_<wbr>buffer</code></td>
+<td>一次事务的内核缓冲区（来自 <code>mmap</code> 区域分配）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>线程池</strong>：目标进程默认 16 条 Binder 线程（<code>ProcessState</code> 启动时 <code>startThreadPool</code>）；耗尽后新请求排队</li>
+<li><strong>死亡通知</strong>：<code>linkToDeath</code> 注册 <code>DeathRecipient</code>，服务端进程退出时驱动回调 <code>BR_DEAD_BINDER</code></li>
+</ul>
+<blockquote>
+<p>追问：为什么 Binder 调用是同步阻塞的？—— <code>transact</code> 会等目标返回（除非 <code>oneway</code>）；调用方线程在 <code>ioctl</code> 上等待，超时无原生机制（可用 <code>oneway</code> + 回调实现异步）。</p>
+</blockquote></div></details>
+<details class="q" id="surfaceflinger-的合成流程vsync-在哪个环节起作用"><summary><span class="qn">Q02</span><span class="qt">SurfaceFlinger 的合成流程？VSYNC 在哪个环节起作用？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>核心组件</strong><ul>
+<li><code>Surface</code>：应用侧的绘图缓冲区（生产者）</li>
+<li><code>BufferQueue</code>：连接生产/消费的环形队列（<code>dequeueBuffer</code> / <code>queueBuffer</code> / <code>acquireBuffer</code> / <code>releaseBuffer</code>）</li>
+<li><code>SurfaceFlinger</code>：消费者，负责把所有 <code>Layer</code> 合成为一帧</li>
+<li><code>HWC</code>（Hardware Composer）：硬件合成器，能直接叠加的层交给它（省 GPU）</li>
+</ul>
+</li>
+<li><strong>合成流程</strong><ol>
+<li>App 渲染到 <code>Surface</code> 的 <code>GraphicBuffer</code> → <code>queueBuffer</code> 入队</li>
+<li>VSYNC 到来 → <code>SurfaceFlinger</code> 被唤醒（<code>onVSync</code>）</li>
+<li>遍历所有可见 <code>Layer</code>，按 z-order/位置/透明度决定合成策略</li>
+<li>能被 HWC 直接叠加的交给硬件；不能的用 GPU（<code>RenderEngine</code>/GLES）合成到输出缓冲</li>
+<li>提交给显示控制器，在下一个 VSYNC 扫描上屏</li>
+</ol>
+</li>
+<li><strong>三缓冲（Triple Buffering）</strong><ul>
+<li>双缓冲时，App 只有 1 个 buffer 可写，GPU 渲染慢就会阻塞</li>
+<li>三缓冲给 App 多一个可写 buffer，减少卡顿但增加 <strong>1 帧延迟</strong>（输入延迟变高）</li>
+</ul>
+</li>
+<li><strong>VSYNC 分发</strong>：<code>SurfaceFlinger</code> 通过 <code>DispSync</code> 产生 VSYNC 信号，分发给 App（<code>Choreographer</code>）与自身</li>
+<li><strong>掉帧归因</strong>：<code>dumpsys SurfaceFlinger --latency</code>、<code>Perfetto</code> 看 <code>BufferQueue</code> 的 <code>dequeue</code>/<code>queue</code>/<code>acquire</code> 时间点</li>
+</ul>
+<blockquote>
+<p>追问：为什么"三缓冲"会增加输入延迟？—— 多一个待显示的帧，用户操作到上屏之间最多多等一个 VSYNC 周期。</p>
+</blockquote></div></details>
+<details class="q" id="art-与-dalvik-的区别art-的-gc-是如何工作的"><summary><span class="qn">Q03</span><span class="qt">ART 与 Dalvik 的区别？ART 的 GC 是如何工作的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D04</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>Dalvik</strong>：JIT 解释执行 + 热点编译，<code>.dex</code> → <code>odex</code>（<code>dex2oat</code> 优化后的形式）；每个应用一个 VM 实例</li>
+<li><strong>ART</strong>（Android 5+ 默认）<ul>
+<li>安装时 AOT 编译为机器码（<code>.oat</code>/<code>.vdex</code>），启动快、执行快，但安装慢、占空间</li>
+<li>Android 7+ 引入 <strong>JIT + AOT 混合</strong>：先解释执行，热点方法 JIT 编译并记录 profile，空闲时 <code>dex2oat</code> 做 AOT（<code>speed-profile</code>）</li>
+<li>Android 8+ 支持 <strong>Profile Guided Optimization</strong>（<code>Baseline Profile</code> 的雏形）</li>
+</ul>
+</li>
+<li><strong>GC 类型</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Young GC</td>
+<td>只回收新生代（<code>Alloc Space</code>），复制算法，快（几 ms）</td>
+</tr>
+<tr>
+<td>Full GC</td>
+<td>全堆回收，慢</td>
+</tr>
+<tr>
+<td>Concurrent GC</td>
+<td>并发标记清除，减少 STW</td>
+</tr>
+<tr>
+<td>Compacting GC</td>
+<td>压缩（移动对象），消除碎片，STW 较长</td>
+</tr>
+<tr>
+<td>Sticky GC</td>
+<td>只回收上次 GC 之后分配的对象</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>堆结构</strong>：<code>Image Space</code>（预加载类）、<code>Zygote Space</code>、<code>Alloc Space</code>、<code>LOS</code>（大对象空间，≥ 12KB 单独分配）</li>
+<li><strong>GC 触发</strong>：分配失败、<code>System.gc()</code>（建议）、内存紧张、后台 GC</li>
+<li><strong>STW（Stop The World）</strong>：GC 时暂停所有线程，是卡顿来源；ART 用并发标记 + 读屏障减少暂停</li>
+<li><strong>Android 10+ 的 <code>CC</code>（Concurrent Copying）GC</strong>：读屏障 + 并发复制，STW 降到 ~1ms</li>
+<li><strong>内存指标</strong>：<code>dalvik.vm.heapstartsize</code>/<code>heapgrowthlimit</code>/<code>heapsize</code>；<code>Debug.getNativeHeapAllocatedSize</code></li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>System.gc()</code> 在 Android 上会被忽略？—— ART 会把它当作"提示"（<code>GC_EXPLICIT</code>），可能延迟执行；且显式 GC 会造成卡顿，官方不建议调用。</p>
+</blockquote></div></details>
+<details class="q" id="android-系统的启动流程zygote-为什么用-fork-而不是-exec"><summary><span class="qn">Q04</span><span class="qt">Android 系统的启动流程？Zygote 为什么用 fork 而不是 exec？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>启动链</strong><ol>
+<li><code>BootROM</code> → <code>BootLoader</code>（<code>uboot</code>/<code>lk</code>）→ <code>Linux Kernel</code></li>
+<li>内核启动 <code>init</code> 进程（PID 1），解析 <code>init.rc</code>，启动 <code>servicemanager</code>、<code>zygote</code>、<code>surfaceflinger</code> 等</li>
+<li><code>Zygote</code> 启动：<code>app_process</code> → <code>ZygoteInit.main()</code><br>
+ - 预加载 <code>classes.dex</code>（常用类）、资源、<code>shared library</code><br>
+ - 创建 <code>LocalServerSocket</code>（<code>/dev/socket/zygote</code>）等待 <code>AMS</code> 请求</li>
+<li><code>SystemServer</code>（由 Zygote fork）启动所有系统服务：<code>AMS</code>、<code>PMS</code>、<code>WMS</code>、<code>IMS</code>…</li>
+<li><code>AMS</code> 启动 <code>Launcher</code> → 桌面显示</li>
+</ol>
+</li>
+<li><strong>Zygote fork 而非 exec 的原因</strong><ul>
+<li><code>fork</code> 使用 <strong><code>Copy-On-Write</code></strong>：子进程与父进程共享已预加载的类/资源内存，只在写入时复制</li>
+<li>省去每个应用重复加载 <code>classes.dex</code>、资源、<code>libart</code> 的时间与内存</li>
+<li><code>exec</code> 会重新加载可执行文件、丢失预加载，启动慢数倍</li>
+</ul>
+</li>
+<li><strong>进程创建细节</strong><ul>
+<li><code>Zygote.forkAndSpecialize()</code> → <code>nativeForkAndSpecialize</code>（<code>fork</code> + 设置 uid/gid/<code>capabilities</code>）</li>
+<li>子进程回到 <code>ZygoteInit</code> → <code>RuntimeInit</code> → <code>ActivityThread.main()</code></li>
+</ul>
+</li>
+<li><strong><code>init.rc</code> 的触发</strong>：<code>on early-init</code>/<code>on init</code>/<code>on boot</code>/<code>on property:xxx</code></li>
+<li><strong>关键点</strong>：<code>Zygote</code> 是<strong>单线程</strong>的（<code>fork</code> 多线程进程会有锁死风险），所以 <code>ZygoteInit</code> 启动时会 <code>stop</code> 掉多余线程</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Zygote 必须是单线程才能 fork？—— <code>fork</code> 只复制调用线程，其他线程持有的锁在子进程中永远不会释放，若子进程访问被锁的临界区就会死锁。</p>
+</blockquote></div></details>
+<details class="q" id="ams--atms-如何管理系统进程lmk-如何决定杀谁"><summary><span class="qn">Q05</span><span class="qt">AMS / ATMS 如何管理系统进程？LMK 如何决定杀谁？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D09</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong><code>ATMS</code>（ActivityTaskManagerService）</strong>：Android 10 从 <code>AMS</code> 拆分出来，负责 Activity/Task 的栈管理、启动调度、<code>config</code> 变更</li>
+<li><strong><code>AMS</code></strong>：负责进程管理（<code>ProcessList</code>/<code>ProcessRecord</code>）、Service/Provider/Broadcast、<code>OOM adj</code> 计算</li>
+<li><strong>进程优先级（<code>oom_adj</code> / <code>procState</code>）</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>级别</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PERCEPTIBLE_<wbr>APP_<wbr>ADJ</code></td>
+<td>可感知（前台 Service、音乐播放）</td>
+</tr>
+<tr>
+<td><code>VISIBLE_<wbr>APP_<wbr>ADJ</code></td>
+<td>可见（被对话框遮挡）</td>
+</tr>
+<tr>
+<td><code>FOREGROUND_<wbr>APP_<wbr>ADJ</code></td>
+<td>前台</td>
+</tr>
+<tr>
+<td><code>CACHED_<wbr>APP_<wbr>ADJ</code></td>
+<td>缓存（后台）</td>
+</tr>
+<tr>
+<td><code>SERVICE_<wbr>ADJ</code> 等</td>
+<td>中间态</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong><code>LMK</code>（Low Memory Killer）</strong><ul>
+<li>旧实现：内核驱动 <code>lowmemorykiller</code>，按 <code>oom_score_adj</code> 阈值杀进程</li>
+<li>Android 9+：用户态 <code>lmkd</code>（<code>lowmemorykiller daemon</code>），通过 <code>PSI</code>（Pressure Stall Information）监测内存压力，主动 <code>kill</code></li>
+<li>选择逻辑：优先杀 <code>oom_score_adj</code> 高的（缓存进程），同等时优先杀内存占用大的/最久未使用的</li>
+</ul>
+</li>
+<li><strong>进程保活（了解即可，不建议对抗）</strong><ul>
+<li>前台 Service、<code>JobScheduler</code>、双进程守护（已被限制）、<code>START_STICKY</code></li>
+<li>Android 8+ 后台限制、Android 12+ 前台服务限制 → 保活空间越来越小</li>
+</ul>
+</li>
+<li><strong><code>dumpsys activity processes</code></strong>：看 <code>oomAdj</code>、<code>procState</code>、<code>setProcStateTime</code></li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>cached</code> 进程会被杀但用户切回来还很快？—— 系统保留了 <code>Activity</code> 的 <code>SavedState</code> 与 <code>Task</code> 栈信息，重建时恢复；真正的数据要靠 <code>ViewModel</code>/<code>SavedStateHandle</code>/数据库。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二性能与稳定性体系"></a>二、性能与稳定性体系</h2>
+<details class="q" id="如何设计一套掉帧归因体系"><summary><span class="qn">Q06</span><span class="qt">如何设计一套掉帧归因体系？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D05</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>指标定义（先对齐）</strong><ul>
+<li>帧耗时分布（P50/P90/P99）、掉帧率、<code>jank</code> 次数/分钟</li>
+<li><code>FrameMetrics</code>（Android 7+）：<code>UNKNOWN_DELAY</code>/<code>INPUT</code>/<code>ANIMATION</code>/<code>LAYOUT</code>/<code>DRAW</code>/<code>SYNC</code>/<code>COMMAND</code>/<code>SWAP</code> 各阶段耗时</li>
+<li>Android 11+ <code>FrameMetrics</code> 提供更细的 <code>GPU</code>/<code>COMPOSITION</code> 阶段</li>
+</ul>
+</li>
+<li><strong>采集</strong><ul>
+<li><code>Window.addOnFrameMetricsAvailableListener()</code> 拿每帧的 <code>FrameMetrics</code></li>
+<li><code>Choreographer</code> 帧回调做粗粒度检测</li>
+<li><code>JankStats</code>（AndroidX，官方库）：自动聚合 jank 并关联页面状态</li>
+<li><code>Perfetto</code>/<code>systrace</code> 线下精确定位</li>
+</ul>
+</li>
+<li><strong>归因维度</strong><ol>
+<li><strong>阶段</strong>：是 <code>LAYOUT</code>（布局耗时）、<code>DRAW</code>（绘制）、<code>SYNC</code>（上传纹理）还是 <code>COMMAND</code>（RenderThread 提交）</li>
+<li><strong>线程</strong>：主线程 vs <code>RenderThread</code> vs <code>GPU</code></li>
+<li><strong>页面/操作</strong>：滚动、点击、动画、首屏</li>
+<li><strong>设备</strong>：低端机 vs 高端机（阈值应分档）</li>
+</ol>
+</li>
+<li><strong>治理闭环</strong><ul>
+<li>指标进 CI/灰度看板</li>
+<li>Top 页面专项治理（减少层级、异步绘制、图片降采样）</li>
+<li>防劣化：新增代码引入的布局层级/耗时纳入 Code Review</li>
+</ul>
+</li>
+<li><strong>注意</strong><ul>
+<li>采样有开销（<code>FrameMetrics</code> 回调本身），线上需按比例采样</li>
+<li>不要只看平均帧率，要看<strong>卡顿分布</strong></li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：<code>RenderThread</code> 是什么？—— Android 5.0 引入的独立渲染线程，主线程只做 <code>sync</code>（构建 <code>DisplayList</code>），真正的 GPU 绘制命令由 <code>RenderThread</code> 提交，避免 GPU 慢拖住主线程。</p>
+</blockquote></div></details>
+<details class="q" id="如何设计-android-端-apm-体系"><summary><span class="qn">Q07</span><span class="qt">如何设计 Android 端 APM 体系？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D05</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>目标</strong>：能回答"用户是否遇到问题 / 问题在哪 / 修复后是否真的好了"</li>
+<li><strong>采集内容（分层）</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>指标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>崩溃</td>
+<td>Java 崩溃、Native 崩溃（<code>SIGSEGV</code>/<code>SIGABRT</code>）、ANR、OOM</td>
+</tr>
+<tr>
+<td>卡顿</td>
+<td>掉帧率、<code>Frame<wbr>Metrics</code>、主线程耗时</td>
+</tr>
+<tr>
+<td>启动</td>
+<td>冷/热/温启动各阶段耗时</td>
+</tr>
+<tr>
+<td>内存</td>
+<td><code>PSS</code>/<code>Java Heap</code>/<code>Native Heap</code>/<code>FD</code> 数</td>
+</tr>
+<tr>
+<td>网络</td>
+<td>成功率、各阶段耗时（DNS/TCP/TLS/TTFB）、流量</td>
+</tr>
+<tr>
+<td>页面</td>
+<td>打开耗时、<code>on<wbr>Create</code>→首帧</td>
+</tr>
+<tr>
+<td>耗电</td>
+<td><code>Battery<wbr>Stats</code>、<code>Wake<wbr>Lock</code> 时长、<code>Alarm</code> 次数</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>技术要点</strong><ul>
+<li><strong>崩溃采集</strong>：<code>Thread.setDefaultUncaughtExceptionHandler</code>（Java）、<code>signal</code> + <code>debuggerd</code>/<code>tombstone</code>（Native）、<code>ANRWatchDog</code>（ANR）</li>
+<li><strong>Native 崩溃</strong>：需要 <code>tombstone</code> 或 <code>breakpad</code>/<code>Crashpad</code>；符号化需要 <code>so</code> 的 <code>buildId</code></li>
+<li><strong>采样与降级</strong>：崩溃全量，性能按比例；本地限流（每小时上限），避免刷爆</li>
+<li><strong>上报</strong>：启动/后台/退出多时机，失败落盘，下次补传；压缩 + 批量</li>
+<li><strong>隐私</strong>：不上传可识别信息，采样开关可远程关闭</li>
+</ul>
+</li>
+<li><strong>平台侧</strong><ul>
+<li>堆栈聚类（同因归并）、版本/机型/OS 下钻、告警、归因到代码行</li>
+<li>与需求/发布系统打通（版本 → 变更集 → 负责人）</li>
+</ul>
+</li>
+<li><strong>常见坑</strong><ul>
+<li>采集代码自身引入崩溃/ANR（信号处理只能用 <code>async-signal-safe</code> 的函数）</li>
+<li>上报在主线程做序列化 → 卡顿</li>
+<li>数据量爆炸（每帧都上报）→ 端侧聚合后再上报</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>ANR</code> 采集不能只靠 <code>Thread.setDefaultUncaughtExceptionHandler</code>？—— ANR 不是异常，是系统检测到主线程超时；需要 <code>ANRWatchDog</code> 或读取 <code>/data/anr/traces.txt</code>（需权限）。</p>
+</blockquote></div></details>
+<details class="q" id="native-崩溃如何排查tombstone-里有什么"><summary><span class="qn">Q08</span><span class="qt">Native 崩溃如何排查？tombstone 里有什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D04</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>常见信号</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>信号</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>SIGSEGV</code></td>
+<td>段错误（空指针/野指针/越界）</td>
+</tr>
+<tr>
+<td><code>SIGABRT</code></td>
+<td><code>abort()</code>（断言失败、<code>std:<wbr>:<wbr>terminate</code>、<code>_<wbr>_<wbr>stack_<wbr>chk_<wbr>fail</code>）</td>
+</tr>
+<tr>
+<td><code>SIGBUS</code></td>
+<td>总线错误（对齐问题、<code>mmap</code> 文件被截断）</td>
+</tr>
+<tr>
+<td><code>SIGILL</code></td>
+<td>非法指令（CPU 不支持、代码损坏）</td>
+</tr>
+<tr>
+<td><code>SIGFPE</code></td>
+<td>算术异常（除零）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong><code>tombstone</code> 内容</strong><ul>
+<li>崩溃信号、<code>pid</code>/<code>tid</code>、进程名</li>
+<li><strong>backtrace</strong>：各线程的调用栈（含 <code>pc</code>/<code>lr</code>/<code>sp</code> 与 <code>so</code> 的 <code>buildId</code>）</li>
+<li>寄存器快照、<code>/proc/maps</code>（内存映射，用于定位 <code>so</code> 加载地址）</li>
+<li><code>abort message</code>、<code>Cause</code>（如 <code>null pointer dereference</code>）</li>
+</ul>
+</li>
+<li><strong>符号化</strong>：<code>ndk-stack -sym &lt;符号目录&gt; -dump tombstone.txt</code>，或用 <code>addr2line</code>（需 <code>-g</code> 编译的 <code>so</code>）</li>
+<li><strong>排查思路</strong><ol>
+<li>看 <code>Cause</code> 与 <code>fault addr</code>（<code>0x0</code> 是空指针，<code>0xdeadbeef</code> 是野指针）</li>
+<li>符号化后看最上层业务函数</li>
+<li>结合 <code>logcat</code>（崩溃前的日志）、<code>Perfetto</code>（内存/线程状态）</li>
+<li>若是第三方 <code>so</code>，需其符号表与版本匹配</li>
+</ol>
+</li>
+<li><strong>常见根因</strong>：JNI 引用未 <code>DeleteLocalRef</code>（局部引用表溢出）、<code>GetStringUTFChars</code> 后未 <code>Release</code>、多线程访问 <code>JNIEnv</code>（必须每线程 <code>AttachCurrentThread</code>）、<code>so</code> 版本不匹配、<code>abort</code> 因 <code>assert</code></li>
+</ul>
+<blockquote>
+<p>追问：为什么 Native 崩溃率通常比 Java 低但危害更大？—— Native 崩溃无法用 <code>try/catch</code> 捕获，直接杀进程且可能损坏数据；排查依赖符号表，修复周期长。</p>
+</blockquote></div></details>
+<details class="q" id="启动优化的完整体系怎么搭"><summary><span class="qn">Q09</span><span class="qt">启动优化的完整体系怎么搭？</span><span class="chev"></span></summary><div class="qb md"><p><code>D05</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>度量先行</strong><ul>
+<li>冷启动：进程创建 → 首帧上屏（<code>Process.getStartUptimeMillis()</code> → 首个 <code>doFrame</code>）</li>
+<li>温启动/热启动分开统计</li>
+<li>分机型/OS/版本看 P50/P90，避免被高端机拉平</li>
+</ul>
+</li>
+<li><strong>阶段拆解</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>典型耗时</th>
+<th>优化手段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>进程创建</td>
+<td>50~200ms</td>
+<td>减少 <code>Zygote</code> 预加载冲突、避免 <code>large<wbr>Heap</code></td>
+</tr>
+<tr>
+<td><code>Application</code> 初始化</td>
+<td>100~800ms</td>
+<td>启动器分级、SDK 懒加载、<code>Content<wbr>Provider</code> 合并</td>
+</tr>
+<tr>
+<td><code>Activity</code> 创建/布局</td>
+<td>100~500ms</td>
+<td>减少层级、<code>View<wbr>Stub</code>、避免 <code>wrap_<wbr>content</code> 嵌套</td>
+</tr>
+<tr>
+<td>首帧渲染</td>
+<td>50~300ms</td>
+<td>主题预览、<code>Baseline Profile</code>、减少首屏图片解码</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>关键手段</strong><ol>
+<li><strong>启动任务编排</strong>：<code>androidx.startup</code> 或自研 <code>TaskDispatcher</code>，按"必须/可延迟/可空闲"分级，支持依赖与并行</li>
+<li><strong><code>ContentProvider</code> 治理</strong>：很多 SDK 用 Provider 自动初始化，会在 <code>Application.onCreate</code> 前同步执行 → 合并成一个 Provider 或改 <code>androidx.startup</code></li>
+<li><strong><code>Baseline Profile</code></strong>：把启动路径的类预编译为 AOT，减少 JIT</li>
+<li><strong>类加载优化</strong>：<code>RecyclerView</code> 预加载、<code>MultiDex</code> 的 <code>install</code> 时机</li>
+<li><strong>首屏"假渲染"</strong>：<code>windowBackground</code> 用 <code>layer-list</code> 画个近似界面，减少白屏感</li>
+</ol>
+</li>
+<li><strong>防劣化</strong><ul>
+<li>启动耗时进 CI（每次合入跑，超阈值告警）</li>
+<li>新增 SDK/Provider 需评估启动影响</li>
+</ul>
+</li>
+<li><strong>常见反模式</strong><ul>
+<li>把所有初始化都改成"异步"但线程池打满，反而更慢</li>
+<li>用 <code>IdleHandler</code> 做"延迟初始化"但主线程一直有消息，永远不执行</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：<code>Baseline Profile</code> 为什么有效？—— 它让启动关键类在安装时就被 AOT 编译成机器码，避免运行时解释/JIT 编译的开销。</p>
+</blockquote></div></details>
+<details class="q" id="android-内存治理体系怎么做oom-如何归因"><summary><span class="qn">Q10</span><span class="qt">Android 内存治理体系怎么做？OOM 如何归因？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>D09</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>内存构成</strong><ul>
+<li><code>Java Heap</code>（受 <code>heapgrowthlimit</code> 限制，超限 OOM）</li>
+<li><code>Native Heap</code>（<code>malloc</code>/<code>new</code>，不受 Java 堆限制但受物理内存限制）</li>
+<li><code>Graphics</code>（<code>Bitmap</code>/<code>Surface</code>）、<code>Code</code>、<code>Stack</code>、<code>Private Other</code></li>
+<li><strong><code>PSS</code></strong> 是系统判断内存占用的口径（共享库按比例分摊）</li>
+</ul>
+</li>
+<li><strong>OOM 归因</strong><ul>
+<li>Java OOM：堆转储（<code>Debug.dumpHprofData</code>）+ <code>MAT</code>/<code>LeakCanary</code> 分析</li>
+<li>Native OOM：<code>malloc_debug</code>/<code>heapprofd</code>（Perfetto）、<code>dumpsys meminfo</code></li>
+<li>大对象：<code>Bitmap</code>、大数组、<code>WebView</code>、视频解码缓冲</li>
+<li>FD 泄漏：<code>/proc/self/fd</code> 数量</li>
+</ul>
+</li>
+<li><strong>治理手段</strong><ol>
+<li><strong>图片</strong>：按需采样、<code>RGB_565</code>、<code>BitmapPool</code>、及时 <code>recycle</code></li>
+<li><strong>缓存</strong>：<code>LruCache</code> 设上限、<code>onTrimMemory</code> 分级清理（<code>TRIM_MEMORY_UI_HIDDEN</code>/<code>RUNNING_CRITICAL</code>）</li>
+<li><strong>容器</strong>：<code>SparseArray</code>/<code>ArrayMap</code>、避免自动装箱</li>
+<li><strong>对象复用</strong>：<code>Message</code> 池、<code>Parcel</code> 池、<code>StringBuilder</code></li>
+<li><strong>泄漏</strong>：<code>LeakCanary</code> 接入 CI/灰度、<code>deinit</code> 埋点</li>
+<li><strong><code>largeHeap</code></strong>：慎用（掩盖问题，且系统更早杀你）</li>
+</ol>
+</li>
+<li><strong>监控</strong><ul>
+<li>定时采集 <code>Debug.MemoryInfo</code>（<code>getTotalPss</code>/<code>getTotalPrivateDirty</code>）</li>
+<li>接近阈值（<code>heapgrowthlimit</code> 的 80%）时上报快照（页面、缓存大小、图片数）</li>
+<li><code>onTrimMemory</code> 的 level 分布（反映系统压力）</li>
+</ul>
+</li>
+<li><strong>线上归因</strong>：把"内存水位 + 当前页面 + 缓存/图片计数"作为快照，结合崩溃/被杀记录分析</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>Bitmap</code> 在 Android 8.0 之后从 Java 堆移到了 Native？—— 避免 Java 堆 OOM（Native 分配受物理内存限制），同时减少 GC 压力（大对象复制成本高）。</p>
+</blockquote></div></details>
+<details class="q" id="包体积体系如何搭建"><summary><span class="qn">Q11</span><span class="qt">包体积体系如何搭建？</span><span class="chev"></span></summary><div class="qb md"><p><code>D05</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>度量</strong><ul>
+<li>下载体积（用户实际下载）vs 安装体积（解压后）</li>
+<li><code>apkanalyzer apk summary</code>/<code>apk file-size</code>、<code>Analyze APK</code>、<code>App Bundle Explorer</code></li>
+<li>分模块/分资源类型看增量</li>
+</ul>
+</li>
+<li><strong>代码</strong><ul>
+<li>R8 全量（<code>minifyEnabled</code> + <code>shrinkResources</code>）、<code>-printusage</code> 看可删项</li>
+<li>反射/<code>@Keep</code> 精简、<code>Serializable</code> 改 <code>Parcelable</code></li>
+<li>Kotlin 的 <code>kotlin-stdlib</code> 用 <code>-Xno-param-assertions</code>/<code>kotlin-stdlib-jdk7</code> 合并</li>
+</ul>
+</li>
+<li><strong>资源</strong><ul>
+<li>图片：<code>WebP</code>（无损/有损）、<code>VectorDrawable</code>、<code>AAB</code> 按密度下发</li>
+<li>只保留 <code>xxhdpi</code>（或用 <code>drawable-nodpi</code> + 运行时缩放）</li>
+<li><code>shrinkResources</code> + <code>resConfigs</code>（只保留需要的语言/密度）</li>
+<li>字体子集化、音频压缩（<code>Opus</code>/<code>AAC</code>）</li>
+</ul>
+</li>
+<li><strong>Native</strong><ul>
+<li><code>abiFilters</code> 只保留 <code>arm64-v8a</code>（+ <code>armeabi-v7a</code>）</li>
+<li><code>-Os</code> + <code>strip</code> + <code>lld</code></li>
+<li>用 <code>-Wl,--gc-sections</code> 裁剪</li>
+</ul>
+</li>
+<li><strong>依赖</strong><ul>
+<li><code>./gradlew app:dependencies</code> 查重复/冲突</li>
+<li>用 <code>AAR</code>/<code>jar</code> 替代巨型 SDK，或按需加载</li>
+</ul>
+</li>
+<li><strong>分发</strong><ul>
+<li><code>AAB</code> + <code>Dynamic Feature</code>（按需下载）</li>
+<li>资源/视频走 CDN</li>
+</ul>
+</li>
+<li><strong>防劣化</strong>：CI 每次合入跑体积对比，超阈值（如 +200KB）阻断并需说明</li>
+</ul>
+<blockquote>
+<p>追问：为什么"只保留 <code>arm64-v8a</code>"能大幅减体积？—— 每个 ABI 都带一份完整的 <code>so</code>，<code>arm64-v8a</code> 可覆盖绝大多数现代设备（Android 5.0+ 64 位），移除 <code>armeabi-v7a</code> 可省 30%~50% 的 native 体积。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三架构与技术演进"></a>三、架构与技术演进</h2>
+<details class="q" id="插件化热修复动态化的演进与边界"><summary><span class="qn">Q12</span><span class="qt">插件化、热修复、动态化的演进与边界？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D11</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>三者定位不同</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>技术</th>
+<th>解决的问题</th>
+<th>生效时机</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>热修复</td>
+<td>线上 Bug 急修</td>
+<td>冷启动（Tinker）或即时（Sophix）</td>
+</tr>
+<tr>
+<td>插件化</td>
+<td>功能模块动态下发、解耦</td>
+<td>运行时加载</td>
+</tr>
+<tr>
+<td>动态化（RN/Flutter/小程序）</td>
+<td>业务页面快速迭代</td>
+<td>运行时渲染</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>热修复的技术演进</strong><ul>
+<li>第一代：底层替换（<code>AndFix</code>，改 <code>ArtMethod</code> 指针）→ 兼容性差</li>
+<li>第二代：类加载（<code>Tinker</code>/<code>QZone</code>，dex 插桩）→ 需要冷启动，全量 dex 差分</li>
+<li>第三代：编译期插桩（<code>Robust</code>）+ 即时生效 → 包体积增大</li>
+<li>现实：Google Play 禁止，国内渠道可用但<strong>合规风险高</strong>；现在更多用于"配置/开关/降级"</li>
+</ul>
+</li>
+<li><strong>插件化的边界</strong><ul>
+<li>技术难点：四大组件、资源、<code>so</code>、<code>ContentProvider</code>、版本兼容（每次 Android 升级都要适配）</li>
+<li>商业价值在下降：AAB + Dynamic Feature 提供了官方方案</li>
+<li>国内仍用于"马甲包/多渠道/动态发版"</li>
+</ul>
+</li>
+<li><strong>动态化的边界</strong><ul>
+<li>动态性 vs 性能 vs 包体积的三角权衡</li>
+<li>核心链路（支付、登录、首页）通常保持原生</li>
+</ul>
+</li>
+<li><strong>决策原则</strong><ul>
+<li>先问"是发版慢还是 Bug 多"：发版慢 → 动态化；Bug 多 → 提升测试与灰度</li>
+<li>任何动态化方案都要有<strong>降级到原生</strong>的能力</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Google 禁止热修复下发代码？—— 违反 <code>Developer Program Policy</code>（不得下载可执行代码改变 App 行为），且绕过审核带来安全与恶意软件风险。</p>
+</blockquote></div></details>
+<details class="q" id="mvc--mvp--mvvm--mvi-的演进逻辑是什么"><summary><span class="qn">Q13</span><span class="qt">MVC → MVP → MVVM → MVI 的演进逻辑是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>演进驱动力</strong>：状态越复杂、并发越高、可测试性要求越强，就越需要"单向数据流"与"不可变状态"</li>
+<li><strong>各模式的核心问题</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>模式</th>
+<th>解决</th>
+<th>遗留</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MVC</td>
+<td>分离模型与视图</td>
+<td>Controller（Activity）膨胀</td>
+</tr>
+<tr>
+<td>MVP</td>
+<td>Presenter 隔离 View，可单测</td>
+<td>接口爆炸、View 生命周期管理</td>
+</tr>
+<tr>
+<td>MVVM</td>
+<td>数据绑定，减少样板</td>
+<td>双向绑定难调试、ViewModel 易膨胀</td>
+</tr>
+<tr>
+<td>MVI</td>
+<td>单一状态 + 单向数据流，状态可回溯</td>
+<td>样板代码多、状态合并成本</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>MVI 的核心</strong><ul>
+<li><code>Intent</code>（用户意图）→ <code>Reducer</code>（纯函数）→ <code>State</code>（不可变）→ <code>View</code> 渲染</li>
+<li>优点：状态唯一、可时间旅行调试、并发安全（状态更新串行化）</li>
+<li>代价：每个页面要定义 <code>Intent</code>/<code>State</code>/<code>Effect</code>，小页面过度设计</li>
+</ul>
+</li>
+<li><strong>Compose 时代</strong><ul>
+<li>声明式 UI 天然适配 MVI：<code>State</code> 驱动重组，<code>@Composable</code> 是 <code>State</code> 的纯函数</li>
+<li><code>ViewModel</code> 暴露 <code>StateFlow&lt;UiState&gt;</code>，UI 用 <code>collectAsStateWithLifecycle()</code></li>
+</ul>
+</li>
+<li><strong>实践建议</strong><ul>
+<li>小页面：MVVM 足够</li>
+<li>复杂交互（多状态、并发）：MVI/TCA</li>
+<li>不要为了模式而模式，先解决"状态在哪里、谁修改、如何测试"</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：为什么 MVI 的状态更新要串行化？—— 并发修改同一个状态会导致状态不一致；通常用单线程（<code>Dispatchers.Main.immediate</code>）或 <code>Mutex</code>/<code>actor</code> 串行化 reducer。</p>
+</blockquote></div></details>
+<details class="q" id="jetpack-compose-的渲染原理为什么会重组"><summary><span class="qn">Q14</span><span class="qt">Jetpack Compose 的渲染原理？为什么会&quot;重组&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>三阶段</strong><ol>
+<li><strong>Composition（组合）</strong>：执行 <code>@Composable</code> 函数，生成/更新 <code>LayoutNode</code> 树（存在 <code>SlotTable</code> 中）</li>
+<li><strong>Layout（布局）</strong>：<code>MeasurePolicy</code> 测量与摆放（单次测量，不像 View 体系可多次）</li>
+<li><strong>Draw（绘制）</strong>：生成 <code>DrawScope</code> 指令，交给 <code>RenderNode</code> 绘制</li>
+</ol>
+</li>
+<li><strong>重组（Recomposition）</strong><ul>
+<li><code>@Composable</code> 读取了 <code>State</code>，该 <code>State</code> 变化时，Compose 记录"哪段代码读了它"，只重新执行<strong>读取了该 State 的作用域</strong></li>
+<li>依赖 <code>Snapshot</code> 系统（<code>mutableStateOf</code> 的读写被追踪）</li>
+<li><code>SlotTable</code> 记录组合结构，<code>Gap Buffer</code> 支持高效插入/删除</li>
+</ul>
+</li>
+<li><strong>性能关键</strong><ul>
+<li><strong>稳定性（Stability）</strong>：参数是 <code>@Immutable</code>/<code>@Stable</code> 或全是 <code>val</code> 时，Compose 可跳过重组；<code>List</code> 默认不稳定 → 用 <code>ImmutableList</code> 或 <code>@Immutable</code> 包装</li>
+<li><strong><code>remember</code> / <code>derivedStateOf</code></strong>：避免重复计算</li>
+<li><strong><code>key</code></strong>：<code>LazyColumn</code> 的 item 必须有稳定 key，否则复用错乱</li>
+<li><strong><code>Lambda</code></strong>：避免每次重组创建新 lambda（用 <code>remember</code> 或方法引用）</li>
+<li><strong><code>CompositionLocal</code></strong>：隐式传参，变化会导致所有读取者重组</li>
+</ul>
+</li>
+<li><strong>与 View 体系对比</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th></th>
+<th>View</th>
+<th>Compose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>更新方式</td>
+<td>命令式改属性</td>
+<td>声明式重组</td>
+</tr>
+<tr>
+<td>测量</td>
+<td>可多次（<code>wrap_<wbr>content</code>）</td>
+<td>单次（<code>Intrinsic</code> 除外）</td>
+</tr>
+<tr>
+<td>布局层级</td>
+<td>真实 View 树</td>
+<td>虚拟 <code>Layout<wbr>Node</code>，绘制扁平化</td>
+</tr>
+<tr>
+<td>动画</td>
+<td><code>Animator</code></td>
+<td><code>animate<wbr>Xxx<wbr>As<wbr>State</code></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>调试</strong>：Layout Inspector 支持 Compose；<code>Recomposition Highlighter</code> 可看重组次数</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Compose 能"只重组一部分"？—— 组合时 Compose 记录每个 <code>State</code> 读取点所属的 <code>RecomposeScope</code>，状态变化只失效对应 scope。</p>
+</blockquote></div></details>
+<details class="q" id="协程的调度器与线程池饥饿问题"><summary><span class="qn">Q15</span><span class="qt">协程的调度器与线程池饥饿问题？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>调度器实现</strong><ul>
+<li><code>Dispatchers.Default</code>：<code>CPU 核数</code>（最少 2）的 <code>FixedThreadPool</code>，CPU 密集任务</li>
+<li><code>Dispatchers.IO</code>：弹性线程池（默认上限 64），阻塞 IO；与 <code>Default</code> <strong>共享线程</strong>（<code>DefaultScheduler</code> 的 <code>CoroutineScheduler</code>，分 <code>core</code>/<code>max</code> 两类 worker）</li>
+<li><code>Dispatchers.Main</code>：<code>HandlerDispatcher</code>，投递到主线程 <code>Handler</code></li>
+<li><code>Dispatchers.Unconfined</code>：不切换，恢复在当前线程（慎用）</li>
+</ul>
+</li>
+<li><strong>线程池饥饿</strong><ul>
+<li>在 <code>Default</code> 里执行阻塞调用（<code>Thread.sleep</code>、同步 IO、<code>synchronized</code> 等锁）会占满核心线程</li>
+<li><code>CoroutineScheduler</code> 会尝试补偿（创建新的 <code>max</code> 线程），但 <code>Default</code> 的 <code>max</code> 也有限</li>
+<li>结果：所有协程排队，表现为"整个 App 卡住"</li>
+</ul>
+</li>
+<li><strong>解决方案</strong><ul>
+<li>阻塞调用一律 <code>withContext(Dispatchers.IO)</code></li>
+<li>不要用 <code>runBlocking</code> 在协程内（会阻塞当前线程）</li>
+<li>用 <code>Semaphore</code> 限流，避免瞬时大量并发</li>
+<li>监控：<code>CoroutineScheduler</code> 的 <code>workersQueue</code> 长度、<code>parked</code> 线程数</li>
+</ul>
+</li>
+<li><strong>结构化并发</strong><ul>
+<li><code>coroutineScope</code>：子协程失败 → 整体取消</li>
+<li><code>supervisorScope</code>：子协程失败互不影响（适合 UI 的多个独立请求）</li>
+<li><code>Job</code> 的父子关系：父取消 → 子取消；子失败 → 父取消（除非 <code>SupervisorJob</code>）</li>
+</ul>
+</li>
+<li><strong>取消的协作性</strong>：只有挂起点会检查取消；CPU 密集循环需 <code>ensureActive()</code>/<code>yield()</code></li>
+</ul>
+<blockquote>
+<p>追问：<code>Dispatchers.IO</code> 和 <code>Dispatchers.Default</code> 共享线程池会不会互相影响？—— 会，它们共享 <code>CoroutineScheduler</code> 的底层 worker；大量 IO 阻塞会挤占 CPU 任务的线程，需注意隔离（可用独立的 <code>newFixedThreadPoolContext</code>）。</p>
+</blockquote></div></details>
+<details class="q" id="移动网络优化体系怎么搭"><summary><span class="qn">Q16</span><span class="qt">移动网络优化体系怎么搭？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>连接层</strong><ul>
+<li><strong>HTTPDNS</strong>：绕过 <code>LocalDNS</code> 的解析慢/劫持；配合 IP 直连 + <code>Host</code> 头 + SNI</li>
+<li>连接复用：HTTP/2 多路复用、<code>ConnectionPool</code> 参数调优</li>
+<li>预连接：提前建连（需自建或提前发小请求）</li>
+<li><strong>QUIC/HTTP3</strong>：0-RTT、连接迁移（切网不断），<code>OkHttp</code> 5 / <code>Cronet</code> 支持</li>
+</ul>
+</li>
+<li><strong>请求层</strong><ul>
+<li>合并请求（批量接口）、去重（相同请求合并）</li>
+<li>压缩（<code>gzip</code>/<code>br</code>/<code>protobuf</code>）、字段裁剪</li>
+<li>超时分级（连接/读写）、重试（指数退避 + 抖动，只重试幂等）</li>
+<li>优先级（首屏关键请求优先，埋点让路）</li>
+</ul>
+</li>
+<li><strong>数据层</strong><ul>
+<li>缓存（<code>Cache-Control</code>/<code>ETag</code>）、陈旧数据兜底</li>
+<li>预取（预测用户行为，提前加载）</li>
+<li>增量更新（只传 diff）</li>
+</ul>
+</li>
+<li><strong>弱网策略</strong><ul>
+<li><code>ConnectivityManager</code>/<code>NetworkCallback</code> 监听网络变化</li>
+<li>按网络类型降级（2G 只加载文字）</li>
+<li>弱网检测：<code>URLSessionTaskMetrics</code> 类似的 <code>OkHttp EventListener</code>（<code>connectStart</code>/<code>requestHeadersEnd</code>/<code>responseBodyEnd</code>）</li>
+</ul>
+</li>
+<li><strong>可观测</strong><ul>
+<li>按域名/接口统计成功率、P50/P95、各阶段耗时</li>
+<li><code>EventListener</code> 采集 DNS/TCP/TLS/首字节/下载各阶段</li>
+</ul>
+</li>
+<li><strong>踩坑</strong><ul>
+<li><code>HTTPDNS</code> 与 <code>HTTPS</code> 的证书校验（需用域名做 SNI，不能用 IP）</li>
+<li>运营商劫持（返回 302/插入广告）→ HTTPS + 校验响应完整性</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：QUIC 相比 TCP 的核心优势？—— 基于 UDP，用户态实现可快速迭代；0-RTT 建连；连接迁移（切换 WiFi/4G 不断连）；无队头阻塞（多 stream 独立）。</p>
+</blockquote></div></details>
+<details class="q" id="android-安全加固体系包括哪些层面"><summary><span class="qn">Q17</span><span class="qt">Android 安全加固体系包括哪些层面？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>代码保护</strong><ul>
+<li>混淆（R8）：重命名类/方法/字段、移除调试信息</li>
+<li>字符串加密（<code>stringfog</code>）、控制流混淆（<code>OLLVM</code>，需 native）</li>
+<li>加固（梆梆/爱加密/腾讯乐固）：整体加壳、<code>DEX</code> 加密、运行时解密</li>
+<li><code>so</code> 加固：<code>UPX</code> 压缩、符号剥离、<code>OLLVM</code></li>
+</ul>
+</li>
+<li><strong>反调试/反注入</strong><ul>
+<li><code>ptrace(PTRACE_TRACEME)</code> 检测调试器</li>
+<li>检测 <code>TracerPid</code>（<code>/proc/self/status</code>）</li>
+<li>检测 <code>frida</code>/<code>xposed</code>：扫描端口、<code>/proc/self/maps</code> 中的可疑模块、<code>ClassLoader</code> 中的异常类</li>
+<li>反 Hook：检查方法入口的 <code>ArtMethod</code> 是否被替换（<code>accessFlags</code>/<code>entry_point</code>）</li>
+</ul>
+</li>
+<li><strong>完整性校验</strong><ul>
+<li>签名校验（<code>PackageManager.getPackageInfo</code> 的 <code>signatures</code> 比对；更可靠是 <code>so</code> 里直接用 <code>open</code>/<code>read</code> 读 APK 校验）</li>
+<li><code>DEX</code> 完整性（CRC/哈希）</li>
+<li><code>so</code> 的 <code>buildId</code>/哈希</li>
+</ul>
+</li>
+<li><strong>运行时防护</strong><ul>
+<li>Root 检测：<code>su</code> 路径、<code>build.tags</code>、<code>ro.debuggable</code>、<code>SafetyNet</code>/<code>Play Integrity</code></li>
+<li>模拟器检测：<code>Build.FINGERPRINT</code>/<code>ro.kernel.qemu</code>/传感器特征</li>
+<li>多开检测：<code>/proc/self/maps</code> 中的多开框架、进程名</li>
+<li>证书锁定（<code>network_security_config</code> + <code>CertificatePinner</code>）</li>
+</ul>
+</li>
+<li><strong>数据安全</strong><ul>
+<li><code>KeyStore</code> + <code>EncryptedSharedPreferences</code>/<code>EncryptedFile</code></li>
+<li>通信加密（HTTPS + 业务层签名/加签）</li>
+<li>日志脱敏、内存中的敏感数据及时清理（<code>char[]</code> 而非 <code>String</code>）</li>
+</ul>
+</li>
+<li><strong>风控</strong>：设备指纹、行为埋点、服务端风控（端侧只做采集与上报）</li>
+<li><strong>注意</strong>：加固会影响启动性能与崩溃排查（堆栈被混淆），需要灰度验证</li>
+</ul>
+<blockquote>
+<p>追问：为什么签名校验不能只放在 Java 层？—— Java 层容易被 Hook（<code>PackageManager</code> 被动态代理替换），应在 native 层直接读 APK 文件做校验，并做多路径交叉验证。</p>
+</blockquote></div></details>
+<details class="q" id="隐私合规在-android-上怎么落地"><summary><span class="qn">Q18</span><span class="qt">隐私合规在 Android 上怎么落地？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>合规范围</strong>：<code>个人信息保护法</code>（国内）、<code>GDPR</code>（欧盟）、<code>Google Play 政策</code>、各厂商应用市场审核</li>
+<li><strong>核心原则</strong>：最小必要、告知同意、可撤回、可删除、不超范围收集</li>
+<li><strong>落地要点</strong><ol>
+<li><strong>权限时机</strong>：启动时不批量申请；按场景"用到才申请"，且先展示用途说明（<code>shouldShowRequestPermissionRationale</code>）</li>
+<li><strong>敏感权限</strong>：<code>READ_PHONE_STATE</code>/<code>ACCESS_FINE_LOCATION</code>/<code>READ_CONTACTS</code> 等高危权限在国内市场审核极严，能不用就不用</li>
+<li><strong><code>OAID</code>/<code>AAID</code></strong>：替代 <code>IMEI</code>（Android 10+ 不可获取），需集成厂商 <code>OAID</code> SDK</li>
+<li><strong>SDK 治理</strong>：建立准入清单，禁止未申报 SDK；每个 SDK 需提供隐私政策与收集清单</li>
+<li><strong><code>隐私政策</code></strong>：首启弹窗必须"不同意也能用基础功能"（不能强制退出）</li>
+<li><strong>数据出境</strong>：涉及跨境需单独评估</li>
+<li><strong>日志/埋点</strong>：不上传 <code>IMEI</code>/<code>MAC</code>/<code>地理位置</code>明文；设备标识用哈希</li>
+<li><strong>可撤回</strong>：提供"个性化推荐关闭"开关，关闭后立即停止采集（不是下次启动）</li>
+</ol>
+</li>
+<li><strong>技术卡口</strong><ul>
+<li>CI 扫描敏感 API（<code>TelephonyManager.getDeviceId</code>、<code>LocationManager</code>、<code>ContactsContract</code>）</li>
+<li>静态扫描 <code>AndroidManifest</code> 的权限清单，与隐私政策比对</li>
+<li>动态检测：<code>Privacy Monitor</code>/自研 Hook 框架，记录运行时 API 调用</li>
+</ul>
+</li>
+<li><strong>常见拒审原因</strong>：提前申请权限、未告知就收集、隐私政策与实际不符、SDK 偷偷采集</li>
+</ul>
+<blockquote>
+<p>追问：Android 10 之后为什么拿不到 <code>IMEI</code>？—— <code>READ_PRIVILEGED_PHONE_STATE</code> 只授予系统应用；普通应用调用会抛 <code>SecurityException</code>，官方推荐用 <code>OAID</code>/<code>ANDROID_ID</code>（按应用签名隔离）替代。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四架构与工程效能"></a>四、架构与工程效能</h2>
+<details class="q" id="如何设计一个多进程架构"><summary><span class="qn">Q19</span><span class="qt">如何设计一个多进程架构？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>为什么要多进程</strong><ul>
+<li>隔离稳定性（WebView/推送/播放器崩溃不影响主进程）</li>
+<li>突破单进程内存限制（如大图处理）</li>
+<li>后台任务独立（推送、保活）</li>
+</ul>
+</li>
+<li><strong>通信方案</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>适用</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AIDL</code></td>
+<td>高频、结构化调用</td>
+<td>需定义接口，序列化开销</td>
+</tr>
+<tr>
+<td><code>Messenger</code></td>
+<td>低频、消息型</td>
+<td>只能串行处理</td>
+</tr>
+<tr>
+<td><code>Content<wbr>Provider</code></td>
+<td>数据共享</td>
+<td>重量级，启动慢</td>
+</tr>
+<tr>
+<td><code>Socket</code>/<code>管道</code></td>
+<td>大数据/流</td>
+<td>需自管协议</td>
+</tr>
+<tr>
+<td><code>MMKV</code>（<code>MULTI_<wbr>PROCESS</code>）</td>
+<td>键值共享</td>
+<td>仅键值，需注意一致性</td>
+</tr>
+<tr>
+<td><code>Broadcast</code>/<code>Event<wbr>Bus</code></td>
+<td>通知型</td>
+<td>不可靠、无序</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>设计要点</strong><ol>
+<li><strong>进程划分</strong>：<code>main</code>（UI）、<code>push</code>（推送）、<code>web</code>（WebView）、<code>media</code>（播放）、<code>worker</code>（后台任务）</li>
+<li><strong><code>Application</code> 多次初始化</strong>：每个进程都会创建 <code>Application</code>，需按进程名判断（<code>ActivityThread.currentProcessName()</code>）避免重复初始化</li>
+<li><strong>单例失效</strong>：每个进程有独立内存，静态变量不共享（这是最常见的坑）</li>
+<li><strong>SP 的 <code>MULTI_PROCESS</code> 已废弃</strong>，跨进程键值用 <code>MMKV</code> 或 <code>ContentProvider</code></li>
+<li><strong>进程保活</strong>：<code>bindService</code> + <code>START_STICKY</code>，但 Android 8+ 限制严格</li>
+<li><strong>崩溃隔离</strong>：子进程崩溃不影响主进程，但要注意"子进程死了主进程要感知"（<code>IBinder.linkToDeath</code>）</li>
+</ol>
+</li>
+<li><strong>代价</strong><ul>
+<li>内存翻倍（每个进程都有独立的 <code>Zygote</code> 预加载副本 + 自己的堆）</li>
+<li>启动变慢、调试复杂（需要 attach 到对应进程）</li>
+<li>数据一致性难保证</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：为什么多进程下 <code>SharedPreferences</code> 会读到脏数据？—— 每个进程各自缓存了一份内存副本，<code>MODE_MULTI_PROCESS</code> 只是每次读文件，仍有竞态且已废弃。</p>
+</blockquote></div></details>
+<details class="q" id="跨端方案flutter--rn--kmp如何选型"><summary><span class="qn">Q20</span><span class="qt">跨端方案（Flutter / RN / KMP）如何选型？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D08</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>先明确目标</strong>：是"降人力成本"、"提迭代速度"、"统一体验"还是"动态化"</li>
+<li><strong>方案对比</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th></th>
+<th>Flutter</th>
+<th>React Native</th>
+<th>KMP</th>
+<th>小程序容器</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>渲染</td>
+<td>自绘（Impeller/Skia）</td>
+<td>原生控件</td>
+<td>原生</td>
+<td>Hybrid</td>
+</tr>
+<tr>
+<td>性能</td>
+<td>高（接近原生）</td>
+<td>中（新架构 JSI 改善）</td>
+<td>原生</td>
+<td>中低</td>
+</tr>
+<tr>
+<td>包体积</td>
+<td>+8~15MB</td>
+<td>+2~5MB</td>
+<td>小（仅逻辑共享）</td>
+<td>+3~8MB</td>
+</tr>
+<tr>
+<td>动态性</td>
+<td>需发版</td>
+<td>需发版（CodePush 灰色）</td>
+<td>需发版</td>
+<td><strong>强</strong>（服务端下发）</td>
+</tr>
+<tr>
+<td>学习成本</td>
+<td>Dart</td>
+<td>JS/React</td>
+<td>Kotlin</td>
+<td>前端</td>
+</tr>
+<tr>
+<td>生态</td>
+<td>较全</td>
+<td>最成熟</td>
+<td>成长中</td>
+<td>受限</td>
+</tr>
+<tr>
+<td>适合</td>
+<td>整块业务、UI 一致性要求高</td>
+<td>已有 React 团队、快速迭代</td>
+<td>逻辑复用、渐进式</td>
+<td>运营页、长尾</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>决策要点</strong><ul>
+<li>团队技术栈（已有 React 团队选 RN，已有 Kotlin 选 KMP）</li>
+<li><strong>是否整块迁移</strong>：Flutter 适合"整块业务"（商城、直播），不适合零散页面混编（引擎常驻内存）</li>
+<li>包体积敏感（下沉市场）→ 慎选 Flutter</li>
+<li>需要强动态性 → 小程序容器/H5</li>
+<li>只要逻辑复用 → KMP（<code>expect/actual</code> + 共享业务层）</li>
+</ul>
+</li>
+<li><strong>混合架构建议</strong>：核心链路原生 + 长尾页面跨端 + 配置化降级</li>
+<li><strong>度量</strong>：开发效率（需求交付周期）、包体积增量、Crash 率、首屏耗时、双端一致性成本</li>
+</ul>
+<blockquote>
+<p>追问：Flutter 为什么不适合"零散页面混编"？—— Flutter 引擎（Dart VM + Skia/Impeller）需要常驻内存（约 20~40MB），只为几个页面付出这个成本不划算；且 <code>FlutterEngineGroup</code> 的多引擎共享仍在演进。</p>
+</blockquote></div></details>
+<details class="q" id="音视频在-android-上的完整链路与优化点"><summary><span class="qn">Q21</span><span class="qt">音视频在 Android 上的完整链路与优化点？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D05</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>采集</strong>：<code>Camera2</code>/<code>CameraX</code> → <code>SurfaceTexture</code>（OES 纹理）→ <code>MediaCodec</code>（硬编）</li>
+<li><strong>编码</strong>：<code>MediaCodec</code>（H.264/H.265）+ <code>AudioRecord</code> + <code>MediaCodec</code>（AAC）</li>
+<li><strong>封装/传输</strong>：<code>MediaMuxer</code>（MP4）、<code>RTMP</code>/<code>SRT</code>/<code>WebRTC</code>、<code>HLS</code>/<code>DASH</code></li>
+<li><strong>播放</strong>：<code>ExoPlayer</code>（<code>Media3</code>）/<code>ijkplayer</code> → <code>MediaCodec</code> 解码 → <code>SurfaceView</code>/<code>TextureView</code>/<code>SurfaceTexture</code> 渲染</li>
+<li><strong>优化点</strong><ul>
+<li><strong>首帧</strong>：预建连、<code>MediaCodec</code> 预创建、只解关键帧、<code>ExoPlayer</code> 的 <code>LoadControl</code> 调优</li>
+<li><strong>延迟</strong>：降低 GOP、<code>MediaCodec</code> 的 <code>KEY_LOW_LATENCY</code>（API 30+）、WebRTC 的 <code>jitter buffer</code> 调小</li>
+<li><strong>卡顿</strong>：码率自适应（<code>ABR</code>）、缓冲区水位、丢帧保音频</li>
+<li><strong>功耗</strong>：硬编硬解、<code>SurfaceView</code>（独立图层，省合成）、避免 <code>TextureView</code>（要走 GPU 合成）</li>
+<li><strong>音画同步</strong>：以音频为基准时钟，视频按 PTS 对齐</li>
+</ul>
+</li>
+<li><strong>常见坑</strong><ul>
+<li><code>MediaCodec</code> 的 <code>configure</code>/<code>start</code> 在子线程，<code>release</code> 要在同线程</li>
+<li><code>SurfaceView</code> 的 <code>surfaceCreated</code> 时机（不能提前 <code>setSurface</code>）</li>
+<li><code>MediaCodec</code> 的 <code>INFO_OUTPUT_FORMAT_CHANGED</code> 要重新配置</li>
+<li>硬解兼容性：不同芯片支持的分辨率/档次不同，需降级到软解</li>
+<li>后台播放：<code>AudioFocus</code> + <code>ForegroundService</code>（Android 8+）</li>
+</ul>
+</li>
+<li><strong>度量</strong>：首帧耗时、卡顿率、延迟、CPU/GPU 占用、功耗、流量</li>
+</ul>
+<blockquote>
+<p>追问：<code>SurfaceView</code> 和 <code>TextureView</code> 怎么选？—— <code>SurfaceView</code> 有独立图层，由 <code>SurfaceFlinger</code> 直接合成，性能好、功耗低，但不支持变换/圆角；<code>TextureView</code> 走 GPU 合成，可做动画/变换，但多一次拷贝、功耗高。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五工程与决策"></a>五、工程与决策</h2>
+<details class="q" id="如何做一次技术选型举一个真实例子"><summary><span class="qn">Q22</span><span class="qt">如何做一次技术选型？举一个真实例子。</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L3</code></p>
+<p><strong>要求</strong>：必须包含"我放弃了什么"</p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>框架</strong><ol>
+<li><strong>问题定义</strong>：量化目标（如"编译时间从 15 分钟降到 5 分钟"）</li>
+<li><strong>约束枚举</strong>：人力、工期、团队熟悉度、包体积、性能上限、合规、长期维护</li>
+<li><strong>候选方案</strong>：至少 3 个，包含"不做"这个选项</li>
+<li><strong>评估维度 + 权重</strong>：成熟度、性能、学习成本、迁移成本、可回退性、招聘难度</li>
+<li><strong>PoC 验证</strong>：小范围试点，用数据说话</li>
+<li><strong>ADR 记录</strong>：背景、选项、结论、放弃理由</li>
+</ol>
+</li>
+<li><strong>必答三问</strong><ul>
+<li>它在什么规模下会崩？</li>
+<li>如果它停止维护，退出成本多少？</li>
+<li>团队有几个人能维护它？</li>
+</ul>
+</li>
+<li><strong>表达技巧</strong>：说清"放弃了什么"比"选了什么"更有说服力</li>
+<li><strong>反面案例</strong>：只看 Benchmark、只看 Star 数、忽略团队能力、忽略迁移成本</li>
+</ul>
+<blockquote>
+<p>追问：如果选错了怎么办？—— 提前设计"可替换边界"（接口隔离、抽象层），把替换成本控制在单模块内。</p>
+</blockquote></div></details>
+<details class="q" id="如何提升团队的-android-工程效能"><summary><span class="qn">Q23</span><span class="qt">如何提升团队的 Android 工程效能？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>度量</strong>：构建时长（P50/P90）、CI 排队、单测时长、发布频率、回滚率、MTTR</li>
+<li><strong>构建提速</strong><ul>
+<li><strong>模块化</strong>：细粒度模块才有增量收益；避免"巨型基础库"</li>
+<li><strong>Gradle 优化</strong>：<code>org.gradle.parallel=true</code>、<code>caching=true</code>、<code>configuration-cache</code>、<code>daemon</code>、<code>KSP</code> 替代 <code>KAPT</code></li>
+<li><strong>构建缓存</strong>：本地 + 远端（<code>Gradle Build Cache</code>）</li>
+<li><strong>二进制化</strong>：稳定模块打成 <code>AAR</code>，源码/二进制一键切换</li>
+<li><strong>硬件</strong>：M 系列/高主频 + SSD + 足够内存</li>
+</ul>
+</li>
+<li><strong>质量卡口</strong><ul>
+<li>Lint/<code>detekt</code>/<code>ktlint</code> 强制</li>
+<li>单测增量覆盖率不下降</li>
+<li>崩溃率/启动/包体积基线不劣化</li>
+<li>依赖图检查（禁止循环依赖）</li>
+</ul>
+</li>
+<li><strong>发布</strong><ul>
+<li>分支策略（trunk-based + feature flag）</li>
+<li>自动化打包 + 灰度 + 自动回滚</li>
+<li>变更集与需求单关联</li>
+</ul>
+</li>
+<li><strong>文化与工具</strong><ul>
+<li>一键环境（<code>Makefile</code>/<code>fastlane</code>/<code>mise</code>）</li>
+<li>ADR（架构决策记录）</li>
+<li>故障复盘（无责化）</li>
+<li>文档即代码</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：为什么开了 <code>configuration-cache</code> 反而报错？—— 很多插件/Gradle 脚本持有 <code>Project</code> 引用或做了非序列化操作；需要逐步修复（<code>--configuration-cache-problems=fail</code> 定位）。</p>
+</blockquote></div></details>
+<details class="q" id="线上出现偶现崩溃卡顿你的排查方法论是什么"><summary><span class="qn">Q24</span><span class="qt">线上出现&quot;偶现崩溃/卡顿&quot;，你的排查方法论是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L3</code></p>
+<p><strong>要求</strong>：考察系统性方法论，不是猜</p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>第一步：界定</strong><ul>
+<li>影响面（机型/OS/版本/用户比例/地域）</li>
+<li>可复现性（必现/偶现/特定路径）</li>
+<li>分类（崩溃/ANR/卡顿/白屏/功能异常）</li>
+</ul>
+</li>
+<li><strong>第二步：还原现场</strong><ul>
+<li>崩溃：符号化堆栈、寄存器、<code>maps</code>、日志、崩溃前的用户路径</li>
+<li>卡顿：主线程堆栈、<code>FrameMetrics</code>、<code>Perfetto</code></li>
+<li>功能异常：请求日志、状态快照、开关配置</li>
+</ul>
+</li>
+<li><strong>第三步：分层排查</strong><ol>
+<li><strong>数据</strong>：接口返回、缓存、解析</li>
+<li><strong>状态</strong>：状态机是否异常（loading 卡死、重复提交）</li>
+<li><strong>线程</strong>：死锁、线程池饥饿、<code>Binder</code> 阻塞</li>
+<li><strong>资源</strong>：内存、FD、线程数</li>
+<li><strong>系统</strong>：厂商 ROM 差异、权限、后台限制</li>
+</ol>
+</li>
+<li><strong>第四步：假设验证（不要盲改）</strong><ul>
+<li>构造复现（弱网、低内存、特定机型）</li>
+<li>加日志/埋点验证假设</li>
+<li>灰度验证修复</li>
+</ul>
+</li>
+<li><strong>第五步：闭环</strong><ul>
+<li>根因修复 + 兜底（降级/重试/开关）</li>
+<li>加监控防复发</li>
+<li>复盘文档</li>
+</ul>
+</li>
+<li><strong>常见根因清单</strong><ul>
+<li>多线程并发修改集合（<code>ConcurrentModificationException</code>）</li>
+<li>主线程 <code>Binder</code> 同步调用被对端阻塞</li>
+<li><code>Handler</code> 消息在 Activity 销毁后执行</li>
+<li>厂商 ROM 的权限/后台限制差异</li>
+<li><code>WebView</code> 多进程崩溃</li>
+<li>大图 OOM</li>
+<li><code>so</code> 版本不匹配（<code>UnsatisfiedLinkError</code>）</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：如何证明修复有效？—— 灰度组与对照组的指标对比（崩溃率、卡顿率），并观察至少一个完整发布周期。</p>
+</blockquote></div></details>
+<details class="q" id="如果让你负责一个-android-团队的技术规划你会怎么做"><summary><span class="qn">Q25</span><span class="qt">如果让你负责一个 Android 团队的技术规划，你会怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>先诊断</strong>：现状（人、事、技术债、业务目标）→ 痛点排序（用数据）</li>
+<li><strong>三个层次</strong><ol>
+<li><strong>稳定性</strong>（保命）：崩溃率、ANR、OOM、白屏；建 APM、灰度、回滚</li>
+<li><strong>效率</strong>（提速）：构建时长、CI、模块化、脚手架、自动化测试</li>
+<li><strong>能力</strong>（长期）：架构演进、跨端、性能体验、新技术预研</li>
+</ol>
+</li>
+<li><strong>规划方法</strong><ul>
+<li>目标要可量化（崩溃率 0.5% → 0.2%，构建 15min → 5min）</li>
+<li>每个季度 1~2 个"必赢战役"，不要铺开</li>
+<li>技术债要有预算（如 20% 时间）</li>
+<li>与业务目标对齐（业务要什么，技术就支撑什么）</li>
+</ul>
+</li>
+<li><strong>团队建设</strong><ul>
+<li>明确 owner 制（每个模块有人负责）</li>
+<li>Code Review + 技术分享 + 轮岗</li>
+<li>文档沉淀（ADR、故障复盘、On-call 手册）</li>
+</ul>
+</li>
+<li><strong>向上沟通</strong><ul>
+<li>用业务语言讲技术价值（"启动快 300ms，转化率提升 x%"）</li>
+<li>风险要提前暴露（"这个方案在 6 个月后会撞墙"）</li>
+</ul>
+</li>
+<li><strong>常见失败</strong>：只做技术不做业务、规划铺太开、没有度量、技术债永远排在最后</li>
+</ul>
+<blockquote>
+<p>追问：技术规划做错了怎么办？—— 每个季度复盘，及时止损；规划是"滚动"的，不是一次定死三年。</p>
+</blockquote>
+<h1 id="附录--落地方案量化口径与体系模板">附录 · 落地方案、量化口径与体系模板</h1>
+<blockquote>
+<p><strong>本附录的定位</strong>：正文 25 题给的是"体系怎么搭"的结论，附录给的是<strong>可交付的分层方案、指标定义、边界代价、失败案例与兜底</strong>。<br>
+建议用法：按 <code>A-Qxx</code> 逐题用"结论 → 链路 → 边界/代价 → 度量 → 兜底"复述一遍；附录 B 补边长考点；附录 C/D 是可直接复用的模板与决策矩阵。<br>
+所有指标口径均标注分母与分位数要求；涉及规模时默认按"百万级 DAU、多模块、多端"讨论，若约束不同应先确认。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-a--逐题落地方案对应-q01q25"></a>附录 A · 逐题落地方案（对应 Q01~Q25）</h2>
+<details class="q" id="a1-系统底层q01q05"><summary><span class="qt">A.1 系统底层（Q01~Q05）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--binder-全链路把一次调用变成可观测的分段指标">A-Q01 · Binder 全链路：把一次调用变成可观测的分段指标</h4>
+<p><strong>结论</strong>：Binder 相关的性能与稳定性问题之所以难查，是因为链路跨"客户端用户态 → 内核驱动 → 服务端 Binder 线程 → 返回"四个域；没有分段打点就只能靠猜。</p>
+<p><strong>分段模型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>段</th>
+<th>关键动作</th>
+<th>埋点位置</th>
+<th>典型异常</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>① 客户端打包</td>
+<td><code>Proxy.<wbr>method()</code> 写 <code>Parcel</code></td>
+<td>方法入口</td>
+<td>数据过大、序列化失败</td>
+</tr>
+<tr>
+<td>② 内核事务</td>
+<td><code>IPCThread<wbr>State.<wbr>talk<wbr>With<wbr>Driver</code> → <code>ioctl(BINDER_<wbr>WRITE_<wbr>READ)</code> → 驱动分配 <code>binder_<wbr>buffer</code>（一次拷贝）</td>
+<td>Binder 调用前后</td>
+<td><code>Transaction<wbr>Too<wbr>Large<wbr>Exception</code></td>
+</tr>
+<tr>
+<td>③ 服务端排队</td>
+<td><code>BR_<wbr>TRANSACTION</code> 入 <code>todo</code> 队列，等待空闲 Binder 线程</td>
+<td>服务端线程唤醒点</td>
+<td>线程池耗尽、慢调用堆积</td>
+</tr>
+<tr>
+<td>④ 执行</td>
+<td><code>BBinder.<wbr>on<wbr>Transact()</code> → <code>Stub</code> 业务实现</td>
+<td>onTransact 出入口</td>
+<td>业务耗时、同步嵌套互锁</td>
+</tr>
+<tr>
+<td>⑤ 返回</td>
+<td>写 <code>reply</code> → <code>BR_<wbr>REPLY</code> → 客户端读结果</td>
+<td>客户端返回点</td>
+<td><code>Dead<wbr>Object<wbr>Exception</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>落地方案</strong></p>
+<ol>
+<li>在自研 AIDL/框架的 <code>Proxy</code> 与 <code>Stub</code> 两侧用编译期插桩（ASM/自定义 Gradle Plugin）统一埋点，生成 <code>traceId</code> 贯穿五个段；系统服务调用则用 <code>BinderProxy.transact</code> 的 hook（仅 Debug/灰度）。</li>
+<li>线上按 <code>接口名 × 调用方进程 × 版本 × 机型</code> 聚合：总耗时 P50/P90/P99、各段耗时占比、<code>Parcel</code> 大小分布、失败率与失败类型。</li>
+<li>慢调用（&gt;P99 阈值）在<strong>采样线程</strong>抓服务端 Binder 线程栈，聚合热点；同时记录当时的线程池活跃数。</li>
+<li>告警：线程池排队时长 P99、事务大小 &gt; 512KB 的比例、<code>DeadObjectException</code> 突增。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>埋点不能改变语义（同步调用不能因为埋点变成异步）；跨进程时间用同一台设备的 <code>SystemClock.elapsedRealtime()</code> 即可，无需跨机时钟同步。</li>
+<li>Binder 线程池默认 16 条，<code>oneway</code> 只释放调用方，服务端工作量不减少；同一 IBinder 上 oneway 仍串行。</li>
+<li>采样率与打点本身有开销，线上按接口重要度分级采样（核心接口高采样、长尾低采样）。</li>
+</ul>
+<p><strong>失败案例</strong>：某版本"客户端调用系统接口变慢"，客户端侧反复优化重试逻辑无效；分段打点后显示 <strong>③ 排队占 90%</strong>，根因是另一个业务在同一个 Binder 线程池里做同步数据库查询，把 16 条线程占满。修复是把耗时工作切到业务线程池 + <code>oneway</code>。</p>
+<blockquote>
+<p>追问：怎么区分"服务端执行慢"和"线程池排队"？—— 在服务端记录"线程被唤醒时间"与"<code>onTransact</code> 开始时间"两个点：差值即排队；<code>onTransact</code> 出入口差值才是执行。只测客户端总耗时永远分不开。</p>
+</blockquote>
+<h4 id="a-q02--surfaceflinger-合成把一帧拆成五个可归因段">A-Q02 · SurfaceFlinger 合成：把"一帧"拆成五个可归因段</h4>
+<p><strong>结论</strong>：掉帧归因的前提是把一帧切成 App / RenderThread / BufferQueue / SurfaceFlinger / HWC 五段，并能用同一个 <code>frameId</code> 串起来。</p>
+<pre><code>[App 主线程]   Choreographer#doFrame → measure/layout → 录制 DisplayList
+[RenderThread] DrawFrame → 纹理上传 → queueBuffer(Surface)
+[BufferQueue]  dequeue / queue / acquire / release（三重缓冲）
+[SurfaceFlinger] EventThread(VSYNC-sf) → invalidate → refresh → latchBuffer → rebuildLayerStacks
+[HWC / GPU]    prepare → set / doComposition → 上屏
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>段</th>
+<th>可观测信号</th>
+<th>常见瓶颈</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>App 主线程</td>
+<td><code>Choreographer#do<wbr>Frame</code>、<code>perform<wbr>Traversals</code></td>
+<td>布局深、大列表 rebind、主线程 I/O、同步 Binder</td>
+</tr>
+<tr>
+<td>RenderThread</td>
+<td><code>Draw<wbr>Frame</code>、<code>Sync &amp; upload</code></td>
+<td>大图纹理、复杂 Path/阴影、DisplayList 过大</td>
+</tr>
+<tr>
+<td>BufferQueue</td>
+<td><code>queue<wbr>Buffer</code> / <code>acquire<wbr>Buffer</code> 间隔与队列长度</td>
+<td>生产过快、消费者被挡、buffer 数量不足</td>
+</tr>
+<tr>
+<td>SurfaceFlinger</td>
+<td><code>on<wbr>Message<wbr>Refresh</code>、<code>latch<wbr>Buffer</code>、<code>do<wbr>Composition</code></td>
+<td>图层过多、HWC 无法合成回落 GPU</td>
+</tr>
+<tr>
+<td>HWC / 显示</td>
+<td><code>set</code> / <code>present</code></td>
+<td>刷新率切换、HDR/色彩管线、面板延迟</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>落地方案</strong></p>
+<ol>
+<li>线下用 Perfetto 打开 <code>gfx / view / wm / hwui / sf / binder</code> 标签，抓一段稳定复现的滑动，按帧对齐各线程 slice。</li>
+<li>线上在 App 侧生成 <code>frameId</code>（<code>Choreographer</code> 帧序号 + 时间戳），与自研的帧监控上报；SF/HWC 段只在灰度设备用 <code>atrace</code> 抽样采集。</li>
+<li>指标定义：<strong>慢帧率 = 慢帧数 / 总帧数</strong>（按刷新率动态阈值）、各段耗时 P90、<code>queueBuffer</code> 到 <code>acquireBuffer</code> 的排队时延、HWC 合成层占比。</li>
+<li>归因规则：App 段超预算 → 查主线程；RenderThread 超 → 查绘制指令与纹理；BufferQueue 排队 → 查生产/消费节奏；SF 段超 → 查图层数与 HWC fallback。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>厂商 ROM 对 SF/HWC 的实现差异大，线上不要直接对齐绝对值，按机型分档看相对变化。</li>
+<li><code>SurfaceView</code> 有独立 Surface 与 BufferQueue，不在主窗口链路上；截图/录制需要单独处理（否则抓到空洞）。</li>
+<li><code>atrace</code>/Perfetto 本身有开销，只能线下或低采样灰度；线上以 App 侧轻量指标为主。</li>
+<li>两路 VSYNC 信号：App 侧 <code>DisplayEventReceiver</code> 驱动 <code>doFrame</code>，SF 侧 <code>EventThread</code> 驱动 <code>refresh</code>，二者相位可以有 <code>phase offset</code>（<code>sf vsync offset</code>），不是同一个时刻。</li>
+</ul>
+<p><strong>失败案例</strong>：Logcat 持续 <code>Skipped 47 frames</code>，团队集中优化主线程布局却无效；Perfetto 显示 App 与 RenderThread 都很快，瓶颈是<strong>图层数过多导致 HWC 回落 GPU 合成</strong>，SF 的 <code>doComposition</code> 单帧 30ms。修复是合并悬浮层与减少半透明叠加。</p>
+<blockquote>
+<p>追问：VSYNC 到底在哪个环节起作用？—— 两次：App 侧由 <code>DisplayEventReceiver</code> 的 VSYNC-app 触发 <code>Choreographer.doFrame</code>（开始生产一帧）；SF 侧由 VSYNC-sf 触发 <code>handleMessageRefresh</code>（开始消费与合成）。两者错开一个 offset，保证 App 画完时 SF 正好有 buffer 可拿。</p>
+</blockquote>
+<h4 id="a-q03--art--gc把运行时层纳入内存治理体系">A-Q03 · ART / GC：把"运行时层"纳入内存治理体系</h4>
+<p><strong>结论</strong>：GC 决定的是"抖动与暂停"的口径，不是内存总量；治理体系必须把分配速率、GC 暂停与堆口径一起看。</p>
+<p><strong>ART GC 的演进（面试要能说出阶段差异）</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>特点</th>
+<th>工程含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Dalvik</td>
+<td>基本 Stop-The-World、标记-清除，暂停长</td>
+<td>老设备上频繁 GC 直接掉帧</td>
+</tr>
+<tr>
+<td>ART 5.x</td>
+<td>AOT + 并发标记、分代雏形，引入 <code>Heap<wbr>Task<wbr>Daemon</code></td>
+<td>编译期换运行期，安装变慢</td>
+</tr>
+<tr>
+<td>ART 8.x</td>
+<td><strong>CC（Concurrent Copying）</strong> + 读屏障，暂停大幅缩短</td>
+<td>大堆下仍可能有较长并发阶段</td>
+</tr>
+<tr>
+<td>ART 10+</td>
+<td>分代 CC，年轻代 minor GC 更快</td>
+<td>高频小对象主要触发 minor GC，抖动更隐蔽</td>
+</tr>
+<tr>
+<td>现代</td>
+<td>JIT + Profile 引导 AOT（Baseline Profile）、<code>Native<wbr>Allocation<wbr>Registry</code> 管 native 内存</td>
+<td>启动路径可预编译；Bitmap 像素多在 native</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>落地方案（内存治理的运行时层）</strong></p>
+<ol>
+<li>指标四组：<strong>堆口径</strong>（Java Heap / Native Heap / Graphics / PSS）、<strong>分配速率</strong>（MB/s，按页面与线程）、<strong>GC 次数与暂停</strong>（minor/major、总暂停时长、单次 P99）、<strong>泄漏与回收</strong>（LeakCanary 引用链、GC 后 retained）。</li>
+<li>工具：<code>Perfetto heapprofd</code> 看 native 分配栈、Profiler/Allocation Tracking 看 Java 分配、<code>dumpsys meminfo</code> 看 PSS 与 <code>Views/Activities</code>、<code>Debug.getMemoryInfo()</code> 做线上轻量采集。</li>
+<li>归因规则：分配速率高 + minor GC 频繁 → 抖动型（查 <code>onDraw</code>/rebind/字符串拼接）；PSS 持续上涨不回落 → 泄漏或缓存无上限；Native/Graphics 高而 Java Heap 低 → 大图/纹理/so。</li>
+<li>治理：对象池与复用（<code>Message</code>、<code>inBitmap</code>、ViewHolder）、避免在绘制路径分配、缓存按 <code>onTrimMemory</code> 分级回收、<code>ReferenceQueue</code> 做泄漏监控。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>不同 Android 版本的 GC 实现差异大，指标必须<strong>按版本与机型分档</strong>，跨版本直接对比会得出错误结论。</li>
+<li>不要依赖 <code>System.gc()</code>（ART 不保证立即执行，主动调用反而可能制造暂停）。</li>
+<li><code>NativeAllocationRegistry</code> 让 Bitmap 像素在 native，"Java Heap 不高"不等于"内存没问题"。</li>
+<li>逃逸分析/标量替换可能消除分配，优化效果要在目标 ART 版本上实测，不能照搬 JVM 经验。</li>
+</ul>
+<p><strong>失败案例</strong>：某版本列表滑动掉帧但 PSS 平稳，团队一直查内存泄漏；最终用分配跟踪发现 <code>onBindViewHolder</code> 里每次 <code>SimpleDateFormat</code> + 字符串拼接，分配速率 12MB/s，minor GC 频繁。改为复用 + 预格式化后慢帧率下降一半。</p>
+<blockquote>
+<p>追问：AOT / JIT / Baseline Profile 与 GC 有什么关系？—— 编译策略影响执行速度与分配行为（内联与逃逸分析可减少临时对象）；更重要的是 JIT 预热期本身有编译线程与额外分配，Baseline Profile 把启动路径提前 AOT，间接减少了预热期的抖动。</p>
+</blockquote>
+<h4 id="a-q04--zygote-与系统启动把进程创建纳入启动体系">A-Q04 · Zygote 与系统启动：把"进程创建"纳入启动体系</h4>
+<p><strong>结论</strong>：冷启动第一段（进程创建）不受应用代码控制，但<strong>可度量、可通过进程模型设计间接影响</strong>；体系上要把它独立成一段，不要和 Application 初始化混在一起。</p>
+<p><strong>链路</strong></p>
+<pre><code>init → zygote（preload framework 类/资源/共享库）→ fork system_server → 启动 AMS/WMS/PMS …
+点击图标 → Launcher → AMS/ATMS → ZygoteProcess.forkAndSpecialize()
+        → ActivityThread.main() → Looper.prepareMainLooper() → handleBindApplication()
+        → installContentProviders → Application.onCreate → 首个 Activity → 首帧
+</code></pre>
+<p><strong>为什么 fork 而不是 exec</strong></p>
+<ul>
+<li>Zygote 启动时 <code>preload()</code> 已把 framework 类、常用资源、共享库加载进内存；fork 后子进程通过<strong>写时复制（COW）</strong>共享这些只读页，省掉每个 App 重新加载几千个类的成本。</li>
+<li><code>execve</code> 会<strong>替换整个进程映像</strong>，预加载全部作废，每个 App 都要重新做一遍类加载与资源初始化。</li>
+<li>附带收益：fork 出的进程天然继承已初始化的虚拟机堆与 JIT 相关结构，启动更快；<code>specialize</code> 阶段再设置 UID/进程名/数据目录等身份信息。</li>
+</ul>
+<p><strong>落地方案</strong></p>
+<ol>
+<li>启动分段：<code>T0 点击 → T1 进程创建 → T2 Application 初始化 → T3 首帧 → T4 可交互</code>，各自有独立埋点与负责人。</li>
+<li>度量：<code>am start -W</code> 的 <code>WaitTime/TotalTime</code> 与 Logcat <code>Displayed</code>、<code>Fully drawn</code> 的差值反映前段；线上用 <code>Process.getStartUptimeMillis()</code>（API 24+）与首帧时间差算"进程创建 + Application"。</li>
+<li>应用可影响的项：减少 <code>MultiDex</code> 二次 dex 加载、合并/延迟 ContentProvider 初始化、减少 Application 里的类加载、Baseline Profile 预编译启动路径。</li>
+<li>进程模型评审：新增进程意味着<strong>再来一次 fork + 再初始化一遍 SDK</strong>，要把 PSS、后台唤醒数与启动耗时一并纳入评审。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>应用改不了 Zygote 本身；<code>Zygote</code> 预加载内容由系统版本决定，指标要按系统版本分档。</li>
+<li>多进程架构（推送/WebView/播放器）能隔离崩溃与内存，但代价是 PSS 上升、初始化重复、跨进程通信复杂度。</li>
+<li>厂商定制的"进程预热/保活"会污染启动口径，线上报表要标注"是否命中厂商预热"。</li>
+</ul>
+<p><strong>失败案例</strong>：为隔离 WebView 崩溃新增 <code>:web</code> 进程后，主进程启动耗时没变化，但整包 PSS 增加约 30MB、后台唤醒次数翻倍（三方 SDK 在每个进程各初始化一次），最终通过 <code>App Startup</code> + 按进程裁剪初始化收敛。</p>
+<blockquote>
+<p>追问：为什么不让所有 App 共用一个进程？—— UID/权限隔离、崩溃隔离、内存回收粒度，以及安全沙盒模型；fork 共享的是只读页，一旦写入就各自 COW，天然支持"共享只读、隔离可写"。</p>
+</blockquote>
+<h4 id="a-q05--ams--lmk进程分级与可恢复优先于保活">A-Q05 · AMS / LMK：进程分级与"可恢复"优先于"保活"</h4>
+<p><strong>结论</strong>：<code>oom_adj</code> 决定谁先被杀；体系设计的目标不是"不被杀"，而是"<strong>被杀后无感恢复</strong>"。</p>
+<p><strong>adj 分级（<code>ProcessList</code>，数值越小越重要）</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>级别</th>
+<th>典型 adj</th>
+<th>场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>前台</td>
+<td>0</td>
+<td>当前 resumed Activity / 前台服务</td>
+</tr>
+<tr>
+<td>可见</td>
+<td>100</td>
+<td>可见但不可交互（如对话框后的 Activity）</td>
+</tr>
+<tr>
+<td>服务</td>
+<td>500</td>
+<td>后台 Service</td>
+</tr>
+<tr>
+<td>Home / Previous</td>
+<td>600 / 700</td>
+<td>桌面、上一个 Activity</td>
+</tr>
+<tr>
+<td>Cached</td>
+<td>900~999</td>
+<td>后台无活动组件，按 LRU 递增</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>LMK / lmkd</strong>：Android 9 起 <code>lmkd</code> 是用户态守护进程，依据 <code>minfree</code> 水位、内存压力（含 PSI，Pressure Stall Information）选<strong>最高 adj</strong> 的进程回收；厂商 ROM 常叠加自己的清理策略。</p>
+<p><strong>落地方案</strong></p>
+<ol>
+<li><strong>进程分级</strong>：主进程（UI + 核心业务）/ 可选独立进程（播放器、WebView、推送），明确每个进程的职责、可恢复状态与最大内存预算。</li>
+<li><strong>状态可恢复</strong>：瞬态 UI 用 <code>onSaveInstanceState</code>/<code>SavedStateHandle</code>，业务数据落 Room/DataStore，后台任务用 WorkManager（进程被杀后可恢复），跨进程状态放持久化而不是内存单例。</li>
+<li><strong>指标</strong>：按 adj 分档的被杀率、后台存活时长分布、恢复成功率（回到原页面且数据一致）、冷启动占比、后台唤醒次数与耗电。</li>
+<li><strong>兜底</strong>：进程重启后的"脏状态"清理（半写文件、未提交事务、推送 token 重注册），启动时校验并自愈。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>前台服务能抬高优先级，但 Android 8/12/14 逐级收紧后台启动与 FGS 类型，且必须给用户可见通知；靠"双进程互拉 / 无声通知 / 一像素 Activity"保活既是合规风险也是功耗风险。</li>
+<li>厂商白名单不可控，指标要按品牌/ROM 分档，不要把"某品牌被杀率高"当全局问题。</li>
+<li>多进程保活反而增加内存压力，可能让主进程更容易被回收。</li>
+</ul>
+<p><strong>失败案例</strong>：某 App 用双进程互拉 + 常驻 Service 做"消息必达"，Android 8+ 后台限制后存活率没提升，耗电投诉上涨；改造为"厂商推送通道 + FCM/统一推送 + WorkManager 兜底拉取 + 进程被杀后按 session 恢复"，到达率反而更稳且合规。</p>
+<blockquote>
+<p>追问：为什么 adj 越低越不容易被杀？—— <code>lmkd</code> 从最不重要的（adj 最大）开始回收，直到内存水位回到阈值；foreground/visible 直接关联用户当前感知，系统优先保留。</p>
+</blockquote></div></details>
+<details class="q" id="a2-性能与稳定性体系q06q11"><summary><span class="qt">A.2 性能与稳定性体系（Q06~Q11）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q06--掉帧归因体系采集归因防劣化三层">A-Q06 · 掉帧归因体系：采集、归因、防劣化三层</h4>
+<p><strong>结论</strong>：一套能用的体系 = <strong>轻量采集层</strong>（发现）+ <strong>分段归因层</strong>（定位）+ <strong>防劣化层</strong>（不让问题回来）；只做监控不做门禁，优化成果两个版本就会被吃掉。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>组件</th>
+<th>产出</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>采集</td>
+<td><code>Choreographer</code> 帧间隔、Looper 慢消息、<code>Frame<wbr>Metrics<wbr>Aggregator</code>（灰度）、Perfetto（线下）</td>
+<td>慢帧数、帧耗时分布、慢消息栈</td>
+</tr>
+<tr>
+<td>归因</td>
+<td>五段模型（App / RenderThread / BufferQueue / SF / HWC，见 A-Q02）+ 采样抓栈 + <code>frame<wbr>Id</code> 串联</td>
+<td>每帧卡在哪一段、热点方法</td>
+</tr>
+<tr>
+<td>防劣化</td>
+<td>Macrobenchmark 基线、CI 体积/性能门禁、版本灰度对照、指标保鲜</td>
+<td>回归拦截、收益验证</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>指标定义（口径必须写进文档）</strong></p>
+<ul>
+<li>帧预算 <code>budget = 1000 / refreshRate</code>（60Hz 16.67 / 90Hz 11.11 / 120Hz 8.33ms），<strong>按设备动态计算</strong>。</li>
+<li><code>慢帧率 = 慢帧数(&gt;2×budget) / 总帧数</code>；<code>冻结帧 = &gt; 700ms 的帧</code>；<code>严重卡顿率 = 严重帧数 / 会话数</code>。</li>
+<li>报 <strong>P50/P90/P99 帧耗时 + 慢帧率 + 冻结帧率</strong>，并按机型档（低/中/高）、刷新率、页面分维度；<strong>不要只报平均 FPS</strong>（均值掩盖长尾）。</li>
+<li>归因规则：App 段超 → 主线程；RenderThread 超 → 绘制指令/纹理；BufferQueue 排队 → 生产消费节奏；SF 段超 → 图层数/HWC fallback。</li>
+</ul>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>线上常驻 <code>FrameCallback</code>/<code>Looper Printer</code> 本身有开销，要按用户/会话采样；Perfetto 仅线下或低采样灰度。</li>
+<li>厂商 ROM 的 SF/HWC 实现差异大，跨机型不要比绝对值，比同机型的版本差异。</li>
+<li>指标保鲜：刷新率分布变化、系统升级、页面改版都会让历史基线失效，每季度重校准阈值与机型分档。</li>
+</ul>
+<p><strong>失败案例</strong>：团队用"平均 FPS 58"证明优化成功，但用户投诉"偶尔卡一下"；换成慢帧率 + P99 后发现长尾从 120ms 涨到 400ms（一次图片解码改到主线程）。</p>
+<blockquote>
+<p>追问：怎么证明一次优化真的有效？—— 同机型档、同刷新率、同路径的<strong>灰度组 vs 对照组</strong>，看慢帧率与 P90 的变化，并观察至少一个完整发布周期；同时确认没有把耗时转移到别的段（如主线程快了但 RenderThread 变慢）。</p>
+</blockquote>
+<h4 id="a-q07--端侧-apm-体系六层架构与-sdk-自稳">A-Q07 · 端侧 APM 体系：六层架构与 SDK 自稳</h4>
+<p><strong>结论</strong>：APM 的难点不是"采到数据"，而是<strong>低成本、不打扰宿主、能闭环</strong>；监控 SDK 自己崩了就是最严重的故障。</p>
+<p><strong>六层架构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>职责</th>
+<th>关键设计</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>① 采集</td>
+<td>崩溃/ANR/卡顿/启动/网络/内存/页面轨迹</td>
+<td>统一 <code>trace<wbr>Id</code>、事件时间戳、页面栈与用户态上下文</td>
+</tr>
+<tr>
+<td>② 端侧处理</td>
+<td>采样、聚合、脱敏、裁剪、缓存</td>
+<td>主线程零 I/O；写文件走串行队列；限流与去重</td>
+</tr>
+<tr>
+<td>③ 上报</td>
+<td>批量、压缩、重试、弱网、时机</td>
+<td>WiFi/充电/次日批量；失败指数退避，禁止重试风暴</td>
+</tr>
+<tr>
+<td>④ 接入与存储</td>
+<td>鉴权、限流、分区、冷热分层</td>
+<td>按 app/版本/机型/会话维度建索引</td>
+</tr>
+<tr>
+<td>⑤ 聚合与告警</td>
+<td>分位数、维度下钻、突增检测、降噪</td>
+<td>分母明确、同环比、灰度组对照、告警收敛与值班</td>
+</tr>
+<tr>
+<td>⑥ 闭环</td>
+<td>归因、工单、灰度验证、回归</td>
+<td>每类问题有 owner、SLA 与复盘模板</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>核心口径举例</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>定义</th>
+<th>常见坑</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>崩溃率</td>
+<td>崩溃<strong>设备数 / 活跃设备数</strong>（或按会话，须二选一并固定）</td>
+<td>分母用"启动次数"会让高频用户放大问题</td>
+</tr>
+<tr>
+<td>ANR 率</td>
+<td>ANR 设备数 / 活跃设备数</td>
+<td>与崩溃率混算、后台 ANR 未分档</td>
+</tr>
+<tr>
+<td>启动耗时</td>
+<td>冷启动 P50/P90 到<strong>可交互</strong>（不是 <code>Displayed</code>）</td>
+<td>未区分冷暖、未排除厂商预热</td>
+</tr>
+<tr>
+<td>网络成功率</td>
+<td>业务成功数 / 请求总数</td>
+<td>把"用户主动取消"算失败</td>
+</tr>
+<tr>
+<td>慢帧率</td>
+<td>慢帧数 / 总帧数</td>
+<td>阈值写死 16.6ms，高刷误判</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li><strong>SDK 自稳</strong>四条：异步/延迟初始化（不抢冷启动关键路径）、所有 I/O 在自有线程、异常全隔离（try/catch 包住每个采集点）、自身有熔断（队列超限即丢弃低优先级事件）。</li>
+<li>成本：上报流量与存储、采集对 CPU/电量的影响、冷启动增量；要按事件重要度分级采样（崩溃 100%、卡顿 1%~5%、trace 更低）。</li>
+<li>隐私合规：设备标识、页面参数、日志必须脱敏；按个保法/GDPR 做最小必要采集与用户授权，跨境数据要单独评估。</li>
+<li>跨端口径：Android/iOS/Flutter 对"启动完成""崩溃"定义不同，要在指标字典里逐条对齐，否则大盘无法比较。</li>
+</ul>
+<p><strong>失败案例</strong>：某 APM SDK 在 <code>Application.onCreate</code> 同步初始化并读取全量日志文件，导致低端机冷启动增加 400ms、偶发 ANR；后改为 <code>App Startup</code> 延迟 + 后台线程分批处理 + 队列限流。</p>
+<blockquote>
+<p>追问：怎么保证"监控不会拖垮宿主"？—— 把 SDK 当成一个有 SLO 的独立子系统：定义它自己的 CPU/内存/启动增量上限，在灰度里对照观测；任何采集异常都不得冒泡到业务，且要有全局开关能一键关闭。</p>
+</blockquote>
+<h4 id="a-q08--native-崩溃tombstone-里有什么符号化怎么做">A-Q08 · Native 崩溃：tombstone 里有什么，符号化怎么做</h4>
+<p><strong>结论</strong>：Java 崩溃有完整托管栈，Native 崩溃只有寄存器与地址；体系的核心是<strong>符号化流水线 + 分组归因</strong>。</p>
+<p><strong>tombstone 的关键内容</strong>（<code>/data/tombstones/tombstone_XX</code>）</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>段</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>头</td>
+<td><code>pid/<wbr>tid/<wbr>uid</code>、进程名、ABI、<code>signal (SIGSEGV, code 1, fault addr 0x…)</code></td>
+</tr>
+<tr>
+<td>寄存器</td>
+<td>各寄存器值（arm64: x0~x30, sp, lr, pc）</td>
+</tr>
+<tr>
+<td>backtrace</td>
+<td><code>#00 pc 00000000000123a4 /<wbr>data/<wbr>app/<wbr>.<wbr>.<wbr>.<wbr>/<wbr>libfoo.<wbr>so (foo_<wbr>func+24)</code> 等</td>
+</tr>
+<tr>
+<td>memory map</td>
+<td>各 so/堆/栈的映射区间（可用来算偏移所属模块）</td>
+</tr>
+<tr>
+<td>其它</td>
+<td>open files、logcat 片段、线程列表、部分版本含 <code>abort message</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>采集链路</strong>：信号 → <code>debuggerd</code> / <code>crash_dump64/32</code> 通过 ptrace 抓寄存器与栈 → 写 tombstone → 写 DropBox → AMS 弹出崩溃流程；App 自身也可注册 signal handler 补充上下文（但要注意与系统 debuggerd 的兼容与可重入安全）。</p>
+<p><strong>符号化</strong></p>
+<pre><code class="language-bash">$ANDROID_NDK_HOME/ndk-stack -sym app/build/intermediates/merged_native_libs/release/out/lib/arm64-v8a \
+                             -dump tombstone_09                       # 整份栈
+aarch64-linux-android-addr2line -Cfipe libfoo.so 0x123a4              # 单个地址
+</code></pre>
+<ul>
+<li>必须保留<strong>带符号（unstripped）so</strong> 并与 APK 里的 so 按 <code>Build ID</code> 对齐；发布流水线按版本归档符号表，否则栈就是一串地址。</li>
+<li>常见信号：<code>SIGSEGV</code>（空指针/野指针/use-after-free）、<code>SIGABRT</code>（assert/abort/<code>__fortify_fail</code>）、<code>SIGBUS</code>（对齐/映射异常）、<code>SIGILL</code>、<code>SIGFPE</code>、栈溢出、以及 OOM 前的 <code>malloc</code> 失败。</li>
+</ul>
+<p><strong>体系化</strong></p>
+<ol>
+<li>分组：按 <code>signal + so 名 + 栈顶符号 + ABI</code> 聚类，避免同一 bug 拆成几千条。</li>
+<li>维度：版本、ABI、机型/ROM、so 版本（三方 SDK）、前后台、灰度组。</li>
+<li>止损：崩溃率突增自动告警 → 定位到某个 so/版本 → 关开关或回滚 → 补丁/热修需评估合规性。</li>
+<li>深度排查：可复现时用 <code>ASan</code>/<code>HWASan</code>/<code>UBSan</code>、<code>malloc_debug</code>、<code>heapprofd</code>；三方 so 无符号时要求供应商提供符号表或降级版本。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>栈被破坏、编译器优化（尾调用/内联）、<code>strip</code> 后无符号会让 backtrace 不完整；有时连 tombstone 都写不出来（进程被强杀、信号被其它 SDK 拦截）。</li>
+<li>32/64 位、NDK 版本、C++ ABI（<code>libc++</code> 版本）差异会导致"同一代码只在一个 ABI 崩"。</li>
+<li>多个 SDK 都注册 signal handler 时会互相覆盖，采集到的现场可能不是第一现场。</li>
+</ul>
+<p><strong>失败案例</strong>：升级 NDK 后某 native 库崩溃率从 0.02% 升到 0.8%，栈顶全是 <code>???</code>；按 Build ID 对齐符号后发现是结构体对齐变化 + 跨 so 传递对象布局不一致，回退 NDK 并加 ABI 契约单测后恢复。</p>
+<blockquote>
+<p>追问：Java 崩溃与 Native 崩溃在采集上最大差别是什么？—— 前者有异常类型与完整托管栈、可直接聚合；后者依赖寄存器/内存映射 + 外部符号表还原，且缺少"异常消息"这类语义信息，必须先建符号化流水线才有分析价值。</p>
+</blockquote>
+<h4 id="a-q09--启动优化体系度量治理防劣化兜底">A-Q09 · 启动优化体系：度量、治理、防劣化、兜底</h4>
+<p><strong>结论</strong>：启动优化是<strong>长期体系</strong>而非一次性专项；四块缺一都会反弹。</p>
+<p><strong>① 度量</strong></p>
+<ul>
+<li>冷 / 温 / 热分别定义（进程是否存在、Activity 是否重建、是否命中缓存）；终点用<strong>业务可交互</strong>（<code>Fully drawn</code>）而不是 <code>Displayed</code>。</li>
+<li>分段：<code>T0 点击 → T1 进程创建 → T2 Application → T3 首帧 → T4 可交互</code>，每段有 owner 与基线。</li>
+<li>报 P50/P90，按机型档、系统版本、是否首次安装（无 Baseline Profile）、是否厂商预热分组。</li>
+</ul>
+<p><strong>② 治理</strong></p>
+<ul>
+<li><strong>任务拓扑</strong>：把所有初始化画成 DAG，标注依赖、线程、是否必须在首屏前完成；用关键路径（critical path）找真正影响启动的任务，而不是"平均地优化每一个"。</li>
+<li>手段与代价表：并行化（依赖写错会死锁）、延迟/IdleHandler（时机不确定）、Provider 合并成 <code>App Startup</code>（三方 SDK 适配）、首屏数据缓存（一致性）、Baseline Profile（需持续重采集）、布局压平（可读性）。</li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>手段</th>
+<th>适用</th>
+<th>主要风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DAG 并行</td>
+<td>无依赖的初始化</td>
+<td>隐式依赖被破坏</td>
+</tr>
+<tr>
+<td>延迟到首帧后</td>
+<td>非首屏必需 SDK</td>
+<td>用户快速进入该入口时未初始化</td>
+</tr>
+<tr>
+<td>按需初始化</td>
+<td>低频功能</td>
+<td>首次进入该功能的耗时转移</td>
+</tr>
+<tr>
+<td>Baseline Profile</td>
+<td>启动/关键页面</td>
+<td>profile 过期、渠道差异</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>③ 防劣化</strong></p>
+<ul>
+<li>Macrobenchmark 纳入 CI，按 <code>CompilationMode.Partial/None</code> 分别跑；每个模块启动时长大盘 + 超预算 PR 阻断。</li>
+<li>版本灰度对照：新版本与旧版本在同机型档比 P90；收益要能复现，不能只报一次实验数据。</li>
+</ul>
+<p><strong>④ 兜底</strong></p>
+<ul>
+<li>全局开关能一键回退"延迟初始化/并行化"策略；关键 SDK 加"用到时确保已初始化"的幂等保障（<code>ensureInitialized()</code>），避免延迟带来的空指针。</li>
+</ul>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>系统侧（Zygote fork、厂商预热、首次安装无 AOT）不受应用控制，指标要标注口径。</li>
+<li>首屏数据依赖网络时，端侧优化有天花板（需服务端/CDN 协同）。</li>
+<li>把耗时从启动挪到"首次点击某功能"只是<strong>转移</strong>不是消除，需要跟踪功能内首帧耗时。</li>
+</ul>
+<p><strong>失败案例</strong>：把全部三方 SDK 延迟到 <code>IdleHandler</code>，实验室启动快了 350ms；灰度后"分享/推送点击崩"上涨，因为用户在空闲回调前就点了入口。修复是给每个 SDK 加 <code>ensureInitialized()</code> 懒加载闸门。</p>
+<blockquote>
+<p>追问：为什么关键路径分析比"把所有任务都优化一遍"有效？—— 启动总时长由 DAG 上最长路径决定，非关键路径上的任务只要不抢主线程资源就不影响 T4；平均用力会把工程预算浪费在不影响指标的地方，还引入更多延迟初始化风险。</p>
+</blockquote>
+<h4 id="a-q10--内存治理体系oom-归因树与采样-hprof">A-Q10 · 内存治理体系：OOM 归因树与采样 hprof</h4>
+<p><strong>结论</strong>：OOM 的崩溃栈几乎永远不是真凶（它只是"最后一次分配失败"的位置）；体系要做到<strong>水位可观测 + 归因树 + 防劣化</strong>。</p>
+<p><strong>四层</strong></p>
+<ol>
+<li>口径：Java Heap / Native Heap / Graphics / PSS / <code>Private Dirty</code>，以及分配速率、GC 暂停、<code>Views/Activities</code> 计数。</li>
+<li>采集：线上轻量（<code>Debug.getMemoryInfo</code> + 页面轨迹 + 大图尺寸分布）、灰度 hprof 采样、线下 <code>heapprofd</code>/Profiler/MAT/LeakCanary。</li>
+<li>归因树：</li>
+</ol>
+<pre><code>内存异常
+├─ Java 堆耗尽        → hprof dominator tree（大集合/缓存/未释放监听）
+├─ Native / Graphics  → Bitmap 像素、纹理、WebView/视频、so malloc（heapprofd）
+├─ 泄漏               → LeakCanary 引用链、Activities 计数不回落
+├─ 抖动               → 分配速率高 + minor GC 频繁（onDraw/rebind 分配）
+├─ 非堆资源           → fd 耗尽(EMFILE)、线程数上限、SQLite 页缓存
+└─ 多进程/外部        → 独立进程 WebView/播放器、厂商内存上限
+</code></pre>
+<ol start="4">
+<li>治理与防劣化：内存预算按模块切分、CI 大图/静态集合检查、<code>onTrimMemory</code> 分级释放、灰度版本 PSS 对照、低端机专项。</li>
+</ol>
+<p><strong>现场信息清单</strong>：崩溃前 N 秒的内存水位曲线、当前页面与最近 5 个页面、最近加载的图片 URL/尺寸、进程 adj 与前后台状态、是否刚从后台回前台、设备总内存与低内存标志。</p>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>不同 Android 版本 Bitmap 像素位置不同（API 26 前后），跨版本比 Java Heap 会误判。</li>
+<li><strong>hprof 采集会冻结进程</strong>（有 STW 风险），线上只能低采样 + 裁剪 + 仅在灰度/WiFi 下做，且要脱敏（可能含用户数据）。</li>
+<li>厂商对单进程内存上限、<code>lmkd</code> 水位的定制差异大，指标要按 ROM 分档。</li>
+<li><code>largeHeap</code> 只抬高上限、延长 GC，不解决泄漏，不应作为治理手段。</li>
+</ul>
+<p><strong>失败案例</strong>：OOM 崩溃栈集中在一个 16KB 的字符串分配，团队反复优化该处无效；水位曲线显示 Graphics 在崩溃前 3 秒从 80MB 涨到 400MB，最终定位是活动页一次性解码多张原图且未下采样。</p>
+<blockquote>
+<p>追问：怎么让 hprof 采集不变成新的故障？—— 限定采样率与触发条件（仅 PSS 超阈值 + WiFi + 充电 + 后台），在独立进程解析/裁剪，只上传对象图摘要；采集失败一律静默，禁止重试。</p>
+</blockquote>
+<h4 id="a-q11--包体积体系四口径治理矩阵与-ci-门禁">A-Q11 · 包体积体系：四口径、治理矩阵与 CI 门禁</h4>
+<p><strong>结论</strong>：包体积治理的关键是<strong>统一口径 + 自动化防劣化</strong>；只做一次瘦身，两个版本后必然反弹。</p>
+<p><strong>四个口径</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>口径</th>
+<th>含义</th>
+<th>度量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>构建产物</td>
+<td>APK / AAB 文件体积</td>
+<td><code>apkanalyzer</code>、CI 产物</td>
+</tr>
+<tr>
+<td>下载体积</td>
+<td>用户实际下载（Play 按密度/ABI/语言拆分 + 压缩）</td>
+<td>Play Console / bundletool</td>
+</tr>
+<tr>
+<td>安装后占用</td>
+<td>oat/vdex、so 解压、数据目录</td>
+<td>设备实测</td>
+</tr>
+<tr>
+<td>运行内存</td>
+<td>dex/so/资源常驻与峰值</td>
+<td><code>dumpsys meminfo</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>治理矩阵（按 ROI 排序）</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>手段</th>
+<th>收益</th>
+<th>风险</th>
+<th>优先级</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>R8 full + <code>shrink<wbr>Resources</code>、依赖去重</td>
+<td>高</td>
+<td>keep 规则/反射回归</td>
+<td>P0</td>
+</tr>
+<tr>
+<td><code>abi<wbr>Filters</code> 收敛、so strip</td>
+<td>高</td>
+<td>32 位设备兼容</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>图片 WebP/AVIF、VectorDrawable</td>
+<td>高</td>
+<td>解码兼容、生僻资源</td>
+<td>P0</td>
+</tr>
+<tr>
+<td>AAB / Play 分发、Dynamic Feature</td>
+<td>中高</td>
+<td>仅 Play、下载失败兜底</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>资源/语言过滤、字体子集化</td>
+<td>中</td>
+<td>多语言/生僻字缺字</td>
+<td>P1</td>
+</tr>
+<tr>
+<td>资源混淆、动态下发非代码资源</td>
+<td>中低</td>
+<td>排查成本、合规</td>
+<td>P2</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>防劣化机制</strong></p>
+<ol>
+<li>CI 每次构建输出 <code>apkanalyzer</code> 报告与<strong>逐文件 diff</strong>，按模块设体积预算；新增文件超阈值需评审或 PR 阻断。</li>
+<li>每个依赖变更（尤其三方 SDK）自动跑体积 diff，把"传了 4 个 ABI 的 so / 全套语言资源"这类问题挡在合入前。</li>
+<li>报表按渠道、ABI、密度分别出数；收益表述必须带口径与机型条件。</li>
+<li>定期回归：R8 规则变更、so 升级、Android 15+ 的 <strong>16KB page size</strong> 对齐要求都要进回归清单。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>国内多渠道包没有 Play 的 AAB 拆分，需要自建分发/分包方案；Dynamic Feature 要处理下载失败、离线可用与卸载。</li>
+<li>资源混淆会抬高崩溃/埋点排查成本，需要 mapping 与工具链配套。</li>
+<li>把功能挪到动态模块只是<strong>转移首包体积</strong>，用户用到时仍要下载，体验指标要一起看。</li>
+</ul>
+<p><strong>失败案例</strong>：一次广告 SDK 升级引入 4 个 ABI 的 so 与 60 种语言资源，包体涨 18MB；因无 CI 门禁，两个版本后才从应用商店评论发现。之后加了"依赖体积 diff + 阈值阻断"，同类问题在合入阶段被拦截。</p>
+<blockquote>
+<p>追问：怎么给优化项排优先级？—— 用 <code>预期收益(MB 或 %) ÷ (工程成本 + 回归风险)</code> 排序，先做低风险高收益（R8/ABI/图片），再做需要配套工具链的（资源混淆/动态模块），并把防劣化门禁作为第一优先级，因为它保证其它收益不流失。</p>
+</blockquote></div></details>
+<details class="q" id="a3-架构与技术演进q12q18"><summary><span class="qt">A.3 架构与技术演进（Q12~Q18）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q12--插件化--热修复--动态化演进路线与不可逆决策点">A-Q12 · 插件化 / 热修复 / 动态化：演进路线与不可逆决策点</h4>
+<p><strong>结论</strong>：三者解决的是<strong>不同问题</strong>，边界由"系统是否校验、代码能否下发、合规与维护成本"共同决定；今天的首选已不是自研插件框架。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>插件化</th>
+<th>热修复</th>
+<th>动态化（H5/RN/Flutter/小程序）</th>
+<th>官方 AAB Dynamic Feature</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>目标</td>
+<td>加载未安装的完整模块</td>
+<td>修线上 bug</td>
+<td>业务页面/逻辑动态发版</td>
+<td>按需交付原生模块</td>
+</tr>
+<tr>
+<td>新增四大组件</td>
+<td>需占位/hook</td>
+<td><strong>不能</strong></td>
+<td>容器自身承载</td>
+<td>系统支持</td>
+</tr>
+<tr>
+<td>即时生效</td>
+<td>部分</td>
+<td>类替换需重启</td>
+<td>是</td>
+<td>需下载安装</td>
+</tr>
+<tr>
+<td>系统版本适配</td>
+<td>每代都要（非 SDK 限制）</td>
+<td>ART 版本耦合</td>
+<td>引擎适配</td>
+<td>系统/商店原生</td>
+</tr>
+<tr>
+<td>合规风险</td>
+<td>高（下发可执行代码）</td>
+<td>高</td>
+<td>中（按商店政策）</td>
+<td>低</td>
+</tr>
+<tr>
+<td>维护成本</td>
+<td>很高（专职框架团队）</td>
+<td>中</td>
+<td>中（容器 + 桥）</td>
+<td>低</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>演进逻辑</strong>：早期"拆 dex + 占位 Activity"是为了绕开 65536 方法数与发版周期 → 系统收紧隐藏 API 与后台启动后，hook 成本骤升 → 热修复退化为"只修 bug 且需灰度回滚" → 业务动态发版交给跨端容器 + Feature Flag → 原生模块化交付交给 AAB / Dynamic Feature。</p>
+<p><strong>决策框架（先问约束再答）</strong></p>
+<ol>
+<li>规模：真的有几十个独立团队、需要独立发版吗？没有就别自研插件框架。</li>
+<li>约束：是否必须新增组件/权限？是否允许下发可执行代码（商店政策）？能投入几个专人长期维护？</li>
+<li>目标：降发版周期、修崩溃、还是减小首包？三者对应不同方案。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>不可逆决策点：一旦业务代码直接依赖插件框架的 <code>ClassLoader</code>/资源 API、或把路由/组件生命周期绑死在占位 Activity 上，迁移成本极高；必须把这些耦合收敛在<strong>适配层</strong>，业务只依赖抽象接口。</li>
+<li>隐藏 API（API 28 起灰/黑名单）、后台启动 Activity 限制（API 29+）、FGS 类型（API 34）、加固与 R8 都会打断 hook 链路。</li>
+<li>热修复必须有验签、灰度、自动回滚与"坏补丁无限崩溃"保护；功能开关与服务端配置是更低成本的替代。</li>
+</ul>
+<p><strong>失败案例</strong>：某超大型 App 自研插件框架支撑"运营随时上活动页"，3 年后每个 Android 大版本都要 2 人月适配，且新成员上手困难；最终把活动类页面迁到小程序容器，原生只保留需要系统能力的模块。</p>
+<blockquote>
+<p>追问：怎么判断"该停止投入自研框架"？—— 当每代系统适配成本 &gt; 框架带来的发版收益、或框架团队成为需求瓶颈时；迁移要用绞杀者模式，先把新页面接到新容器，再逐步把老页面按流量灰度切走。</p>
+</blockquote>
+<h4 id="a-q13--mvc--mvp--mvvm--mvi演进的驱动力是状态归属">A-Q13 · MVC → MVP → MVVM → MVI：演进的驱动力是"状态归属"</h4>
+<p><strong>结论</strong>：架构演进不是为了追新，而是为了把<strong>状态来源、副作用与可测试性</strong>理清楚；按页面复杂度选型，不要全站一刀切。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>模式</th>
+<th>状态持有者</th>
+<th>View 与 Model</th>
+<th>数据流</th>
+<th>典型坑</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MVC(Android)</td>
+<td>Activity/Fragment</td>
+<td>直接读写 Model</td>
+<td>混杂双向</td>
+<td>Activity 变上帝类、难测</td>
+</tr>
+<tr>
+<td>MVP</td>
+<td>Presenter</td>
+<td>View 只实现接口</td>
+<td>Presenter 主动调 View</td>
+<td>接口爆炸、生命周期需手动解绑、旋转后重建</td>
+</tr>
+<tr>
+<td>MVVM</td>
+<td>ViewModel + LiveData/StateFlow</td>
+<td>View 观察状态</td>
+<td>双向绑定或单向观察</td>
+<td>多个状态源不一致、一次性事件塞进状态</td>
+</tr>
+<tr>
+<td>MVI</td>
+<td>单一 <code>Ui<wbr>State</code> + Reducer</td>
+<td>View 发 Intent、渲染 State</td>
+<td><strong>严格单向</strong></td>
+<td>样板代码多、Effect 与 State 混淆</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>MVI 落地骨架</strong>：<code>Intent（用户意图） → Reducer（纯函数：State + Intent → 新 State） → State（唯一真相源） → View 渲染</code>；副作用（网络/DB）在中间层产生新的 Intent 或 Result，<code>Effect</code> 通道承载一次性事件。</p>
+<p><strong>选型与迁移</strong></p>
+<ul>
+<li>简单展示页：MVVM（<code>ViewModel</code> + <code>StateFlow</code>）足够，MVI 的样板不划算。</li>
+<li>强交互/多数据源/需要状态可重放（表单、播放器、下单流程）：MVI 的单一状态 + 纯 Reducer 能显著降低"状态组合爆炸"与不可复现 bug。</li>
+<li>迁移路径：先在现有 MVVM 页里把多个 LiveData 收敛成一个 <code>UiState</code>，再引入 Reducer 与 Intent，最后统一 Effect 通道（绞杀者式，不重写全站）。</li>
+</ul>
+<p><strong>度量</strong>：UI 状态一致性缺陷数、页面重建/进程恢复后状态正确率、ViewModel 单测覆盖率、单页代码量与新增字段成本。</p>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>MVI 的 Reducer 会成为复杂度集中点，需要拆分子状态与子 Reducer；调试要靠状态日志/时间旅行，否则排查更难。</li>
+<li><strong>一次性事件（Toast、导航、埋点）不能放进 <code>State</code></strong>：旋转/重组后会重复消费；用 <code>SharedFlow(replay=0)</code>、<code>Channel</code> 或"已消费标记"（见中级 A-Q18）。</li>
+<li>单向数据流不等于"没有副作用"，副作用要显式建模并可控（否则又回到散落的回调）。</li>
+</ul>
+<p><strong>失败案例</strong>：把"跳转详情页"写进 <code>UiState.navigateTo</code>，Activity 旋转后重建观察者收到旧状态，重复打开两个详情页；改为 <code>Effect</code> + 消费后清空才解决。</p>
+<blockquote>
+<p>追问：如何验证架构改造没有引入回归？—— 状态机单测（每个 Intent → 期望 State）+ 屏幕旋转/进程恢复的 UI 测试 + 灰度对照"页面状态类 bug"与崩溃率，而不是只看代码变好看了。</p>
+</blockquote>
+<h4 id="a-q14--jetpack-compose为什么会重组以及什么时候该担心">A-Q14 · Jetpack Compose：为什么会"重组"，以及什么时候该担心</h4>
+<p><strong>结论</strong>：重组是编译器生成的、<strong>只重执行受状态影响的可组合函数并跳过未变化部分</strong>的机制，不是"重画整个界面"。</p>
+<p><strong>三阶段</strong></p>
+<pre><code>Composition  → 生成/更新 Composition 树（SlotTable / gap buffer），执行 @Composable
+Layout       → 测量与摆放（Modifier 链、Layout/MeasurePolicy，等价 measure/layout）
+Drawing      → Canvas 绘制（DrawScope）
+</code></pre>
+<p><strong>重组机制要点</strong></p>
+<ul>
+<li>读 <code>State&lt;T&gt;</code> 时，当前 <code>RecomposeScope</code> 订阅它；状态变化把该 scope 标脏，下一帧只重新执行这些 Composable。</li>
+<li>编译器给每个 Composable 加 <code>$changed</code> 参数：参数与上次<strong>全部相同且稳定</strong>就 <strong>skip</strong> 掉整棵子树；不稳定类型（普通 <code>List</code>、未标 <code>@Stable</code>/<code>@Immutable</code> 的类）会导致跳过判定失效。</li>
+<li><code>SlotTable</code> 保存Composition 结构与 <code>remember</code> 的值；<code>key{}</code> 给节点稳定身份，让列表项在插入/删除时正确复用（对应 RecyclerView 的稳定 id）。</li>
+<li>副作用用 <code>LaunchedEffect</code>/<code>DisposableEffect</code>/<code>SideEffect</code> 显式建模，不能在 Composable 里"顺便"发请求或改全局状态。</li>
+</ul>
+<p><strong>常见性能坑与修法</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>原因</th>
+<th>修法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>滚动时全量重组</td>
+<td>参数不稳定 / 每次新建 lambda</td>
+<td>用 <code>@Immutable</code>/<code>stable</code> 类、<code>remember</code> lambda、<code>derived<wbr>State<wbr>Of</code></td>
+</tr>
+<tr>
+<td>派生状态每帧重算</td>
+<td>读了高频变化的状态</td>
+<td><code>derived<wbr>State<wbr>Of {}</code> 只在结果变化时传播</td>
+</tr>
+<tr>
+<td><code>Lazy<wbr>Column</code> 项错位/重复创建</td>
+<td>没给 <code>key</code></td>
+<td><code>items(list, key = { it.<wbr>id })</code></td>
+</tr>
+<tr>
+<td>在 Composition 里做耗时</td>
+<td>解码/排序/IO 写在函数体</td>
+<td>挪到 ViewModel/remember + LaunchedEffect</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：Layout Inspector 的重组计数、Composition tracing（Perfetto 的 <code>compose</code> 标签）、skip 率、帧耗时 P90；启动期关注 <code>Baseline Profile</code> 是否覆盖 Compose 路径。</p>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>与 View 体系混合（<code>ComposeView</code>/<code>AndroidView</code>）时，主题、输入法、无障碍、滚动嵌套都要单独验证。</li>
+<li>团队学习成本与调试方式变化（没有 XML 层级可看）；迁移按页面灰度，别整体重写。</li>
+<li>Compose 版本升级可能改变重组/跳过行为，指标基线要随版本重校准。</li>
+</ul>
+<p><strong>失败案例</strong>：列表项参数传了 <code>MutableList</code> 且每次重组新建 <code>onClick</code> lambda，导致 <code>LazyColumn</code> 任一状态变化都全量重组；改为不可变快照 + <code>@Immutable</code> 模型 + <code>remember</code> 回调后，慢帧率明显下降。</p>
+<blockquote>
+<p>追问：<code>remember</code> 与 <code>ViewModel</code> 怎么分工？—— <code>remember</code> 扛<strong>重组</strong>（同一页面内保留值），<code>ViewModel</code> 扛<strong>配置变更</strong>与页面级业务状态；两者都扛不住进程被杀，后者仍需 <code>SavedStateHandle</code>/持久化。</p>
+</blockquote>
+<h4 id="a-q15--协程调度器与线程池饥饿怎么定位怎么隔离">A-Q15 · 协程调度器与线程池饥饿：怎么定位、怎么隔离</h4>
+<p><strong>结论</strong>：饥饿几乎都来自"在有限线程池上跑阻塞 I/O + 嵌套调度 + 没有限流"，不是协程本身慢。</p>
+<p><strong>调度器与容量</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>调度器</th>
+<th>线程数</th>
+<th>适合</th>
+<th>不适合</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Dispatchers.<wbr>Main</code></td>
+<td>1（主线程）</td>
+<td>UI 更新</td>
+<td>任何耗时</td>
+</tr>
+<tr>
+<td><code>Dispatchers.<wbr>Default</code></td>
+<td>≈ CPU 核数</td>
+<td>计算、排序、JSON 解析</td>
+<td>阻塞 I/O、锁等待</td>
+</tr>
+<tr>
+<td><code>Dispatchers.<wbr>IO</code></td>
+<td>弹性（有上限，默认 64 量级）</td>
+<td>网络/DB/文件</td>
+<td>无限并发的阻塞任务</td>
+</tr>
+<tr>
+<td><code>limited<wbr>Parallelism(n)</code></td>
+<td>自定义</td>
+<td>舱壁隔离</td>
+<td>—</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>典型饥饿场景</strong></p>
+<ol>
+<li>在 <code>Default</code> 里做阻塞 I/O（<code>Future.get()</code>、<code>Thread.sleep</code>、同步数据库）→ 少数几条线程被占满，所有计算协程排队。</li>
+<li>在 <code>IO</code> 里一次性 <code>launch</code> 上千个阻塞上传 → 弹性额度耗尽，其它 I/O 任务也在排队。</li>
+<li>三方 SDK 的同步 API 占住线程；或所有线程 blocked 在同一把锁。</li>
+<li>协程泄漏：页面销毁后未取消的 <code>while(true)</code>/<code>callbackFlow</code> 常驻。</li>
+<li><code>runBlocking</code> 在桥接处占住主线程或某条关键线程。</li>
+</ol>
+<p><strong>诊断路径</strong></p>
+<pre><code class="language-bash">adb shell ps -T -p $(adb shell pidof com.demo) | wc -l        # 线程数突增
+adb shell kill -3 $(adb shell pidof com.demo)                  # 线程 dump：看 WAITING/BLOCKED 与锁
+</code></pre>
+<ul>
+<li>端侧打点：任务入队时间 vs 开始执行时间 → 排队时长 P99；池活跃线程数、协程创建/取消比；<code>kotlinx-coroutines-debug</code> 的 <code>DebugProbes.dumpCoroutines()</code> 看泄漏。</li>
+<li>线程命名（自定义 Dispatcher 用 <code>newSingleThreadContext</code>/<code>Executor.asCoroutineDispatcher()</code> 并给 ThreadFactory 命名）能大幅降低 dump 判读难度。</li>
+</ul>
+<p><strong>治理</strong></p>
+<ul>
+<li>阻塞 I/O 统一走 <code>IO</code> 并<strong>用 <code>limitedParallelism</code> 按业务限流</strong>（舱壁：上传/下载/DB 各一个额度，互不饿死）。</li>
+<li>CPU 密集走 <code>Default</code>，并控制并行度不超过核数；避免在协程里用同步锁，改用 <code>Mutex</code>/<code>Semaphore</code>。</li>
+<li>每个请求加超时（<code>withTimeout</code>）与取消传播；<code>viewModelScope</code>/<code>lifecycleScope</code> 保证页面销毁时回收。</li>
+<li>禁止在 Android 主线程 <code>runBlocking</code>；桥接回调式 API 用 <code>suspendCancellableCoroutine</code> + 反注册。</li>
+</ul>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>线程池不是越大越好：上下文切换、栈内存与调度开销随线程数上升；<code>IO</code> 与 <code>Default</code> 在部分实现上<strong>共享底层池</strong>，换 dispatcher 不保证换线程。</li>
+<li>加限流会把"饥饿"变成"排队"，要同时定义排队上限与拒绝/降级策略，否则只是把问题藏起来。</li>
+</ul>
+<p><strong>失败案例</strong>：批量图片上传把 200 个阻塞任务直接 <code>launch(Dispatchers.Default)</code>，导致首页列表的 JSON 解析协程全部排队，页面转圈 10 秒；修复是上传走独立 <code>limitedParallelism(4)</code>，并为首页计算预留 <code>Default</code>。</p>
+<blockquote>
+<p>追问：<code>Dispatchers.IO</code> 和 <code>Default</code> 共享线程池意味着什么？—— 切换调度器不一定换线程；当 IO 弹性额度用尽或底层实现复用时，阻塞任务仍可能拖住计算任务。所以"换个 dispatcher"不是治理手段，<strong>限流 + 隔离舱壁</strong>才是。</p>
+</blockquote>
+<h4 id="a-q16--移动网络优化体系分层指标与兜底">A-Q16 · 移动网络优化体系：分层、指标与兜底</h4>
+<p><strong>结论</strong>：网络优化要按 <strong>DNS → 连接 → 协议 → 请求 → 缓存 → 弱网 → 度量</strong> 七层拆，每层有独立指标，否则"网络慢"永远是个黑盒。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>手段</th>
+<th>核心指标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DNS</td>
+<td>HTTPDNS、多 IP 竞速、缓存 TTL、防劫持</td>
+<td>解析成功率、解析耗时、劫持率</td>
+</tr>
+<tr>
+<td>连接</td>
+<td>OkHttp 连接池、HTTP/2 多路复用、TLS 1.3 + 会话复用、预连接</td>
+<td>建连耗时、连接复用率、握手 RTT</td>
+</tr>
+<tr>
+<td>协议</td>
+<td>HTTP/2 或 QUIC/HTTP3（弱网）、gzip/brotli、Protobuf</td>
+<td>首字节时间、吞吐、payload 体积</td>
+</tr>
+<tr>
+<td>请求</td>
+<td>合并、优先级、取消、<strong>幂等重试（指数退避 + jitter）</strong>、超时分级</td>
+<td>成功率、P90、重试放大比</td>
+</tr>
+<tr>
+<td>缓存</td>
+<td>内存/磁盘/CDN 多级、Cache-Control/ETag、离线优先</td>
+<td>命中率、一致性、脏数据率</td>
+</tr>
+<tr>
+<td>弱网</td>
+<td>RTT/丢包/带宽分级、图片质量与分页降级、断点续传、请求排队</td>
+<td>弱网成功率、降级触发率、恢复时长</td>
+</tr>
+<tr>
+<td>度量</td>
+<td>分段耗时（DNS/TCP/TLS/TTFB/传输）+ <code>trace<wbr>Id</code>、错误分类</td>
+<td>端到端 P90、错误率、人均流量</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>落地方案</strong></p>
+<ol>
+<li>收敛到统一网络层：在 OkHttp 拦截器链里打分段点（DNS 事件、连接获取、首字节、<code>CallServerInterceptor</code> 结束），上报时带 <code>traceId</code> 与网络类型。</li>
+<li>弱网分级：<code>ConnectivityManager.NetworkCallback</code> + 实测 RTT 把网络分档，动态调超时、图片质量、并发数与预取策略；降级要有<strong>恢复条件</strong>（不能降了不升回来）。</li>
+<li>重试治理：只对幂等 + 可恢复错误（超时、5xx、连接重置）重试；指数退避 + 随机 jitter + 全局并发上限 + 熔断，防止服务端故障时重试风暴。</li>
+<li>验证：弱网实验室（ATC/Network Profiler/Charles 限速）+ 灰度 A/B，看成功率与 P90 的净收益，同时监控流量与耗电。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>QUIC/HTTP3 需要服务端与中间设备（LB/CDN）支持，部分运营商 UDP 受限；要有 HTTP/2 回退。</li>
+<li>HTTPDNS 要处理 HTTPS 的 SNI/证书 host 校验（<code>Host</code> 头与实际连接 IP 分离），否则会踩证书校验失败。</li>
+<li>缓存命中率提高可能带来数据陈旧，要定义过期、失效与强制刷新语义。</li>
+<li>端上优化有天花板：跨地域、跨运营商、服务端耗时必须端云一起看，用 <code>traceId</code> 打通。</li>
+</ul>
+<p><strong>失败案例</strong>：服务端一次短暂故障，端侧统一"失败立即重试 3 次"把 QPS 放大 3 倍，故障从 2 分钟延长到 20 分钟；后改为幂等判定 + 指数退避 + jitter + 全局熔断。</p>
+<blockquote>
+<p>追问：怎么防重试风暴？—— 幂等白名单、指数退避加随机抖动、单请求最大重试次数与全局并发上限、连续失败熔断，以及熔断后的半开探测；同时把"重试放大比"作为线上告警指标。</p>
+</blockquote>
+<h4 id="a-q17--android-安全加固体系提高攻击成本而不是绝对安全">A-Q17 · Android 安全加固体系：提高攻击成本，而不是"绝对安全"</h4>
+<p><strong>结论</strong>：客户端不可信，关键判定必须放服务端；端侧加固的目标是<strong>抬高攻击成本并具备可观测的对抗能力</strong>。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层次</th>
+<th>手段</th>
+<th>注意</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>代码</td>
+<td>R8 混淆、字符串/常量加密、完整性校验、签名校验、防二次打包</td>
+<td>与反射/序列化 keep 规则冲突，需回归</td>
+</tr>
+<tr>
+<td>数据</td>
+<td><code>Android<wbr>Key<wbr>Store</code>、加密 DB/文件、敏感字段不落日志、剪贴板与后台快照脱敏</td>
+<td>密钥不要硬编码/放 assets</td>
+</tr>
+<tr>
+<td>通信</td>
+<td>HTTPS + 证书 Pinning、mTLS、请求签名 + 时间戳/随机数防重放</td>
+<td><strong>必须有证书轮换与降级预案</strong></td>
+</tr>
+<tr>
+<td>运行时</td>
+<td>Root/模拟器/多开/注入/Hook（Frida/Xposed）检测，输出<strong>风险评分</strong></td>
+<td>检测本身可被绕过，误伤要监控</td>
+</tr>
+<tr>
+<td>发布</td>
+<td>加固、渠道签名校验、补丁验签与版本绑定</td>
+<td>加固影响启动/兼容性，需分渠道验证</td>
+</tr>
+<tr>
+<td>供应链</td>
+<td>三方 SDK 清单与 SBOM、权限与数据采集审计、漏洞响应 SLA</td>
+<td>最常见的泄露源其实是第三方 SDK</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>落地方案</strong></p>
+<ol>
+<li>威胁建模：列资产（登录态、支付、用户数据、业务规则）→ 攻击面（二次打包、抓包、Hook、自动化脚本）→ 对策 → 按"攻击成本 / 实现成本"排优先级。</li>
+<li>端云协同：端上只输出风险信号，服务端结合设备指纹、行为序列、规则/模型做决策；处置分阶梯（无感 → 二次验证 → 限流 → 封禁），并提供申诉通道。</li>
+<li>流水线：Pinning 证书到期提醒与轮换演练、密钥轮换 SOP、漏洞分级与强制升级策略、加固与符号表一起归档。</li>
+<li>度量：抓包/二次打包/Hook 成功率（内部红队）、<strong>误伤率</strong>、加固后崩溃率与启动增量、漏洞修复 SLA、风控召回/准确率。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>加固与检测会带来包体、启动、兼容性与崩溃风险；所有检测都要灰度 + 一键开关回退。</li>
+<li>对抗是持续战：把资源全押在端侧检测上不划算，核心风控能力应放服务端。</li>
+<li>业务合规：设备指纹与行为采集本身涉及隐私，要与隐私合规体系（A-Q18）一起评审。</li>
+</ul>
+<p><strong>失败案例</strong>：Pinning 写死了服务端证书，证书轮换当天旧版本全量用户无法联网，且没有降级通道；此后改为"双证书 + 备用 pin + 有效期提前 90 天演练 + 服务端可控开关"。</p>
+<blockquote>
+<p>追问：怎么平衡安全与体验？—— 检测只产出风险评分而非硬拦截，高风险才触发二次验证；灰度观察误伤率与转化率，超过阈值自动降级策略；任何安全开关都要能在不发版的情况下关闭。</p>
+</blockquote>
+<h4 id="a-q18--隐私合规从数据地图到同意前零采集">A-Q18 · 隐私合规：从数据地图到"同意前零采集"</h4>
+<p><strong>结论</strong>：合规不是上线前补一份隐私政策，而是<strong>让数据流向可审计、可撤回、可验证</strong>的工程体系。</p>
+<p><strong>六步落地</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>交付物</th>
+<th>验收口径</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>① 数据地图</td>
+<td>字段级清单：谁收集、何时、存在哪、传给谁、保留多久、法律依据</td>
+<td>覆盖全部模块与三方 SDK；有 owner</td>
+</tr>
+<tr>
+<td>② 权限最小化</td>
+<td>用时申请、拒绝可降级、后台定位二次说明、照片选择器</td>
+<td>拒绝权限后核心功能可用率</td>
+</tr>
+<tr>
+<td>③ 告知与同意</td>
+<td>隐私政策、首次弹窗、分场景说明、撤回与注销入口</td>
+<td>同意记录可追溯、撤回后停止采集与删除路径</td>
+</tr>
+<tr>
+<td>④ 端侧能力</td>
+<td>日志脱敏、加密存储、后台快照屏蔽、剪贴板限制、网络报文最小化</td>
+<td>静态扫描 + 运行时埋点双验证</td>
+</tr>
+<tr>
+<td>⑤ SDK 治理</td>
+<td>SDK 清单/SBOM、初始化时机（同意后才 init）、权限与采集审计</td>
+<td>新增/升级 SDK 需合规评审</td>
+</tr>
+<tr>
+<td>⑥ 审计与应急</td>
+<td>提审 checklist、版本合规卡口、监管问询响应 SOP</td>
+<td>每个版本可导出合规证据</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Android 特有落点</strong>：权限组演进（API 33 媒体权限细分、通知权限）、<code>&lt;queries&gt;</code> 包可见性（API 30+）、后台定位、剪贴板访问提示、前台服务类型（API 34）、Photo Picker（免权限）、应用商店的数据安全表单（Play Data Safety / 国内各商店隐私清单）。</p>
+<p><strong>度量</strong>：权限申请通过率与"拒绝后仍可用率"、SDK 清单覆盖率、敏感日志命中数、<strong>同意前采集事件数（应恒为 0）</strong>、合规问题在提审前拦截数。</p>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>国内外法规差异（个保法 / GDPR / 儿童条款）、数据出境评估、未成年人场景，需法务与业务共同确认口径。</li>
+<li>合规与增长常有冲突（如设备标识用于归因），要有明确的升级决策路径与书面结论，不能由端侧默默绕过。</li>
+<li>"同意前零采集"最难的是三方 SDK：很多 SDK 在 <code>ContentProvider</code> 里自初始化，必须用 <code>App Startup</code> 或延迟初始化把它们收口。</li>
+</ul>
+<p><strong>失败案例</strong>：某统计 SDK 通过自带 ContentProvider 在 <code>Application.onCreate</code> 之前初始化并采集设备标识，用户还没看到同意弹窗，被商店拒审；修复是把该 SDK 移出自启动、改为同意后手动 init，并加运行时验证埋点。</p>
+<blockquote>
+<p>追问：怎么保证后续版本不回退？—— CI 里做权限/Manifest 与敏感 API 调用的静态扫描和 diff 卡口，SDK 清单变更强制评审；运行时用"同意前采集事件数"做线上告警，两者结合才覆盖静态与动态路径。</p>
+</blockquote></div></details>
+<details class="q" id="a4-架构与工程效能q19q21"><summary><span class="qt">A.4 架构与工程效能（Q19~Q21）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q19--多进程架构先问为什么需要再算代价">A-Q19 · 多进程架构：先问"为什么需要"，再算代价</h4>
+<p><strong>结论</strong>：多进程能隔离崩溃与内存上限，但代价常被低估；先确认诉求是否有更低成本替代（独立 Activity + 内存治理通常就够）。</p>
+<p><strong>决策表</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>诉求</th>
+<th>是否值得多进程</th>
+<th>替代方案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>WebView / 播放器崩溃不拖垮主进程</td>
+<td>值得</td>
+<td>组件化 + 内存治理（隔离有限）</td>
+</tr>
+<tr>
+<td>突破单进程内存上限（大图编辑/游戏）</td>
+<td>值得</td>
+<td>下采样、native 内存、分块处理</td>
+</tr>
+<tr>
+<td>推送"保活"</td>
+<td><strong>不值得</strong></td>
+<td>厂商通道 + WorkManager + 状态可恢复</td>
+</tr>
+<tr>
+<td>后台扫描/上传独立运行</td>
+<td>视情况</td>
+<td>前台服务 + WorkManager</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>代价清单</strong>：PSS 上升（<code>fork</code> + 每个进程各自初始化）、<code>Application.onCreate</code> 执行多次、静态变量/内存缓存<strong>不共享</strong>、DB/文件并发写一致性、SP 多进程已废弃、IPC 复杂度（AIDL/Binder 池）、崩溃与日志现场分散、调试与自动化难度上升。</p>
+<p><strong>落地方案</strong></p>
+<ol>
+<li>进程清单与边界：列出每个进程的职责、允许初始化的 SDK 白名单、最大内存预算与可恢复状态。</li>
+<li>统一 IPC 层：一个 Binder 连接池 + 明确的接口契约（含版本兼容与 <code>linkToDeath</code> 重连），业务不直接碰 <code>transact</code>；跨进程事件带 <code>traceId</code> 前缀。</li>
+<li>共享状态一律持久化（Room/DataStore/文件 + 文件锁），<strong>不要靠静态变量</strong>；按进程裁剪初始化（<code>App Startup</code> + 进程名判断）。</li>
+<li>监控按进程分维度：崩溃率、PSS、被杀率、IPC 调用 P99、恢复成功率。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>Android 对后台进程的限制逐年收紧，多进程不等于更稳；<code>WebView</code> 数据目录、<code>ContentProvider</code> authority（同机多进程属同一应用，不冲突但要注意并发）都要单独验证。</li>
+<li>每个进程都会跑一遍 ContentProvider 自初始化，最容易出现"推送 SDK 重复上报/重复通知"。</li>
+<li>多进程让 A/B、灰度、埋点的口径变复杂（同一用户可能产生多份会话）。</li>
+</ul>
+<p><strong>失败案例</strong>：新增 <code>:push</code> 进程后，推送 SDK 在两个进程各自初始化并各自维持长连接，通知重复率达 12%；收敛为"只有主进程初始化 + 通过 Binder 转发"后恢复。</p>
+<blockquote>
+<p>追问：什么时候该合并进程？—— 当 IPC 维护成本、PSS 增长与状态一致性问题超过崩溃隔离收益，或团队已无法保证各进程初始化/配置一致时；按模块逐个灰度合并，并对照崩溃率与内存指标。</p>
+</blockquote>
+<h4 id="a-q20--跨端选型flutter--rn--kmp按复用边界算-tco">A-Q20 · 跨端选型（Flutter / RN / KMP）：按复用边界算 TCO</h4>
+<p><strong>结论</strong>：没有"最好的跨端框架"，只有"在你的约束下复用边界最合适的那个"；<strong>退出成本</strong>必须和接入成本一起算。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>Flutter</th>
+<th>React Native</th>
+<th>KMP</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>复用层</td>
+<td>UI + 部分逻辑（自绘）</td>
+<td>UI + JS 逻辑</td>
+<td><strong>业务逻辑/网络/数据层</strong>，UI 仍原生</td>
+</tr>
+<tr>
+<td>UI 一致性</td>
+<td>高（自带渲染）</td>
+<td>中（映射原生控件）</td>
+<td>由各端原生决定</td>
+</tr>
+<tr>
+<td>动态化</td>
+<td>受限（需容器/合规评估）</td>
+<td>强（JS bundle）</td>
+<td>不适用</td>
+</tr>
+<tr>
+<td>原生能力依赖</td>
+<td>需写 Plugin/Channel</td>
+<td>需 TurboModule/原生模块</td>
+<td>原生层直接写，成本最低</td>
+</tr>
+<tr>
+<td>启动/包体增量</td>
+<td>有引擎开销</td>
+<td>有 JS 运行时</td>
+<td>小（Kotlin 编译产物）</td>
+</tr>
+<tr>
+<td>主要风险</td>
+<td>add-to-app 混合栈、引擎升级</td>
+<td>新架构迁移、双端一致</td>
+<td>不解决 UI 复用，收益有限</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>决策框架</strong></p>
+<ol>
+<li>约束：目标页面是否强依赖原生能力（相机/蓝牙/后台/系统入口）？是否有动态发版诉求？团队栈偏 Kotlin 还是 JS/Dart？现有工程是原生为主还是全新 App？</li>
+<li>复用边界：明确"哪些层共享、哪些层必须原生"；把桥接口设计得<strong>窄而稳定</strong>（业务不直接依赖引擎 API）。</li>
+<li>试点：选一个低风险、高频、可灰度的页面，定义回到原生页的开关；跑通构建、崩溃符号化、监控与发布流水线后再扩面。</li>
+<li>指标：需求交付时长、双端一致性缺陷数、崩溃率/慢帧率<strong>不劣化</strong>、启动与包体增量、TCO（人力 + 构建时长 + 引擎升级维护）。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>强原生能力、极致启动/帧率、平台特有交互（后台、通知、系统分享）不适合跨端。</li>
+<li>引擎版本锁定与混合栈调试是长期成本；Flutter add-to-app 尤其要处理多引擎内存、路由栈与生命周期同步。</li>
+<li>跨端页的崩溃栈需要各自的符号化链路（Dart symbol / JS source map / Kotlin），APM 要提前打通。</li>
+</ul>
+<p><strong>失败案例</strong>：全站 Flutter 改造推进到一半，发现三个核心功能依赖的原生 SDK 没有现成 Plugin，且通道性能不达标，最终返工；改为"按页面灰度 + 先做能力清单盘点"后节奏才可控。</p>
+<blockquote>
+<p>追问：怎么设计退出机制？—— 路由层保留"该页面走跨端 / 走原生"的开关，桥接口只暴露少量稳定能力，业务代码不引用引擎类型；同时保留原生实现可编译、可灰度，确保任何版本都能一键回退。</p>
+</blockquote>
+<h4 id="a-q21--音视频完整链路用分段延迟把优化落到具体环节">A-Q21 · 音视频完整链路：用分段延迟把优化落到具体环节</h4>
+<p><strong>结论</strong>：体验指标是<strong>端到端</strong>的，优化必须按段打点，否则容易"优化了编码器，延迟一点没降"。</p>
+<pre><code>采集 → 前处理(美颜/降噪) → 编码 → 封装/推流 → 网络 → CDN/服务端
+     → 拉流/解封装 → 抖动缓冲 → 解码 → 渲染 + 音画同步
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>段</th>
+<th>关键指标</th>
+<th>常见优化</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>采集/前处理</td>
+<td>采集帧率、丢帧、耗时</td>
+<td>相机参数预设、GPU 前处理、零拷贝 Surface</td>
+</tr>
+<tr>
+<td>编码</td>
+<td>单帧编码耗时、码率/分辨率、GOP</td>
+<td>硬编硬解、码率自适应(ABR)、Profile/Level 选择</td>
+</tr>
+<tr>
+<td>传输</td>
+<td>RTT、丢包、抖动、首包时间</td>
+<td>QUIC/弱网对抗、多路径、边缘节点、预连接</td>
+</tr>
+<tr>
+<td>缓冲/解码</td>
+<td>抖动缓冲深度、解码耗时、缓存帧数</td>
+<td>自适应 jitter buffer、解码队列限长</td>
+</tr>
+<tr>
+<td>渲染/同步</td>
+<td>音画同步偏差(ms)、端到端延迟、卡顿率</td>
+<td>按 PTS 同步、音频时钟主时钟、丢帧策略</td>
+</tr>
+<tr>
+<td>全局</td>
+<td>首帧时间、端到端延迟 P90、功耗/发热</td>
+<td>分段归因 + 端到端 <code>trace<wbr>Id</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>落地方案</strong></p>
+<ol>
+<li>每段打时间戳并统一 <code>traceId</code>，端上记采集/编码/发送时刻，服务端记接收/转发时刻，播放端记接收/解码/上屏时刻；按会话聚合成分段延迟瀑布图。</li>
+<li>分级策略：按设备能力（硬编支持、分辨率上限）与网络分级动态选码率/帧率/GOP；低端机降级策略要有白名单与回退。</li>
+<li>首帧专项：预连接、预拉流、关键帧缓存、首屏占位；把"点击到首帧"单独作为 SLO。</li>
+<li>功耗与发热：长时间推流要监控温度与降频，码率自适应要避免频繁抖动（滞回区间）。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>机型硬件能力碎片化（硬编支持、色彩格式、4K60）、后台/锁屏行为、蓝牙音频延迟（数百毫秒）都要单独处理。</li>
+<li>延迟、画质、卡顿、成本四者互相制约：低延迟要减小缓冲但更易卡顿，高画质要更高码率与成本；产品口径必须先定优先级。</li>
+<li>DRM/版权、录制合规与隐私（麦克风/相机权限）要与 A-Q18 一起评审。</li>
+</ul>
+<p><strong>失败案例</strong>：团队把端侧编码从软编换硬编，端到端延迟几乎没变；分段打点后发现瓶颈在 CDN 的 GOP 缓存与服务端转码（占 70%），改 GOP 与边缘策略后延迟才下降。</p>
+<blockquote>
+<p>追问：怎么快速判断延迟在哪一段？—— 用统一 <code>traceId</code> 把端、服务端日志对齐成瀑布图，先看占比最大的一段；线下用 Perfetto 抓采集/编码/渲染线程，配合服务端时间戳排除"端上没问题但网络/服务端慢"的情况。</p>
+</blockquote></div></details>
+<details class="q" id="a5-工程与决策q22q25"><summary><span class="qt">A.5 工程与决策（Q22~Q25）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q22--技术选型交付物是能复盘的一页-adr不是优缺点列表">A-Q22 · 技术选型：交付物是"能复盘的一页 ADR"，不是优缺点列表</h4>
+<p><strong>结论</strong>：选型的核心不是列优缺点，而是<strong>说清"在我的约束下为什么选它、它会在什么条件下失效、什么时候回看"</strong>。</p>
+<p><strong>五步法</strong></p>
+<ol>
+<li><strong>问约束</strong>（L3 与 L2 的分水岭）：规模（DAU/数据量/模块数）、人力与工期、是否可侵入业务、要兼容哪些旧版本、合规边界、目标（降崩溃/降耗时/降成本，优先级怎么排）。</li>
+<li><strong>列候选</strong>：至少 2~3 个，且包含"什么都不做"这个基线；避免先有结论再找理由。</li>
+<li><strong>评估矩阵</strong>：按约束设权重打分，每个分数附<strong>证据</strong>（PoC 数据、官方文档、已有案例），而不是主观印象。</li>
+<li><strong>验证</strong>：PoC / 压测 / 灰度，重点测"会在哪里崩"，而不只测"正常路径多快"。</li>
+<li><strong>决策与回看</strong>：写 ADR，明确不可逆点、退出方案与回看日期。</li>
+</ol>
+<pre><code class="language-markdown"># ADR-012：图片加载库选型
+- 状态：已接受｜日期：2026-xx-xx｜决策人：xxx｜回看：3 个月后
+- 背景与约束：现有 Glide 3 个版本未升级；目标是把列表慢帧率降 30%，包体增量 ≤ 2MB；
+              团队无 Compose 经验，须兼容现有 View 体系与 add-to-app 模块。
+- 候选：A 保持 Glide 并升级 / B 迁 Coil / C 自研极简加载器
+- 评估（权重）：性能 30% / 包体 20% / 迁移成本 30% / 可维护性 20%
+- 验证数据：同机型同数据集下 P90 帧耗时、内存峰值、冷启动增量、包体 diff
+- 决策：选 A。理由：B 在我们最强的自定义 Target/ GIF 场景需重写，收益不足以覆盖迁移成本。
+- 代价：继续承担 Glide 的包体与版本升级成本；放弃 Compose 侧的原生友好度。
+- 不可逆点：业务侧不得直接调用 Glide API，统一收敛到 ImageLoader 适配层（为未来迁移留口）。
+- 触发重评：包体增量 &gt; 2MB、或 Coil 补齐自定义 Target 能力、或全面迁 Compose。
+</code></pre>
+<p><strong>真实例子（图片库）</strong>：约束是"列表慢帧率 + 包体 + 迁移成本"，PoC 显示切 Coil 帧耗时仅好 4%，但需要重写十余个自定义 Target 与 GIF 逻辑；决策是保持 Glide 升级 + 统一适配层，把预算转投到"按 View 尺寸下采样 + 缓存上限治理"，实际收益更大。</p>
+<p><strong>度量与复盘</strong>：需求交付时长、崩溃率/慢帧率、包体与启动增量、维护投入（人月/季度）；回看时对照"触发重评"条件，而不是凭感觉。</p>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li><strong>不可逆决策点</strong>：数据格式、路由协议、跨端引擎、进程模型 —— 一旦业务代码直接依赖，退出成本极高；必须在适配层隔离。</li>
+<li>组织因素常被忽略：团队熟悉度、招聘市场、上游维护活跃度、issue 响应速度，往往比 5% 的性能差更重要。</li>
+<li>沉没成本不是继续的理由；预设止损条件能显著降低"越投越多"的概率。</li>
+</ul>
+<p><strong>失败案例</strong>：只看 benchmark 选了性能最好的网络库，但团队没人熟悉、上游半年不发版，遇到 TLS 兼容问题只能自己 fork 维护；一年后换回主流方案，白白消耗两个人月。</p>
+<blockquote>
+<p>追问：什么时候承认选型错了？—— ADR 里预先写死触发条件（如维护成本 &gt; X 人月/季度、某 SLO 连续两季度不达标），到期用数据复盘；触发就启动重评，及时止损。</p>
+</blockquote>
+<h4 id="a-q23--工程效能体系用-dora-驱动而不是堆工具">A-Q23 · 工程效能体系：用 DORA 驱动，而不是堆工具</h4>
+<p><strong>结论</strong>：效能的目标不是"工具多"，而是<strong>更快、更稳地把变更交到用户手里</strong>；先有度量基线，再选战役。</p>
+<p><strong>DORA 四类指标在客户端的映射</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>DORA</th>
+<th>客户端口径</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>部署频率</td>
+<td>发版/灰度频率（受商店审核约束，可用"灰度批次"计）</td>
+</tr>
+<tr>
+<td>变更前置时间</td>
+<td>从 PR 合入到用户可用（含构建、测试、提审、灰度）</td>
+</tr>
+<tr>
+<td>变更失败率</td>
+<td>灰度回滚率、热修率、发布事故数</td>
+</tr>
+<tr>
+<td>恢复时长</td>
+<td>故障发现到止损（开关/回滚/热修）的 MTTR</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>分层与常见手段</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>手段</th>
+<th>关键度量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>构建</td>
+<td>增量编译、Gradle 构建缓存/远端缓存、模块二进制化、依赖图治理、KSP 替代 kapt</td>
+<td>全量/增量构建 P50/P90、缓存命中率</td>
+</tr>
+<tr>
+<td>代码</td>
+<td>模块化边界、静态检查/lint、依赖注入、代码生成</td>
+<td>单模块改动触发的编译范围</td>
+</tr>
+<tr>
+<td>测试</td>
+<td>单测/契约/UI 测试分层、flaky 治理、覆盖率门禁</td>
+<td>CI 通过率、flaky 率、缺陷逃逸率</td>
+</tr>
+<tr>
+<td>发布</td>
+<td>CI/CD、Feature Flag、灰度分批、自动回滚、产物归档</td>
+<td>变更前置时间、回滚时长、事故数</td>
+</tr>
+<tr>
+<td>协作</td>
+<td>Code Review SLA、ADR、On-call 手册、故障复盘</td>
+<td>CR 时长、复盘闭环率</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>落地节奏</strong></p>
+<ol>
+<li><strong>先测再改</strong>：用两周采集基线（构建时长、CI 通过率、发版周期、故障恢复），找出最大瓶颈而非"看起来最该做"的事。</li>
+<li><strong>每季度 1~2 个必赢战役</strong>，有明确 owner、量化目标与结束条件；技术债固定预算（如 20% 人力）。</li>
+<li>用同一批需求做前后对照，同时记录人员规模/需求复杂度变化，避免把"人多了"当效能提升。</li>
+<li>沉淀为平台能力（模板、脚手架、自检脚本、门禁），而不是靠文档要求大家自觉。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>构建优化的 ROI 递减：从 15 分钟到 5 分钟收益明显，从 5 到 4 分钟可能不如把时间投到灰度能力上。</li>
+<li>发版频率受商店审核与用户升级速度限制，纯端侧无法完全对齐 DORA；指标要按端的特点解释。</li>
+<li><strong>指标不能当 KPI 压</strong>：一旦与绩效挂钩就会被刷（如拆 PR 提高"部署频率"）；指标用于发现瓶颈，不用于考核个人。</li>
+</ul>
+<p><strong>失败案例</strong>：团队花半年上远端构建缓存，构建只快了 8%；回头看基线才发现真正的瓶颈是某个模块的注解处理每次全量跑 8 分钟，改成 KSP + 模块拆分后直接降到 2 分钟。</p>
+<blockquote>
+<p>追问：怎么向业务方证明效能提升的价值？—— 用业务语言翻译："变更前置时间从 5 天降到 2 天 → 活动页能多赶上一档大促"、"回滚时长从 2 小时降到 10 分钟 → 事故影响用户数下降 X%"，并给出前后对照与排除项。</p>
+</blockquote>
+<h4 id="a-q24--偶现崩溃--卡顿排查方法论先补现场再砍假设树">A-Q24 · "偶现崩溃 / 卡顿"排查方法论：先补现场，再砍假设树</h4>
+<p><strong>结论</strong>：偶现问题的本质是<strong>信息不足</strong>；方法论是"扩大现场 → 分维度聚合找共同点 → 构造假设树 → 可复现化 → 灰度验证"，而不是反复读代码碰运气。</p>
+<p><strong>① 现场信息清单（缺一项就补采集）</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类别</th>
+<th>字段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>设备</td>
+<td>品牌/机型/ROM/系统版本/ABI/是否高刷/剩余内存与存储</td>
+</tr>
+<tr>
+<td>运行时</td>
+<td>前后台、进程 adj、内存水位曲线、线程数、CPU/iowait</td>
+</tr>
+<tr>
+<td>路径</td>
+<td>最近 5 个页面、用户操作序列、<code>trace<wbr>Id</code>、灰度分组、开关配置</td>
+</tr>
+<tr>
+<td>数据</td>
+<td>关键入参、服务端下发内容、时区/语言/大字体、账号状态</td>
+</tr>
+<tr>
+<td>现场</td>
+<td>Java 栈 / tombstone / ANR traces / 主线程慢消息栈 / 日志片段</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>② 假设树（按命中率排序）</strong></p>
+<pre><code>偶现问题
+├─ 时序/并发  → 竞态、回调在销毁后到达、锁竞争、协程取消未处理
+├─ 环境差异  → 特定 ROM / WebView 版本 / 低内存 / 弱网 / 高刷
+├─ 数据边界  → 脏数据、空列表、超长文案、时区、多语言
+├─ 依赖变化  → 三方 SDK 升级、服务端配置/AB 分组、Feature Flag
+└─ 系统行为  → 权限被撤、后台限制、进程被杀后恢复、资源回收
+</code></pre>
+<p><strong>③ 方法</strong></p>
+<ol>
+<li><strong>分维度聚合</strong>找共同点：如果 100% 集中在某 ROM / 某版本 / 某操作序列，假设树立刻收窄一半（这一步比读代码有效得多）。</li>
+<li><strong>二分缩小范围</strong>：按版本、开关、页面、用户分组逐层切开，比较两组的差异。</li>
+<li><strong>构造复现</strong>：弱网/低内存/权限变更/快速切换前后台/多指/大字体/压力 monkey；对时序问题用故障注入与延迟注入（把"偶现"变成"必现"）。</li>
+<li><strong>灰度验证</strong>：修复后只对高发分组灰度，看同类问题发生率是否下降，并观察至少一个完整发布周期。</li>
+<li><strong>兜底</strong>：短期复现不了时，把<strong>止损</strong>与<strong>采集</strong>分开 —— 用开关关掉可疑路径止损，同时增强现场上报，等下一次触发。</li>
+</ol>
+<p><strong>度量</strong>：现场信息完整率、复现率、定位时长（MTTR）、同类问题复发率、修复后灰度组发生率。</p>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>日志回捞涉及隐私合规，要有用户授权与脱敏；现场采集的开关要能远程调整。</li>
+<li>抓栈/hprof/Perfetto 都有开销，只在可疑分组低采样开启。</li>
+<li>"偶现"常常是多因素叠加（低内存 + 特定 ROM + 某个时序），单因素实验可能得不出结论，要接受统计学上的验证方式。</li>
+</ul>
+<p><strong>失败案例</strong>：偶现崩溃只报在某品牌机型，团队反复审查业务代码无果；分维度聚合后发现 100% 集中在某个系统 WebView 版本，最终以"能力探测 + 降级到系统浏览器/关闭该能力"止损，并在下一版本加针对性兼容。</p>
+<blockquote>
+<p>追问：一直复现不了怎么办？—— 不要阻塞线上用户：先用 Feature Flag / 灰度关掉可疑路径把影响面降到最小，同时把现场采集补齐（更完整上下文 + 高发分组提高采样），等下一次真实触发；把"止损"和"根因"作为两条并行线推进。</p>
+</blockquote>
+<h4 id="a-q25--android-团队技术规划诊断三层目标必赢战役滚动复盘">A-Q25 · Android 团队技术规划：诊断、三层目标、必赢战役、滚动复盘</h4>
+<p><strong>结论</strong>：规划是<strong>滚动的</strong>，不是一次定死三年；核心是把技术目标翻译成业务可理解、可度量的结果。</p>
+<p><strong>① 诊断（先别写规划）</strong></p>
+<ul>
+<li>现状：人（梯队/熟悉度）、事（需求类型与交付节奏）、技术债（模块耦合、构建时长、崩溃分布）、业务目标（增长/出海/新形态）。</li>
+<li>用数据排痛点：崩溃率与 ANR 分布、构建时长、变更前置时间、线上事故复盘、团队问卷；不要按"我觉得"排。</li>
+</ul>
+<p><strong>② 三层目标</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>内容</th>
+<th>量化示例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>稳定性（保命）</td>
+<td>崩溃/ANR/OOM 治理、APM、灰度与回滚</td>
+<td>崩溃率 0.5% → 0.2%，回滚 ≤ 10min</td>
+</tr>
+<tr>
+<td>效率（提速）</td>
+<td>构建、CI、模块化、脚手架、自动化测试</td>
+<td>全量构建 15min → 5min，前置时间 −40%</td>
+</tr>
+<tr>
+<td>能力（长期）</td>
+<td>架构演进、跨端/新形态预研、性能体验、人才梯队</td>
+<td>完成 1 个跨端试点并给出 TCO 结论</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>③ 执行机制</strong></p>
+<ul>
+<li>每季度 <strong>1~2 个必赢战役</strong>，有 owner、验收口径与结束条件；不铺开。</li>
+<li>技术债固定预算（如 20% 人力），避免永远排最后；每个战役写 ADR 与回看点。</li>
+<li>Owner 制（模块有人负责）、Code Review + 技术分享 + 轮岗、文档沉淀（ADR / 故障复盘 / On-call 手册）。</li>
+<li>与业务节奏对齐：大促前冻结高风险改造，把稳定性放首位。</li>
+</ul>
+<p><strong>④ 沟通与度量</strong></p>
+<ul>
+<li>向上用业务语言讲价值："启动 P90 降 300ms → 首屏转化提升 x%"、"回滚能力 → 事故影响用户数下降 y%"。</li>
+<li>风险提前暴露："这个方案在 6 个月后、模块数翻倍时会撞墙"，并给出替代路径。</li>
+<li>季度复盘：对照目标看数据，达标就收尾、不达标就找根因，触发条件满足就止损。</li>
+</ul>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>业务突发、人员流动、平台政策（隐私/商店/新系统）变化都会打乱规划，所以要留缓冲与季度重评。</li>
+<li>常见失败模式：只做技术不对齐业务、规划铺太开、没有度量、技术债永远最后、把工具上线当成果。</li>
+<li>组织因素要算进规划：新技术需要培养 owner，否则方案再好也落不了地。</li>
+</ul>
+<p><strong>失败案例</strong>：一年同时铺开 6 个专项（组件化、Compose、跨端、性能、构建、监控），每个都做到 60% 被业务插队打断，年底几乎没有可交付成果；改为每季度 2 个必赢战役 + 明确 done 定义后，交付率显著提升。</p>
+<blockquote>
+<p>追问：规划做错了怎么办？—— ADR 与季度复盘里预设"触发重评"的量化条件，到期用数据判断，及时止损；规划是滚动的，沉没成本不能作为继续投入的理由。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-b--补充高频题-15-道l3-边长考点"></a>附录 B · 补充高频题 15 道（L3 边长考点）</h2>
+<div class="md"><blockquote>
+<p>用法：这 15 题考的是"体系之外的边界与组织问题"；盖住参考要点自答，答不出就回附录 A 找对应体系章节。</p>
+</blockquote></div>
+<details class="q" id="b-q01-treble--hidl--aidl-的演进对应用架构有什么实际影响"><summary><span class="qt">B-Q01. Treble / HIDL → AIDL 的演进，对应用架构有什么实际影响？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D11</code> <code>L3</code> <strong>参考要点</strong>：① Treble 把 framework 与 vendor 实现分离（<code>/system</code> 与 <code>/vendor</code> 独立升级），引入 HIDL（后逐步统一到 stable AIDL）；② 对应用开发的直接影响是<strong>系统能力通过稳定的接口版本暴露</strong>，厂商实现差异被隔离在 HAL 层，但相机/音频/DRM 等仍会因厂商实现不同表现出行为差异；③ <code>VNDK</code>、interface 的 <code>@VintfStability</code> 与版本冻结意味着"不能依赖内部实现细节"；④ 架构含义：涉及硬件能力的功能要有<strong>能力探测 + 分级降级</strong>（如编码 Profile、相机能力），不能假设所有机型一致；⑤ 兼容矩阵与机型分档要进回归清单，线上指标按 ROM/芯片平台分维度。</p>
+<blockquote>
+<p>追问：为什么"能力探测"比"机型白名单"更可持续？—— 白名单随新机型发布不断膨胀且无法覆盖刷机/改版；能力探测直接问系统"支持什么"，随系统演进自动生效。</p>
+</blockquote></div></details>
+<details class="q" id="b-q02-非-sdk-接口限制灰黑名单对架构设计意味着什么"><summary><span class="qt">B-Q02. 非 SDK 接口限制（灰/黑名单）对架构设计意味着什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D08</code> <code>L3</code> <strong>参考要点</strong>：① API 28 起按名单限制反射/隐藏 API：黑名单直接抛异常，灰名单按 targetSdk 分档逐步收紧，警告出现在 logcat 的 <code>Accessing hidden ...</code>；② 依赖隐藏 API 的方案（插件化 hook、<code>addAssetPath</code>、反射 <code>ActivityThread.mH</code>）都成为<strong>版本适配负债</strong>；③ 迁移路径：先用 <code>veridex</code>/<code>strictmode</code> 扫描全量调用 → 找公开替代（<code>App Startup</code>、<code>PackageManager</code> 公开 API、<code>WindowMetrics</code>、AAB Dynamic Feature）→ 无法替代的能力收敛到独立适配层并设"系统版本熔断"；④ 采购三方 SDK 要把"是否使用隐藏 API"列为准入项；⑤ 灰度新 targetSdk 时用崩溃率与功能可用率双指标验证。</p></div></details>
+<details class="q" id="b-q03-android-15-的-16kb-page-size-迁移native-侧要做什么"><summary><span class="qt">B-Q03. Android 15+ 的 16KB page size 迁移，native 侧要做什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L3</code> <strong>参考要点</strong>：① 为支持 16KB 内存页的设备，native so 必须按 16KB 对齐重新构建（NDK r27+ / 更新 <code>lld</code> 与 AGP 配置），旧 4KB 对齐的 so 在新设备上可能加载失败；② 影响面包括自研 so <strong>与所有三方 SDK 里的 so</strong>，要建 so 清单并逐家确认；③ 验证：16KB 页的模拟器/真机镜像 + <code>readelf -l</code> 检查 <code>LOAD</code> 段对齐 + 全量启动与核心功能回归；④ 与 ABI 收敛、包体积治理（A-Q11）一起做，避免多次改动产物；⑤ 上线按设备分页大小分维度监控 <code>UnsatisfiedLinkError</code> 与启动失败率。</p>
+<blockquote>
+<p>追问：只升级自研库够吗？—— 不够，任何一个未对齐的三方 so 都会让该页面崩；必须做供应链层面的清单与准入卡口。</p>
+</blockquote></div></details>
+<details class="q" id="b-q04-compose-与-view-混合栈最容易在哪几处出问题"><summary><span class="qt">B-Q04. Compose 与 View 混合栈，最容易在哪几处出问题？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D11</code> <code>L3</code> <strong>参考要点</strong>：① 生命周期：<code>ComposeView</code> 需正确绑定 <code>ViewTreeLifecycleOwner</code>/<code>ViewModelStoreOwner</code>/<code>SavedStateRegistryOwner</code>，否则 <code>rememberSaveable</code>、<code>viewModel()</code> 行为异常；② 多引擎内存：add-to-app 里多个 <code>FlutterEngine</code>/Compose 容器并存时，每个都占一组渲染资源，要有引擎复用与销毁策略；③ 滚动嵌套与输入法、<code>AndroidView</code> 的焦点/无障碍桥接、主题与暗黑模式属性映射；④ 监控：跨端页要有独立的崩溃符号化与帧率口径，否则大盘分不清是 Compose 还是原生 View 劣化；⑤ 迁移按页面灰度 + 保留原生回退路由（见 A-Q20）。</p></div></details>
+<details class="q" id="b-q05-viewmodel-在多进程或跨端容器里的状态边界是什么"><summary><span class="qt">B-Q05. ViewModel 在多进程或跨端容器里的状态边界是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L3</code> <strong>参考要点</strong>：① ViewModel 只活在<strong>单个进程、单个页面作用域</strong>，多进程之间不共享，跨端容器（Flutter/RN）也不共享同一份状态；② 跨边界的状态必须以持久化（Room/DataStore）或显式通道（Binder/Channel/Event）传递，并定义"谁是唯一真相源"；③ 进程被杀或容器重建时，ViewModel 会丢失，关键参数靠 <code>SavedStateHandle</code>/路由参数恢复；④ 常见事故：多进程各自维护一份"登录态"内存缓存，登出后另一个进程仍带旧 token 发请求；⑤ 架构上要画清状态归属图，把"跨进程共享的可变状态"降到最少。</p></div></details>
+<details class="q" id="b-q06-灰度体系怎么设计分流观察窗与自动回滚阈值"><summary><span class="qt">B-Q06. 灰度体系怎么设计：分流、观察窗与自动回滚阈值？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L3</code> <strong>参考要点</strong>：① 分流用稳定的 <code>bucket = hash(设备标识/账号) % 100</code>，保证同一用户跨版本落在同一组；② 实验分层要<strong>正交</strong>（不同层用不同 hash 盐），避免多个实验互相污染；③ 分批节奏 <code>1% → 5% → 20% → 100%</code>，每批至少覆盖一个完整活跃周期（含周末/夜间）；④ 观察窗选取要与指标特性匹配：崩溃/ANR 需足够样本量，启动/转化率要覆盖不同网络与时段；⑤ 自动回滚阈值要预先定义（如崩溃率相对基线 +0.1pp、ANR +0.05pp、关键转化率 −2%），并配合人工确认与一键关闭开关；⑥ 回滚后要保留现场采集，不能"回滚完就查不到原因"。</p></div></details>
+<details class="q" id="b-q07-feature-flag-的开关债怎么治理"><summary><span class="qt">B-Q07. Feature Flag 的&quot;开关债&quot;怎么治理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D09</code> <code>L3</code> <strong>参考要点</strong>：① 每个开关要有 owner、创建时间、用途、<strong>预期下线日期</strong>与默认分支；② 全生命周期：创建 → 灰度 → 全量 → 清理（删分支与开关配置）→ 归档；③ 风险：常年不删的开关让代码路径组合爆炸、测试矩阵指数增长，出现"两个旧开关组合才触发"的偶现问题；④ 治理：CI 定期扫描过期开关并生成清理工单；关键开关必须有"服务端可控 + 端侧默认值 + 拉取失败时的安全默认"；⑤ 度量：开关总数、超期未清理数、开关组合覆盖率、因开关组合导致的缺陷数。</p></div></details>
+<details class="q" id="b-q08-崩溃率用设备数--会话数--启动次数哪个做分母"><summary><span class="qt">B-Q08. 崩溃率用&quot;设备数 / 会话数 / 启动次数&quot;哪个做分母？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L3</code> <strong>参考要点</strong>：① 设备数（崩溃设备 / 活跃设备）反映<strong>影响面</strong>，适合对外报与版本健康度；② 会话数（崩溃会话 / 总会话）反映<strong>发生频率</strong>，适合评估优化收益；③ 启动次数会把重度用户放大，容易误导优先级；④ 三者可以并存但<strong>必须固定口径并写进指标字典</strong>，跨端/跨版本比较时用同一口径；⑤ 补充维度：首次启动崩溃、前台崩溃、后台崩溃、按进程分档（多进程 App 尤其重要），以及"崩溃后 24h 内留存"等业务影响指标。</p></div></details>
+<details class="q" id="b-q09-traceid-如何跨进程跨端跨服务端贯通"><summary><span class="qt">B-Q09. traceId 如何跨进程、跨端、跨服务端贯通？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L3</code> <strong>参考要点</strong>：① 端侧在请求入口生成 <code>traceId</code>（含会话 id + 时间 + 随机），通过公共头传给服务端、通过 Binder/Channel 传给其它进程与跨端容器；② 跨端（Flutter/RN/H5）要在桥或 URL 参数里透传，并统一时间基准（同机用 <code>elapsedRealtime</code>，跨机用服务端时间 + 端侧偏移）；③ 日志/指标/崩溃/APM 事件都携带 <code>traceId</code>，聚合时按 id 还原一次完整链路；④ 采样要一致（同一 trace 内要么全采要么全不采），否则链路断片；⑤ 隐私：<code>traceId</code> 不得包含可直接识别用户的字段，映射关系留服务端且有保留期。</p></div></details>
+<details class="q" id="b-q10-端侧-ai模型下发与推理的架构边界在哪"><summary><span class="qt">B-Q10. 端侧 AI（模型下发与推理）的架构边界在哪？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>参考要点</strong>：① 分层：模型分发（版本/机型/网络条件）→ 运行时（TFLite/NNAPI/GPU delegate）→ 能力封装（统一 API + 降级）→ 业务；② 边界：模型体积与首包、下载失败/校验、推理耗时与功耗/发热、低端机无 NPU 的降级路径、隐私（数据是否出端）；③ 度量：模型加载耗时、推理 P90、准确率/效果指标、功耗与内存峰值、降级触发率；④ 必须有"关掉 AI 走规则实现"的开关，避免模型异常阻塞主流程；⑤ 模型与业务版本解耦，用 ADR 明确"端云分工"（哪些必须云做、哪些可端做）。</p></div></details>
+<details class="q" id="b-q11-多端android--ios--flutter--鸿蒙指标口径怎么统一"><summary><span class="qt">B-Q11. 多端（Android / iOS / Flutter / 鸿蒙）指标口径怎么统一？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L3</code> <strong>参考要点</strong>：① 先建<strong>指标字典</strong>：每个指标写清定义、分母、采样、维度、平台差异与例外（如"启动完成"在 Android 是 <code>Fully drawn</code>，iOS 是首帧 + 可交互）；② 三端口径允许不同实现，但必须能映射到同一语义层，不能靠改数字对齐；③ 采集 SDK 统一 schema 与字段命名，服务端按 platform 字段下钻；④ 治理：新增指标需评审、变更需版本化并在报表里标注生效版本；⑤ 常见坑：把跨平台差异当成 bug，或未标注口径变化导致历史曲线断裂。</p></div></details>
+<details class="q" id="b-q12-应用商店与渠道合规差异对发布架构有什么要求"><summary><span class="qt">B-Q12. 应用商店与渠道合规差异，对发布架构有什么要求？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D10</code> <code>L3</code> <strong>参考要点</strong>：① Play 有 AAB、Data Safety、targetSdk 时限与代码下发政策；国内各商店有隐私清单、权限说明、热更与加固要求，审核周期也不同；② 因此产物要支持多渠道变体（<code>productFlavors</code>）、按渠道裁剪能力与 SDK、渠道签名与 <code>mapping.txt</code> 分别归档；③ 灰度能力不能只依赖 Play 的分批（国内要自建灰度下发 + 开关）；④ 发布流水线要有"按渠道的合规 checklist 卡口"与拒审材料的快速回溯（哪个版本、哪个 SDK、哪个权限）；⑤ 组织上要有统一的合规 owner，避免各渠道各写一套。</p></div></details>
+<details class="q" id="b-q13-大型工程的依赖图治理与受影响分析怎么做"><summary><span class="qt">B-Q13. 大型工程的依赖图治理与&quot;受影响分析&quot;怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D17</code> <code>L3</code> <strong>参考要点</strong>：① 用 <code>./gradlew :app:dependencies</code> 与自研脚本生成模块依赖图，识别环依赖、跨层依赖、超大模块与被广泛依赖的"热点模块"；② 热点模块一改就触发大范围重编，要拆接口层（<code>api</code> 改 <code>implementation</code>）+ 二进制化；③ CI 里基于改动文件做<strong>受影响分析</strong>（哪些模块/测试需要跑），把 PR 门禁时长压下来；④ 治理规则：模块边界由 lint/ArchUnit 守护，新增跨层依赖需评审；⑤ 度量：平均编译范围、环依赖数、模块最大出/入度、PR 门禁时长 P90。</p></div></details>
+<details class="q" id="b-q14-技术债怎么量化偿还优先级怎么排"><summary><span class="qt">B-Q14. 技术债怎么量化，偿还优先级怎么排？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L3</code> <strong>参考要点</strong>：① 把债分成可量化的三类：<strong>稳定性债</strong>（崩溃/ANR 高发模块）、<strong>效率债</strong>（构建时长、每次改动重编范围）、<strong>演进债</strong>（阻碍新功能的耦合/过时框架）；② 每类给"利息"：每季度因此消耗的人月、故障次数、需求延期天数；③ 优先级 <code>= 利息 × 发生频率 ÷ 偿还成本</code>，并结合业务窗口（大促前只还稳定性债）；④ 固定预算（如 20% 人力）+ 每个偿还项写清 done 定义与验收指标；⑤ 反模式：用"代码不好看"当理由重写、一次性大重构没有灰度与回退。</p></div></details>
+<details class="q" id="b-q15-故障复盘postmortem模板与不追责怎么落地"><summary><span class="qt">B-Q15. 故障复盘（Postmortem）模板与&quot;不追责&quot;怎么落地？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L3</code> <strong>参考要点</strong>：① 模板：时间线（发现/止损/恢复）→ 影响面（用户数、时长、业务指标）→ 根因（5 Why，区分触发条件与系统缺陷）→ 为什么没早发现（监控/告警/测试盲区）→ 行动项（owner + 截止日 + 验收）→ 经验沉淀（On-call 手册/门禁/演练）；② "不追责"针对<strong>无恶意的个人失误</strong>，但对隐瞒与重复违规仍需管理动作；③ 关键是把行动项落到<strong>系统能力</strong>（自动回滚、门禁、告警降噪），而不是"下次注意"；④ 度量：行动项按期完成率、同类故障复发率、MTTD/MTTR 趋势；⑤ 定期做故障演练与复盘回放，确保手册可用。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-c--体系模板与量化口径可直接复用"></a>附录 C · 体系模板与量化口径（可直接复用）</h2>
+<details class="q" id="c1-指标口径字典写清分母与分位数"><summary><span class="qt">C.1 指标口径字典（写清分母与分位数）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>定义</th>
+<th>分母</th>
+<th>必报分位 / 维度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>崩溃率</td>
+<td>崩溃设备数 / 活跃设备数</td>
+<td>活跃设备</td>
+<td>按版本、机型、进程、前台/后台</td>
+</tr>
+<tr>
+<td>ANR 率</td>
+<td>ANR 设备数 / 活跃设备数</td>
+<td>活跃设备</td>
+<td>按 Input/Service/Broadcast/Provider 分类</td>
+</tr>
+<tr>
+<td>冷启动耗时</td>
+<td>从进程创建到业务可交互</td>
+<td>冷启动次数</td>
+<td>P50/P90/P95，按机型档、首次安装、厂商预热</td>
+</tr>
+<tr>
+<td>慢帧率</td>
+<td>慢帧数(&gt;2×帧预算) / 总帧数</td>
+<td>总帧数</td>
+<td>按刷新率、页面、机型档</td>
+</tr>
+<tr>
+<td>Native 崩溃率</td>
+<td>Native 崩溃设备数 / 活跃设备数</td>
+<td>活跃设备</td>
+<td>按 ABI、so 版本、ROM</td>
+</tr>
+<tr>
+<td>网络成功率</td>
+<td>业务成功数 / 请求总数</td>
+<td>请求总数</td>
+<td>按接口、网络类型、错误分类</td>
+</tr>
+<tr>
+<td>弱网成功率</td>
+<td>弱网分级下成功数 / 该档请求数</td>
+<td>弱网请求数</td>
+<td>按 RTT/丢包档位</td>
+</tr>
+<tr>
+<td>PSS</td>
+<td>按比例分摊后的物理内存</td>
+<td>—</td>
+<td>按页面、前后台、机型</td>
+</tr>
+<tr>
+<td>OOM 率</td>
+<td>OOM 设备数 / 活跃设备数</td>
+<td>活跃设备</td>
+<td>按内存档、页面轨迹</td>
+</tr>
+<tr>
+<td>回滚时长</td>
+<td>发现到止损完成的耗时</td>
+<td>发布事故数</td>
+<td>MTTR + 分位数</td>
+</tr>
+<tr>
+<td>构建时长</td>
+<td>全量/增量构建 wall time</td>
+<td>构建次数</td>
+<td>P50/P90、缓存命中率</td>
+</tr>
+<tr>
+<td>缺陷逃逸率</td>
+<td>线上缺陷数 / (线上 + 测试发现)</td>
+<td>全部缺陷</td>
+<td>按模块与缺陷等级</td>
+</tr>
+<tr>
+<td>变更前置时间</td>
+<td>PR 合入到用户可用</td>
+<td>变更数</td>
+<td>含提审与灰度时长</td>
+</tr>
+<tr>
+<td>灰度回滚率</td>
+<td>触发回滚的批次数 / 灰度批次数</td>
+<td>灰度批次</td>
+<td>按回滚原因分类</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>三条纪律</strong>：① 每个指标只有一个分母，写进字典并版本化；② 报分位数而不是均值；③ 口径变更必须在报表上标注生效版本，否则历史曲线不可比。</p></div></details>
+<details class="q" id="c2-adr架构决策记录模板"><summary><span class="qt">C.2 ADR（架构决策记录）模板</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-markdown"># ADR-XXX：&lt;决策标题&gt;
+- 状态：提议 / 已接受 / 已废弃 / 被 ADR-YYY 取代
+- 日期 / 决策人 / 参与评审 / 回看日期
+- 背景：要解决的问题、触发条件
+- 约束：规模、人力、工期、兼容范围、合规、优先级（明确哪一项可以让步）
+- 候选方案：A / B / C（含&quot;维持现状&quot;基线）
+- 评估矩阵：维度 + 权重 + 打分 + **证据来源**
+- 验证：PoC / 压测 / 灰度设计与预期指标
+- 决策与理由：一句话结论 + 为什么不选其它
+- 代价与风险：已知局限、会在什么条件下失效
+- 不可逆点：哪些耦合会抬高退出成本，如何隔离在适配层
+- 兜底与回退：开关、降级、回滚步骤
+- 触发重评：可量化的条件（指标、时间、外部变化）
+</code></pre></div></details>
+<details class="q" id="c3-故障复盘模板--两个案例骨架"><summary><span class="qt">C.3 故障复盘模板 + 两个案例骨架</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-markdown"># 故障复盘：&lt;标题&gt;｜等级 P1/P2｜影响时长 xx min
+1. 时间线：T0 引入 → T1 触发 → T2 告警 → T3 止损 → T4 恢复
+2. 影响面：受影响用户数/设备数、失败请求数、业务指标变化、是否有资损
+3. 根因：直接原因 / 触发条件 / 系统缺陷（5 Why）
+4. 为什么没早发现：采集盲区、告警阈值、灰度观察窗、测试缺口
+5. 止损动作：开关 / 回滚 / 降级，实际耗时与有效性
+6. 行动项：owner + 截止日 + 验收方式（能落到系统能力，不写&quot;加强注意&quot;）
+7. 沉淀：On-call 手册、门禁、演练计划、是否需要 ADR
+</code></pre>
+<p><strong>案例 A（证书 Pinning 轮换事故）</strong>：新证书上线但旧版本写死单 pin → 旧版本全量请求失败 → 止损是服务端回滚证书 + 端侧紧急配置开关 → 根因是"没有轮换预案与演练" → 行动项：双 pin + 备用 pin、提前 90 天演练、端侧可控开关、证书到期监控。<br>
+<strong>案例 B（灰度批次崩溃突增）</strong>：新版本 5% 灰度后某 ROM 崩溃率 +0.4pp → 自动阈值未触发（阈值设的是绝对值）→ 人工发现后回滚 → 根因是告警用了绝对值而非相对基线且未按 ROM 分维度 → 行动项：相对基线阈值、按机型/ROM 下钻、回滚演练、灰度观察窗覆盖夜间。</p></div></details>
+<details class="q" id="c4-灰度--回滚-runbook骨架"><summary><span class="qt">C.4 灰度 / 回滚 Runbook（骨架）</span><span class="chev"></span></summary><div class="qb md"><pre><code>发布前：确认开关默认值、mapping/符号表归档、渠道合规 checklist、监控大盘与阈值生效
+分批 1% → 5% → 20% → 100%，每批观察 ≥ 一个完整活跃周期
+观察：崩溃率 / ANR 率 / 启动 P90 / 慢帧率 / 关键转化率（相对基线，按机型与 ROM 下钻）
+触发回滚：任一预设阈值越界（相对基线），或出现资损/隐私/合规问题
+回滚动作：① 关闭 Feature Flag（秒级）② 停止灰度扩量 ③ 必要时下发强制配置 ④ 保留现场采集
+回滚后：确认指标回落 → 保留现场数据 → 24h 内出复盘 → 行动项进季度战役
+</code></pre></div></details>
+<details class="q" id="c5-架构评审检查清单"><summary><span class="qt">C.5 架构评审检查清单</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>[ ] 约束是否已明确（规模、人力、工期、兼容、合规、目标优先级）</li>
+<li>[ ] 是否至少评估了 2 个候选 + "维持现状"基线</li>
+<li>[ ] 状态归属、唯一真相源、跨进程/跨端边界是否画清</li>
+<li>[ ] 不可逆耦合点是否收敛在适配层，退出成本是否可估</li>
+<li>[ ] 指标口径（分母、分位数、维度）与验收条件是否可量化</li>
+<li>[ ] 灰度、开关、降级、回滚路径是否都具备且演练过</li>
+<li>[ ] 监控/崩溃符号化/日志 <code>traceId</code> 是否随方案一起设计</li>
+<li>[ ] 隐私合规、权限、数据流向是否评审并留痕</li>
+<li>[ ] owner、ADR、回看日期与触发重评条件是否落实</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-d--选型矩阵技术雷达与二刷路径"></a>附录 D · 选型矩阵、技术雷达与二刷路径</h2>
+<details class="q" id="d1-常见选型矩阵示例权重实际按约束重设"><summary><span class="qt">D.1 常见选型矩阵（示例权重，实际按约束重设）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>候选</th>
+<th>关键维度（权重）</th>
+<th>常见结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>跨端</td>
+<td>Flutter / RN / KMP / 全原生</td>
+<td>UI 一致性 30% / 原生能力 25% / 动态化 15% / TCO 30%</td>
+<td>强原生能力为主 → KMP 或全原生；UI 一致优先 → Flutter</td>
+</tr>
+<tr>
+<td>动态化</td>
+<td>自研插件 / 热修 / H5 容器 / AAB</td>
+<td>合规 30% / 维护成本 30% / 即时性 20% / 性能 20%</td>
+<td>优先 Feature Flag + 容器，自研插件仅超大型 App</td>
+</tr>
+<tr>
+<td>网络协议</td>
+<td>HTTP/2 / QUIC</td>
+<td>弱网收益 35% / 服务端支持 30% / 中间设备兼容 20% / 成本 15%</td>
+<td>先 HTTP/2 全覆盖，QUIC 按地域与业务灰度</td>
+</tr>
+<tr>
+<td>图片库</td>
+<td>Glide / Coil / Fresco</td>
+<td>现有迁移成本 35% / 性能 25% / 包体 20% / 维护 20%</td>
+<td>已有 View 工程优先升级现有库 + 统一适配层</td>
+</tr>
+<tr>
+<td>监控</td>
+<td>自研 APM / 采购 / 混合</td>
+<td>数据可控 30% / 成本 25% / 定制能力 25% / 合规 20%</td>
+<td>核心指标自研 + 通用能力采购，避免重复采集</td>
+</tr>
+<tr>
+<td>状态管理</td>
+<td>MVVM / MVI</td>
+<td>页面复杂度 40% / 团队熟悉度 30% / 可测性 30%</td>
+<td>按页面分级，不全站一刀切</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-技术雷达每季度更新一次"><summary><span class="qt">D.2 技术雷达（每季度更新一次）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>层级</th>
+<th>含义</th>
+<th>示例（按团队实际填写）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>采纳</td>
+<td>已在生产验证、有 owner 与度量</td>
+<td>Kotlin 协程、R8 full、AAB、Feature Flag</td>
+</tr>
+<tr>
+<td>试验</td>
+<td>在 1 个低风险页面/模块灰度</td>
+<td>Compose 试点、KMP 共享层、QUIC</td>
+</tr>
+<tr>
+<td>评估</td>
+<td>有 PoC 与 ADR，尚未上生产</td>
+<td>端侧 LLM、新形态（折叠屏/车机）适配</td>
+</tr>
+<tr>
+<td>暂缓</td>
+<td>收益不足或风险过高</td>
+<td>自研插件框架、全站重写、常驻保活</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d3-术语表答题时说准这些词"><summary><span class="qt">D.3 术语表（答题时说准这些词）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>一句话</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>oom_<wbr>adj</code></td>
+<td>进程重要度分数，<code>lmkd</code> 从高 adj 开始回收</td>
+</tr>
+<tr>
+<td><code>lmkd</code> / PSI</td>
+<td>用户态低内存杀进程守护进程 / 内存压力停顿信息</td>
+</tr>
+<tr>
+<td>COW</td>
+<td>Zygote fork 后的写时复制，共享只读预加载页</td>
+</tr>
+<tr>
+<td><code>binder_<wbr>buffer</code></td>
+<td>目标进程 mmap 区里为一次事务分配的内核缓冲区</td>
+</tr>
+<tr>
+<td><code>Render<wbr>Node</code> / DisplayList</td>
+<td>UI 线程录制的绘制指令树，由 RenderThread 重放</td>
+</tr>
+<tr>
+<td>VSYNC-app / VSYNC-sf</td>
+<td>分别驱动 App 生产帧与 SF 合成的两路信号（可有相位差）</td>
+</tr>
+<tr>
+<td>SlotTable</td>
+<td>Compose 保存 Composition 结构的 gap buffer</td>
+</tr>
+<tr>
+<td>CC / Generational GC</td>
+<td>ART 并发复制收集器 / 分代版本（minor GC 更快）</td>
+</tr>
+<tr>
+<td>tombstone</td>
+<td>Native 崩溃的寄存器 + backtrace + 内存映射现场文件</td>
+</tr>
+<tr>
+<td>Baseline Profile</td>
+<td>引导 ART 对启动/关键路径提前 AOT 的方法清单</td>
+</tr>
+<tr>
+<td>舱壁（bulkhead）</td>
+<td>用 <code>limited<wbr>Parallelism</code> 给不同业务隔离线程额度</td>
+</tr>
+<tr>
+<td>不可逆决策点</td>
+<td>一旦业务直接依赖就难以退出的耦合（数据格式/路由/引擎/进程模型）</td>
+</tr>
+<tr>
+<td>DORA</td>
+<td>部署频率、变更前置时间、变更失败率、恢复时长</td>
+</tr>
+<tr>
+<td>ADR</td>
+<td>带约束、证据、代价与触发重评条件的决策记录</td>
+</tr>
+<tr>
+<td>SLI / SLO</td>
+<td>服务指标 / 目标（含口径与观察窗）</td>
+</tr>
+<tr>
+<td>防劣化</td>
+<td>用 CI 门禁 + 灰度对照把优化成果固化下来</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d4-60-分钟-l3-模拟面试与二刷路径"><summary><span class="qt">D.4 60 分钟 L3 模拟面试与二刷路径</span><span class="chev"></span></summary><div class="qb md"><p><strong>模拟流程（建议录音自查）</strong></p>
+<ol>
+<li>0~10 min：系统底层抽 1 题（Binder / VSYNC / GC / Zygote / LMK），要求画出链路并指出瓶颈点。</li>
+<li>10~30 min：体系建设抽 2 题（APM、启动、内存、包体、掉帧），按"结论 → 分层 → 指标口径 → 边界代价 → 兜底"作答，面试官在每个环节追问"分母是什么""如果规模涨 10 倍先崩哪"。</li>
+<li>30~45 min：架构/演进抽 1 题（动态化边界、MVI、Compose、协程饥饿、跨端选型），必须给出 ADR 与退出方案。</li>
+<li>45~60 min：工程决策抽 1 题（技术选型、偶现问题排查、团队规划），先问约束再答，并主动给降级方案与度量方式。</li>
+</ol>
+<p><strong>二刷路径</strong></p>
+<ol>
+<li>按附录 A 的 <code>A-Qxx</code> 逐题用五段式复述，重点写满 6 张图：Binder 分段、一帧五段、APM 六层、启动分段、OOM 归因树、灰度 Runbook。</li>
+<li>附录 B 15 题限时 20 分钟自答，<code>✗</code> 的回附录 A 找对应体系章节。</li>
+<li>附录 C.1 遮住"分母/分位"列复述；C.2 用自己项目的一个真实决策写一份 ADR；C.3 用一次真实故障填满复盘模板。</li>
+<li>附录 D.1 每个矩阵给出"在我当前项目约束下的结论 + 会在什么条件下推翻"，D.2 填一份自己团队的技术雷达。</li>
+<li>达标后进入 <a href="s1-d07-f03.html">综合与场景题</a> 做开放式设计演练。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q05</td>
+<td>系统底层</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q06~Q11</td>
+<td>性能与稳定性体系</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q12~Q18</td>
+<td>架构与技术演进</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q19~Q21</td>
+<td>多进程与音视频</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q22~Q25</td>
+<td>工程与决策</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A</td>
+<td>逐题落地方案 A-Q01~A-Q25</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B</td>
+<td>补充高频题 B-Q01~B-Q15</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C</td>
+<td>指标字典 / ADR / 复盘 / Runbook 模板</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 D</td>
+<td>选型矩阵、技术雷达与模拟面试</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套练习：</strong> 进入 <a href="s1-d07-f03.html">综合与场景题</a>。</p></div>
+</section>
+<nav class="pager"><a href="s1-d02-f02.html"><i>上一篇</i><b>Android 中级</b></a><a class="home" href="../s1/index.html">目录</a><a href="s1-d03-f01.html" class="nx"><i>下一篇</i><b>鸿蒙 初级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

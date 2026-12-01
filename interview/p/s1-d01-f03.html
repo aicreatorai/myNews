@@ -1,0 +1,2746 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>iOS 面试题库 · L3 高级（5 年以上） · 基础题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s1/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">iOS 高级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s1-d01-f01.html">初级</a><a href="s1-d01-f02.html">中级</a></div>
+<h1 class="pt">iOS 面试题库 · L3 高级（5 年以上）</h1>
+<div class="meta">基础题库 · 25 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 25 题</strong> ｜ 目标岗位：iOS 资深 / 技术专家 / 架构师<br>
+<strong>考察重点：</strong> 系统级链路、体系建设、架构演进、技术决策的代价与边界<br>
+<strong>配套：</strong> <a href="s1-d01-f01.html">L1 初级</a> ｜ <a href="s1-d01-f02.html">L2 中级</a><br>
+<strong>附录：</strong> A 逐题落地方案（25 题） ｜ B 系统设计题（16 题） ｜ C 决策与复盘模板 ｜ D 追问速查</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 11 节 / 55 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、渲染与图形系统</span><i>4</i></a><a href="#s3"><span>二、编译、链接与运行时</span><i>3</i></a><a href="#s4"><span>三、并发与语言演进</span><i>3</i></a><a href="#s5"><span>四、稳定性与体系建设</span><i>5</i></a><a href="#s6"><span>五、架构与技术决策</span><i>10</i></a><a href="#s7"><span>附录 A · 逐题落地方案（对应 Q01~Q25）</span><i>5</i></a><a href="#s8"><span>附录 B · 开放式系统设计题 16 道（L3 实战演练）</span><i>16</i></a><a href="#s9"><span>附录 C · 可复用模板与 L3 自检清单</span><i>5</i></a><a href="#s10"><span>附录 D · L3 高频追问速查</span><i>4</i></a><a href="#s11"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>L3 的评分不在"知不知道"，而在<strong>边界、代价、度量、兜底</strong></li>
+<li>建议回答模型：<code>结论 → 链路 → 边界/代价 → 度量 → 兜底方案</code></li>
+<li>通过线：25 题答对 17 题（67%），且至少 4 题能给出可落地的完整方案</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一渲染与图形系统"></a>一、渲染与图形系统</h2>
+<details class="q" id="从手指触摸到像素上屏完整链路是怎样的"><summary><span class="qn">Q01</span><span class="qt">从手指触摸到像素上屏，完整链路是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>硬件层</strong>：屏幕触摸 → IOHIDEvent → <code>SpringBoard</code>/<code>backboardd</code> 通过 <code>mach port</code> 转发到目标 App</li>
+<li><strong>事件入队</strong>：主线程 RunLoop 的 <code>__CFRUNLOOP_IS_CALLING_OUT_TO_A_SOURCE1_PERFORM_FUNCTION__</code>（source1 是 mach port，具备内核唤醒能力）</li>
+<li><strong>事件分发</strong>：<code>UIApplication sendEvent:</code> → <code>UIWindow sendEvent:</code> → <code>hitTest</code> 找到目标 view → 手势识别器先处理（<code>UIGestureRecognizer</code> 在事件到达 view 前拦截）→ <code>touchesBegan/Moved</code></li>
+<li><strong>业务改属性</strong>：改 <code>frame</code>/<code>transform</code>/<code>backgroundColor</code> → 标记 layer 为 dirty</li>
+<li><strong>CA Commit（关键节拍）</strong>：RunLoop 在 <code>BeforeWaiting</code> 时触发 <code>CATransaction commit</code><ul>
+<li>遍历 dirty 的 layer 树，做 layout（<code>layoutSublayers</code>）→ display（<code>drawInContext</code>/<code>displayLayer</code>，若需重绘）→ 生成 <code>CA::Render::Layer</code> 树</li>
+<li>把 render tree <strong>序列化</strong>，通过 <code>mach_msg</code> 发给 <strong>RenderServer</strong>（<code>backboardd</code> 进程），跨进程</li>
+</ul>
+</li>
+<li><strong>RenderServer 合成</strong>：按层级/变换把各 layer 合成，生成待显示的 frame，交给 GPU（Metal/OpenGL ES）</li>
+<li><strong>VSync 上屏</strong>：GPU 渲染完成后，帧缓冲区在下一个<strong>垂直同步</strong>信号时由显示控制器扫描上屏</li>
+<li><strong>掉帧判据</strong>：如果主线程在第 N 帧的 CA Commit 之前没完成，这一帧就只能复用上一帧 → 视觉上掉帧</li>
+</ol>
+<p><strong>关键数字</strong></p>
+<ul>
+<li>60Hz 下每帧预算 <strong>16.67ms</strong>（120Hz 下 8.33ms）</li>
+<li>主线程布局 + 绘制 + 编码通常只能占 ~10ms，剩下留给 RenderServer/GPU</li>
+</ul>
+<blockquote>
+<p>追问：为什么改 <code>frame</code> 会触发布局，改 <code>transform</code> 不会？—— <code>transform</code> 只影响 RenderServer 的合成矩阵，不需要重新 layout；<code>frame</code> 变化会触发 <code>layoutSubviews</code> 与 layer 重新布局。</p>
+</blockquote></div></details>
+<details class="q" id="catransaction-在渲染流程中起什么作用为什么它在-runloop-的-beforewaiting"><summary><span class="qn">Q02</span><span class="qt">CATransaction 在渲染流程中起什么作用？为什么它在 RunLoop 的 BeforeWaiting？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><code>CATransaction</code> 是 CoreAnimation 的<strong>批处理单元</strong>，把一组 layer 修改打包成一次事务提交给 RenderServer</li>
+<li>隐式事务：每次 RunLoop 迭代自动 <code>begin</code>/<code>commit</code>，由主线程 RunLoop 的 observer（<code>kCFRunLoopBeforeWaiting</code> 与 <code>kCFRunLoopExit</code>）驱动</li>
+<li>为什么在 <code>BeforeWaiting</code><ul>
+<li>一次 RunLoop 迭代里可能有几十次属性修改，逐个提交会有几十次 IPC；合并到"即将休眠"时提交一次，性能最优</li>
+<li>保证同一轮 RunLoop 里的所有 UI 变更<strong>在同一帧生效</strong>（视觉一致性）</li>
+</ul>
+</li>
+<li>手动控制：<code>CATransaction.begin()/setDisableActions(true)/commit()</code>，常用于 <code>UITableView</code> 刷新时避免隐式动画</li>
+<li>动画提交：显式 <code>CABasicAnimation</code> 提交时，事务会带上动画的时间/曲线信息，由 RenderServer 插值</li>
+<li><strong>推论</strong>：如果在 <code>BeforeWaiting</code> 之后（如 <code>dispatch_async</code> 到主队列末尾）再改 layer，就会出现在下一帧 → 常见的"晚一帧"现象</li>
+</ul>
+<blockquote>
+<p>追问：为什么在 <code>viewDidLoad</code> 里改 UI 也需要等 RunLoop 才显示？—— 所有 layer 修改都要等下一次事务 commit + RenderServer 合成。</p>
+</blockquote></div></details>
+<details class="q" id="渲染服务器renderserver架构分离有什么好处带来什么代价"><summary><span class="qn">Q03</span><span class="qt">渲染服务器（RenderServer）架构分离有什么好处？带来什么代价？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>架构：App 进程（只维护 layer 树与事务） + RenderServer（<code>backboardd</code>/<code>WindowServer</code>，负责合成所有 App 与系统 UI） + GPU</li>
+<li><strong>好处</strong><ol>
+<li><strong>安全隔离</strong>：单个 App 崩溃/占满 GPU 不会拖死整个桌面</li>
+<li><strong>统一合成</strong>：多个 App、系统 UI、通知、状态栏需要统一在 VSync 节拍下合成，集中处理更高效</li>
+<li><strong>省内存</strong>：App 只存自己 layer 的图文数据，合成由系统调度</li>
+<li><strong>跨进程动画</strong>：App 被挂起时 CoreAnimation 提交过的动画仍能播完（RenderServer 持有）</li>
+</ol>
+</li>
+<li><strong>代价</strong><ol>
+<li><strong>IPC 开销</strong>：每帧事务要序列化 + <code>mach_msg</code> 跨进程，layer 多时编码是瓶颈</li>
+<li><strong>调试困难</strong>：崩溃在 RenderServer 只能看到 <code>EXC_BAD_ACCESS</code> 但堆栈在系统进程</li>
+<li><strong>一致性延迟</strong>：App 无法直接控制最终上屏时机，只能"尽量赶上这一帧"</li>
+</ol>
+</li>
+<li><strong>现代演进</strong>：Metal 直连（<code>CAMetalLayer</code>）让 App 自己管理 command buffer，绕过一部分合成路径，但仍在 RenderServer 的统一合成之内</li>
+</ul>
+<blockquote>
+<p>追问：<code>CAMetalLayer</code> 是否就绕过了 RenderServer？—— 没有。App 用自己的 command buffer 渲染出纹理，但最终仍由 RenderServer 合成上屏。</p>
+</blockquote></div></details>
+<details class="q" id="如何系统性地治理一个页面的渲染性能"><summary><span class="qn">Q04</span><span class="qt">如何系统性地治理一个页面的渲染性能？</span><span class="chev"></span></summary><div class="qb md"><p><code>D05</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>先度量</strong>：确定指标<ul>
+<li>帧率分布（P50/P90/P99）、掉帧率（jank rate）、<code>Hitches time ratio</code>（iOS 15 <code>MXMetric</code>）</li>
+<li>用 Instruments → Animation Hitches（Xcode 13+）直接看 hitch 分类</li>
+</ul>
+</li>
+<li><strong>分层归因</strong>（每一层有不同的修法）</li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>症状</th>
+<th>手段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主线程 CPU</td>
+<td>布局/绘制/解码占满</td>
+<td>降层级、预排版、异步绘制、缓存</td>
+</tr>
+<tr>
+<td>CA Commit 编码</td>
+<td>layer 数量多、事务大</td>
+<td>合并 layer、<code>should<wbr>Rasterize</code>、减少 offscreen</td>
+</tr>
+<tr>
+<td>GPU</td>
+<td>填充率、混合、离屏</td>
+<td>减少透明层、避免 <code>mask</code>/阴影、降采样</td>
+</tr>
+<tr>
+<td>带宽</td>
+<td>大图上传</td>
+<td>图片降采样、纹理压缩</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>常见硬优化</strong><ul>
+<li><code>UITableView</code>/<code>UICollectionView</code>：预计算高度缓存、<code>drawRect</code> 异步绘制、cell 内不做 <code>AutoLayout</code> 重约束</li>
+<li>文本：<code>CTFrame</code> 预排版、<code>YYText</code>/<code>Texture</code> 异步渲染</li>
+<li>图片：后台解码 + 降采样（<code>CGImageSourceCreateThumbnailAtIndex</code>）</li>
+</ul>
+</li>
+<li><strong>防劣化</strong>：把指标接入 CI，主分支每次合入跑性能基线，劣化超阈值阻断</li>
+<li><strong>注意</strong>：不要过早优化；先用 Time Profiler 找真正的热点（80% 的耗时通常在 20% 的代码）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"降低视图层级"能提升性能？—— 每一层都要在 RenderServer 里做合成（blend），层级深意味着更多次 blend + 更多内存带宽。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二编译链接与运行时"></a>二、编译、链接与运行时</h2>
+<details class="q" id="app-启动时-dyld-做了什么为什么它慢"><summary><span class="qn">Q05</span><span class="qt">App 启动时 dyld 做了什么？为什么它慢？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D05</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>传统 dyld2 流程<ol>
+<li><strong>解析依赖</strong>：递归加载所有 dylib/framework（每个都要 <code>mmap</code>）</li>
+<li><strong>Fixups</strong>：rebase（修正内部指针）+ bind（绑定外部符号），页数越多越慢，还会触发 <strong>COW（copy-on-write）</strong> 导致 dirty page</li>
+<li><strong>ObjC 初始化</strong>：<code>map_images</code>（注册类、attach category）→ <code>load_images</code>（调用 <code>+load</code>）</li>
+<li><strong>Initializers</strong>：C++ 静态构造、<code>__attribute__((constructor))</code></li>
+<li>跳转 <code>main</code></li>
+</ol>
+</li>
+<li><strong>慢的原因</strong><ul>
+<li>动态库越多，依赖图越深</li>
+<li>Fixup 是 O(指针数量)，大二进制有几十万指针</li>
+<li><code>+load</code> 在主线程串行执行</li>
+<li>缺页中断（page fault）：函数散布在不同内存页</li>
+</ul>
+</li>
+<li><strong>优化手段</strong><ul>
+<li><strong>dyld3/4 的 launch closure</strong>（iOS 13+）：把解析结果缓存到磁盘，启动时直接映射，省掉大部分 fixup</li>
+<li>减少动态库（合并为一个或改静态库）</li>
+<li>减少 <code>+load</code>、减少 C++ 全局对象</li>
+<li>二进制重排（order file）降低 page fault</li>
+<li><code>-Wl,-dead_strip</code> 裁剪无用代码</li>
+<li>Swift 静态链接 stdlib（避免额外 dylib）</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：dyld3 的 closure 缓存失效条件是什么？—— App 二进制、依赖库、系统版本任一变化都会失效，首次安装/升级后首次启动仍走完整流程（所以"首次启动慢"是常态）。</p>
+</blockquote></div></details>
+<details class="q" id="dealloc-的完整流程是怎样的sidetable-为什么需要多个"><summary><span class="qn">Q06</span><span class="qt">dealloc 的完整流程是怎样的？SideTable 为什么需要多个？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>调用链：<code>dealloc</code> → <code>_objc_rootDealloc</code> → <code>objc_destructInstance</code><ol>
+<li><code>hasCxxDtor</code> → <code>object_cxxDestruct</code>（调用 C++ 析构 / ivar 的 <code>-release</code>）</li>
+<li><code>hasAssociatedObjects</code> → <code>_object_remove_associations</code>（清理关联对象）</li>
+<li><code>clearDeallocating</code>：<code>weak_clear_no_lock</code>（所有 weak 置 nil）+ <code>weak_table</code> 清理 + <code>RefcountMap</code> 移除</li>
+<li><code>free(obj)</code>（<code>malloc_zone_free</code>）</li>
+</ol>
+</li>
+<li><strong><code>SideTable</code> 的必要性</strong><ul>
+<li>对象的引用计数与弱引用信息<strong>不能放在对象内存里</strong>（对象被释放后还需要查表清理 weak）</li>
+<li>用 <code>StripedMap&lt;SideTable&gt;</code> 按对象地址分片（真机 8 个 / 模拟器 64 个），降低锁竞争</li>
+<li>每个 <code>SideTable</code> 有独立的 <code>spinlock</code>，包含 <code>RefcountMap</code>（额外引用计数）与 <code>weak_table_t</code></li>
+</ul>
+</li>
+<li><strong>引用计数拆分</strong>：<code>nonpointer isa</code> 的 <code>extra_rc</code> 只有 19 位（最大约 52 万），超出则把一半挪到 <code>SideTable</code> 的 <code>RefcountMap</code></li>
+<li><strong>性能提示</strong>：<code>weak</code> 变量的读取需要加锁查表，大量使用时开销显著；<code>unowned</code> 无此开销但可能野指针</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>weak</code> 置 nil 能保证线程安全？—— <code>weak_clear_no_lock</code> 在持有 <code>SideTable</code> 锁的情况下遍历 <code>weak_entry_t</code> 并原子写 nil，读取方也走同一把锁。</p>
+</blockquote></div></details>
+<details class="q" id="tagged-pointer-和-nonpointer-isa-分别解决了什么问题"><summary><span class="qn">Q07</span><span class="qt">Tagged Pointer 和 nonpointer isa 分别解决了什么问题？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>D04</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>Tagged Pointer</strong><ul>
+<li>问题：<code>NSNumber</code>/<code>NSDate</code>/短 <code>NSString</code> 这类小对象，堆分配 + 引用计数管理成本远大于数据本身</li>
+<li>方案：把值直接编码进 64 位指针（最低位为 1 表示 tagged），<code>objc_msgSend</code> 入口先判断</li>
+<li>收益：<strong>零堆分配、零引用计数、零释放</strong>，读取快 3~5 倍</li>
+<li>注意：<code>NSString</code> 只有短 ASCII（≤ 9/10 字符，取决于平台）才走 tagged；<code>NSNumber</code> 的小整数/部分浮点</li>
+<li>坑：<code>object_getClass</code> 对 tagged pointer 会 crash；<code>isKindOfClass</code> 需特殊处理</li>
+</ul>
+</li>
+<li><strong>nonpointer isa</strong>（64 位）<ul>
+<li>问题：原来 <code>isa</code> 是一个纯指针，64 位中大量位被浪费，而引用计数又要额外查表</li>
+<li>方案：<code>isa</code> 拆位使用<br>
+<code>nonpointer:1 | has_assoc:1 | has_cxx_dtor:1 | shiftcls:33 |
+magic:6 | weakly_referenced:1 | deallocating:1 | has_sidetable_rc:1 | extra_rc:19</code></li>
+<li>收益：<code>retain</code>/<code>release</code> 只做位运算（无锁、无查表），是 ARC 性能的关键</li>
+<li>取类要 <code>isa &amp; ISA_MASK</code>；<code>object_getClass</code> 内部会判断 <code>nonpointer</code></li>
+</ul>
+</li>
+<li><strong>合起来的意义</strong>：iOS 的对象内存管理能做到"接近手动管理"的性能，靠的就是这两处位级优化</li>
+</ul>
+<blockquote>
+<p>追问：<code>extra_rc</code> 溢出后会怎样？—— 把一半计数挪到 <code>SideTable.refcount</code>（设置 <code>has_sidetable_rc</code>），此后 retain/release 需加锁查表。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三并发与语言演进"></a>三、并发与语言演进</h2>
+<details class="q" id="swift-concurrency-的运行时模型是怎样的和-gcd-有什么本质区别"><summary><span class="qn">Q08</span><span class="qt">Swift Concurrency 的运行时模型是怎样的？和 GCD 有什么本质区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D01</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>本质区别</strong><ul>
+<li>GCD：<strong>基于线程</strong>，任务是"扔到队列由线程执行"，线程数由 libdispatch 管理，阻塞会占线程</li>
+<li>Swift Concurrency：<strong>基于续体（continuation）</strong>，任务是"可挂起的协程"，挂起时<strong>让出线程</strong>，用<strong>协作线程池</strong>（默认 <code>activeProcessorCount</code> 条线程）执行</li>
+</ul>
+</li>
+<li><strong>关键机制</strong><ul>
+<li><code>async</code> 函数被编译器改写成状态机（类似 Kotlin/JS 的 CPS 变换），挂起点保存/恢复状态</li>
+<li>调度器（<code>DispatchQueue</code> 底层 + <code>swift_task_*</code> 运行时）把任务放到对应 <strong>executor</strong></li>
+<li><code>@MainActor</code>：任务被调度到主线程执行器</li>
+<li><code>actor</code>：串行执行器 + 状态隔离，跨 actor 访问需 <code>await</code>（编译期检查）</li>
+<li><strong>结构化并发</strong>：<code>async let</code> / <code>TaskGroup</code> 保证父子任务生命周期绑定，父任务取消会传播</li>
+</ul>
+</li>
+<li><strong>优势</strong><ul>
+<li>无线程爆炸风险（固定线程池）</li>
+<li>编译期数据竞争检查（<code>Sendable</code>）</li>
+<li>取消是协作式的、结构化传播</li>
+</ul>
+</li>
+<li><strong>代价 / 坑</strong><ul>
+<li>阻塞调用（同步 IO、<code>sleep</code>）会<strong>独占线程池线程</strong>，线程池只有 CPU 核数条，几个阻塞就饿死</li>
+<li>actor 是可重入的（<code>await</code> 期间可能插入其他任务），不等于"原子操作"</li>
+<li><code>@MainActor</code> 与 GCD 混用时容易死锁（在 <code>@MainActor</code> 里 <code>sync</code> 主队列）</li>
+<li>优先级反转：<code>Task.detached</code> 会丢失继承的优先级与 actor 上下文</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：在 <code>@MainActor</code> 的函数里调用 <code>DispatchQueue.main.sync</code> 会怎样？—— 死锁（主线程等待自己）。</p>
+</blockquote></div></details>
+<details class="q" id="sendable-与数据竞争检查解决的是什么问题如何迁移"><summary><span class="qn">Q09</span><span class="qt">Sendable 与数据竞争检查解决的是什么问题？如何迁移？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>问题：并发任务之间传递引用类型时，共享可变状态导致数据竞争（数据竞争是"未定义行为"，不一定崩但结果不可预测）</li>
+<li><code>Sendable</code>：标记"可安全跨并发域传递"的类型<ul>
+<li>值类型（<code>struct</code>/<code>enum</code> 且成员都是 Sendable）自动满足</li>
+<li><code>final class</code> + 所有属性 <code>let</code> 且 Sendable 满足</li>
+<li><code>actor</code> 天然满足（通过隔离访问）</li>
+<li><code>@unchecked Sendable</code>：手动保证（需自己加锁）</li>
+</ul>
+</li>
+<li>检查等级：<code>-strict-concurrency=minimal/complete</code>，Swift 6 语言模式下为强制</li>
+<li><strong>迁移路径</strong>（存量项目）<ol>
+<li>先开 <code>minimal</code> 只出警告，不阻断</li>
+<li>把 UI 相关标 <code>@MainActor</code>（大量 VC 可直接整类标注）</li>
+<li>全局单例/工具类逐步改 <code>actor</code> 或加 <code>@unchecked Sendable</code> + 内部锁</li>
+<li>三方库无 <code>Sendable</code> 时用 <code>@preconcurrency import</code></li>
+<li>最后切 <code>complete</code> 检查</li>
+</ol>
+</li>
+<li>常见阻碍：<code>@objc</code> 方法不能标 <code>async</code>/<code>@MainActor</code>（部分场景）、Delegate 模式不兼容严格检查</li>
+</ul>
+<blockquote>
+<p>追问：<code>@MainActor</code> 标注的类，其 <code>deinit</code> 在哪个线程执行？—— <code>deinit</code> 是 <code>nonisolated</code> 的，可能在任意线程，不能在 <code>deinit</code> 里访问 <code>@MainActor</code> 状态。</p>
+</blockquote></div></details>
+<details class="q" id="swift-的编译流程是怎样的sil-层为什么重要"><summary><span class="qn">Q10</span><span class="qt">Swift 的编译流程是怎样的？SIL 层为什么重要？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>流程：<code>Parse</code>（词法/语法 → AST）→ <code>Sema</code>（类型检查、重载决议、泛型约束求解）→ <code>SILGen</code>（生成 SIL）→ <code>SIL 优化</code> → <code>IRGen</code>（生成 LLVM IR）→ <code>LLVM 优化</code> → 机器码</li>
+<li><strong>SIL（Swift Intermediate Language）</strong> 的作用<ul>
+<li>保留 Swift 语义（ARC、协议见证表、泛型特化、独占性检查），这些信息在 LLVM IR 已丢失</li>
+<li>关键优化在此层：<code>devirtualization</code>（去虚化）、<code>specialization</code>（泛型特化）、<code>ARC 优化</code>（retain/release 配对消除）、<code>inlining</code></li>
+</ul>
+</li>
+<li>优化等级<ul>
+<li><code>-Onone</code>：Debug，无优化，保留调试信息，编译快</li>
+<li><code>-O</code>：Release，全量优化</li>
+<li><code>-Osize</code>：优化体积</li>
+<li><code>-Ounchecked</code>：去掉溢出/边界检查（危险）</li>
+</ul>
+</li>
+<li><strong>编译慢的根因</strong><ul>
+<li>类型检查器对复杂表达式做约束求解，可能指数级爆炸（长链式 <code>+</code>、字面量推断、<code>??</code> 嵌套）</li>
+<li>泛型特化 + 全模块优化（WMO）</li>
+<li>大量 <code>@inlinable</code> 导致跨模块重复优化</li>
+</ul>
+</li>
+<li>手段：拆分复杂表达式并显式标类型、<code>-Xfrontend -warn-long-expression-type-checking=100</code> 定位慢表达式、开启增量编译、用 <code>xcframeworks</code> 预编译稳定模块</li>
+</ul>
+<blockquote>
+<p>追问：<code>@inlinable</code> 为什么可能拖慢编译？—— 函数体被暴露给下游模块，每次使用都要重新优化/内联，编译期成本转移到调用方。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四稳定性与体系建设"></a>四、稳定性与体系建设</h2>
+<details class="q" id="如何设计一套端侧-apm-体系"><summary><span class="qn">Q11</span><span class="qt">如何设计一套端侧 APM 体系？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D05</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>先定目标</strong>：不是"采集越多越好"，而是能回答三类问题<ol>
+<li>用户是否遇到了问题（发现）</li>
+<li>问题出在哪个模块/版本/机型（归因）</li>
+<li>修复后是否真的好了（验证）</li>
+</ol>
+</li>
+<li><strong>五个环节</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>环节</th>
+<th>关键设计</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>采集</td>
+<td>崩溃（信号 + <code>NSException</code>）、卡顿（RunLoop 采样）、启动、网络、内存、耗电、页面耗时</td>
+</tr>
+<tr>
+<td>采样与降级</td>
+<td>崩溃全量；性能按设备/版本分层采样（低端机高采样）；本地限流（每类每小时上限）</td>
+</tr>
+<tr>
+<td>存储</td>
+<td>环形缓冲 + 落盘（崩溃现场需保证下次启动能上报）；多次崩溃的"上次未正常退出"标记</td>
+</tr>
+<tr>
+<td>上报</td>
+<td>启动时/后台/退出时多时机；失败重试 + 本地持久化；压缩 + 批量</td>
+</tr>
+<tr>
+<td>服务端</td>
+<td>聚合、堆栈聚类（同因归并）、版本/机型/OS 多维下钻、告警阈值</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>易被忽略的点</strong><ul>
+<li><strong>符号化必须在客户端保留足够信息</strong>：UUID、arch、load address、关键寄存器</li>
+<li><strong>归因需要上下文</strong>：崩溃前的用户路径（页面栈）、最近操作、网络状态、磁盘/内存水位</li>
+<li><strong>埋点自身开销</strong>：采集线程优先级要低，且不能被主线程等待</li>
+<li><strong>合规</strong>：不上传可识别个人的信息，采样开关可远程关停</li>
+</ul>
+</li>
+<li><strong>闭环</strong>：指标进 CI 防劣化 → 灰度看板 → 版本对比 → 归因到人 → 修复验证</li>
+</ul>
+<blockquote>
+<p>追问：怎么保证崩溃采集本身不引入新崩溃？—— 信号处理函数里只做 async-signal-safe 操作（<code>write</code> 到预开文件描述符），堆栈回溯用 <code>backtrace</code> 但避免 <code>malloc</code>；把重活放到下次启动。</p>
+</blockquote></div></details>
+<details class="q" id="崩溃率如何度量怎么把崩溃率从-05-降到-01"><summary><span class="qn">Q12</span><span class="qt">崩溃率如何度量？怎么把崩溃率从 0.5% 降到 0.1%？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>度量口径要先统一</strong>（否则无法比较）<ul>
+<li>崩溃率 = 崩溃次数 / 启动次数（业内常用），或 崩溃用户数 / 活跃用户数</li>
+<li>必须区分：<code>OOM</code>（jetsam，无堆栈）、<code>Watchdog</code>、<code>EXC_BAD_ACCESS</code>、<code>NSException</code></li>
+<li>分维度看：版本、机型、iOS 版本、入口页面、新老用户</li>
+</ul>
+</li>
+<li><strong>治理路径（按 ROI 排序）</strong><ol>
+<li><strong>先摘掉 Top 10</strong>：通常占 70% 以上，逐个定位（符号化 + 复现 + 代码审查）</li>
+<li><strong>加防护兜底</strong>（降低"未知崩溃"的影响面）<br>
+ - 数组越界 / 字典 set nil / <code>unrecognized selector</code> / KVO 重复移除 / <code>NSNull</code> 类型误用<br>
+ - 用 <code>method swizzling</code> 或 <code>forwardInvocation</code> 做统一防护，但<strong>必须上报</strong>，不能静默吞掉（否则问题被掩盖）</li>
+<li><strong>卡口前置</strong><br>
+ - CI 接入静态检查（<code>clang analyzer</code>、<code>swiftlint</code> 规则）<br>
+ - Code Review checklist：强解包、<code>!</code>、<code>as!</code>、数组下标<br>
+ - 单测覆盖边界（空数组、超长字符串、并发）</li>
+<li><strong>灰度与回滚</strong>：新版本按 1% → 5% → 20% → 100% 放量，崩溃率超标自动暂停</li>
+</ol>
+</li>
+<li><strong>注意</strong>：<code>@try/@catch</code> 只能捕 OC 异常，捕不到 <code>SIGSEGV</code>；<code>NSSetUncaughtExceptionHandler</code> 只能捕 OC 未捕获异常</li>
+<li><strong>Swift 特有</strong>：<code>try!</code>、强解包、<code>Array</code> 越界、<code>fatalError</code> 都是 <code>EXC_BREAKPOINT</code>，需要静态规则拦截</li>
+</ul>
+<blockquote>
+<p>追问：为什么"防护"要上报？—— 静默兜底会让真实 bug 长期潜伏，且用户看到的是"功能不生效"，比崩溃更难排查。</p>
+</blockquote></div></details>
+<details class="q" id="如何设计一套卡顿监控与归因系统"><summary><span class="qn">Q13</span><span class="qt">如何设计一套卡顿监控与归因系统？</span><span class="chev"></span></summary><div class="qb md"><p><code>D05</code> <code>D09</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>指标定义</strong>（先对齐，否则各端数据不可比）<ul>
+<li>卡顿：单帧耗时 &gt; 阈值为一次 jank；iOS 可用 <code>Hitch time ratio</code>（卡顿时长 / 总时长）</li>
+<li>分级：<code>&lt; 100ms</code> 轻微、<code>100~500ms</code> 明显、<code>&gt; 500ms</code> 严重、<code>&gt; 2s</code> 近似"假死"</li>
+</ul>
+</li>
+<li><strong>采集方案对比</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>原理</th>
+<th>优点</th>
+<th>缺点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CADisplayLink</td>
+<td>统计回调间隔</td>
+<td>实现简单</td>
+<td>自身受主线程影响，只能测帧率</td>
+</tr>
+<tr>
+<td>RunLoop Observer</td>
+<td>计算 <code>Before<wbr>Sources</code>→<code>After<wbr>Waiting</code> 耗时</td>
+<td>能拿到卡顿区间</td>
+<td>无法直接拿到堆栈</td>
+</tr>
+<tr>
+<td>子线程 ping</td>
+<td>定时 dispatch 到主线程，超时未执行即卡顿</td>
+<td>能拿到主线程堆栈</td>
+<td>需 <code>thread_<wbr>suspend</code> 采样</td>
+</tr>
+<tr>
+<td><code>os_<wbr>signpost</code> + Instruments</td>
+<td>系统级追踪</td>
+<td>最准</td>
+<td>只能线下</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>归因关键</strong><ul>
+<li>卡顿发生时<strong>抓主线程堆栈</strong>（多次采样聚合，找出热点函数）</li>
+<li>关联上下文：页面、操作（点击/滚动）、网络状态、是否在启动/首屏</li>
+<li>聚合方式：按"堆栈指纹"聚类（Top N 帧 + 业务帧过滤）</li>
+</ul>
+</li>
+<li><strong>避免误报</strong><ul>
+<li>排除系统弹窗、来电、切后台导致的"假卡顿"</li>
+<li>区分"主线程忙"与"GPU 忙"（后者主线程空闲但掉帧）</li>
+</ul>
+</li>
+<li><strong>落地闭环</strong>：卡顿率进发布卡口，Top 问题纳入版本必修复</li>
+</ul>
+<blockquote>
+<p>追问：为什么只监控 FPS 不够？—— FPS 是 1 秒聚合值，掩盖了单次长卡顿；且 120Hz 设备与 60Hz 设备的 FPS 口径不同。</p>
+</blockquote></div></details>
+<details class="q" id="ios-内存治理怎么做oom-为什么难排查"><summary><span class="qn">Q14</span><span class="qt">iOS 内存治理怎么做？OOM 为什么难排查？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>D09</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>内存构成（决定优化方向）</strong><ul>
+<li><code>Clean memory</code>：可回收（如只读的代码段、mmap 的文件），系统可直接丢弃</li>
+<li><code>Dirty memory</code>：必须写回或压缩（堆对象、栈、解码后的图像）</li>
+<li><code>Compressed memory</code>：iOS 无 swap，用压缩器（compressor）压缩冷页，压缩也占 footprint</li>
+<li><strong><code>Footprint</code>（phys_footprint）= dirty + compressed</strong>，是 jetsam 的判断依据</li>
+</ul>
+</li>
+<li><strong>OOM（jetsam）难排查的原因</strong><ul>
+<li>系统直接 <code>SIGKILL</code>，<strong>不产生崩溃日志</strong>（只有 <code>JetsamEvent</code> 报告，可在 <code>Settings → Privacy → Analytics</code> 或线上采集）</li>
+<li>没有堆栈，只能靠<strong>内存水位曲线 + 现场快照</strong>推测</li>
+<li>大户往往是：大图解码、<code>WKWebView</code>、视频解码缓冲、内存缓存无上限</li>
+</ul>
+</li>
+<li><strong>治理手段</strong><ul>
+<li><strong>度量</strong>：<code>task_vm_info.phys_footprint</code> 定时采样，接近阈值（如 80%）时上报快照</li>
+<li><strong>图片</strong>：降采样到实际显示尺寸、用 <code>HEIC</code>/<code>WebP</code>、及时释放 <code>CGImage</code>、避免 <code>UIGraphicsImageRenderer</code> 大图</li>
+<li><strong>缓存</strong>：<code>NSCache</code> 设 <code>totalCostLimit</code>，收到内存警告清空；图片缓存按设备内存分档</li>
+<li><strong>监听</strong>：<code>UIApplicationDidReceiveMemoryWarningNotification</code> + <code>os_proc_available_memory()</code> 预判</li>
+<li><strong>Leaks</strong>：循环引用、<code>WKWebView</code> 的 <code>configuration</code> 强引用、<code>CADisplayLink</code> 未 invalidate</li>
+<li><strong>常驻对象</strong>：单例持有大数组、全局缓存无淘汰策略</li>
+</ul>
+</li>
+<li><strong>线上归因</strong>：把"内存水位 + 当前页面 + 最近操作 + 图片解码次数"作为快照上报，结合 <code>JetsamEvent</code> 的 <code>pages</code> 字段</li>
+</ul>
+<blockquote>
+<p>追问：<code>UIApplicationDidReceiveMemoryWarningNotification</code> 一定能收到吗？—— 不一定，jetsam 可能在警告前直接杀进程；且该回调在主线程，做清理要快。</p>
+</blockquote></div></details>
+<details class="q" id="如何做包体积优化"><summary><span class="qn">Q15</span><span class="qt">如何做包体积优化？</span><span class="chev"></span></summary><div class="qb md"><p><code>D05</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>先度量</strong>：<code>App Thinning Size Report</code>（看下载体积 vs 安装体积）、<code>LinkMap</code>（各 <code>.o</code> 与符号大小）、<code>xcrun size</code> 分析段大小</li>
+<li><strong>二进制</strong><ul>
+<li><code>-Wl,-dead_strip</code> + <code>-dead_strip_dylibs</code> 裁剪无用代码/库</li>
+<li>剥离调试符号（<code>STRIP_INSTALLED_PRODUCT</code>）、<code>DEBUG_INFORMATION_FORMAT = DWARF with dSYM</code></li>
+<li>减少动态库数量（每个 dylib 有固定开销 + 页对齐浪费）</li>
+<li>Swift 泛型/协议导致的符号膨胀：用 <code>-Osize</code>、避免过度泛型化</li>
+<li>无用类/方法扫描：<code>ld -why_live</code>、<code>LinkMap</code> + 自定义脚本、<code>fui</code>（find unused imports）</li>
+</ul>
+</li>
+<li><strong>资源</strong><ul>
+<li>图片：<code>HEIC</code>/<code>WebP</code>（iOS 14+ 支持 WebP 需三方）、Asset Catalog 按需切片、删除 1x/3x 冗余</li>
+<li>音频：<code>AAC</code>/<code>Opus</code> 替代 WAV；视频用 HLS 分片 + 按需下载</li>
+<li>字体：子集化（只保留用到的字符）</li>
+<li>本地化：<code>.strings</code> 按语言拆分，<code>NSLocalizedString</code> 冗余清理</li>
+</ul>
+</li>
+<li><strong>按需加载</strong><ul>
+<li>On-Demand Resources（ODR）：把非首屏资源放服务端</li>
+<li>动态框架延迟加载（<code>dlopen</code>，注意审核）</li>
+<li>图片/视频走 CDN，不打进包</li>
+</ul>
+</li>
+<li><strong>验收</strong>：体积进 CI 卡口（超阈值告警），按版本对比增量</li>
+<li><strong>注意</strong>：<code>bitcode</code> 已在 Xcode 14 废弃（iOS 16 起不支持），不要再依赖它做瘦身</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Asset Catalog 能减小体积？—— 它把图片打包成 <code>Assets.car</code>，支持按设备/分辨率切片（thinning），只下发匹配的资源。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五架构与技术决策"></a>五、架构与技术决策</h2>
+<details class="q" id="一个大型-ios-app-的架构演进路线应该怎么走"><summary><span class="qn">Q16</span><span class="qt">一个大型 iOS App 的架构演进路线应该怎么走？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>演进是"被问题推着走"，不是追时髦</strong>。每一阶段都要先有痛点</li>
+<li>典型路线</li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>触发痛点</th>
+<th>手段</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单体</td>
+<td>初期快速迭代</td>
+<td>MVC</td>
+<td>后期 VC 膨胀</td>
+</tr>
+<tr>
+<td>分层</td>
+<td>逻辑混杂难测</td>
+<td>MVVM/MVP + Repository</td>
+<td>样板代码增加</td>
+</tr>
+<tr>
+<td>组件化</td>
+<td>编译慢、多人冲突</td>
+<td>私有 Pod + 协议/路由通信</td>
+<td>依赖管理复杂、跨模块调试难</td>
+</tr>
+<tr>
+<td>二进制化</td>
+<td>编译仍慢</td>
+<td>预编译 xcframework + 缓存</td>
+<td>调试断点失效、需源码切换</td>
+</tr>
+<tr>
+<td>动态化</td>
+<td>发版慢、热修需求</td>
+<td>RN/Flutter/小程序容器/热修</td>
+<td>双端一致性、包体积、审核风险</td>
+</tr>
+<tr>
+<td>平台化</td>
+<td>多业务复用</td>
+<td>设计系统、能力中台、低代码</td>
+<td>组织成本高</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>不可逆决策点</strong><ol>
+<li>通信方式（协议 vs URL 路由）—— 后期改造成本极高</li>
+<li>是否引入跨端框架 —— 影响招聘、包体积、性能上限</li>
+<li>二进制化策略 —— 影响日常开发体验</li>
+</ol>
+</li>
+<li><strong>判断标准</strong>：编译时间、崩溃率、需求交付周期、新人上手时间。用这四个数字衡量架构是否有效</li>
+<li><strong>反模式</strong>：为架构而架构（小团队上 VIPER + 全量组件化），收益不抵成本</li>
+</ul>
+<blockquote>
+<p>追问：组件化后编译反而变慢，可能是什么原因？—— 依赖图爆炸（每个模块都依赖巨型基础库）、冗余的 <code>pod install</code>、未开启增量编译/模块缓存。</p>
+</blockquote></div></details>
+<details class="q" id="动态化方案rn--flutter--小程序容器--热修如何选型"><summary><span class="qn">Q17</span><span class="qt">动态化方案（RN / Flutter / 小程序容器 / 热修）如何选型？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D11</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>先明确要解决什么</strong><ul>
+<li>发版周期长 → 动态化（业务页面用跨端）</li>
+<li>线上 Bug 急修 → 热修（但 Apple 明令禁止下发可执行代码，<code>App Store Review 2.5.2</code>）</li>
+<li>多端一致性 → 跨端框架</li>
+<li>性能敏感页面 → 原生</li>
+</ul>
+</li>
+<li><strong>方案对比</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>渲染</th>
+<th>性能</th>
+<th>包体积</th>
+<th>动态性</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>React Native</td>
+<td>原生控件</td>
+<td>中（桥接开销，新架构 JSI 改善）</td>
+<td>中</td>
+<td>需发版（CodePush 灰色）</td>
+<td>桥接卡顿、双端差异</td>
+</tr>
+<tr>
+<td>Flutter</td>
+<td>自绘（Skia/Impeller）</td>
+<td>高（接近原生）</td>
+<td>大（引擎 ~10MB+）</td>
+<td>需发版</td>
+<td>包体积、原生混编成本</td>
+</tr>
+<tr>
+<td>小程序容器</td>
+<td>WebView/自绘混合</td>
+<td>中低</td>
+<td>中</td>
+<td><strong>强</strong>（服务端下发）</td>
+<td>体验差、生态受限</td>
+</tr>
+<tr>
+<td>WebView/H5</td>
+<td>Web</td>
+<td>低</td>
+<td>小</td>
+<td>强</td>
+<td>首屏慢、交互弱</td>
+</tr>
+<tr>
+<td>热修（JSPatch 类）</td>
+<td>—</td>
+<td>—</td>
+<td>小</td>
+<td>强</td>
+<td><strong>审核封杀，不可用</strong></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>实践建议</strong><ul>
+<li><strong>混合架构</strong>：核心链路原生，长尾/运营页用跨端或 H5</li>
+<li>Flutter 适合"整块业务"（如商城、直播），不适合"零散页面混编"（引擎常驻内存）</li>
+<li>RN 适合"已有原生能力 + 需要快速迭代"的团队</li>
+<li>热修只做<strong>配置/开关/降级</strong>，不做代码替换（合规）</li>
+</ul>
+</li>
+<li><strong>度量</strong>：首屏耗时、包体积增量、Crash 率、双端一致性成本</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Apple 禁止热修下发代码？—— 违反 <code>2.5.2</code>（不得下载、安装、执行引入或改变 App 功能的代码），且绕过审核带来安全风险；配置下发（开关、文案、布局参数）是允许的。</p>
+</blockquote></div></details>
+<details class="q" id="如何设计一个多端一致的离线缓存与数据同步方案"><summary><span class="qn">Q18</span><span class="qt">如何设计一个多端一致的离线缓存与数据同步方案？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<p><strong>要求</strong>：这是开放题，重点看是否先问约束</p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>先确认约束</strong>：数据量级、是否多端同时编辑、冲突容忍度、实时性要求、是否需要离线写</li>
+<li><strong>架构选择</strong><ul>
+<li><strong>Local-first</strong>：本地为唯一真相源（Source of Truth），网络只是同步通道</li>
+<li>读：一律读本地（秒开），后台增量拉取</li>
+<li>写：先写本地 + 记 <code>oplog</code>（操作日志），再异步推送</li>
+</ul>
+</li>
+<li><strong>同步策略</strong><ul>
+<li>增量同步：<code>cursor</code>/<code>version</code>/<code>updated_at</code>，服务端返回变更集</li>
+<li>幂等：每个写操作带客户端生成的 <code>opId</code>（UUID），服务端去重</li>
+<li>顺序：<code>oplog</code> 保证因果关系；乱序到达时按 <code>logicalClock</code> 排序</li>
+</ul>
+</li>
+<li><strong>冲突解决</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>LWW（Last Write Wins）</td>
+<td>简单场景，容忍丢更新</td>
+</tr>
+<tr>
+<td>字段级合并</td>
+<td>不同字段各自修改</td>
+</tr>
+<tr>
+<td>向量时钟 / 版本向量</td>
+<td>需检测并发冲突</td>
+</tr>
+<tr>
+<td>CRDT</td>
+<td>协同编辑（文本/列表），无需协调</td>
+</tr>
+<tr>
+<td>人工合并</td>
+<td>高价值数据（如文档）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>一致性保障</strong><ul>
+<li>拉取用 <code>ETag</code>/<code>cursor</code>；全量对账（周期性 diff）兜底</li>
+<li>本地 DB 用事务保证"业务写 + oplog 写"原子</li>
+<li>失败重试带指数退避 + 上限；超限标记"待人工处理"</li>
+</ul>
+</li>
+<li><strong>可观测</strong>：同步成功率、延迟分布、冲突率、oplog 积压量</li>
+<li><strong>注意</strong>：不要把"离线"当"无网"，还包括弱网、切后台被挂起、App 被杀</li>
+</ul>
+<blockquote>
+<p>追问：为什么用 <code>oplog</code> 而不是直接同步最终状态？—— 最终状态会丢失中间操作（如"先加后减"），无法做冲突合并与审计；<code>oplog</code> 可重放、可回溯。</p>
+</blockquote></div></details>
+<details class="q" id="如何做一个技术选型决策举一个你做过的例子"><summary><span class="qn">Q19</span><span class="qt">如何做一个技术选型决策？举一个你做过的例子。</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L3</code></p>
+<p><strong>要求</strong>：这题考方法论与真实经验，答案必须包含"我放弃了什么"</p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>决策框架</strong><ol>
+<li><strong>问题定义</strong>：要解决的具体问题与量化目标（不是"想用新技术"）</li>
+<li><strong>约束枚举</strong>：人力、工期、团队熟悉度、包体积、性能上限、合规、长期维护</li>
+<li><strong>候选方案</strong>：至少 3 个（含"不做"这个选项）</li>
+<li><strong>评估维度</strong>（带权重）：成熟度/社区、性能、学习成本、迁移成本、可回退性、招聘难度</li>
+<li><strong>小范围验证</strong>：PoC / 灰度，用数据而非主观判断</li>
+<li><strong>决策记录（ADR）</strong>：写下背景、选项、结论、放弃的理由，方便后人追溯</li>
+</ol>
+</li>
+<li><strong>必须回答的三个问题</strong><ul>
+<li>它在什么规模下会崩？（性能上限）</li>
+<li>如果它明天停止维护，我们的退出成本是多少？（锁定风险）</li>
+<li>团队里有多少人能维护它？（Bus factor）</li>
+</ul>
+</li>
+<li><strong>表达技巧</strong>：说清"我放弃了什么"比"我选了什么"更能体现判断力</li>
+<li><strong>反面案例</strong>：只看 Benchmark 选型、只看 GitHub Star、忽略团队能力</li>
+</ul>
+<blockquote>
+<p>追问：如果选错了怎么办？—— 提前设计"可替换边界"（用协议隔离、抽象层），把替换成本控制在单个模块内。</p>
+</blockquote></div></details>
+<details class="q" id="线上出现偶现白屏--页面卡住你会怎么排查"><summary><span class="qn">Q20</span><span class="qt">线上出现&quot;偶现白屏 / 页面卡住&quot;，你会怎么排查？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L3</code></p>
+<p><strong>要求</strong>：考察系统性排查方法论，不是猜</p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>第一步：界定问题</strong><ul>
+<li>影响面：机型/iOS 版本/App 版本/网络/用户比例</li>
+<li>可复现性：必现 / 偶现 / 特定路径</li>
+<li>是"白屏"（渲染问题）还是"卡住"（主线程阻塞）还是"数据没回来"（网络问题）</li>
+</ul>
+</li>
+<li><strong>分层排查（从外到内）</strong><ol>
+<li><strong>数据层</strong>：接口返回是否成功、是否有缓存命中、是否解析失败（埋点记录 error）</li>
+<li><strong>状态层</strong>：页面状态机是否卡在 loading（用日志/快照还原）</li>
+<li><strong>渲染层</strong>：视图是否创建（<code>viewDidLoad</code> 是否走）、frame 是否为 0、是否被遮挡、颜色是否与背景同色</li>
+<li><strong>线程层</strong>：主线程是否死锁/长任务（抓主线程堆栈）</li>
+<li><strong>系统层</strong>：<code>WKWebView</code> 白屏（进程被杀）、内存警告后视图被释放、<code>Metal</code> 上下文丢失</li>
+</ol>
+</li>
+<li><strong>手段</strong><ul>
+<li>线上：页面级埋点（进入/数据返回/渲染完成/首帧），异常兜底页 + 上报</li>
+<li>线下：<code>View Hierarchy</code> 看层级、<code>Instruments</code> 看主线程、<code>Console</code> 看系统日志</li>
+<li>复现：构造弱网（Network Link Conditioner）、低内存（<code>Simulate Memory Warning</code>）、切后台</li>
+</ul>
+</li>
+<li><strong>常见根因清单</strong><ul>
+<li>主线程死锁（<code>dispatch_sync</code> 主队列）</li>
+<li>布局约束冲突导致 view 尺寸为 0</li>
+<li>图片下载失败但占位图透明</li>
+<li><code>WKWebView</code> 的 <code>WKNavigationDelegate</code> 未处理 <code>didFailProvisionalNavigation</code></li>
+<li>数据模型解析失败但未抛错（<code>Codable</code> 静默失败）</li>
+<li>视图控制器未正确 <code>addChild</code> / <code>didMove(toParent:)</code></li>
+</ul>
+</li>
+<li><strong>闭环</strong>：加监控（白屏率）→ 加兜底（失败重试/降级）→ 根因修复</li>
+</ul>
+<blockquote>
+<p>追问：如何"证明"白屏是渲染问题而不是数据问题？—— 在 <code>viewDidAppear</code> 里检查关键视图的 <code>window</code>、<code>frame</code>、<code>isHidden</code>、<code>alpha</code> 并上报快照。</p>
+</blockquote></div></details>
+<details class="q" id="如何设计-ios-侧的隐私合规体系"><summary><span class="qn">Q21</span><span class="qt">如何设计 iOS 侧的隐私合规体系？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>合规范围</strong>：<code>ATT</code>（iOS 14.5+ 广告标识）、<code>Privacy Manifest</code>（<code>PrivacyInfo.xcprivacy</code>，2024 强制）、第三方 SDK 签名、数据最小化、用户可撤回</li>
+<li><strong>落地设计</strong><ol>
+<li><strong>数据清单（Data Map）</strong>：每个 SDK/模块采集什么字段、用途、存储位置、保留时长、是否出境</li>
+<li><strong>权限时机</strong>：不要在启动时批量申请；按业务场景"用到才申请"，并解释用途</li>
+<li><strong>SDK 治理</strong><br>
+ - 建立准入清单，禁止未申报 SDK<br>
+ - 每个 SDK 必须有 <code>PrivacyInfo.xcprivacy</code>（声明 <code>NSPrivacyAccessedAPITypes</code>，如 <code>UserDefaults</code>、文件时间戳、磁盘空间）<br>
+ - 动态库签名校验（Apple 从 2024/3 起要求）</li>
+<li><strong>可关闭</strong>：提供"个性化推荐/ analytics"开关，关闭后立即停止采集（不是"下次启动生效"）</li>
+<li><strong>本地化</strong>：<code>Keychain</code> 存敏感信息、日志脱敏（手机号/身份证打码）、崩溃上报剔除 <code>userInfo</code> 敏感字段</li>
+</ol>
+</li>
+<li><strong>技术卡口</strong><ul>
+<li>CI 扫描代码中的敏感 API（<code>IDFA</code>、<code>CNContactStore</code>、<code>CLLocationManager</code>）</li>
+<li>静态扫描 <code>Info.plist</code> 的用途描述是否齐全（缺失会审核被拒）</li>
+<li>上线前跑 <code>Privacy Report</code>（Xcode 可导出 App 的隐私报告）</li>
+</ul>
+</li>
+<li><strong>常见拒审原因</strong>：缺少用途描述、未使用 <code>ATT</code> 却读 <code>IDFA</code>、<code>SKAdNetwork</code> 配置错误、隐私清单缺失</li>
+</ul>
+<blockquote>
+<p>追问：<code>PrivacyInfo.xcprivacy</code> 里 <code>NSPrivacyAccessedAPITypes</code> 是做什么的？—— 声明使用了"可能被用于设备指纹"的 API（如 <code>UserDefaults</code>、<code>systemUptime</code>、<code>activeInputModes</code>），并给出合法理由码，否则审核拒绝。</p>
+</blockquote></div></details>
+<details class="q" id="音视频直播场景下ios-端的完整链路和优化点"><summary><span class="qn">Q22</span><span class="qt">音视频/直播场景下，iOS 端的完整链路和优化点？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D05</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>推流链路</strong><br>
+<code>AVCaptureSession</code>（采集）→ 视频 <code>VideoToolbox</code> 硬编 / 音频 <code>AudioToolbox</code> → 封装（FLV/RTMP）→ 网络推流 → 服务端转码/分发</p>
+</li>
+<li>
+<p><strong>拉流链路</strong><br>
+<code>URLSession</code>/<code>ffmpeg</code> 拉流 → 解封装 → <code>VideoToolbox</code> 硬解 → <code>AVSampleBufferDisplayLayer</code> / <code>Metal</code> 渲染</p>
+</li>
+<li>
+<p><strong>关键优化</strong></p>
+<ul>
+<li><strong>首帧</strong>：预连接（提前 DNS/TCP/TLS）、<code>AVPlayer</code> 的 <code>automaticallyWaitsToMinimizeStalling = false</code>、首帧只解 I 帧</li>
+<li><strong>延迟</strong>：用 LL-HLS / WebRTC 替代 RTMP-HLS（HLS 天然 3~10s 延迟）；减小 GOP、<code>AVPlayerItem.preferredForwardBufferDuration</code></li>
+<li><strong>卡顿</strong>：码率自适应（<code>ABR</code>）、缓冲区水位控制、丢帧策略（保音频丢视频）</li>
+<li><strong>功耗</strong>：硬编硬解（<code>VideoToolbox</code>）、避免软件滤镜、降低分辨率</li>
+<li><strong>音画同步</strong>：以音频时钟为基准（<code>CMClock</code>），视频按 PTS 对齐</li>
+</ul>
+</li>
+<li><strong>常见坑</strong><ul>
+<li>后台/来电打断：<code>AVAudioSession</code> 的 <code>interruptionNotification</code> 与 <code>routeChangeNotification</code></li>
+<li>音频焦点：<code>AVAudioSession.Category</code> 选错导致其他 App 被静音</li>
+<li>采集方向：<code>videoOrientation</code> 与设备方向不同步导致画面旋转</li>
+<li>内存：解码缓冲未及时释放导致 OOM（尤其 4K）</li>
+</ul>
+</li>
+<li><strong>度量</strong>：首帧耗时、卡顿率、延迟（P95）、CPU/GPU 占用、功耗、流量</li>
+</ul>
+<blockquote>
+<p>追问：为什么 HLS 延迟高？—— 切片（通常 2~10s）+ 客户端缓冲多个分片；LL-HLS 用部分分片 + 阻塞式播放列表把延迟降到 2s 内。</p>
+</blockquote></div></details>
+<details class="q" id="网络层在弱网移动网络下如何优化"><summary><span class="qn">Q23</span><span class="qt">网络层在弱网/移动网络下如何优化？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>连接层</strong><ul>
+<li>连接复用（<code>URLSession</code> 默认 HTTP/2 多路复用）；<code>HTTPMaximumConnectionsPerHost</code> 调优</li>
+<li><strong>HTTPDNS</strong>：绕过 LocalDNS 劫持与解析慢；配合 IP 直连 + <code>Host</code> 头</li>
+<li>预连接（<code>URLSession</code> 无原生 API，需自建 socket 或提前发小请求）</li>
+<li>QUIC/HTTP3（iOS 15+ <code>URLSession</code> 支持，需服务端支持）</li>
+</ul>
+</li>
+<li><strong>请求层</strong><ul>
+<li>合并请求（批量接口）、去重（同一资源并发请求合并）</li>
+<li>压缩（<code>gzip</code>/<code>br</code>）、字段裁剪（GraphQL / 按需返回）</li>
+<li>分级超时：连接 3s / 总 10s；重试带指数退避 + 抖动，且只重试幂等请求</li>
+<li>优先级：首屏关键请求优先，埋点/预加载降级</li>
+</ul>
+</li>
+<li><strong>数据层</strong><ul>
+<li>本地缓存（<code>ETag</code>/<code>max-age</code>）+ 陈旧数据兜底（<code>stale-while-revalidate</code>）</li>
+<li>预取（用户停留时预加载下一页）</li>
+<li>增量更新（只传 diff）</li>
+</ul>
+</li>
+<li><strong>弱网检测</strong><ul>
+<li><code>NWPathMonitor</code> 监听网络类型/是否计费</li>
+<li>主动探测：RTT、丢包率（<code>URLSessionTaskMetrics</code> 的 <code>transactionMetrics</code>）</li>
+<li>按网络类型调整策略（2G 只加载文字、WiFi 预加载图片）</li>
+</ul>
+</li>
+<li><strong>可观测</strong>：按域名/接口统计成功率、P50/P95 耗时、DNS/连接/TLS/首字节各阶段耗时（<code>URLSessionTaskMetrics</code> 直接给）</li>
+<li><strong>兜底</strong>：多域名/多 IP 重试、降级到静态资源、离线模式</li>
+</ul>
+<blockquote>
+<p>追问：<code>URLSessionTaskMetrics</code> 能提供哪些阶段耗时？—— DNS、TCP 连接、TLS 握手、请求发送、首字节（TTFB）、响应接收，是定位"慢在哪一段"的关键。</p>
+</blockquote></div></details>
+<details class="q" id="如何构建团队级的工程效能体系"><summary><span class="qn">Q24</span><span class="qt">如何构建团队级的工程效能体系？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>度量先行</strong>：构建时长（P50/P90）、CI 排队时长、单测时长、发布频率、回滚率、线上故障恢复时间（MTTR）</li>
+<li><strong>构建提速</strong><ul>
+<li>增量编译 + 模块化（细粒度模块才有增量收益）</li>
+<li>二进制化（稳定模块预编译）+ 源码/二进制一键切换</li>
+<li>分布式缓存（<code>ccache</code>/<code>sccache</code>、<code>CocoaPods Cache</code>、<code>Xcode 的 DerivedData 缓存</code>）</li>
+<li>CI 机器规格（M 系列芯片 + SSD）、并行执行测试</li>
+</ul>
+</li>
+<li><strong>质量卡口（Quality Gate）</strong><ul>
+<li>编译警告清零（<code>-Werror</code> 逐步开启）</li>
+<li>静态检查（SwiftLint/Clang Analyzer）+ 自定义规则（禁止强解包、禁止 <code>try!</code>）</li>
+<li>单测覆盖率不下降（增量覆盖率）</li>
+<li>性能基线（启动、包体积、首屏）不劣化</li>
+<li>依赖图检查（禁止循环依赖）</li>
+</ul>
+</li>
+<li><strong>发布流程</strong><ul>
+<li>分支策略（trunk-based 更优）、Code Review 强制、自动化打包 + 上传 TestFlight</li>
+<li>灰度（按用户/设备/地区）+ 自动回滚（崩溃率/核心指标超阈值）</li>
+<li>版本追踪（每个版本关联需求单、变更集、负责人）</li>
+</ul>
+</li>
+<li><strong>文化与工具</strong><ul>
+<li>一键本地环境搭建（<code>Makefile</code>/<code>fastlane</code>/<code>mise</code>）</li>
+<li>文档即代码（架构决策记录 ADR）</li>
+<li>故障复盘（postmortem）无责化，产出可执行的改进项</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：为什么"模块化"不一定能提速编译？—— 只有模块间依赖真正解耦、且开启增量编译/缓存时才有收益；如果每个模块都依赖巨型基础库，改动基础库仍会全量重编。</p>
+</blockquote></div></details>
+<details class="q" id="如果让你从零搭建一个-ios-团队的技术规范你会写哪些"><summary><span class="qn">Q25</span><span class="qt">如果让你从零搭建一个 iOS 团队的技术规范，你会写哪些？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>规范的本质</strong>：不是限制，而是"降低协作摩擦 + 减少重复决策"</li>
+<li><strong>六类规范</strong><ol>
+<li><strong>代码规范</strong>：命名、分层、错误处理、日志、注释（Why 而非 What）；用 SwiftLint 落地而非文档</li>
+<li><strong>架构规范</strong>：模块划分与依赖方向、通信方式、状态管理、路由约定</li>
+<li><strong>工程规范</strong>：分支模型、Commit 规范、Code Review checklist、依赖管理（版本锁定策略）</li>
+<li><strong>质量规范</strong>：单测要求、崩溃率/性能基线、灰度策略、回滚流程</li>
+<li><strong>安全与合规</strong>：敏感数据存储、日志脱敏、SDK 准入、权限申请时机</li>
+<li><strong>文档规范</strong>：ADR（架构决策记录）、接口文档、On-call 手册、故障复盘模板</li>
+</ol>
+</li>
+<li><strong>落地方法</strong><ul>
+<li>能用工具强制的，不要写成文档（lint、CI、模板）</li>
+<li>规范要有"为什么"和"例外流程"，否则会被绕过</li>
+<li>新人 onboarding 用 checklist，第一周就能跑通全流程</li>
+<li>定期回顾：规范是活的，每个季度清理过时条目</li>
+</ul>
+</li>
+<li><strong>常见失败原因</strong>：规范由一个人拍脑袋定、没有工具支撑、只增不减、与考核脱钩</li>
+</ul>
+<blockquote>
+<p>追问：如何让老代码逐步符合规范？—— 采用"童子军规则"（改到哪就清到哪）+ 增量 lint（只检查改动行），避免一次性大重构。</p>
+</blockquote>
+<h1 id="附录--落地方案量化口径与体系模板">附录 · 落地方案、量化口径与体系模板</h1>
+<blockquote>
+<p><strong>本附录的定位</strong>：正文 25 题考的是"能不能设计出体系"，附录把它们变成<strong>能交付的东西</strong>——指标定义、分层方案、代价与边界、失败案例、可复用的模板。<br>
+每题固定四段：<strong>落地方案 → 量化口径 → 边界与代价 → 追问链（含失败案例）</strong>。<br>
+回答时优先用 <code>结论 → 链路 → 边界/代价 → 度量 → 兜底</code> 五段式，数字要注明"怎么量出来的"。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-a--逐题落地方案对应-q01q25"></a>附录 A · 逐题落地方案（对应 Q01~Q25）</h2>
+<details class="q" id="a1-渲染与图形系统q01q04"><summary><span class="qt">A.1 渲染与图形系统（Q01~Q04）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--触摸像素把链路变成可观测的分段指标">A-Q01 · 触摸→像素：把链路变成可观测的分段指标</h4>
+<p><strong>落地方案：五段埋点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>段</th>
+<th>起止</th>
+<th>采集手段</th>
+<th>超标意味着</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>① 事件投递</td>
+<td>IOHIDEvent → <code>UIApplication send<wbr>Event:</code></td>
+<td><code>os_<wbr>signpost</code> 打点 + Method Trace</td>
+<td>系统/主线程被别的任务占住</td>
+</tr>
+<tr>
+<td>② 事件处理</td>
+<td><code>send<wbr>Event:</code> → hit-test → <code>touches<wbr>Began</code> → 业务回调</td>
+<td>符号断点 + signpost</td>
+<td>手势冲突、hit-test 层级过深</td>
+</tr>
+<tr>
+<td>③ Pre-Commit</td>
+<td>业务改属性 → <code>layout<wbr>Subviews</code> / <code>draw</code> / 图片解码</td>
+<td>Time Profiler、System Trace</td>
+<td>主线程布局/绘制/解码过重</td>
+</tr>
+<tr>
+<td>④ Commit</td>
+<td><code>CATransaction commit</code> 序列化 layer tree → <code>mach_<wbr>msg</code></td>
+<td>Instruments Animation Hitches 的 Commit 段</td>
+<td>layer 数量多、事务过大</td>
+</tr>
+<tr>
+<td>⑤ Render</td>
+<td>RenderServer 合成 → GPU → VSync</td>
+<td>GPU Counter / Animation Hitches 的 Render 段</td>
+<td>填充率、混合、离屏、带宽</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>量化口径</strong></p>
+<ul>
+<li>帧预算：60Hz = 16.67ms，120Hz（ProMotion）= 8.33ms；用 <code>CADisplayLink.targetTimestamp - timestamp</code> 做<strong>动态基准</strong>，不要硬编码。</li>
+<li>Hitch time ratio（Xcode Organizer / MetricKit <code>MXAnimationMetric</code>）：滚动期间 hitch 总时长 / 滚动时长，行业常用目标 <strong>&lt; 5ms/s</strong>；滚动中 P99 帧耗时应 &lt; 2 个帧预算。</li>
+<li>主线程 CPU 段（③）建议控制在帧预算的 60% 以内，给 ④⑤ 留余量；<code>CA Commit</code> 编码耗时与 layer 数量近似线性。</li>
+<li>分位数看 P50/P90/P99 与设备档位（低端机单独看），均值会掩盖长尾。</li>
+</ul>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>在 App 内<strong>拿不到</strong> RenderServer 与 GPU 的精确耗时，只能靠 Instruments 的 hitch 分类与线下基线推断；线上指标以"结果指标"（hitch ratio / 帧间隔）为主。</li>
+<li>埋点本身要在 Release 关闭或做采样，<code>os_signpost</code> 虽然开销低，但每个事件多处打点仍会污染测量结果。</li>
+<li>ProMotion 会动态切刷新率（静止 10Hz、滑动 120Hz），以 60Hz 为基准的告警会大面积误报。</li>
+</ul>
+<blockquote>
+<p>追问链（失败案例）：某次"列表滑动掉帧"团队先优化了图片解码（③），指标没好转；用 Animation Hitches 才发现是 Commit 段（④）——每个 cell 有 40+ layer 且带阴影。代价：把层级压到 12 层后才达标，说明<strong>不分层归因的优化基本靠猜</strong>。</p>
+</blockquote>
+<h4 id="a-q02--catransaction从时序到工程上的三类晚一帧">A-Q02 · <code>CATransaction</code>：从时序到工程上的三类"晚一帧"</h4>
+<p><strong>落地方案：一次 RunLoop 里的事务时序</strong></p>
+<pre><code>Entry / BeforeTimers / BeforeSources
+  业务代码改 frame / alpha / 图片 → layer 被标 dirty（此时还没上屏）
+BeforeWaiting（observer order ≈ 2000000）
+  → CA::Transaction::commit
+      layout  : layoutSublayers / layoutSubviews
+      display : draw(_:) / displayLayer（生成 backing store）
+      encode  : 序列化 CA::Render::Layer 树 → mach_msg → RenderServer
+      → CATransaction completionBlock（提交后、下帧前）
+AfterWaiting → 下一次迭代
+</code></pre>
+<ul>
+<li>显式事务：<code>CATransaction.begin()</code> / <code>setDisableActions(true)</code> / <code>setValue(forKey:)</code> / <code>setCompletionBlock {}</code> / <code>commit()</code>。</li>
+<li>隐式事务由主线程 RunLoop observer 驱动；<strong>子线程改 UI 没有对应的事务节拍</strong>，这是"子线程改 UI 有时显示、有时不显示"的根因之一。</li>
+</ul>
+<p><strong>三类典型事故与修法</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>根因</th>
+<th>修法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>刷新后"晚一帧"才看到</td>
+<td><code>dispatch_<wbr>async</code> 到主队列尾部，改动落在 <code>Before<wbr>Waiting</code> 之后</td>
+<td>把改动合进同一轮 RunLoop，或 <code>CATransaction.<wbr>flush()</code> 强制提交（谨慎）</td>
+</tr>
+<tr>
+<td><code>UITable<wbr>View reload</code> 出现隐式动画闪烁</td>
+<td>reload 触发的 layer 变更带隐式 action</td>
+<td><code>CATransaction.<wbr>set<wbr>Disable<wbr>Actions(true)</code> 包住 reload</td>
+</tr>
+<tr>
+<td>动画结束状态不对</td>
+<td>在动画 block 里既改属性又改约束，layout 与动画事务交错</td>
+<td>约束动画统一走 <code>constant + animate{ layout<wbr>If<wbr>Needed() }</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>量化口径</strong>：用 <code>CFRunLoopObserver</code> 打印 <code>BeforeWaiting</code> 与 <code>CATransaction.setCompletionBlock</code> 的时间戳差，能直接量出"编码 + IPC 提交"耗时；线下用 Instruments 的 <code>CA Commit</code> 段交叉验证。</p>
+<p><strong>边界与代价</strong>：<code>CATransaction.flush()</code> 会强制立刻提交，可能把一批本该合批的修改拆成多次 IPC，滥用反而变慢；它也不是"让 UI 立刻显示"的银弹，最终上屏仍要等 VSync。</p>
+<blockquote>
+<p>追问链（失败案例）：自定义转场里在 <code>completion</code> 回调中又改了一次 frame，出现一帧跳动；根因是 completion 发生在事务提交之后、新帧之前，改动进入下一个事务。改为在 <code>animate</code> 块内一次性设置终值后消失。</p>
+</blockquote>
+<h4 id="a-q03--renderserver-分离架构收益的代价要能算出来">A-Q03 · RenderServer 分离：架构收益的代价要能算出来</h4>
+<p><strong>落地方案：把"跨进程"讲成可验证的三笔账</strong></p>
+<ol>
+<li><strong>IPC 序列化账</strong>：每次 commit 把 dirty 的 layer 属性（几何、变换、contents、动画）编码成 <code>CA::Render::</code> 对象；layer 数 N 越大，编码耗时与 <code>mach_msg</code> 负载越大 → 用 Instruments 的 Commit 段耗时与 layer 数做相关分析。</li>
+<li><strong>合成账</strong>：RenderServer 负责所有 App + 系统 UI 的统一合成，每帧按 z 序做 blend；透明层、mask、离屏结果都会增加 pass → 用 Core Animation 的 Color Blended Layers / Offscreen-Rendered 标记量化。</li>
+<li><strong>隔离账</strong>：App 崩溃不拖垮桌面、App 挂起后已提交的动画仍能播完（动画状态在 RenderServer 侧），这是系统级稳定性的收益。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li><code>CAMetalLayer</code> 让 App 自己提交 command buffer，但纹理仍要交给 RenderServer 合成上屏，<strong>没有绕过统一合成</strong>。</li>
+<li>App 无法精确控制"哪一帧上屏"，只能"赶在 VSync 前提交完"；这就是所有掉帧优化都在抢 Commit 时间的原因。</li>
+<li>崩溃在 RenderServer / GPU 进程时，自家 crash 日志里往往只有 <code>EXC_BAD_ACCESS</code> 或干脆没有栈，需要系统日志与 GPU 诊断配合，属于"可观测性盲区"。</li>
+<li>跨进程也意味着<strong>调试复杂</strong>：layer 树是 App 侧的，render tree 是服务侧的，两者不一致时（如动画中途改属性）表现难以复现。</li>
+</ul>
+<p><strong>兜底设计</strong>：复杂动画提供"降级开关"（关模糊/关阴影/降帧率），在低端机或指标劣化时远程关闭；不要把视觉效果的开关散落在各页面，统一收口到渲染配置中心。</p>
+<blockquote>
+<p>追问链（失败案例）：某低端机上"背景模糊 + 圆角 + 阴影"叠加导致 GPU 段持续超预算，CPU 侧指标完全正常；最终靠 Color Offscreen-Rendered 定位并降级模糊，说明<strong>只看主线程 CPU 会漏掉一半的渲染问题</strong>。</p>
+</blockquote>
+<h4 id="a-q04--渲染性能治理一套可交付的治理方案">A-Q04 · 渲染性能治理：一套可交付的治理方案</h4>
+<p><strong>落地方案：四步闭环</strong></p>
+<ol>
+<li><strong>定指标</strong>：hitch ratio（&lt; 5ms/s）、滚动 P99 帧耗时、首帧时间、GPU 段占比、内存峰值；按设备档位与页面建立基线。</li>
+<li><strong>分层归因树</strong></li>
+</ol>
+<pre><code>掉帧
+├─ Pre-Commit（主线程）：布局 / 文本排版 / 图片解码 / 数据转换
+├─ Commit（主线程）：layer 数 / 事务大小 / 隐式动画
+├─ Render（RenderServer/GPU）：混合 / 离屏 / 填充率 / 纹理上传
+└─ 系统：热节流 / 低电量模式 / 后台应用抢占 / ProMotion 变频
+</code></pre>
+<ol start="3">
+<li><strong>治理项按收益排序</strong>：预排版与高度缓存 → 后台解码 + 降采样 → 降视图层级与透明层 → <code>shadowPath</code> / 去 mask → 复用与缓存 → 必要时异步绘制框架。</li>
+<li><strong>防劣化</strong>：CI 跑固定脚本的滚动性能用例（同机型、同数据），超基线阈值阻断合入；线上按版本看 hitch ratio 环比，劣化自动告警到模块 owner。</li>
+</ol>
+<p><strong>量化口径与验收</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>基线</th>
+<th>目标</th>
+<th>度量方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>滚动 hitch ratio</td>
+<td>12ms/s</td>
+<td>&lt; 5ms/s</td>
+<td>Xcode Organizer / MetricKit</td>
+</tr>
+<tr>
+<td>P99 帧耗时</td>
+<td>28ms</td>
+<td>&lt; 20ms</td>
+<td>CADisplayLink 采样</td>
+</tr>
+<tr>
+<td>CA Commit 耗时</td>
+<td>6ms</td>
+<td>&lt; 3ms</td>
+<td>Instruments Animation Hitches</td>
+</tr>
+<tr>
+<td>单 cell layer 数</td>
+<td>42</td>
+<td>&lt; 15</td>
+<td>运行时遍历 <code>sublayers</code> 上报</td>
+</tr>
+<tr>
+<td>主线程解码次数</td>
+<td>每屏 30 次</td>
+<td>0</td>
+<td>埋点计数</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>边界与代价</strong>：降层级与去透明会削弱视觉稿还原度，需与设计约定"可降级效果清单"；异步绘制框架（Texture 类）引入学习与维护成本，只有当主线程确实打满才值得上。</p>
+<blockquote>
+<p>追问链（失败案例）：治理后线上指标没变，排查发现埋点只覆盖了一个页面，而投诉集中在另一个未接入监控的页面——<strong>指标体系第一步是覆盖度审计</strong>，否则优化的是"能被看见的部分"。</p>
+</blockquote></div></details>
+<details class="q" id="a2-编译链接与运行时q05q07"><summary><span class="qt">A.2 编译、链接与运行时（Q05~Q07）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q05--dyld-演进dyld2--dyld34-到底优化了什么">A-Q05 · dyld 演进：dyld2 → dyld3/4 到底优化了什么</h4>
+<p><strong>落地方案：把 pre-main 拆成可优化的四笔账</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>做什么</th>
+<th>优化手段</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Load dylibs</td>
+<td>递归解析依赖、<code>mmap</code> 每个 image</td>
+<td>减动态库数量、合并 framework、静态化</td>
+<td>静态化会增大 <code>_<wbr>_<wbr>TEXT</code>、拉长链接时间</td>
+</tr>
+<tr>
+<td>Rebase / Bind</td>
+<td>修正内部指针、绑定外部符号</td>
+<td>iOS 13+ <strong>chained fixups</strong>（<code>LC_<wbr>DYLD_<wbr>CHAINED_<wbr>FIXUPS</code>）把 fixup 链写进 <code>_<wbr>_<wbr>LINKEDIT</code>，减少 COW dirty page</td>
+<td>老系统不兼容，需设最低版本</td>
+</tr>
+<tr>
+<td>ObjC setup</td>
+<td><code>map_<wbr>images</code> 注册类、attach 分类；<code>load_<wbr>images</code> 调 <code>+load</code></td>
+<td>删 <code>+load</code>、减分类/无用类、服务注册改显式</td>
+<td>惰性化后要验证首次使用路径</td>
+</tr>
+<tr>
+<td>Initializers</td>
+<td>C++ 静态构造、<code>_<wbr>_<wbr>attribute_<wbr>_<wbr>((constructor))</code></td>
+<td>改懒加载、SDK init 分级到首帧后</td>
+<td>线程安全与"首次使用更慢"</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>dyld3</strong>：引入启动闭包（launch closure），把依赖解析/绑定结果缓存到磁盘，启动时校验后复用；系统 App 与三方 App 的闭包分别在 shared cache 与 App 容器内。</li>
+<li><strong>dyld4</strong>：进一步统一 closure 与运行时、支持 page-in linking，减少启动期缺页与重复解析。</li>
+<li><strong>dyld_shared_cache</strong>：系统库预链接进共享缓存，App 不再逐个 mmap 系统 dylib；<code>DYLD_PRINT_STATISTICS_DETAILS=1</code> 能打印各阶段与 "total time: X seconds (100.0%)"。</li>
+</ul>
+<p><strong>量化口径</strong>：冷启动 pre-main 的 P50/P90、<code>slowest initializers</code> Top 5、<code>+load</code> 数量、动态库数量、启动期 major page fault 次数；线上用 <code>MXAppLaunchMetric</code> 按设备与系统版本分层。</p>
+<p><strong>边界与代价</strong>：把 SDK init 全部挪到首帧后，会出现"点第一个按钮才初始化、反而更卡"；正确做法是<strong>首屏必需同步、其余按空闲分片</strong>（<code>DispatchQueue.main.async</code> 到首帧后 + 低优先级队列）。二进制重排需先采集真实启动符号，凭经验排无收益。</p>
+<blockquote>
+<p>追问链（失败案例）：某次把 12 个 SDK init 全塞进 <code>+load</code> 的"统一注册"，pre-main 增加 400ms；改显式注册 + 分片后降到 90ms，但上线后出现一个"首次进入某页面崩"的问题——因为懒加载注册漏了一个协议实现。结论：<strong>启动优化的副作用靠"注册完整性测试"兜底</strong>。</p>
+</blockquote>
+<h4 id="a-q06--dealloc-全流程与-sidetable-分片的理由">A-Q06 · <code>dealloc</code> 全流程与 SideTable 分片的理由</h4>
+<p><strong>落地方案：把流程画到函数级</strong></p>
+<pre><code>_objc_rootDealloc(obj)
+  └─ rootDealloc()
+      └─ if (isa.nonpointer &amp;&amp; !has_assoc &amp;&amp; !has_cxx_dtor &amp;&amp; !weakly_referenced
+             &amp;&amp; !has_sidetable_rc &amp;&amp; extra_rc 可直接归零)
+            → free(obj)                         【快路径，绝大多数对象】
+      └─ object_dispose()
+          └─ objc_destructInstance(obj)
+              ├─ if (hasCxxDtor) object_cxxDestruct()   // 释放 ivar / C++ 析构
+              ├─ if (has_assoc) _object_remove_associations(obj, true)
+              └─ clearDeallocating()
+                  ├─ if (!isa.nonpointer) sidetable_clearDeallocating()
+                  └─ weak_clear_no_lock(&amp;table.weak_table, obj)  // 所有 weak 置 nil
+                     + refcnts.erase(it)                          // 擦引用计数
+          └─ free(obj)
+</code></pre>
+<p><strong>SideTable 为什么分片</strong></p>
+<ul>
+<li>全局 <code>StripedMap&lt;SideTable&gt;</code>（真机常见 8 或 64 个 stripe），按对象地址哈希选表；每个 <code>SideTable</code> 内有 <code>spinlock_t slock</code> + <code>RefcountMap refcnts</code> + <code>weak_table_t weak_table</code>。</li>
+<li>单表会让所有对象的 weak 读写与引用计数溢出操作抢<strong>同一把锁</strong>；分片把冲突概率降到 1/N，代价是多张表各自占内存与初始化成本。</li>
+<li><code>nonpointer isa</code> 的 <code>extra_rc</code> 存下绝大多数引用计数（溢出才 <code>has_sidetable_rc = 1</code> 走 SideTable），因此<strong>常规 retain/release 完全不碰锁</strong>，这是 64 位 runtime 的关键性能收益。</li>
+</ul>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li><code>weak</code> 置 nil 发生在 <code>dealloc</code> 早期（<code>weak_clear_no_lock</code>），所以从 <code>dealloc</code> 里再访问自己的 weak 引用已经是 nil。</li>
+<li>大量 <code>weak</code> 赋值/释放会集中打到某几个 stripe，仍可能成为热点（<code>__weak</code> 在高频循环里有可观开销）。</li>
+<li>关联对象让对象走<strong>慢路径</strong>（<code>has_assoc = 1</code>），并且触发全局 <code>AssociationsHashMap</code> 的加锁操作。</li>
+</ul>
+<blockquote>
+<p>追问链（失败案例）：一个高频创建的模型对象为了"方便"加了关联对象与 weak delegate，压测下 <code>objc_destructInstance</code> 成为 CPU 热点；去掉关联对象、改用显式持有后释放耗时下降一个量级。结论：<strong>运行时便利设施在热路径上要按次计价</strong>。</p>
+</blockquote>
+<h4 id="a-q07--tagged-pointer-与-nonpointer-isa位布局与量化收益">A-Q07 · Tagged Pointer 与 nonpointer isa：位布局与量化收益</h4>
+<p><strong>落地方案：把 64 位"多余"的位用起来</strong></p>
+<pre><code>// nonpointer isa（arm64，简化）
+| 1b nonpointer | 1b has_assoc | 1b has_cxx_dtor | 33b shiftcls |
+| 6b magic | 1b weakly_referenced | 1b deallocating | 1b has_sidetable_rc | 19b extra_rc |
+取类：Class cls = (Class)(isa &amp; ISA_MASK)       // ISA_MASK 由 objc_debug_isa_class_mask 导出
+</code></pre>
+<pre><code>// Tagged Pointer（arm64）
+高 4 位为标记 + 扩展类索引低位，数据直接编码在指针值里
+objc_debug_taggedpointer_mask / objc_tag_classes[] 决定它属于哪个&quot;类&quot;
+典型：NSNumber(小整数)、NSDate(一定范围)、短 NSString、NSIndexPath(小段)
+</code></pre>
+<p><strong>收益量化</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>普通对象</th>
+<th>Tagged Pointer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>堆分配</td>
+<td><code>malloc</code> 一次</td>
+<td>0</td>
+</tr>
+<tr>
+<td>引用计数</td>
+<td>retain/release（isa/SideTable）</td>
+<td>无（不是真对象）</td>
+</tr>
+<tr>
+<td>内存</td>
+<td>16 字节起 + 对齐</td>
+<td>8 字节指针本身</td>
+</tr>
+<tr>
+<td>访问</td>
+<td>消息发送 + 解引用</td>
+<td>直接从指针位取值</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>混淆：iOS 12+ 对 tagged pointer 做了 <code>objc_debug_taggedpointer_obfuscator</code> 异或混淆，直接按固定位打印会得不出结论；调试要用 <code>objc_debug_*</code> 导出的 mask。</li>
+<li>Tagged Pointer <strong>没有 isa / dealloc / weak 语义</strong>，所以不能对它做关联对象、KVO、<code>weak</code> 引用（虽然对 <code>NSNumber</code> 写 <code>weak</code> 语法上可以，runtime 会走特殊分支）。</li>
+<li>32 位时代地址空间不足，也放不下 <code>shiftcls</code>，所以这两个优化都是 64 位专属。</li>
+<li><code>nonpointer isa</code> 让"直接读 isa 拿类"的代码全部失效（<code>isa &amp; ISA_MASK</code> 才是正确姿势），这也是老代码在新 runtime 上崩的常见来源。</li>
+</ul>
+<blockquote>
+<p>追问链（失败案例）：某日志组件把 <code>object_getClass(obj)</code> 结果缓存后按指针值做去重，遇到 Tagged Pointer 时把不同数值的字符串判为同一对象；根因是把"指针相等"当成了"对象身份"，而 tagged pointer 的值本身就是数据。</p>
+</blockquote></div></details>
+<details class="q" id="a3-并发与语言演进q08q10"><summary><span class="qt">A.3 并发与语言演进（Q08~Q10）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q08--swift-concurrency-运行时与-gcd-的本质差别在哪一层">A-Q08 · Swift Concurrency 运行时：与 GCD 的本质差别在哪一层</h4>
+<p><strong>落地方案：四个层次讲清</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>GCD</th>
+<th>Swift Concurrency</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>调度单位</td>
+<td>block / 队列</td>
+<td><code>Job</code>（Task 的一段可执行单元）</td>
+</tr>
+<tr>
+<td>线程池</td>
+<td>按需创建线程，阻塞会促使扩容</td>
+<td><strong>协作式线程池，上限≈CPU 核数</strong></td>
+</tr>
+<tr>
+<td>挂起</td>
+<td>阻塞线程（<code>wait</code>/同步 I/O）</td>
+<td><code>await</code> 挂起 Task，线程回去跑别的 Job</td>
+</tr>
+<tr>
+<td>栈</td>
+<td>线程栈</td>
+<td>异步帧分配在堆上，<code>await</code> 跨越时保留</td>
+</tr>
+<tr>
+<td>取消</td>
+<td>semaphore / group，需自己传播</td>
+<td><code>Task</code> 结构化取消，自动向子 Task 传播</td>
+</tr>
+<tr>
+<td>隔离</td>
+<td>靠纪律（队列 + 锁）</td>
+<td><code>actor</code> / <code>@Main<wbr>Actor</code>，编译期检查</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>执行器模型：<code>Task</code> 提交 <code>Job</code> 到 <code>Executor</code>（<code>SerialExecutor</code> / <code>MainActor</code> 的 <code>MainExecutor</code>），优先级与 <code>TaskPriority</code> 一起参与调度；<code>await</code> 时生成 continuation，恢复时重新入队。</li>
+<li>结构化并发：<code>async let</code> / <code>withTaskGroup</code> 构成父子关系，父作用域退出前必须等子任务；任一子任务抛错会自动取消其余子任务（可配 <code>withThrowingTaskGroup</code>）。</li>
+<li>非结构化：<code>Task {}</code> / <code>Task.detached {}</code> 需自己管生命周期与取消，<code>detached</code> 不继承 actor 上下文、优先级与 TaskLocal。</li>
+</ul>
+<p><strong>迁移策略（能落地比讲原理重要）</strong></p>
+<ol>
+<li>新的一次性异步调用先换 <code>async/await</code>，用 <code>withCheckedThrowingContinuation</code> 把老回调 API 包一层（注意 continuation <strong>只能 resume 一次</strong>）。</li>
+<li>长事件流（通知、输入、位置）用 <code>AsyncSequence</code> / <code>AsyncStream</code>，Combine 保留给存量。</li>
+<li>全局可变状态逐步收敛到 <code>actor</code>，边界用 <code>Sendable</code> 类型；Swift 5 模式先开 <code>-strict-concurrency=targeted</code> 收集告警。</li>
+<li>混合期最危险的是"在 <code>Task</code> 里调用同步阻塞 API"（<code>Data(contentsOf:)</code>、锁等待），会把协作线程池占死 → 显式封装到专用队列。</li>
+</ol>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>可重入 actor：<code>await</code> 挂起期间别的 Job 可以进入同一 actor，"检查后使用"必须重检，不能当事务。</li>
+<li>调试与栈回溯：异步帧在堆上，崩溃栈不呈现完整调用链，需要 <code>os_signpost</code> / Task 局部值补上下文。</li>
+<li>老项目混用 GCD 锁与 actor，容易出现"编译器以为隔离了、实际通过 <code>@unchecked Sendable</code> 放行了"的假安全。</li>
+</ul>
+<blockquote>
+<p>追问链（失败案例）：把 200 个图片下载改成 <code>TaskGroup</code>，本以为并发受控，结果每个 Task 内部用 <code>Semaphore.wait</code> 等磁盘写入，线程池被占满、UI 反而卡住。修复：换异步文件写入，并把并发数显式限制为核数×2。</p>
+</blockquote>
+<h4 id="a-q09--sendable-迁移分阶段可验收的路径">A-Q09 · <code>Sendable</code> 迁移：分阶段、可验收的路径</h4>
+<p><strong>落地方案：四级开关逐级推进</strong></p>
+<pre><code>Swift 5.x + minimal      → 只报最明显的问题（基线）
+Swift 5.x + targeted     → 对显式标注并发的代码全面告警（收集期）
+Swift 6 language mode / complete → 数据竞争变成编译错误（卡口）
+新模块默认 Swift 6 模式，老模块按依赖顺序逐层开启
+</code></pre>
+<ul>
+<li>迁移顺序：叶子模块（纯模型/工具）→ 网络与数据层 → ViewModel → UI 层；被依赖方先合规，否则上层全是 <code>@preconcurrency import</code> 豁免。</li>
+<li>类型处理：值类型且成员都 <code>Sendable</code> → 自动合规；含可变状态的 class → 改 <code>actor</code> 或加内部同步并标 <code>@unchecked Sendable</code>（<strong>要写注释说明为什么安全</strong>）；闭包参数标 <code>@Sendable</code>。</li>
+<li>逃逸口与代价：<code>@unchecked Sendable</code>（放弃检查）、<code>nonisolated(unsafe)</code>（放弃隔离）、<code>@preconcurrency import</code>（放弃对老模块的检查）——三者都要登记进技术债清单并设清理期限。</li>
+</ul>
+<p><strong>常见编译错误对照</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>报错</th>
+<th>根因</th>
+<th>修法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>non-<wbr>sendable type 'X' .<wbr>.<wbr>. cannot cross actor boundary</code></td>
+<td>跨 actor 传了非 Sendable</td>
+<td>改成值类型 / actor / 显式标注</td>
+</tr>
+<tr>
+<td><code>main actor-<wbr>isolated property cannot be referenced</code></td>
+<td>后台访问 UI 状态</td>
+<td><code>await Main<wbr>Actor.<wbr>run</code> 或把方法标 <code>@Main<wbr>Actor</code></td>
+</tr>
+<tr>
+<td><code>mutation of captured var in concurrently-<wbr>executing code</code></td>
+<td>TaskGroup 里捕获并改外部 var</td>
+<td>用 <code>reduce</code>/返回值聚合，别共享可变状态</td>
+</tr>
+<tr>
+<td><code>capture of 'self' with non-<wbr>sendable type</code></td>
+<td>非 Sendable 的 VC 被 <code>@Sendable</code> 闭包捕获</td>
+<td>标 <code>@Main<wbr>Actor</code> 或只捕获 Sendable 快照</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>量化口径</strong>：以"模块级编译告警数 → 0"、"逃逸口数量"、"新增并发相关崩溃/数据竞争工单数"作为迁移进度与质量指标，而不是"改了多少文件"。</p>
+<p><strong>边界与代价</strong>：编译检查只覆盖静态可见的边界，<code>UnsafeMutablePointer</code>、C/OC 互操作、<code>@unchecked</code> 都是盲区；Swift 6 的区域隔离（region isolation）放宽了"转移所有权后可跨边界"的场景，但要求理解值的所有权，不能当成"编译器不报错就安全"。</p>
+<blockquote>
+<p>追问链（失败案例）：为赶进度给 30 个模型统一加 <code>@unchecked Sendable</code>，编译全过，一个月后出现偶发数组越界崩溃；根因是其中一个 class 内部有共享可变缓存。结论：<strong>逃逸口必须逐个写理由并配测试，否则等于关掉了检查</strong>。</p>
+</blockquote>
+<h4 id="a-q10--sil为什么它是-swift-优化的主战场">A-Q10 · SIL：为什么它是 Swift 优化的主战场</h4>
+<p><strong>落地方案：编译流水线与 SIL 的职责</strong></p>
+<pre><code>Swift 源码
+  → Parse（AST）→ Sema（类型检查/约束求解）
+  → SILGen（生成 raw SIL，SSA 形式、显式所有权）
+  → SILOptimizer（ARC 优化、去虚拟化、内联、泛型特化、COW 消除）
+  → IRGen（LLVM IR）→ LLVM 优化 → 汇编 → 链接
+</code></pre>
+<ul>
+<li>SIL 保留 Swift 语义（<code>class_method</code>、<code>witness_method</code>、所有权 <code>@owned</code>/<code>guaranteed</code>），LLVM IR 已经丢失这些高层信息，因此<strong>去虚拟化与 ARC 优化必须在 SIL 层做</strong>。</li>
+<li>关键优化：泛型特化（把 <code>&lt;T: P&gt;</code> 特化成具体类型）、去虚拟化（<code>class_method</code> → <code>function_ref</code>）、内联、引用计数配对消除、<code>Array</code> COW 唯一性检查消除。</li>
+<li>验证命令：<code>xcrun swiftc -emit-silgen file.swift</code>（raw）、<code>-emit-sil</code>（优化后）、<code>-O</code> / <code>-Osize</code> 对比输出中的 <code>function_ref</code> 数量。</li>
+</ul>
+<p><strong>量化口径</strong>：Release 与 Debug 的启动/热路径耗时差、<code>-O</code> 与 <code>-Osize</code> 的包体积差、SIL 中残留的 <code>class_method</code> 数量（去虚拟化效果）、二进制中 <code>__swift5_*</code> 元数据段大小。</p>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>WMO（Whole Module Optimization）让跨文件去虚拟化成为可能，但 Debug 下会破坏增量编译 → 常规做法：Debug 增量、Release WMO。</li>
+<li><code>@objc dynamic</code>、<code>@inlinable</code>、跨模块边界会限制优化：库作者若把实现标 <code>@inlinable</code>，实现会进客户端二进制，带来体积与 ABI 耦合。</li>
+<li>复杂表达式让类型检查器（Sema 阶段）指数级耗时，表现为"某个文件编译几十秒"；拆表达式 / 显式类型标注比换机器更有效。</li>
+</ul>
+<blockquote>
+<p>追问链（失败案例）：一个 200 行的链式表达式让 CI 编译时间从 40s 涨到 3min；用 <code>-debug-time-compilation</code> 找到是类型检查器，拆分后恢复。结论：<strong>编译慢先定位阶段，别一上来调并行度</strong>。</p>
+</blockquote></div></details>
+<details class="q" id="a4-稳定性与体系建设q11q15"><summary><span class="qt">A.4 稳定性与体系建设（Q11~Q15）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q11--端侧-apm从采集到闭环的六层架构">A-Q11 · 端侧 APM：从采集到闭环的六层架构</h4>
+<p><strong>落地方案</strong></p>
+<pre><code>① 采集层：崩溃 / 卡顿 / 内存 / 网络 / 启动 / 电量 / 页面栈 / 业务日志
+② 采样层：按会话/设备/版本分层采样，关键指标全量、诊断数据抽样
+③ 本地层：环形缓冲 + 落盘队列 + 压缩，断点续传、限流、去重、崩溃时只写文件
+④ 上报层：下次启动批量上报；弱网退避；按优先级分通道（崩溃 &gt; 指标 &gt; 日志）
+⑤ 服务层：按版本/机型/系统/页面聚合，符号化，聚类（栈指纹），告警（环比 + 绝对值）
+⑥ 闭环层：看板 → owner 分派 → 灰度验证 → 防劣化卡口 → 复盘
+</code></pre>
+<p><strong>设计要点与量化</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>口径 / 约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SDK 自身开销</td>
+<td>CPU &lt; 1%、内存 &lt; 5MB、启动增加 &lt; 20ms，超出即视为劣化</td>
+</tr>
+<tr>
+<td>采样率</td>
+<td>崩溃 100%；卡顿按会话 5%~20%；日志回捞按需触发</td>
+</tr>
+<tr>
+<td>上报量</td>
+<td>单会话 &lt; 几十 KB（压缩后），避免影响用户流量</td>
+</tr>
+<tr>
+<td>栈指纹</td>
+<td>去掉地址偏移后按"异常类型 + 前 N 帧 + 关键帧"哈希聚类</td>
+</tr>
+<tr>
+<td>告警</td>
+<td>新增崩溃 Top1 出现即告警；指标用 P90 环比 + 最小样本量双门槛</td>
+</tr>
+<tr>
+<td>隐私</td>
+<td>日志脱敏、不采 IDFA/通讯录，采集项登记进隐私清单，支持用户关闭</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>监控数据<strong>有偏</strong>：低端机与弱网用户更容易上报失败，指标可能低估真实问题；要用上报成功率与设备分布做校正。</li>
+<li>多 SDK 抢 <code>NSSetUncaughtExceptionHandler</code> / signal handler → 崩溃漏报；要么统一收敛到一家，要么实现链式转发并做覆盖率校验。</li>
+<li>OOM 没有崩溃信号，只能靠"排除法 + 内存曲线 + 前后台轨迹"归因，指标必须与崩溃率分开看。</li>
+</ul>
+<blockquote>
+<p>追问链（失败案例）：上线 APM 后崩溃率"下降"了 30%，实际是新增的采样逻辑把一批启动早期崩溃吞掉了（handler 初始化太晚）。修复：把 crash handler 提前到 <code>+load</code> 之外的可控最早点、并用注入崩溃做端到端校准。<strong>监控体系第一件事是验证监控自身可信</strong>。</p>
+</blockquote>
+<h4 id="a-q12--崩溃率定义分母与从-05-到-01-的路径">A-Q12 · 崩溃率：定义、分母与从 0.5% 到 0.1% 的路径</h4>
+<p><strong>定义对齐（面试先问"你说的是哪个崩溃率"）</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>公式</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>会话崩溃率</td>
+<td>崩溃会话数 / 总会话数</td>
+<td>最常用，对重度用户敏感</td>
+</tr>
+<tr>
+<td>UV 崩溃率</td>
+<td>崩溃用户数 / 日活用户数</td>
+<td>对应用户感知，产品口径</td>
+</tr>
+<tr>
+<td>启动崩溃率</td>
+<td>启动后 N 秒内崩溃 / 启动次数</td>
+<td>单独看，影响留存最重</td>
+</tr>
+<tr>
+<td>崩溃次数 / 千次启动</td>
+<td>crash count / launches × 1000</td>
+<td>工程侧趋势、便于跨版本比较</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>分母陷阱：升级后老版本数据混入、后台被杀是否计入、同一用户连崩 10 次是否算 10 次、上报率不足导致低估。</li>
+<li>必须先做<strong>数据可信度校准</strong>：注入已知崩溃，验证捕获率 ≥ 99%，再看趋势。</li>
+</ul>
+<p><strong>下降路径（按投入产出排序）</strong></p>
+<ol>
+<li>Top 10 崩溃聚类，按"影响用户数 × 可修复性"排序，先修"新版本引入的回归"（通常占大头）。</li>
+<li>三方 SDK 治理：版本锁定、灰度升级、把可降级 SDK 加开关（推送/广告/地图/统计）。</li>
+<li>把 OOM、watchdog、后台超时从崩溃里<strong>单独拆出来</strong>建看板，它们修法完全不同。</li>
+<li>高频崩溃配"开关兜底 + 热修复能力边界"：能远端关的先关，代码修复随版本走。</li>
+<li>防复发：崩溃修复必须附回归测试 + 灰度 1% → 10% → 全量，指标无反弹再放量。</li>
+<li>组织机制：每个崩溃簇有 owner、有 SLA、周会看 Top 变化趋势。</li>
+</ol>
+<p><strong>量化口径</strong>：UV 崩溃率、启动崩溃率、Top1 崩溃占比、修复后 7 日复发率、灰度与全量的指标差。</p>
+<p><strong>边界与代价</strong>：0.1% 之后长尾崩溃多与特定机型/系统/数据相关，边际成本陡增；此时要转向"影响面"而非"绝对数量"，把资源投向启动崩溃与付费路径。</p>
+<blockquote>
+<p>追问链（失败案例）：一次把"崩溃率减半"的专项，实际是把上报时机从崩溃时改成仅 WiFi 上报，导致弱网用户数据丢失。<strong>任何指标改善都要先排除口径与采集变化</strong>。</p>
+</blockquote>
+<h4 id="a-q13--卡顿监控体系指标归因与防劣化">A-Q13 · 卡顿监控体系：指标、归因与防劣化</h4>
+<p><strong>落地方案</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>采集</td>
+<td>RunLoop observer 状态机（长任务） + <code>CADisplay<wbr>Link</code> 帧间隔（hitch） + 子线程 ping（完全卡死）；三者互补</td>
+</tr>
+<tr>
+<td>抓栈</td>
+<td>判定卡顿后连续抓 3~5 次主线程栈（单次栈说服力弱），只记录栈顶与关键帧</td>
+</tr>
+<tr>
+<td>归因</td>
+<td>按"栈顶符号 + 页面 + 版本 + 设备档位"聚类；区分 Pre-Commit / Commit / Render 类</td>
+</tr>
+<tr>
+<td>上报</td>
+<td>阈值（如 ≥250ms）才上报，采样率分层，附页面栈与前 10 秒业务日志索引</td>
+</tr>
+<tr>
+<td>告警</td>
+<td>新增卡顿簇 / 主流程 P99 环比劣化超阈值 / 灰度版本指标异常</td>
+</tr>
+<tr>
+<td>防劣化</td>
+<td>CI 固定脚本滚动用例 + 性能基线；线上按版本看 hitch ratio，劣化阻断放量</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>量化口径</strong>：hitch ratio（ms/s）、hang 时长分布（P50/P90/P99）、长任务次数（&gt;250ms / &gt;1s）、滚动 P99 帧耗时、监控自身 CPU 占用。</p>
+<p><strong>边界与代价</strong></p>
+<ul>
+<li>主线程完全卡死时 observer 不触发，必须靠子线程 ping 兜底；但 ping 的 <code>main.async</code> 本身也排队，容易把"派发延迟"误判成"主线程忙"。</li>
+<li>低电量模式与 ProMotion 变频改变帧基准，硬编码 16.7ms 会误报（用 <code>targetTimestamp - timestamp</code> 动态基准）。</li>
+<li>抓栈涉及 <code>thread_get_state</code>，实现不当自身会引发崩溃；需异步信号安全 + 严格超时。</li>
+<li>卡顿与"操作无响应"不是一回事：用户感知更强的是<strong>点击到首帧响应</strong>，建议单独埋交互响应时长。</li>
+</ul>
+<blockquote>
+<p>追问链（失败案例）：线上卡顿告警突然翻倍，排查是系统升级后 <code>CADisplayLink</code> 在 120Hz 下 dt 基准变化，与代码无关。<strong>指标口径要随系统能力版本化</strong>，否则告警会训练团队忽略告警。</p>
+</blockquote>
+<h4 id="a-q14--内存治理把-oom-从玄学变成可度量">A-Q14 · 内存治理：把 OOM 从"玄学"变成可度量</h4>
+<p><strong>内存账本（先分清）</strong></p>
+<pre><code>footprint（系统用于 Jetsam 判定的口径，含 compressed / dirty / IOKit 映射）
+  ├─ dirty     : 堆对象、解码后的位图、已写入的 __DATA（不可换出）
+  ├─ compressed: 系统压缩后的不活跃页
+  └─ clean     : __TEXT、mmap 的只读文件（可回收重建）
+</code></pre>
+<ul>
+<li>Jetsam：<code>memorystatus</code> 按优先级与内存水位杀后台/前台进程，<strong>没有信号、没有 crash 日志</strong>，只有系统的 <code>JetsamEvent</code>；App 侧只能靠 <code>os_proc_available_memory</code>、<code>MXMemoryMetric</code>、前后台轨迹做排除法。</li>
+<li>区分：泄漏（对象可达但不释放）/ 缓存膨胀（可达且合理但没上限）/ OOM（系统杀，不是崩溃）。三者看板必须分开。</li>
+</ul>
+<p><strong>治理清单</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方向</th>
+<th>手段</th>
+<th>度量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>图片</td>
+<td>后台解码 + 降采样到显示尺寸、动图按帧解、大图禁入内存缓存</td>
+<td>峰值 footprint 降幅</td>
+</tr>
+<tr>
+<td>缓存</td>
+<td><code>NSCache</code> 设 <code>total<wbr>Cost<wbr>Limit</code> + <code>count<wbr>Limit</code>，按内存告警分级清理</td>
+<td>缓存命中率 vs 峰值</td>
+</tr>
+<tr>
+<td>生命周期</td>
+<td>VC 消失后释放大对象、后台切换主动 drop 可重建资源</td>
+<td>前后台足迹曲线</td>
+</tr>
+<tr>
+<td>泄漏</td>
+<td>Memory Graph + 线上 weak 探针 + 页面级存活上报</td>
+<td>页面对象存活率</td>
+</tr>
+<tr>
+<td>告警</td>
+<td>按设备内存档位设水位阈值（如可用 &lt; 15% 触发降级）</td>
+<td>触发后 OOM 率变化</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>量化口径</strong>：P90/P99 memory footprint、OOM 率（按设备档位）、内存告警触发次数、后台被杀率、图片缓存峰值。</p>
+<p><strong>边界与代价</strong>：一味压缓存会提高网络请求与 CPU 解码，耗电与流量变差；正确目标是<strong>在 OOM 率与体验之间找最优点</strong>，用 A/B 看综合指标。<code>didReceiveMemoryWarning</code> 在新设备上触发时机与老设备差异大，不能作为唯一信号。</p>
+<blockquote>
+<p>追问链（失败案例）：某版本 OOM 上升但内存曲线"看着正常"，最后发现是新加的 <code>WKWebView</code> 由独立进程占用内存，App 进程看不到，但系统按整体水位杀进程。结论：<strong>多进程组件（WebView、Extension、共享 framework）要单独看系统级内存</strong>。</p>
+</blockquote>
+<h4 id="a-q15--包体积口径拆解与长期防劣化">A-Q15 · 包体积：口径、拆解与长期防劣化</h4>
+<p><strong>口径先行</strong></p>
+<ul>
+<li><strong>下载大小</strong>（App Store 展示、影响转化，受 App Thinning 与压缩影响）vs <strong>安装大小</strong>（落盘解压后）；优化目标通常写下载大小，但内存与启动更相关的是 <code>__TEXT</code> 与资源总量。</li>
+<li>分架构看：arm64 单架构切片；<code>asset catalog</code> 会按设备分发，别把全部 @2x/@3x 都算进去。</li>
+</ul>
+<p><strong>拆解与手段（按收益排序）</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类别</th>
+<th>手段</th>
+<th>注意</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>资源</td>
+<td>大图转 WebP/HEIF、去重复资源、矢量 PDF、ODR 按需下载</td>
+<td>需评估解码 CPU 与低端机兼容</td>
+</tr>
+<tr>
+<td>代码</td>
+<td>Link Map 找 dead code、<code>-<wbr>Osize</code>、LTO、strip 符号、精简泛型特化</td>
+<td>别误删反射/路由动态引用的类</td>
+</tr>
+<tr>
+<td>三方 SDK</td>
+<td>按功能拆包、去掉重复功能模块（多个 SDK 各带一份图片库）</td>
+<td>依赖图审计常有意想不到收益</td>
+</tr>
+<tr>
+<td>编译配置</td>
+<td><code>SWIFT_<wbr>OPTIMIZATION_<wbr>LEVEL</code>、<code>DEPLOYMENT_<wbr>POSTPROCESSING</code>、dSYM 不进包</td>
+<td>Debug 与 Release 分别验</td>
+</tr>
+<tr>
+<td>架构</td>
+<td>去掉不必要架构切片（模拟器 slice 不进发布包）</td>
+<td>用 <code>lipo -<wbr>info</code> 核对</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>防劣化机制</strong>：每次 CI 构建产出体积报告（按类别 diff），单 PR 增量超阈值（如 +200KB）要求说明；每季度做一次 dead resource 扫描；把"新增依赖必须登记体积成本"写进 SDK 准入流程。</p>
+<p><strong>边界与代价</strong>：过度 strip 会让线上符号化变难（务必保证 dSYM 与 UUID 归档）；ODR 把体积转移到运行时下载，弱网用户首次体验变差；<code>-Osize</code> 可能牺牲热路径性能，需配合性能基线一起看。</p>
+<blockquote>
+<p>追问链（失败案例）：一次"体积优化"把 20MB 图片换成 WebP，包小了但低端机首屏解码变慢 300ms、启动指标劣化。结论：<strong>体积、性能、耗电要一起验收</strong>，单指标最优常常是全局次优。</p>
+</blockquote></div></details>
+<details class="q" id="a5-架构与技术决策q16q25"><summary><span class="qt">A.5 架构与技术决策（Q16~Q25）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q16--大型-app-架构演进阶段触发条件与不可逆点">A-Q16 · 大型 App 架构演进：阶段、触发条件与不可逆点</h4>
+<p><strong>落地方案：四阶段路线图</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>特征</th>
+<th>触发迁移的信号</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>① 单体</td>
+<td>单 Target、MVC、直接引用</td>
+<td>编译 &gt; 5min、多人改同一文件冲突频繁</td>
+<td>低，先补分层与规范</td>
+</tr>
+<tr>
+<td>② 模块化</td>
+<td>按业务分目录/子工程，明确依赖方向</td>
+<td>需求并行度上升、回归范围难控制</td>
+<td>引入接口层与构建脚本</td>
+</tr>
+<tr>
+<td>③ 组件化</td>
+<td>独立模块可单独编译/二进制化、协议通信</td>
+<td>多 App 复用、团队按域拆分</td>
+<td>注册/路由/版本管理成本</td>
+</tr>
+<tr>
+<td>④ 混合栈 / 插件化</td>
+<td>跨端容器、动态下发、按业务灰度</td>
+<td>多端一致性与发布节奏诉求</td>
+<td>调试、性能、合规复杂度陡增</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>不可逆决策点（改一次要伤筋动骨，必须先评审）</strong></p>
+<ol>
+<li><strong>数据模型与持久化 schema</strong>：迁移成本随用户数据线性增长，务必先定版本号与迁移框架。</li>
+<li><strong>路由 scheme 与页面标识</strong>：一旦被服务端下发/推送/外部唤起使用，就等于对外协议。</li>
+<li><strong>模块间协议（API Module）</strong>：签名一旦被多个模块依赖，改动要全量重编。</li>
+<li><strong>账号与登录态、埋点事件名、推送 payload 格式</strong>：跨端跨服务端，改要协同多方。</li>
+</ol>
+<p><strong>迁移策略</strong>：绞杀者模式（Strangler）——新功能走新架构、老功能按"改动频度 × 风险"逐步搬迁；每一步都有可回滚开关，禁止"停业务三个月大重构"。</p>
+<p><strong>量化口径</strong>：全量编译时长、模块间依赖边数、单 PR 影响的模块数、需求交付周期、模块独立编译通过率、跨模块直接 import 违规数（CI 扫描）。</p>
+<p><strong>边界与代价</strong>：组件化不是越细越好，模块过多会带来注册开销、版本矩阵爆炸与"一个小需求改 5 个仓库"；判据是<strong>团队边界与发布边界</strong>，不是代码行数。</p>
+<blockquote>
+<p>追问链（失败案例）：某次把 60 个模块一次性拆分，编译确实快了，但发布时要协调 60 个版本号，交付周期反而变长。结论：架构要匹配<strong>组织结构与发布节奏</strong>（康威定律），不是匹配理想分层图。</p>
+</blockquote>
+<h4 id="a-q17--动态化选型把能不能热更拆成七个维度">A-Q17 · 动态化选型：把"能不能热更"拆成七个维度</h4>
+<p><strong>决策矩阵</strong>（按项目实际权重打分，别只比性能）</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>H5/WebView</th>
+<th>RN</th>
+<th>Flutter</th>
+<th>小程序容器</th>
+<th>原生</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>渲染性能</td>
+<td>低</td>
+<td>中</td>
+<td>高</td>
+<td>中</td>
+<td>最高</td>
+</tr>
+<tr>
+<td>多端一致性</td>
+<td>高</td>
+<td>中</td>
+<td>高</td>
+<td>高</td>
+<td>低</td>
+</tr>
+<tr>
+<td>动态更新</td>
+<td>高</td>
+<td>中</td>
+<td>低（受限）</td>
+<td>高</td>
+<td>无</td>
+</tr>
+<tr>
+<td>首屏/包体积</td>
+<td>依赖网络</td>
+<td>+引擎</td>
+<td>+引擎较大</td>
+<td>+容器</td>
+<td>最优</td>
+</tr>
+<tr>
+<td>与原生互操作</td>
+<td>JS Bridge</td>
+<td>Bridge</td>
+<td>Channel</td>
+<td>容器 API</td>
+<td>—</td>
+</tr>
+<tr>
+<td>人力与生态</td>
+<td>前端可复用</td>
+<td>前端偏 React</td>
+<td>Dart 学习成本</td>
+<td>需自建容器</td>
+<td>iOS/Android 两套</td>
+</tr>
+<tr>
+<td>审核合规</td>
+<td>内容可控即可</td>
+<td>需评估</td>
+<td>需评估</td>
+<td>需评估</td>
+<td>无风险</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>落地原则</strong></p>
+<ol>
+<li><strong>按页面特性选</strong>：高频交互/首屏/核心交易 → 原生；运营活动/表单/内容页 → 动态化；强一致的中台业务 → Flutter/RN。</li>
+<li>混合栈三件事必须先定：路由统一（原生页与跨端页互跳）、生命周期与返回栈、共享能力（登录态、埋点、图片、网络）。</li>
+<li>热修边界：Apple 对"下发可执行代码改变 App 行为"有明确限制，JSPatch 类方案有拒审与下架风险；<strong>配置化/资源化/布局描述</strong>比下发逻辑安全。</li>
+<li>退出策略：选型时就要写"如果这个技术栈停止维护，怎么迁回原生"，包括抽象层、接口隔离与迁移工作量估算。</li>
+</ol>
+<p><strong>量化口径</strong>：首帧耗时、崩溃率、内存增量、包体积增量、跨端页与原生页的性能差、需求交付时长、跨端代码复用率、回滚耗时。</p>
+<p><strong>边界与代价</strong>：引擎升级会牵动所有业务页；混合栈的崩溃栈可能落在引擎侧，归因需要额外建设；跨端团队与原生团队的职责边界不清时，问题常被互相甩锅。</p>
+<blockquote>
+<p>追问链（失败案例）：为"双端一致"把核心详情页改成跨端实现，上线后首帧慢 400ms、转化率下降，回退用了两个月。结论：<strong>核心路径的体验指标应设为选型的硬门槛</strong>，一致性不是最高优先级。</p>
+</blockquote>
+<h4 id="a-q18--离线缓存与多端同步一致性模型要先于代码">A-Q18 · 离线缓存与多端同步：一致性模型要先于代码</h4>
+<p><strong>落地方案：四层</strong></p>
+<pre><code>① 本地模型：以&quot;服务端 ID + 版本号(revision)&quot;为主键，UI 只读本地库（离线优先）
+② 操作队列：所有写操作落本地 outbox，带 clientMutationId（幂等键），联网后按序回放
+③ 同步层：增量拉取用 cursor / sinceRevision（不用客户端时间戳），分页 + 断点续传
+④ 冲突层：服务端为权威，按字段或实体定策略（LWW / 版本号 / 向量时钟 / CRDT / 人工合并）
+</code></pre>
+<ul>
+<li><strong>不要用"最后修改时间"做增量</strong>：客户端时钟可被改、多设备时区/精度不同；用服务端单调递增的 revision 或 cursor。</li>
+<li>幂等：每个写操作带 <code>clientMutationId</code>，服务端去重；重试采用指数退避 + 抖动，非幂等操作绝不自动重试。</li>
+<li>冲突：点赞/计数类用可交换操作（CRDT/计数器合并）；文本编辑用版本号 + 差异合并；订单/支付类<strong>必须服务端串行判定</strong>，端侧不做最终决策。</li>
+<li>删除用 tombstone（墓碑标记）并保留一段时间，否则离线设备的旧同步会把已删数据"复活"。</li>
+<li>迁移：本地 schema 版本号 + 逐版迁移 + 迁移失败可重建（本地数据可丢弃时）或降级只读。</li>
+</ul>
+<p><strong>量化口径</strong>：同步成功率、首次全量同步耗时、增量同步 P95、冲突率、离线队列积压量、重复提交率、数据不一致工单数。</p>
+<p><strong>边界与代价</strong>：最终一致意味着 UI 要能表达"待同步/同步失败/冲突待处理"三态，产品与设计必须接受；强一致场景（余额、库存）不能靠端侧缓存兜底。</p>
+<blockquote>
+<p>追问链（失败案例）：离线编辑的笔记在多端同步后内容互相覆盖，根因是用了客户端 <code>updatedAt</code> 做 LWW，两台设备时钟差 3 分钟。改为服务端 revision + 字段级合并后消失。结论：<strong>一致性问题的根因几乎总在"谁定义顺序"</strong>。</p>
+</blockquote>
+<h4 id="a-q19--技术选型决策写一份能复盘的决策记录">A-Q19 · 技术选型决策：写一份能复盘的决策记录</h4>
+<p><strong>落地方案：ADR（Architecture Decision Record）模板</strong></p>
+<pre><code class="language-markdown"># ADR-012：列表页采用 XXX 方案
+- 状态：提议 / 已接受 / 已废弃 | 日期 | 决策人 | 影响模块
+- 背景：要解决什么问题、约束（时间/人力/合规/存量代码）
+- 备选方案：A / B / C（至少 3 个，含&quot;什么都不做&quot;）
+- 评估矩阵：维度 + 权重 + 打分 + 依据（PoC 数据，不是感觉）
+- 决策与理由：选 A，因为它满足硬门槛 X，且在 Y 上可接受
+- 代价与风险：已知劣势、触发条件、监控指标
+- 验证方式：灰度指标、验收阈值、回滚方案
+- 复审日期：什么情况下重新评估（如规模涨 10 倍 / 引擎大版本）
+</code></pre>
+<p><strong>硬门槛 / 软指标分离</strong>：先列不可妥协项（首帧 &lt; 200ms、崩溃率不劣化、审核合规），不满足直接淘汰；其余再加权评分，避免"综合分最高但踩了红线"。</p>
+<p><strong>可逆性分类</strong>：单向门（数据 schema、路由协议、账号体系）→ 慢决策、要 PoC 与多人评审；双向门（UI 库、日志格式、缓存策略）→ 快决策、可试错。把资源集中在单向门上。</p>
+<p><strong>量化口径</strong>：PoC 的实测数据（性能/体积/人力）、决策到上线的周期、决策后 3 个月内的返工次数、ADR 被废弃/复审的比例。</p>
+<p><strong>边界与代价</strong>：决策矩阵容易被"把想要的方案打高分"操纵，建议由反对方写风险章节；ADR 不写"代价与复审条件"就会变成事后甩锅文档。</p>
+<blockquote>
+<p>追问链（失败案例）：某次选库只看 GitHub star 与 Demo 效果，上线后发现不支持所需的最低系统版本，迁移成本 3 人月。结论：<strong>约束清单（最低系统版本、包体积、合规、维护活跃度）应在看 Demo 之前过一遍</strong>。</p>
+</blockquote>
+<h4 id="a-q20--偶现白屏页面卡住假设树与现场信息">A-Q20 · "偶现白屏/页面卡住"：假设树与现场信息</h4>
+<p><strong>落地方案：分层排除，不要一上来猜</strong></p>
+<pre><code>① 是渲染问题还是数据问题？
+   视图树 dump（是否有 view / 是否在 window 上 / alpha / hidden / frame 为 0）
+   → 数据为空？请求失败？解析抛错？本地缓存被清？
+② 是主线程问题？
+   RunLoop 状态、卡顿抓栈、是否死锁（sync / 锁 / semaphore）、是否等待同步 I/O
+③ 是生命周期问题？
+   转场被打断、present 未完成又 present、VC 被提前释放、后台回来重建失败
+④ 是内存/系统问题？
+   内存告警后 view 被卸载、Jetsam 前兆、WebView 内容进程被杀、GPU 进程异常
+⑤ 是特定条件？
+   机型/系统版本/语言(RTL)/深色模式/字号/账号数据(超长或空字段)/弱网
+</code></pre>
+<p><strong>必备现场信息</strong>：页面栈 + 前 10 秒业务日志 + 网络请求摘要 + 内存水位 + 视图树快照 + 版本与灰度开关状态 + 设备档位。这些应在 APM 里做成"按需回捞"，而不是等用户复现。</p>
+<p><strong>复现与兜底</strong></p>
+<ul>
+<li>复现：灰度开关、定向日志、自动化 Monkey/遍历测试、按可疑维度构造数据（超长文本、空列表、断网切前后台）。</li>
+<li>兜底优先级：① 可远端关闭的新功能/动画/缓存；② 页面重建（pop 后重 push、WebView reload）；③ 数据降级（用上一次成功缓存）；④ 引导用户重启（最后手段）。</li>
+<li>根因验证：修复后必须在<strong>原复现条件</strong>下验证，并在灰度看指标不反弹再全量。</li>
+</ul>
+<p><strong>量化口径</strong>：该类问题的用户影响面、复现率、从首次上报到定位的时长、兜底触发次数、修复后 7 日复发率。</p>
+<blockquote>
+<p>追问链（失败案例）：连续三周"偶现白屏"都被当成网络问题，最后靠视图树回捞发现是新加的骨架视图在深色模式下 alpha=0 且盖住了内容，属于纯 UI 条件问题。结论：<strong>先分类再归因，分类错了后面全白做</strong>。</p>
+</blockquote>
+<h4 id="a-q21--隐私合规体系从数据地图到审核应对">A-Q21 · 隐私合规体系：从数据地图到审核应对</h4>
+<p><strong>落地方案：五层</strong></p>
+<ol>
+<li><strong>数据地图</strong>：逐个列明采集项、目的、时机、存储位置、保留期限、共享对象（含三方 SDK）、法律依据；与 <code>PrivacyInfo.xcprivacy</code>（隐私清单）逐项对齐。</li>
+<li><strong>最小必要与时机</strong>：权限只在<strong>用户触发对应功能时</strong>申请（不要冷启动全弹）；能不采就不采；能用匿名标识就不用可关联标识；IDFA 走 ATT 且不得因拒绝而限制功能。</li>
+<li><strong>Required Reason API</strong>：UserDefaults、文件时间戳、系统启动时间等 API 需在隐私清单里声明合规理由；SDK 也要提供自己的隐私清单与签名，CI 里做扫描校验。</li>
+<li><strong>技术控制</strong>：敏感数据进 Keychain 且选合适 <code>kSecAttrAccessible</code>；日志脱敏（手机号/token/坐标）；网络全 HTTPS + 证书校验；调试接口 Release 关闭；抓包审计验证没有偷偷上报。</li>
+<li><strong>流程与审核</strong>：SDK 准入 checklist（采集项、权限、隐私清单、数据出境）；发版前合规扫描 + 抓包比对；审核被问询时用数据地图快速回应；保留变更记录。</li>
+</ol>
+<p><strong>量化口径</strong>：权限申请通过率、隐私清单与代码扫描一致率、SDK 准入覆盖率、日志脱敏扫描命中数、合规问询次数与关闭时长。</p>
+<p><strong>边界与代价</strong>：过度收集不仅违规，还会放大数据泄露的 blast radius；合规项若只靠文档、没有 CI 卡口与抓包验证，几乎必然在几次迭代后漂移。跨地区（GDPR / 个人信息保护法 / 儿童隐私）要求不同，端侧要支持按地区下发采集策略。</p>
+<blockquote>
+<p>追问链（失败案例）：某版本被拒，原因是新引入的统计 SDK 隐式读取了 <code>UserDefaults</code> 且未在隐私清单声明理由；代码里找不到任何显式调用。结论：<strong>三方 SDK 的合规责任不能靠"它应该没问题"</strong>，要有准入扫描与二进制级核对。</p>
+</blockquote>
+<h4 id="a-q22--音视频全链路延迟分解与优化点">A-Q22 · 音视频全链路：延迟分解与优化点</h4>
+<p><strong>链路与每段的优化点</strong></p>
+<pre><code>采集（AVFoundation）
+ → 前处理（降噪/美颜/旋转/缩放，Metal 优先）
+ → 编码（VideoToolbox 硬编 H.264/H.265，码率/帧率/GOP 自适应）
+ → 封装与传输（RTMP/FLV、SRT、WebRTC/RTP、QUIC；CDN 分发）
+ → 接收（jitter buffer 抗抖动、FEC/ARQ 抗丢包、ABR 码率自适应）
+ → 解码（硬解 + 复用解码器实例）
+ → 渲染（AVSampleBufferDisplayLayer / Metal 自定义渲染 / 音频 AudioQueue）
+</code></pre>
+<p><strong>延迟分解（直播/通话口径）</strong>：采集缓冲 + 前处理 + 编码 + 上行 + 服务端转发 + 下行 + jitter buffer + 解码 + 渲染 + 显示；逐段打点（<code>os_signpost</code> + 服务端时间对齐）才能定位"到底慢在哪"。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>目标示例</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首帧时间</td>
+<td>&lt; 500ms（点播/直播）</td>
+<td>与 DNS、连接复用、预拉取强相关</td>
+</tr>
+<tr>
+<td>端到端延迟</td>
+<td>通话 &lt; 300ms / 直播 1~3s</td>
+<td>与 jitter buffer 大小直接权衡</td>
+</tr>
+<tr>
+<td>卡顿率</td>
+<td>播放时长中卡顿占比 &lt; 1%</td>
+<td>按 buffer 空事件统计</td>
+</tr>
+<tr>
+<td>音画同步</td>
+<td>偏差 &lt; 80ms</td>
+<td>用 PTS 对齐，别靠 sleep</td>
+</tr>
+<tr>
+<td>功耗/温升</td>
+<td>连续 30min 不超过阈值</td>
+<td>硬编硬解、帧率自适应、降分辨率</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>边界与代价</strong>：jitter buffer 越大越抗抖动但延迟越高；FEC 抗丢包但多耗带宽；ABR 降码率保流畅但画质波动；美颜/超分走 GPU 会增加发热进而触发系统降频，形成二次卡顿。后台/锁屏/来电中断需要状态机与恢复策略（<code>AVAudioSession</code> 中断通知）。</p>
+<blockquote>
+<p>追问链（失败案例）：弱网下"卡顿率"优化后反而投诉变多，因为把 jitter buffer 拉到 3s，延迟超出互动场景可接受范围。结论：<strong>延迟与流畅度是一对指标，必须按业务场景（通话 vs 直播 vs 点播）分别定目标</strong>。</p>
+</blockquote>
+<h4 id="a-q23--弱网优化从协议栈到体验的分层清单">A-Q23 · 弱网优化：从协议栈到体验的分层清单</h4>
+<p><strong>协议栈层</strong></p>
+<ul>
+<li>DNS：HTTPDNS 避免 LocalDNS 劫持与递归慢，域名预解析 + 结果缓存（遵守 TTL）。</li>
+<li>连接：<code>URLSession</code> 默认连接复用（HTTP/2 多路复用）、预连接、TLS 会话复用；HTTP/3 (QUIC) 在丢包与网络切换（WiFi↔蜂窝）场景优势明显，需服务端与 CDN 支持。</li>
+<li>移动网络切换：<code>NWPathMonitor</code> 监听链路变化，及时重建连接、取消半开请求；<code>waitsForConnectivity</code> 要配合超时，否则请求无限挂起。</li>
+</ul>
+<p><strong>端侧策略层</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>策略</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>超时</td>
+<td>连接 / 读取 / 整体分级超时，别用一个 60s 兜底</td>
+</tr>
+<tr>
+<td>重试</td>
+<td>仅幂等请求、指数退避 + 抖动、最多 2~3 次、遵守 <code>Retry-<wbr>After</code></td>
+</tr>
+<tr>
+<td>竞速</td>
+<td>多通道/多 IP 竞速（Happy Eyeballs 思路），取最快可用</td>
+</tr>
+<tr>
+<td>数据</td>
+<td>分页、差量、压缩（gzip/brotli）、图片按网络档位降质量</td>
+</tr>
+<tr>
+<td>体验</td>
+<td>乐观 UI + 离线队列 + 明确的"待同步"状态，失败可手动重试</td>
+</tr>
+<tr>
+<td>降级</td>
+<td>弱网时关闭预加载/自动播放、非核心请求延期，保主流程</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：请求成功率、P50/P90/P95 端到端耗时（分 DNS/TCP/TLS/首字节/下载拆解）、重试率与重试成功率、单位功能流量消耗、弱网用户的核心路径完成率。</p>
+<p><strong>边界与代价</strong>：过度重试会在服务端故障时放大流量（惊群），必须配合服务端限流与熔断；压缩省流量但增加 CPU；乐观 UI 需要设计回滚与冲突提示，产品成本常被低估。</p>
+<blockquote>
+<p>追问链（失败案例）：为提升"成功率"把超时改成 60s + 3 次重试，弱网下用户看到的其实是几十秒转圈，完成率反而下降。结论：<strong>成功率必须和耗时、用户中止率一起看</strong>，单指标优化会骗人。</p>
+</blockquote>
+<h4 id="a-q24--工程效能体系用-dora-四类指标驱动而非堆工具">A-Q24 · 工程效能体系：用 DORA 四类指标驱动，而非堆工具</h4>
+<p><strong>指标体系</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>指标</th>
+<th>常见的坏味道</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>交付速度</td>
+<td>部署/发布频率、变更前置时间（commit→上线）</td>
+<td>只看"构建次数"这种过程量</td>
+</tr>
+<tr>
+<td>质量</td>
+<td>变更失败率（回滚/热修比例）、线上缺陷逃逸率</td>
+<td>只看单测覆盖率</td>
+</tr>
+<tr>
+<td>恢复</td>
+<td>MTTR（发现→恢复）、回滚耗时</td>
+<td>没有开关能力，回滚靠重新发版</td>
+</tr>
+<tr>
+<td>体验</td>
+<td>构建 P90 时长、CI 排队时长、开发者满意度</td>
+<td>流水线越来越慢没人管</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>落地路径</strong></p>
+<ol>
+<li><strong>先打通流水线</strong>：MR 触发 lint + 单测 + 增量覆盖率 + 体积/性能基线；产物缓存与并行化把 CI 时长压到可接受（&gt;15min 会显著降低提交频率）。</li>
+<li><strong>质量卡口分级</strong>：阻断项（编译、必测用例、崩溃/性能基线、隐私扫描）与告警项（覆盖率小幅下降、TODO 数）分开，避免"全是红灯 = 没人看"。</li>
+<li><strong>发布能力</strong>：功能开关 + 灰度 + 一键回滚，是 MTTR 的决定因素；没有开关，任何修复都要等发版。</li>
+<li><strong>度量驱动</strong>：每个改进项先写"预期改善哪个指标、验收阈值"，上线后回看，无效就撤掉；季度清理不再产生价值的卡口。</li>
+</ol>
+<p><strong>边界与代价</strong>：指标被考核就会失真（拆小 MR 刷"部署频率"、压测调参刷性能基线）；应配套看<strong>结果指标</strong>（线上事故数、交付周期）并做趋势而非排名。工具链统一有迁移成本，小团队用轻量脚本 + 平台默认能力往往更划算。</p>
+<blockquote>
+<p>追问链（失败案例）：上了全套流水线后合入时长从 5min 涨到 40min，开发者开始绕过 CI 直推；后来按"增量检查 + 缓存 + 分级卡口"重构，才把时长压回 8min。结论：<strong>效能体系的第一个用户是开发者，体验差就会被绕过</strong>。</p>
+</blockquote>
+<h4 id="a-q25--团队技术规范让规范由工具执行而不是靠自觉">A-Q25 · 团队技术规范：让规范由工具执行而不是靠自觉</h4>
+<p><strong>六类规范 → 落地机制对照</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类别</th>
+<th>内容</th>
+<th>工具化落点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>代码</td>
+<td>命名、分层、错误处理、日志</td>
+<td>SwiftLint / clang-format + 增量 lint（只检查改动行）</td>
+</tr>
+<tr>
+<td>架构</td>
+<td>依赖方向、通信方式、状态管理</td>
+<td>CI 静态扫描模块 import、PR 模板勾选</td>
+</tr>
+<tr>
+<td>工程</td>
+<td>分支/Commit 规范、依赖版本锁定</td>
+<td>分支保护、commitlint、<code>Package.<wbr>resolved</code>/<code>Podfile.<wbr>lock</code> 检查</td>
+</tr>
+<tr>
+<td>质量</td>
+<td>单测、崩溃/性能基线、灰度</td>
+<td>MR 卡口 + 基线对比 + 开关平台</td>
+</tr>
+<tr>
+<td>安全合规</td>
+<td>敏感数据、日志脱敏、SDK 准入</td>
+<td>静态扫描 + 隐私清单校验 + 发版前抓包</td>
+</tr>
+<tr>
+<td>文档</td>
+<td>ADR、接口文档、On-call 手册、复盘模板</td>
+<td>仓库模板 + 新建 MR 自动带模板</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>每条规范必须写四件事</strong>：为什么（避免被绕过）、适用范围、检查方式、<strong>例外流程</strong>（谁批准、有效期、如何回收）。没有例外流程的规范，一旦遇到紧急需求就会被整体绕过。</p>
+<p><strong>落地机制</strong></p>
+<ul>
+<li>能用工具强制的不写进文档；文档只保留"为什么"与决策背景。</li>
+<li>存量代码用童子军规则 + 增量 lint，禁止一次性大整改（会淹没真实代码变更）。</li>
+<li>新人 onboarding 用 checklist：第一周跑通"拉代码 → 编译 → 单测 → 提 MR → 灰度"。</li>
+<li>每条规范有 owner 与季度复审日期，过时条目要<strong>删除</strong>（只增不减是规范失效的第一征兆）。</li>
+</ul>
+<p><strong>量化口径</strong>：增量 lint 通过率、规范例外数量与超期数、新 PR 首轮通过率、新人首个 MR 时长、规范相关线上事故数。</p>
+<blockquote>
+<p>追问链（失败案例）：一份 60 页的规范无人遵守，改成 12 条 SwiftLint 规则 + 3 个 CI 卡口后合规率反而上升。结论：<strong>规范的价值 = 可执行性 × 覆盖度，篇幅不是资产</strong>。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-b--开放式系统设计题-16-道l3-实战演练"></a>附录 B · 开放式系统设计题 16 道（L3 实战演练）</h2>
+<div class="md"><blockquote>
+<p>每题按 <code>约束 → 方案骨架 → 指标 → 边界与兜底 → 追问</code> 作答，限时 15 分钟画一遍。<br>
+评分不在"用了什么高大上组件"，而在<strong>有没有说清边界、代价、度量、兜底</strong>。</p>
+</blockquote></div>
+<details class="q" id="s01-为千万级-dau-的-app-设计图片加载与缓存体系"><summary><span class="qt">S01. 为千万级 DAU 的 App 设计图片加载与缓存体系</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L3</code> <strong>约束</strong>：多业务方、图片尺寸差异大、弱网、低端机、流量敏感。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>分层：<code>AKImageLoading</code> 协议 → Manager（调度）→ 内存 LRU → 磁盘 LRU → 解码器 → 下载器；业务只依赖协议。</li>
+<li>key 归一化：<code>cacheKeyFilter</code> 去动态参数，按"URL + 目标尺寸 + 变换器"分桶，避免同图多规格互相击穿。</li>
+<li>解码：后台按显示尺寸降采样（<code>CGImageSourceCreateThumbnailAtIndex</code>），内存缓存的是<strong>解码后位图</strong>并按字节计费。</li>
+<li>下载：并发数按网络档位限流、优先级队列（可见 cell 优先）、复用时取消、失败黑名单 + ETag 刷新。</li>
+<li>清理：内存告警分级 drop、后台主动清、磁盘按 LRU + 过期，启动异步清理不阻塞首屏。<br>
+<strong>指标</strong>：内存/磁盘命中率、首图时间、解码耗时 P95、峰值 footprint、单位页面流量、取消率。<br>
+<strong>边界/兜底</strong>：大图禁止进内存缓存；<code>Caches</code> 可能被系统清理，读失败必须能重下；提供"降级到占位图 + 手动重试"开关；规范业务方不得直接持有 <code>UIImage</code> 大数组。<blockquote>
+<p>追问：图片内容更新但 URL 不变怎么办？—— 靠 <code>ETag</code>/<code>Cache-Control</code> 校验 + 版本号参数，不能用 <code>reloadIgnoringLocalCacheData</code> 全量关缓存。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="s02-设计端侧埋点事件上报-sdk"><summary><span class="qt">S02. 设计端侧埋点/事件上报 SDK</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D08</code> <code>L3</code> <strong>约束</strong>：多业务埋点、不能丢关键事件、不能拖慢 App、隐私合规。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>统一事件模型：<code>eventId / 页面栈 / 会话ID / 公共参数 / 业务参数 / 时间戳</code>，参数白名单化防滥用。</li>
+<li>采集与缓冲：内存环形队列 → 落盘（批量、压缩、加密）→ 按优先级分通道上报；崩溃时只写文件不做网络。</li>
+<li>可靠性：关键事件（支付、登录）同步落盘 + 至少一次上报，服务端按 <code>eventId</code> 幂等去重；允许少量重复不允许丢。</li>
+<li>性能：序列化在子线程、批量定时/定量触发、弱网退避；SDK 自身 CPU &lt; 1%、启动增加 &lt; 20ms。</li>
+<li>合规：采集项登记数据地图、日志脱敏、可按地区下发采集策略、用户可关闭。<br>
+<strong>指标</strong>：上报成功率、端到端延迟、重复率、丢失率、单会话上报量、SDK 自身开销。<br>
+<strong>边界/兜底</strong>：上报失败不能阻塞业务；队列设上限防磁盘被写满；埋点 schema 变更要版本化并向后兼容。<blockquote>
+<p>追问：怎么验证埋点数据可信？—— 注入已知事件做端到端校准 + 服务端对账（曝光/点击漏斗自洽）+ 采集项静态扫描。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="s03-设计功能开关与灰度发布体系端侧部分"><summary><span class="qt">S03. 设计功能开关与灰度发布体系（端侧部分）</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D09</code> <code>L3</code> <strong>约束</strong>：无需发版生效、按比例/人群灰度、出问题能秒级回滚。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>开关模型：key + 默认值（内置） + 远程值 + 生效条件（版本/系统/地区/人群/设备档位） + 过期时间。</li>
+<li>取值时机：启动拉取 + 缓存 + 变更推送；<strong>单次会话内值保持稳定</strong>，禁止运行中跳变导致状态撕裂。</li>
+<li>分层：底层开关平台 → 业务封装（每个开关一个常量与 owner）→ 页面只判断布尔，不解析规则。</li>
+<li>灰度：1% → 10% → 50% → 100%，每档看崩溃/性能/业务指标；回滚优先于修复。</li>
+<li>清理：开关带生命周期与 owner，功能全量后限期删除"判断分支"，否则代码里堆满死分支。<br>
+<strong>指标</strong>：开关生效延迟、回滚耗时、灰度各档指标差、僵尸开关数量、配置拉取成功率。<br>
+<strong>边界/兜底</strong>：配置服务不可达时用内置默认值（默认应为"关闭/旧路径"）；开关解析失败绝不能走进新路径；要能验证"所有开关组合"中最关键的几条路径。<blockquote>
+<p>追问：开关本身出 bug 怎么办？—— 开关平台做成最小依赖、独立于业务 SDK，并提供本地强制覆盖与"一键全关"的逃生开关。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="s04-设计跨端统一路由与页面栈"><summary><span class="qt">S04. 设计跨端统一路由与页面栈</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D11</code> <code>L3</code> <strong>约束</strong>：原生页、RN/Flutter 页、H5 页共存，服务端可下发跳转，外部 scheme 唤起。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>统一标识：<code>scheme://domain/page?params</code>，路由表按 domain 分模块注册；参数只用基础类型或 DTO id，不传对象。</li>
+<li>一个路由中枢：解析 → 鉴权/登录态检查 → 参数校验 → 目标解析器（原生/跨端容器/H5）→ 统一打开方式（push/present/切换 tab）。</li>
+<li>栈管理：跨端引擎<strong>单例容器 + 独立内部栈</strong>，避免每个跨端页起一个新引擎；返回键由中枢统一决定 pop 容器还是退出内部栈。</li>
+<li>兜底：未注册/参数非法 → 统一降级页 + 上报；服务端下发可配"最低支持版本"。</li>
+<li>治理：路由常量自动生成（注解/脚本扫描）、下线路由先埋点观察调用量再删除。<br>
+<strong>指标</strong>：路由解析成功率、未知路由上报量、跳转耗时、跨端容器复用率、返回栈错乱工单数。<br>
+<strong>边界/兜底</strong>：冷启动被 scheme 唤起时容器可能未初始化，要把跳转放进"启动完成后重放队列"；登录态拦截要支持登录后继续原跳转。<blockquote>
+<p>追问：为什么路由参数不要传模型对象？—— 跨端/跨进程无法序列化，且会把模块私有类型穿透到公共协议，编译期与版本兼容都失控。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="s05-设计-im-端侧消息收发与离线同步"><summary><span class="qt">S05. 设计 IM 端侧消息收发与离线同步</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D14</code> <code>L3</code> <strong>约束</strong>：弱网、多端、消息不丢不重不乱序、后台到达。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>单层本地库：会话表 + 消息表（服务端 <code>msgId</code> 唯一、本地 <code>clientMsgId</code> 幂等键）+ 同步游标 <code>revision</code>。</li>
+<li>发消息：先落库（状态 sending）+ 展示乐观 UI → 长连接发送 → 服务端 ack 回写 <code>msgId</code>/状态 → 失败进入重试队列。</li>
+<li>收消息：长连接增量推送 + 断线重连后用 cursor 拉补偿；<strong>推送只作为唤醒信号，不作为数据源</strong>。</li>
+<li>顺序：按服务端序号排序展示，本地发送中不阻塞后续消息；重发不得改变顺序。</li>
+<li>多端：已读位置、撤回、删除走服务端权威，端侧不做最终合并；撤回/删除用 tombstone。<br>
+<strong>指标</strong>：消息到达率、端到端 P95 延迟、乱序率、重复率、离线补偿耗时、长连接存活率。<br>
+<strong>边界/兜底</strong>：长连接断开时切 APNs 唤醒 + 后台拉取（有系统频率限制）；本地库要能按会话清理与迁移；敏感消息加密存储并支持按策略过期。<blockquote>
+<p>追问：为什么"推送内容不能直接入库"？—— 推送可能丢失/重复/乱序，且 payload 有限；必须由服务端权威数据补齐。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="s06-设计可插拔的播放器-sdk-架构"><summary><span class="qt">S06. 设计可插拔的播放器 SDK 架构</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>D08</code> <code>L3</code> <strong>约束</strong>：多业务（点播/直播/短视频）、要能换解码与渲染实现、要能统一埋点。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>分层：<code>PlayerAPI</code>（对外协议）→ <code>PlayerController</code>（状态机）→ <code>DataSource/Decoder/Renderer</code> 三个可替换协议 → 平台实现（AVPlayer / 自研 FFmpeg / 硬解）。</li>
+<li>状态机显式：<code>idle → preparing → ready → playing → buffering → paused → stopped → error → restarting</code>，所有回调由状态机统一发出，避免多方各自回调。</li>
+<li>能力注入：网络、缓存、埋点、DRM、字幕通过协议注入，SDK 不直接依赖具体业务 SDK。</li>
+<li>预加载：列表场景维护"当前 + 前后各 1 个"的预热池，按 LRU 回收解码器实例（硬解实例有限）。</li>
+<li>统一指标：首帧、卡顿、错误码、码率切换、音画同步，全部在 SDK 内部打点并对外输出。<br>
+<strong>指标</strong>：首帧时间、卡顿率、错误率、解码器复用率、内存峰值、连续播放温升。<br>
+<strong>边界/兜底</strong>：实现可降级（自研解码失败切 AVPlayer）；状态机要有超时与中断恢复（来电、切后台、音频焦点）；埋点要能定位到具体业务方与内容 ID。<blockquote>
+<p>追问：为什么要收口状态机？—— 多个回调源（网络、解码、系统中断）各发各的状态会让 UI 出现"显示播放中但没声音"这类不可复现问题。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="s07-设计启动任务编排框架"><summary><span class="qt">S07. 设计启动任务编排框架</span><span class="chev"></span></summary><div class="qb md"><p><code>D05</code> <code>D08</code> <code>L3</code> <strong>约束</strong>：几十个 SDK/业务 init、有依赖、有时序要求、不能拖慢首屏。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>任务模型：id + 依赖列表 + 阶段（pre-main 极少数 / didLaunch 必需 / 首帧后 / 空闲 / 懒加载）+ 线程约束 + 超时。</li>
+<li>DAG 编排：拓扑排序 + 并行度限制，主线程任务串行、后台任务并发；环依赖在<strong>编译期/启动自检</strong>报错而不是运行时卡死。</li>
+<li>阶段触发：首帧（<code>CADisplayLink</code> 首帧或 <code>viewDidAppear</code> 埋点）后再跑非必需任务，空闲用低优先级队列分片。</li>
+<li>可观测：每个任务耗时打点，输出 Top 慢任务与关键路径（critical path），直接对应启动指标。</li>
+<li>防劣化：新增任务必须声明阶段与耗时预算，CI 启动基线超阈值阻断。<br>
+<strong>指标</strong>：pre-main、didLaunch、首帧、可交互四段耗时；任务耗时 Top10；关键路径长度。<br>
+<strong>边界/兜底</strong>：懒加载任务首次使用会更慢，要为"点第一个按钮"的路径预热；任务失败不能阻塞后续无关任务，需隔离 + 上报。<blockquote>
+<p>追问：DAG 里某个任务超时怎么办？—— 按任务重要性区分：必需任务超时上报并降级，非必需任务直接跳过且后续依赖方拿到"未就绪"状态走默认实现。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="s08-设计端侧配置中心下发灰度回滚"><summary><span class="qt">S08. 设计端侧配置中心（下发、灰度、回滚）</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D10</code> <code>L3</code> <strong>约束</strong>：配置种类多、频繁变更、要安全、要可回滚。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>配置分级：启动必需（内置兜底）、运行期可更新、纯展示文案；不同级别不同拉取时机与缓存。</li>
+<li>数据格式：版本化 schema + 签名校验 + 生效条件（版本/地区/灰度）；解析失败一律回退上一版可用配置。</li>
+<li>生效模型：会话级快照，业务在会话开始取一次；需要即时生效的配置走显式刷新事件。</li>
+<li>灰度与回滚：按版本号灰度，服务端保留 N 个历史版本，一键回滚到上一稳定版；端侧也缓存"上一次成功配置"。</li>
+<li>安全：签名/HTTPS/证书校验，禁止下发可执行代码；敏感配置不放明文。<br>
+<strong>指标</strong>：配置拉取成功率、生效延迟、解析失败率、回滚耗时、配置引发的线上事故数。<br>
+<strong>边界/兜底</strong>：配置服务全挂必须能用内置默认值正常启动；配置项要有 owner 与过期时间，防止"半年没人知道谁配的"。<blockquote>
+<p>追问：配置与功能开关有什么区别？—— 开关是布尔/枚举的决策点，配置是参数集合；开关要求强一致与秒级回滚，配置更看重版本与兼容。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="s09-设计崩溃--性能防劣化的-ci-卡口"><summary><span class="qt">S09. 设计崩溃 / 性能防劣化的 CI 卡口</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D17</code> <code>L3</code> <strong>约束</strong>：不能让每个 PR 跑全量性能测试，又不能漏掉真实劣化。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>分层：PR 级跑增量 lint + 单测 + 体积 diff + 静态规则；合入后主干跑完整性能基线（固定机型、固定脚本、多次取中位数）。</li>
+<li>基线数据：按设备档位/系统版本存指标基线，比较用<strong>相对阈值 + 最小样本量</strong>，避免噪声误报；连续 3 次超阈值才阻断。</li>
+<li>归因：劣化 PR 自动定位到改动模块与对应 trace（启动分段、滚动 hitch、内存曲线），把结果贴回 MR。</li>
+<li>放行机制：允许带理由豁免（如新增功能必然增体积），但豁免要记录、限额、季度复盘。</li>
+<li>线上校验：灰度版本的 APM 指标与 CI 基线对齐，发现"CI 通过但线上劣化"要回头修基线用例。<br>
+<strong>指标</strong>：卡口误报率、漏报率、PR 平均等待时长、阻断后修复时长、线上劣化逃逸数。<br>
+<strong>边界/兜底</strong>：CI 机器与真机差异大，关键指标必须用真机农场或专用设备；基线本身要定期重校准（系统升级、Xcode 升级都会改变绝对值）。<blockquote>
+<p>追问：为什么不能只看平均值？—— 性能问题在长尾，P90/P99 才对应用户感知；平均值会被大量正常样本稀释。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="s10-设计主-app-与-extension-的共享数据方案"><summary><span class="qt">S10. 设计主 App 与 Extension 的共享数据方案</span><span class="chev"></span></summary><div class="qb md"><p><code>D14</code> <code>D10</code> <code>L3</code> <strong>约束</strong>：Extension 内存小、生命周期短、与主 App 可能同时运行。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>共享容器：App Group <code>containerURL(forSecurityApplicationGroupIdentifier:)</code>，少量开关用 <code>UserDefaults(suiteName:)</code>。</li>
+<li>结构化数据：共享 SQLite（WAL 模式）+ 文件锁/协调读写；避免两端同时写同一 plist 导致覆盖。</li>
+<li>通知：<code>Darwin Notification</code>（<code>CFNotificationCenterGetDarwinNotifyCenter</code>）做跨进程"数据已变"信号，信号不带数据，收到后各自重读。</li>
+<li>精简依赖：Extension 只链接最小 SDK 集合，复用主 App 的纯逻辑模块（协议层），不引入 UI/统计全家桶。</li>
+<li>内存：Extension 内禁加载大图、禁长事务，必要时主 App 预处理好缩小版资源写入共享容器。<br>
+<strong>指标</strong>：共享数据读写成功率、Extension 内存峰值、被 Jetsam 率、跨进程数据一致延迟。<br>
+<strong>边界/兜底</strong>：Extension 可能随时被杀，写入要原子（临时文件 + rename）；共享数据要有版本号，主 App 升级后能迁移老格式；敏感数据加密并设合适 protection class。<blockquote>
+<p>追问：为什么 Darwin Notification 不能传数据？—— 它只投递信号名，跨进程传大数据要用共享文件或 XPC，且 Extension 场景下 XPC 能力受限。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="s11-设计端侧风控反作弊能力合规边界内"><summary><span class="qt">S11. 设计端侧风控/反作弊能力（合规边界内）</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L3</code> <strong>约束</strong>：不能采集隐私、不能影响正常用户、客户端不可信。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>采集最小化：设备与会话级<strong>行为特征</strong>（操作频率、异常时序、失败次数），不采通讯录/位置/IDFA 等敏感项；采集项进数据地图。</li>
+<li>本地判定只做"提示与限流"：如高频点击、异常重试；<strong>最终判定放服务端</strong>，端侧只提供带签名的信号。</li>
+<li>完整性：越狱/调试器/重签名检测作为"风险信号"而非结论；信号可伪造，服务端结合多源校验。</li>
+<li>防绕过：关键接口加签名与时间戳、请求带服务端下发的 challenge；不要把密钥硬编码在客户端。</li>
+<li>降级：风控服务异常时默认放行核心流程，避免误伤；所有拦截都可观测、可申诉、可回滚。<br>
+<strong>指标</strong>：误伤率（正常用户被拦）、漏过率、判定延迟、风控服务可用性、投诉量。<br>
+<strong>边界/兜底</strong>：客户端永远不可信，不要把"是否作弊"的终判放端上；任何检测都不应导致崩溃或功能不可用。<blockquote>
+<p>追问：为什么"越狱检测通过"不等于安全？—— 检测本身可被 hook，环境可伪装；它只能提高攻击成本，不能作为信任依据。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="s12-设计十万条本地数据的存储与检索"><summary><span class="qt">S12. 设计十万条本地数据的存储与检索</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D12</code> <code>L3</code> <strong>约束</strong>：列表要流畅、支持搜索/过滤/排序、离线可用、升级不丢数据。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>存储：SQLite（或 Core Data）建索引表；高频查询字段建复合索引，正文/大字段单独表，避免行过大拖慢扫描。</li>
+<li>分页：基于 <code>cursor + 索引列</code> 的 keyset pagination，不用 <code>OFFSET</code>（深翻页会线性退化）。</li>
+<li>搜索：FTS5 虚表做全文检索，写入时同步维护；中文需选合适 tokenizer 或预分词。</li>
+<li>UI：只查询可见范围 + 预取窗口，高度缓存，数据更新走差分刷新（DiffableDataSource），不 <code>reloadData</code> 全量刷。</li>
+<li>迁移：schema 版本号 + 逐版迁移脚本 + 迁移失败可重建索引（原始数据保留）；大数据迁移放后台并支持断点续做。<br>
+<strong>指标</strong>：首页查询 P95、深翻页耗时、搜索 P95、写入 TPS、数据库文件大小、迁移耗时与失败率。<br>
+<strong>边界/兜底</strong>：<code>Caches</code> 里的派生索引可被系统清理，要能重建；数据库文件放 <code>Application Support</code>；大批量写入必须包事务。<blockquote>
+<p>追问：为什么 <code>OFFSET 100000</code> 会慢？—— 数据库要先扫描并丢弃前 10 万行；keyset pagination 用索引直接定位起点。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="s13-设计跨端-ui-组件库的治理机制"><summary><span class="qt">S13. 设计跨端 UI 组件库的治理机制</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D11</code> <code>L3</code> <strong>约束</strong>：iOS/Android/跨端三套实现、设计稿要一致、业务方要能定制。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>契约先行：组件以 <strong>Design Token</strong>（颜色/字号/间距/圆角）+ 行为契约（状态、可访问性、动效）定义，而不是逐端截图对齐。</li>
+<li>分层：Token 层 → 基础组件（Button/Cell）→ 业务组件；业务方只能通过公开 API 定制，禁止 fork 源码。</li>
+<li>版本与发布：语义化版本 + 变更日志 + 视觉回归快照；破坏性变更需 ADR 与迁移指南。</li>
+<li>一致性验证：快照测试按 Token 生成基线，跨端用同一组用例（状态矩阵：normal/loading/disabled/empty/error）。</li>
+<li>采用率治理：埋点统计各页面组件使用率，识别"私下重写"的页面并推动迁移。<br>
+<strong>指标</strong>：组件采用率、视觉回归失败率、Token 覆盖率、破坏性变更次数、业务定制工单数。<br>
+<strong>边界/兜底</strong>：强制统一会压抑特殊场景，需提供"扩展点 + 例外审批"；组件库要有 owner 与响应 SLA，否则业务方会绕开。<blockquote>
+<p>追问：为什么用 Token 而不是逐端写死颜色？—— 深色模式、动态字体、品牌换肤都要一处改全端生效；写死值会让一致性随版本漂移。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="s14-设计弱网下的大文件上传断点续传--秒传"><summary><span class="qt">S14. 设计弱网下的大文件上传（断点续传 / 秒传）</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code> <strong>约束</strong>：文件大、网络频繁中断、后台/杀进程后要能续、不能重复上传。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>分片：按固定大小切片，每片带 <code>uploadId + chunkIndex + hash</code>；服务端记录已收分片集合。</li>
+<li>秒传：先算文件 hash（后台流式计算，不一次读进内存）查询服务端，已存在直接返回 URL。</li>
+<li>续传：重启后用 <code>uploadId</code> 查询已上传分片，只补缺失片；分片上传幂等（重复片服务端去重）。</li>
+<li>调度：并发片数按网络档位限流、失败指数退避、进度本地持久化；后台用 <code>background URLSession</code>（传文件 URL）。</li>
+<li>完成：所有片齐 → 服务端合并 → 校验总 hash → 返回资源 ID；失败可重试合并而不重传。<br>
+<strong>指标</strong>：上传成功率、有效传输比（实际上传字节/文件大小）、P95 总耗时、续传恢复率、后台完成率。<br>
+<strong>边界/兜底</strong>：服务端要设 uploadId 过期与清理，否则碎片堆积；分片大小要在"请求开销"与"重传代价"间权衡；敏感文件加密并限制本地临时文件保留时间。<blockquote>
+<p>追问：为什么不用单个 PUT 加 Range？—— 部分网关/CDN 不支持或会超时；分片 + 服务端记录更可控，也更易做多通道并发。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="s15-设计线上问题的热降级能力合规边界内"><summary><span class="qt">S15. 设计线上问题的&quot;热降级&quot;能力（合规边界内）</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D10</code> <code>L3</code> <strong>约束</strong>：不能下发可执行代码、要能快速止血、要可审计。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>能力清单：功能开关、参数配置、资源替换（图片/文案/布局描述）、路由降级（某页跳 H5 兜底页）、缓存强制失效。</li>
+<li>明确禁止：下发脚本/字节码改变原生逻辑、动态加载未签名 framework（审核与合规风险）。</li>
+<li>触发：APM 告警 → 值班按预案选择降级动作 → 灰度生效 → 观察指标 → 全量/回滚；所有动作写审计日志。</li>
+<li>预案库：高频故障预置"一键降级包"（如关闭某 SDK、关闭动画、切备用域名），值班手册里写清代价。</li>
+<li>恢复：根因修复随版本上线，降级动作设自动过期时间，避免"临时开关变成永久架构"。<br>
+<strong>指标</strong>：止血耗时（MTTM）、降级期间核心功能可用率、降级引发的新问题数、过期未清理的降级数。<br>
+<strong>边界/兜底</strong>：降级不能掩盖数据错误（如订单状态），此类问题要走服务端修复；每个降级动作必须先在灰度验证不会造成更大损失。<blockquote>
+<p>追问：为什么"热修"和"热降级"要分开谈？—— 前者改变逻辑、合规风险高；后者只改变配置/资源/开关，是审核友好且可回滚的止血手段。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="s16-设计技术债务偿还与架构演进的推进机制"><summary><span class="qt">S16. 设计技术债务偿还与架构演进的推进机制</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D18</code> <code>L3</code> <strong>约束</strong>：没有专门重构季、业务不能停、要能向上解释投入产出。<br>
+<strong>方案骨架</strong></p>
+<ul>
+<li>建账：债务登记（位置、影响、利息 = 每次改动的额外成本 / 线上事故关联），按"利息 × 改动频度"排序。</li>
+<li>绑定业务：把偿还挂到真实需求上（改到哪清到哪 = 童子军规则），避免"纯重构"没有业务背书。</li>
+<li>节奏：每个迭代固定 10%~20% 容量用于高息债务；大项拆成可独立上线、可回滚的小步。</li>
+<li>度量：编译时长、缺陷逃逸率、需求交付周期、模块耦合度；改进前后对比，用数据而非"代码更干净"说服人。</li>
+<li>防新增：新增债务要登记 + 例外审批；ADR 里强制写"代价与复审日期"。<br>
+<strong>指标</strong>：高息债务数量趋势、迭代偿还容量达成率、交付周期变化、重构引入的线上事故数。<br>
+<strong>边界/兜底</strong>：不是所有债务都值得还（低频、即将下线的模块可以直接淘汰）；一次性大重构会淹没真实变更、拉长验证周期，应禁止。<blockquote>
+<p>追问：怎么判断某笔债务该现在还？—— 看它是否挡住了未来 1~2 个季度的关键需求，以及"利息"是否已体现在事故与交付周期上；否则记着就行。</p>
+</blockquote>
+</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-c--可复用模板与-l3-自检清单"></a>附录 C · 可复用模板与 L3 自检清单</h2>
+<details class="q" id="c1-adr架构决策记录模板"><summary><span class="qt">C.1 ADR（架构决策记录）模板</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-markdown"># ADR-&lt;编号&gt;：&lt;决策标题&gt;
+- 状态：提议 / 已接受 / 已废弃 / 被 ADR-xxx 取代
+- 日期：YYYY-MM-DD ｜ 决策人：｜ 影响模块：
+## 背景与约束
+（问题是什么、时间/人力/合规/存量代码约束、硬门槛有哪些）
+## 备选方案
+| 方案 | 核心思路 | 不满足的硬门槛 |
+|---|---|---|
+| A | | |
+| B | | |
+| C（什么都不做） | | |
+## 评估矩阵
+| 维度 | 权重 | A | B | C | 依据（PoC 数据/实测） |
+|---|---|---|---|---|---|
+## 决策与理由
+## 已知代价与风险
+（列出明确劣势、触发条件、监控指标、复审条件）
+## 验证与回滚
+（灰度方案、验收阈值、回滚开关、谁负责观察）
+## 复审日期 / 触发条件
+</code></pre></div></details>
+<details class="q" id="c2-故障复盘模板"><summary><span class="qt">C.2 故障复盘模板</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-markdown"># 故障复盘：&lt;一句话标题&gt;
+- 等级 / 影响面：受影响用户数、时长、核心功能是否可用、资损
+- 时间线：发生 → 发现（怎么发现的） → 定位 → 止血 → 根因修复 → 恢复
+- 根因（5 Why，区分「触发原因」与「为什么没早发现」）
+- 做得好的 / 做得不好的（对事不对人）
+- 改进项表格：动作 | owner | deadline | 验收指标 | 状态
+- 是否暴露出：监控盲区 / 缺开关 / 缺回归测试 / 规范漏洞 / 预案缺失
+- 复查日期（到期未关闭要升级）
+</code></pre></div></details>
+<details class="q" id="c3-指标字典模板指标体系第一份文档"><summary><span class="qt">C.3 指标字典模板（指标体系第一份文档）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>指标名</td>
+<td>全局唯一、带单位，如 <code>launch_<wbr>cold_<wbr>p50_<wbr>ms</code></td>
+</tr>
+<tr>
+<td>业务含义</td>
+<td>这个数字变差，用户会感受到什么</td>
+</tr>
+<tr>
+<td>计算口径</td>
+<td>分子、分母、起止点、去重规则、采样率</td>
+</tr>
+<tr>
+<td>采集点</td>
+<td>哪个进程/线程/方法打点，是否受版本影响</td>
+</tr>
+<tr>
+<td>聚合维度</td>
+<td>版本 / 机型档位 / 系统 / 地区 / 页面</td>
+</tr>
+<tr>
+<td>基线与阈值</td>
+<td>当前值、告警阈值、最小样本量、连续几次触发</td>
+</tr>
+<tr>
+<td>失真场景</td>
+<td>什么情况下这个数会骗人（上报率、系统升级、口径变更）</td>
+</tr>
+<tr>
+<td>Owner 与复审</td>
+<td>谁看、多久校准一次</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c4-l3-答题五段式自检"><summary><span class="qt">C.4 L3 答题五段式自检</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li><strong>结论</strong>：一句话给方向，不绕弯（"选 A，因为硬门槛 X 只有它满足"）。</li>
+<li><strong>链路</strong>：从入口到结果画出关键节点，标出哪一段是可观测的。</li>
+<li><strong>边界与代价</strong>：说清"规模涨 10 倍先崩哪里""这个方案放弃了什么"。</li>
+<li><strong>度量</strong>：给出具体指标、口径、分母、阈值，以及"怎么验证有效"。</li>
+<li><strong>兜底</strong>：灰度、开关、回滚、降级路径 + 一个真实失败案例或反例。</li>
+</ol>
+<p><strong>常见失分自检</strong>：只讲名词没讲取舍｜给了数字没说口径｜方案没有回滚｜把"没有崩"当成功｜把客户端当可信边界｜没说监控自身怎么验证。</p></div></details>
+<details class="q" id="c5-二刷路径"><summary><span class="qt">C.5 二刷路径</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>附录 A 优先 <code>A-Q01/Q11/Q12/Q14/Q16/Q19/Q20/Q25</code>：链路题、体系题、决策题各取代表。</li>
+<li>附录 B 每天 2 题限时画骨架，重点练"边界与兜底"这一段（最容易被追问打穿）。</li>
+<li>用 C.1 给正文任意一题写一份 ADR，用 C.2 给一次真实故障写复盘，用 C.3 定义你最常说的三个指标。</li>
+<li>达标后进入 <a href="s1-d07-f03.html">综合与场景题</a> 做开放式训练，并回看 <a href="s1-d01-f02.html">L2 中级</a> 补足源码细节。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-d--l3-高频追问速查"></a>附录 D · L3 高频追问速查</h2>
+<div class="md"><blockquote>
+<p>以下数字均为<strong>工程经验值或口径示例</strong>，面试时务必补一句"具体阈值要按项目基线校准"，避免把经验当定理。</p>
+</blockquote></div>
+<details class="q" id="d1-数字速记表"><summary><span class="qt">D.1 数字速记表</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>常用口径 / 经验值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>帧预算</td>
+<td>60Hz 16.67ms；120Hz 8.33ms</td>
+<td>用 <code>target<wbr>Timestamp - timestamp</code> 动态取基准</td>
+</tr>
+<tr>
+<td>Hitch ratio</td>
+<td>目标 &lt; 5 ms/s（滚动期间）</td>
+<td>总 hitch 时长 / 滚动时长</td>
+</tr>
+<tr>
+<td>冷启动分段</td>
+<td>pre-main / didLaunch / 首帧 / 可交互</td>
+<td>四段分别打点，别只报一个总时长</td>
+</tr>
+<tr>
+<td>启动优化收益</td>
+<td>单个 <code>+load</code> 通常 1~20ms 量级，几十个叠加显著</td>
+<td>用 <code>OBJC_<wbr>PRINT_<wbr>LOAD_<wbr>METHODS</code> 实测</td>
+</tr>
+<tr>
+<td>崩溃率</td>
+<td>UV 崩溃率、会话崩溃率、启动崩溃率分开看</td>
+<td>先校准捕获率 ≥ 99% 再谈趋势</td>
+</tr>
+<tr>
+<td>卡顿阈值</td>
+<td>长任务 &gt; 250ms 上报、&gt; 1s 重点归因</td>
+<td>兼顾用户感知与上报量</td>
+</tr>
+<tr>
+<td>APM 自身开销</td>
+<td>CPU &lt; 1%、内存 &lt; 5MB、启动增加 &lt; 20ms</td>
+<td>超了就说明监控在制造问题</td>
+</tr>
+<tr>
+<td>监控采样</td>
+<td>崩溃 100%；卡顿/日志按会话 5%~20%</td>
+<td>关键指标全量、诊断数据抽样</td>
+</tr>
+<tr>
+<td>内存水位</td>
+<td>可用内存 &lt; 15% 触发降级（经验值）</td>
+<td>按设备档位分别设阈值</td>
+</tr>
+<tr>
+<td>网络超时</td>
+<td>连接 / 读取 / 整体分级，重试 2~3 次 + 退避抖动</td>
+<td>幂等才重试，遵守 <code>Retry-<wbr>After</code></td>
+</tr>
+<tr>
+<td>灰度节奏</td>
+<td>1% → 10% → 50% → 100%，逐档看指标</td>
+<td>回滚优先于修复</td>
+</tr>
+<tr>
+<td>音画 / 通话</td>
+<td>音画同步偏差 &lt; 80ms；通话端到端 &lt; 300ms</td>
+<td>场景不同目标不同</td>
+</tr>
+<tr>
+<td>迭代偿还容量</td>
+<td>每迭代 10%~20% 用于高息技术债</td>
+<td>绑定真实需求，不做纯重构季</td>
+</tr>
+<tr>
+<td>规范落地</td>
+<td>增量 lint 只检查改动行</td>
+<td>一次性整改会淹没真实变更</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-技术决策红线不满足直接淘汰不进入打分矩阵"><summary><span class="qt">D.2 技术决策红线（不满足直接淘汰，不进入打分矩阵）</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>审核合规：不下发可执行代码改变原生逻辑；隐私清单与 SDK 采集项必须能对上。</li>
+<li>核心路径体验：首帧 / 交互响应不得劣化（设硬门槛，不是"综合分高就行"）。</li>
+<li>稳定性：崩溃率、启动崩溃率不劣化；必须有开关与回滚路径。</li>
+<li>数据不可逆：schema、路由协议、账号体系变更必须有迁移方案与双人评审。</li>
+<li>可观测：新方案上线前要有"能证明它有效/无效"的指标，否则不许全量。</li>
+<li>客户端不可信：鉴权、余额、风控终判一律放服务端，端侧只做提示与体验。</li>
+</ol></div></details>
+<details class="q" id="d3-二十条追问标准答法"><summary><span class="qt">D.3 二十条&quot;追问标准答法&quot;</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>追问</th>
+<th>一句话答法（再补链路与代价）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>规模涨 10 倍先崩哪？</td>
+<td>先找出唯一的串行/单点：写库、锁、启动串行任务、上报通道，再看它能否分片</td>
+</tr>
+<tr>
+<td>怎么证明优化有效？</td>
+<td>同一基线用例、同设备档位、多次取 P50/P90，灰度与线上指标互相校验</td>
+</tr>
+<tr>
+<td>这个方案放弃了什么？</td>
+<td>明确列 2~3 项：一致性 / 延迟 / 体积 / 人力 / 可调试性，别只讲优点</td>
+</tr>
+<tr>
+<td>出问题怎么止血？</td>
+<td>开关降级 → 灰度回退 → 版本回滚，给出每步耗时与前置条件</td>
+</tr>
+<tr>
+<td>监控怎么保证自己没坏？</td>
+<td>注入已知事件做端到端校准 + 上报成功率与设备分布对账</td>
+</tr>
+<tr>
+<td>为什么不用 XX 框架？</td>
+<td>用硬门槛与 PoC 数据回答，不用"社区活跃/大家都在用"</td>
+</tr>
+<tr>
+<td>客户端能做最终判定吗？</td>
+<td>不能，客户端可被 hook / 越狱 / 伪造，只提供带签名的信号</td>
+</tr>
+<tr>
+<td>OOM 为什么难查？</td>
+<td>没有信号与 crash 栈，只有 JetsamEvent，靠排除法 + 内存曲线 + 前后台轨迹</td>
+</tr>
+<tr>
+<td>数据不一致怎么收敛？</td>
+<td>服务端权威 + revision/cursor + 幂等键 + tombstone，冲突按字段定策略</td>
+</tr>
+<tr>
+<td>怎么防止指标骗人？</td>
+<td>固定口径与分母、校准采集率、看分位数与分设备档位、排除系统升级影响</td>
+</tr>
+<tr>
+<td>重构为什么不能停业务？</td>
+<td>绞杀者模式：新功能走新架构，老功能小步可回滚地搬迁</td>
+</tr>
+<tr>
+<td>组件化越细越好吗？</td>
+<td>不是，判据是团队边界与发布边界，过细会带来版本矩阵与协调成本</td>
+</tr>
+<tr>
+<td>为什么要有 ADR？</td>
+<td>把"当时的约束与代价"固化下来，否则后人无法判断决策是否还成立</td>
+</tr>
+<tr>
+<td>规范为什么没人遵守？</td>
+<td>多数因为只写在文档里、没有工具卡口、没有例外流程与 owner</td>
+</tr>
+<tr>
+<td>怎么衡量工程效能？</td>
+<td>DORA 四类：发布频率、前置时间、变更失败率、MTTR，配合开发者体验指标</td>
+</tr>
+<tr>
+<td>弱网为什么要分级超时？</td>
+<td>一个 60s 兜底会让用户长时间转圈，成功率好看但完成率下降</td>
+</tr>
+<tr>
+<td>为什么客户端缓存不能当数据源？</td>
+<td>可能被系统清理、可能陈旧，只能作为离线兜底并标注状态</td>
+</tr>
+<tr>
+<td>新技术栈怎么退出？</td>
+<td>选型时就写抽象层、接口隔离与迁回工作量估算，别等生态衰退再想</td>
+</tr>
+<tr>
+<td>事故复盘最该产出什么？</td>
+<td>带 owner/deadline/验收指标的改进项，以及"为什么没早发现"的答案</td>
+</tr>
+<tr>
+<td>规范/开关/降级为什么不清理？</td>
+<td>缺生命周期与 owner；设过期时间、季度复审，临时措施不许变永久架构</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d4-术语中英对照读英文文档--跨团队沟通用"><summary><span class="qt">D.4 术语中英对照（读英文文档 / 跨团队沟通用）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>中文</th>
+<th>英文</th>
+<th>中文</th>
+<th>英文</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>掉帧 / 卡顿</td>
+<td>hitch / jank / hang</td>
+<td>灰度发布</td>
+<td>staged rollout / canary</td>
+</tr>
+<tr>
+<td>帧预算</td>
+<td>frame budget</td>
+<td>功能开关</td>
+<td>feature flag / toggle</td>
+</tr>
+<tr>
+<td>事务提交</td>
+<td>transaction commit</td>
+<td>回滚</td>
+<td>rollback</td>
+</tr>
+<tr>
+<td>离屏渲染</td>
+<td>offscreen rendering</td>
+<td>降级</td>
+<td>graceful degradation</td>
+</tr>
+<tr>
+<td>混合 / 合成</td>
+<td>blending / compositing</td>
+<td>幂等</td>
+<td>idempotency</td>
+</tr>
+<tr>
+<td>内存占用</td>
+<td>memory footprint</td>
+<td>墓碑标记</td>
+<td>tombstone</td>
+</tr>
+<tr>
+<td>脏页 / 干净页</td>
+<td>dirty / clean page</td>
+<td>最终一致</td>
+<td>eventual consistency</td>
+</tr>
+<tr>
+<td>被系统杀</td>
+<td>Jetsam / OOM kill</td>
+<td>决策记录</td>
+<td>ADR</td>
+</tr>
+<tr>
+<td>符号化</td>
+<td>symbolication</td>
+<td>变更前置时间</td>
+<td>lead time for changes</td>
+</tr>
+<tr>
+<td>归因</td>
+<td>attribution / root cause</td>
+<td>平均恢复时间</td>
+<td>MTTR</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q04</td>
+<td>渲染与图形系统</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q05~Q07</td>
+<td>编译、链接与运行时</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q08~Q10</td>
+<td>并发与语言演进</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q11~Q15</td>
+<td>稳定性与体系建设</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q16~Q25</td>
+<td>架构与技术决策</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A</td>
+<td>逐题落地方案 A-Q01~A-Q25</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B</td>
+<td>开放式系统设计题 S01~S16</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C</td>
+<td>ADR / 复盘 / 指标字典模板</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 D</td>
+<td>数字速记、决策红线、追问答法</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套练习：</strong> 进入 <a href="s1-d07-f03.html">综合与场景题</a> 做开放式设计训练。</p></div>
+</section>
+<nav class="pager"><a href="s1-d01-f02.html"><i>上一篇</i><b>iOS 中级</b></a><a class="home" href="../s1/index.html">目录</a><a href="s1-d02-f01.html" class="nx"><i>下一篇</i><b>Android 初级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

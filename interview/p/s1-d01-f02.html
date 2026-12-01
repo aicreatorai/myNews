@@ -1,0 +1,2650 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>iOS 面试题库 · L2 中级（2~5 年） · 基础题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s1/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">iOS 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s1-d01-f01.html">初级</a><a href="s1-d01-f03.html">高级</a></div>
+<h1 class="pt">iOS 面试题库 · L2 中级（2~5 年）</h1>
+<div class="meta">基础题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 目标岗位：iOS 中级 / 高级开发<br>
+<strong>考察重点：</strong> Runtime 与 RunLoop 源码流程、内存与性能定位、并发模型、网络与架构选型<br>
+<strong>配套：</strong> <a href="s1-d01-f01.html">L1 初级</a> ｜ <a href="s1-d01-f03.html">L3 高级</a><br>
+<strong>附录：</strong> A 逐题源码精讲（30 题） ｜ B 补充高频题（20 题） ｜ C L2 排障手册</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 10 节 / 60 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、Runtime 深度</span><i>7</i></a><a href="#s3"><span>二、RunLoop 与内存</span><i>6</i></a><a href="#s4"><span>三、并发与锁</span><i>4</i></a><a href="#s5"><span>四、网络与数据</span><i>4</i></a><a href="#s6"><span>五、架构与工程化</span><i>9</i></a><a href="#s7"><span>附录 A · 逐题源码精讲（对应 Q01~Q30）</span><i>6</i></a><a href="#s8"><span>附录 B · 补充高频题 20 道（L2 边长考点）</span><i>20</i></a><a href="#s9"><span>附录 C · L2 排障手册（面试现场可直接报命令）</span><i>4</i></a><a href="#s10"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档的核心判据是<strong>能讲清链路</strong>，而不是能报结论</li>
+<li>每题答案后的"追问"是区分 L2 / L3 的关键，建议连追问一起准备</li>
+<li>通过线：30 题答对 21 题（70%），且至少 5 题能完整画流程</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一runtime-深度"></a>一、Runtime 深度</h2>
+<details class="q" id="objc_msgsend-的完整调用流程是怎样的"><summary><span class="qn">Q01</span><span class="qt">objc_msgSend 的完整调用流程是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>入口判断</strong>：<code>receiver</code> 为 <code>nil</code> 直接返回 0；是 Tagged Pointer 走 <code>MSGSEND_TAGGED_LOOKUP</code></li>
+<li><strong>取类</strong>：<code>Class cls = isa &amp; ISA_MASK</code>（nonpointer isa 需要掩码）</li>
+<li><strong>缓存查找 <code>CacheLookup</code></strong><ul>
+<li>用 <code>sel &amp; mask</code> 定位 <code>bucket_t</code>，比较 <code>_cmd</code></li>
+<li>命中则 <code>tail call</code> 到 IMP（尾调用，不增加栈帧）</li>
+<li>冲突处理：开放寻址（线性探测）向后找</li>
+</ul>
+</li>
+<li><strong>未命中</strong> → <code>__objc_msgSend_uncached</code> → <code>MethodTableLookup</code> → <code>_class_lookupMethodAndLoadCache3</code></li>
+<li><strong><code>lookUpImpOrForward</code></strong>（真正的慢路径）<ul>
+<li><code>realizeClassWithoutSwift</code>：首次访问时把 <code>class_ro_t</code> 的只读数据搬到 <code>class_rw_t</code></li>
+<li>再查一次缓存（并发可能已被别的线程填入）</li>
+<li>遍历本类 <code>method_list</code>（已排序则二分，未排序则线性）</li>
+<li>未找到 → 沿 <code>superclass</code> 递归（走 <code>lookUpImpOrNil</code>，带锁）</li>
+<li>仍未找到 → 尝试 <code>resolveInstanceMethod:</code> 动态解析</li>
+<li>最后返回 <code>_objc_msgForward_impcache</code> 触发转发</li>
+</ul>
+</li>
+<li><strong>写缓存</strong>：找到的 <code>{sel, imp}</code> 写入方法缓存（<code>cache_t::insert</code>），下次走快路径</li>
+</ol>
+<blockquote>
+<p>追问：为什么方法缓存要用散列表而不是数组？—— 消息量巨大，必须 O(1)；数组查找 O(n) 会让每次调用都退化为遍历。</p>
+</blockquote></div></details>
+<details class="q" id="方法缓存-cache_t-的结构是怎样的扩容策略是什么"><summary><span class="qn">Q02</span><span class="qt">方法缓存 cache_t 的结构是怎样的？扩容策略是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>结构：<code>bucket_t *_buckets</code> + <code>mask_t _mask</code> + <code>mask_t _occupied</code></li>
+<li><code>bucket_t</code> 存 <code>{ SEL _sel; IMP _imp; }</code>（真机为 <code>{imp, sel}</code> 顺序，模拟器相反）</li>
+<li>容量恒为 2 的幂，<code>mask = capacity - 1</code>，用 <code>sel &amp; mask</code> 做下标</li>
+<li><strong>冲突用开放寻址</strong>：位置被占则 <code>index = (index + 1) &amp; mask</code> 线性往后找</li>
+<li><strong>扩容</strong>：<code>_occupied &gt; capacity * 3/4</code> 时容量翻倍，重新 rehash 全部元素，<code>_occupied</code> 清零</li>
+<li><strong>并发</strong>：插入时用 <code>cacheUpdateLock</code>；读取无需加锁（依赖指针原子性 + 冲突时重试）</li>
+<li><strong>预热</strong>：<code>+initialize</code> 后或首次消息后缓存才逐步填满，冷启动首次调用某方法必然走慢路径</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>_occupied</code> 在扩容后清零而不是保留？—— 扩容时会把有效 bucket 重新搬一遍，搬完由重新计数开始（<code>buckets()</code> 返回新数组，旧元素拷贝后 <code>_occupied</code> 反映新表占用）。</p>
+</blockquote></div></details>
+<details class="q" id="oc-的消息转发分为几个阶段每个阶段能做什么"><summary><span class="qn">Q03</span><span class="qt">OC 的消息转发分为几个阶段？每个阶段能做什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>方法</th>
+<th>能力</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. 动态方法解析</td>
+<td><code>+resolve<wbr>Instance<wbr>Method:</code> / <code>+resolve<wbr>Class<wbr>Method:</code></td>
+<td>运行时用 <code>class_<wbr>add<wbr>Method</code> 补一个 IMP，走正常调用</td>
+</tr>
+<tr>
+<td>2. 快速转发</td>
+<td><code>-<wbr>forwarding<wbr>Target<wbr>For<wbr>Selector:</code></td>
+<td>返回一个能响应的对象，把消息<strong>转给另一个对象</strong>（开销小）</td>
+</tr>
+<tr>
+<td>3. 完整转发</td>
+<td><code>-<wbr>method<wbr>Signature<wbr>For<wbr>Selector:</code> + <code>-<wbr>forward<wbr>Invocation:</code></td>
+<td>拿到 <code>NSInvocation</code>，可任意改造参数/目标/返回值，甚至吞掉消息</td>
+</tr>
+<tr>
+<td>4. 未处理</td>
+<td><code>-<wbr>does<wbr>Not<wbr>Recognize<wbr>Selector:</code></td>
+<td>抛 <code>unrecognized selector sent to instance</code> 崩溃</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>阶段 1 每次消息都会问一次（可加标记避免重复解析）；阶段 2/3 只在解析失败后触发</li>
+<li><code>NSInvocation</code> 需要 <code>retainArguments</code> 才能安全保存参数对象</li>
+<li>典型应用：<code>@dynamic</code> 属性、多播代理（<code>NSProxy</code>）、JS 桥接、Crash 防护</li>
+<li><code>NSProxy</code> 只实现 <code>forwardInvocation:</code> 与 <code>methodSignatureForSelector:</code>，比继承 <code>NSObject</code> 更轻</li>
+</ul>
+<blockquote>
+<p>追问：<code>forwardingTargetForSelector:</code> 返回 <code>self</code> 会怎样？—— 死循环，runtime 检测到后会直接进入完整转发或抛异常。</p>
+</blockquote></div></details>
+<details class="q" id="category-的底层实现是怎样的为什么分类方法覆盖了主类方法"><summary><span class="qn">Q04</span><span class="qt">Category 的底层实现是怎样的？为什么分类方法&quot;覆盖&quot;了主类方法？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>编译期：分类被编译成 <code>category_t</code> 结构（<code>name</code>、<code>cls</code>、<code>instanceMethods</code>、<code>classMethods</code>、<code>protocols</code>、<code>instanceProperties</code>）</li>
+<li>运行期：<code>objc_init</code> → <code>_read_images</code> → <code>remethodizeClass</code> → <code>attachCategories</code><ul>
+<li>把分类的方法<strong>倒序</strong>插入到类方法列表<strong>前面</strong>（<code>attachLists</code> 用 <code>memmove</code> 挪位）</li>
+<li>所以后编译的分类排在更前面，优先被找到 → 表现为"覆盖"</li>
+</ul>
+</li>
+<li><strong>分类方法没有真正替换</strong>，主类方法仍在列表中，只是查找时先命中分类的</li>
+<li>分类的 <code>+load</code> 会被调用，但 <code>+initialize</code> 不会单独调用</li>
+<li>分类不能加实例变量：<code>class_ro_t</code> 的 <code>instanceSize</code> 编译期固定</li>
+<li>若多个分类有同名方法：<strong>后参与编译的生效</strong>（编译顺序，Xcode 中可在 Build Phases 调整）</li>
+</ul>
+<blockquote>
+<p>追问：怎么保证分类方法一定生效而不是被别的分类覆盖？—— 无法保证，工程上应通过命名前缀/子类化避免同名。</p>
+</blockquote></div></details>
+<details class="q" id="load-和-initialize-有什么区别"><summary><span class="qn">Q05</span><span class="qt">+load 和 +initialize 有什么区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th></th>
+<th><code>+load</code></th>
+<th><code>+initialize</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>调用时机</td>
+<td>dyld 加载 image 时（main 之前）</td>
+<td>第一次收到消息前（懒加载）</td>
+</tr>
+<tr>
+<td>调用次数</td>
+<td>每个类/分类各一次</td>
+<td>每个类一次（父类可能被多次触发）</td>
+</tr>
+<tr>
+<td>调用方式</td>
+<td>直接函数指针调用（非消息发送）</td>
+<td><code>objc_<wbr>msg<wbr>Send</code> 调用</td>
+</tr>
+<tr>
+<td>继承影响</td>
+<td>子类不实现就不调用</td>
+<td>子类未实现则调用父类实现</td>
+</tr>
+<tr>
+<td>分类影响</td>
+<td>分类的 load 也会被调用</td>
+<td>分类的 initialize 会覆盖主类</td>
+</tr>
+<tr>
+<td>顺序</td>
+<td>父类 → 子类 → 分类</td>
+<td>父类 → 子类（首次使用时）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><code>+load</code> 会显著拖慢启动，能不用就不用；启动注册类逻辑可改用 <code>+load</code> 的替代方案（<code>__attribute__((constructor))</code>、<code>DYLD_INSERT</code>、或显式注册）</li>
+<li><code>+initialize</code> 有线程安全问题：runtime 会加锁，但实现内部若再触发别的类初始化可能死锁</li>
+<li><code>+initialize</code> 中不要做重活，可能阻塞首次消息</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>+load</code> 里不能用 <code>objc_msgSend</code> 派发？—— 此时 runtime 尚未完全初始化（其他类的 +load 可能还没跑），直接调用更安全。</p>
+</blockquote></div></details>
+<details class="q" id="关联对象associated-object的实现原理"><summary><span class="qn">Q06</span><span class="qt">关联对象（Associated Object）的实现原理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>三个 API：<code>objc_setAssociatedObject</code> / <code>objc_getAssociatedObject</code> / <code>objc_removeAssociatedObjects</code></li>
+<li>存储：全局 <code>AssociationsManager</code> 维护 <code>AssociationsHashMap</code>（<code>obj</code> 地址 → <code>ObjectAssociationMap</code>），后者是 <code>key → ObjcAssociation{policy, value}</code></li>
+<li>对象释放时 <code>_object_remove_associations</code> 在 <code>dealloc</code> 中被调用，按 policy 决定是否 <code>release</code> value</li>
+<li><code>policy</code> 本质是 <code>objc_AssociationPolicy</code> 枚举，对应 <code>assign/retain/copy/weak</code> 等语义</li>
+<li><strong>不是存在对象自身内存里</strong>，所以不影响 <code>instanceSize</code></li>
+<li>性能：需全局表加锁，高频读写有开销；不宜作为常规存储</li>
+</ul>
+<blockquote>
+<p>追问：<code>objc_removeAssociatedObjects</code> 能移除单个 key 吗？—— 不能，它清空该对象的全部关联；单个用 <code>objc_setAssociatedObject(obj, key, nil, policy)</code>。</p>
+</blockquote></div></details>
+<details class="q" id="class_ro_t-和-class_rw_t-的区别"><summary><span class="qn">Q07</span><span class="qt">class_ro_t 和 class_rw_t 的区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><code>class_ro_t</code>（readonly）：编译期生成，存 <code>instanceSize</code>、<code>ivarLayout</code>、<code>name</code>、<code>baseMethodList</code>、<code>baseProtocols</code>、<code>baseProperties</code>，<strong>不可变</strong></li>
+<li><code>class_rw_t</code>（readwrite）：运行时第一次访问类时（<code>realizeClass</code>）创建，从 <code>ro</code> 拷贝数据，之后支持动态增删<ul>
+<li><code>methods</code> / <code>properties</code> / <code>protocols</code> 是 <code>list_array_tt</code>（二维数组，可追加分类的方法列表）</li>
+<li>还存 <code>flags</code>、<code>version</code>、<code>witness</code> 等</li>
+</ul>
+</li>
+<li>关系：<code>class_rw_t</code> 里指向 <code>class_ro_t</code>，方法查找时先查 <code>rw</code> 再回落到 <code>ro</code></li>
+<li>为什么这么设计：编译期数据紧凑省空间，运行时按需展开（懒加载），只有真正被使用的类才付出 <code>rw</code> 的内存代价</li>
+<li>相关：<code>class_rw_ext_t</code>（iOS 14+）进一步把很少变更的数据分离，优化内存</li>
+</ul>
+<blockquote>
+<p>追问：为什么分类方法能加到 <code>rw</code> 但不能加到 <code>ro</code>？—— <code>ro</code> 是编译期常量段（<code>__objc_const</code>），不可写；运行时数据都在堆上的 <code>rw</code>。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二runloop-与内存"></a>二、RunLoop 与内存</h2>
+<details class="q" id="runloop-的内部结构和事件循环是怎样的"><summary><span class="qn">Q08</span><span class="qt">RunLoop 的内部结构和事件循环是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>结构：<code>CFRunLoop</code> 持有多个 <code>_modes</code>（<code>__CFRunLoopMode</code>），当前只跑一个 <code>_currentMode</code></li>
+<li>一个 Mode 包含四类源：<code>_sources0</code>（需手动唤醒）、<code>_sources1</code>（基于 mach port，有内核唤醒能力）、<code>_observers</code>、<code>_timers</code></li>
+<li><code>_commonModes</code> 是 Mode 的集合标记，<code>kCFRunLoopDefaultMode</code> 与 <code>UITrackingRunLoopMode</code> 都标记为 common</li>
+<li>
+<p><strong>事件循环</strong><br>
+<code>while (true) {
+      通知 observers: kCFRunLoopEntry
+      // 1. 处理 timers / source0
+      // 2. 若无事件，调用 mach_msg 休眠，等待 source1 唤醒（用户态 → 内核态阻塞）
+      通知 observers: kCFRunLoopBeforeWaiting → 休眠 → kCFRunLoopAfterWaiting
+      // 3. 被唤醒后处理对应事件
+      通知 observers: kCFRunLoopExit（超时或被停止）
+  }</code></p>
+</li>
+<li>
+<p><strong>主线程 RunLoop 由 <code>UIApplicationMain</code> 启动</strong>，子线程默认没有 RunLoop，需 <code>[NSRunLoop currentRunLoop]</code> 懒创建 + <code>run</code></p>
+</li>
+<li>与 GCD：GCD 的主队列任务通过 <code>__CFRUNLOOP_IS_SERVICING_THE_MAIN_DISPATCH_QUEUE__</code> 在 RunLoop 中被消费</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>while(1)</code> 空转会卡死，而 RunLoop 的 <code>while(1)</code> 不会？—— RunLoop 在无事可做时会 <code>mach_msg</code> 陷入内核休眠，不占 CPU。</p>
+</blockquote></div></details>
+<details class="q" id="nstimer-为什么不准如何解决cadisplaylink-有什么区别"><summary><span class="qn">Q09</span><span class="qt">NSTimer 为什么不准？如何解决？CADisplayLink 有什么区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>不准的原因<ol>
+<li>Timer 依赖 RunLoop，<strong>只在注册的 Mode 中触发</strong>；滚动时主 RunLoop 切到 <code>UITrackingRunLoopMode</code>，默认 Mode 的 Timer 不触发</li>
+<li>RunLoop 休眠醒来时机由内核决定，Timer 只能保证"不早于"设定时间</li>
+<li>主线程被长任务阻塞时，所有 timer 累积延迟</li>
+</ol>
+</li>
+<li>解决方案<ul>
+<li>加入 common modes：<code>[[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes]</code></li>
+<li>对精度要求高用 <code>GCD</code> 的 <code>dispatch_source_t</code>（内核级，不受 RunLoop mode 影响）</li>
+<li>需要绝对时间用 <code>CACurrentMediaTime()</code> 计算差值补偿</li>
+</ul>
+</li>
+<li><code>CADisplayLink</code>：与屏幕刷新同步（60/120Hz），由屏幕 VSync 驱动，适合动画/帧率统计；同样受 RunLoop mode 影响</li>
+<li>两者都强引用 target，容易造成循环引用</li>
+</ul>
+<blockquote>
+<p>追问：<code>dispatch_source_t</code> 定时器精度能做到多少？—— 受 <code>leeway</code> 参数影响，<code>leeway = 0</code> 时误差在毫秒级，但更耗电。</p>
+</blockquote></div></details>
+<details class="q" id="autoreleasepool-的原理是什么什么时候会释放"><summary><span class="qn">Q10</span><span class="qt">autoreleasepool 的原理是什么？什么时候会释放？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>结构：<code>AutoreleasePoolPage</code>，每页 4096 字节，用双向链表串联；<code>magic</code> 校验、<code>next</code> 指向下一个可用槽位、<code>thread</code> 记录所属线程</li>
+<li><code>objc_autoreleasePoolPush</code> → 插入一个 <code>POOL_BOUNDARY</code>（哨兵），返回其地址</li>
+<li><code>objc_autoreleasePoolPop(ctxt)</code> → 从 <code>next</code> 反向 <code>release</code> 到哨兵位置，并清理空页</li>
+<li>调用 <code>-autorelease</code> 时把对象地址写入 <code>next</code> 位置并 <code>next++</code></li>
+<li><strong>何时释放</strong><ul>
+<li>手动 <code>@autoreleasepool {}</code> 结束</li>
+<li>主线程 RunLoop 在 <code>BeforeWaiting</code> 时 pop 旧池、push 新池，所以<strong>主线程对象通常在下一次 RunLoop 迭代前释放</strong></li>
+<li>子线程若无 RunLoop，需要手动加池，否则对象可能延迟到线程结束或内存暴涨</li>
+</ul>
+</li>
+<li><code>@autoreleasepool</code> 的嵌套是链式的，pop 只释放到对应哨兵</li>
+</ul>
+<blockquote>
+<p>追问：什么情况下需要手动加 <code>@autoreleasepool</code>？—— 循环中创建大量临时对象（如批量解析图片、读大文件）时，避免峰值内存堆积。</p>
+</blockquote></div></details>
+<details class="q" id="内存泄漏的常见原因和排查手段有哪些"><summary><span class="qn">Q11</span><span class="qt">内存泄漏的常见原因和排查手段有哪些？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>常见原因</strong>：block 强引用 self、delegate 用 strong、Timer/<code>CADisplayLink</code> 强持有、通知未移除（block 形式）、<code>WKWebView</code> 的 <code>configuration</code> 强引用、单例持有 VC</li>
+<li><strong>静态手段</strong><ul>
+<li>代码扫描：CI 中跑自定义脚本匹配 <code>self.block</code>、<code>NSTimer scheduledTimerWithTarget:self</code></li>
+<li>编译期：<code>-Warc-retain-cycles</code> 警告（有限）</li>
+</ul>
+</li>
+<li><strong>动态手段</strong><ul>
+<li>Instruments → Leaks（基于 malloc 检测）</li>
+<li>Instruments → Allocations + 生成 Generation，对比两个快照中"只增不减"的对象</li>
+<li><code>MLeaksFinder</code>：VC <code>dismiss/pop</code> 后延迟检查 <code>view</code> 是否仍存活</li>
+<li><code>FBRetainCycleDetector</code>：基于运行时构建对象图，做 DFS 找环</li>
+<li><code>deinit</code> 打日志：最土但最有效，给可疑类加 <code>deinit { print("deinit") }</code></li>
+</ul>
+</li>
+<li><strong>线上</strong>：在 <code>dealloc</code> 埋点统计（<code>hook dealloc</code> 需谨慎），或用 <code>weak</code> 自检</li>
+</ul>
+<blockquote>
+<p>追问：<code>viewDidDisappear</code> 之后 VC 应该被释放吗？—— 不一定（可能被导航栈缓存），所以判泄漏的时机是在 <code>pop/dismiss</code> 之后。</p>
+</blockquote></div></details>
+<details class="q" id="什么是离屏渲染哪些操作会触发如何优化"><summary><span class="qn">Q12</span><span class="qt">什么是离屏渲染？哪些操作会触发？如何优化？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>定义：GPU 在当前屏幕帧缓冲区之外另开一块缓冲区完成渲染，再合成到主缓冲区。额外开销是<strong>上下文切换</strong>与<strong>缓冲区分配</strong></li>
+<li>常见触发<ul>
+<li><code>layer.cornerRadius</code> + <code>masksToBounds = true</code>（圆角裁剪）</li>
+<li><code>layer.mask</code>（遮罩）</li>
+<li><code>layer.shadow*</code>（阴影路径未指定时）</li>
+<li><code>layer.shouldRasterize = true</code>（光栅化本身也走离屏）</li>
+<li><code>layer.allowsGroupOpacity</code> + 子 layer 动画</li>
+<li><code>UIVisualEffectView</code> / 高斯模糊</li>
+<li><code>drawRect:</code> 中使用 <code>CGContext</code> 复杂绘制（在 CPU 上绘制，不是 GPU 离屏，但同样耗性能）</li>
+</ul>
+</li>
+<li>优化<ul>
+<li>圆角：用 <code>UIBezierPath</code> + <code>UIGraphicsImageRenderer</code> 预裁一张圆角图；或让服务端下发圆角图</li>
+<li>阴影：显式设置 <code>layer.shadowPath</code>，避免系统推算形状</li>
+<li>圆角 + 阴影同时要：外层加容器 view 分别处理</li>
+<li>大量静态内容：<code>shouldRasterize = true</code> + <code>rasterizationScale</code>（有动画时会失效并重复光栅化，需权衡）</li>
+</ul>
+</li>
+<li>检测：Simulator → Debug → Color Offscreen-Rendered Yellow</li>
+</ul>
+<blockquote>
+<p>追问：<code>cornerRadius</code> 一定离屏吗？—— 不。只设 <code>cornerRadius</code> 不设 <code>masksToBounds</code>（且背景不透明）时不会裁剪子内容，可不离屏；配合 <code>backgroundColor</code> + 无子视图时也可走 GPU 高效路径。</p>
+</blockquote></div></details>
+<details class="q" id="如何检测卡顿原理是什么"><summary><span class="qn">Q13</span><span class="qt">如何检测卡顿？原理是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>CADisplayLink 法</strong>：注册 displayLink 回调，记录每次回调时间戳，若两次间隔 &gt; 阈值（如 16.67ms × 2）判定掉帧；实现简单但自身回调也可能被卡住</li>
+<li><strong>RunLoop Observer 法</strong>：监听 <code>BeforeSources</code> 与 <code>AfterWaiting</code>，计算进入/退出时间差，超过阈值（如 50ms）判定卡顿；能定位到具体调用栈</li>
+<li><strong>子线程 ping 法</strong>：子线程定时向主线程 <code>dispatch_async</code> 一个空任务，若超时未执行说明主线程被阻塞（微信 matrix 思路），可抓主线程堆栈</li>
+<li><strong>系统工具</strong>：Instruments → Time Profiler / Core Animation；Xcode → Debug View Hierarchy；<code>os_signpost</code> 打点</li>
+<li><strong>主线程堆栈抓取</strong>：卡顿时用 <code>thread_suspend</code> + <code>backtrace</code> 采样，聚合出耗时函数</li>
+<li>指标：FPS（帧率）、卡顿率（卡顿次数/使用时长）、<code>ANR</code> 类比（iOS 无 ANR，但有 Watchdog 与 <code>0x8badf00d</code>）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 FPS 不能完全代表流畅度？—— FPS 是平均值，1 秒内 55 帧也可能包含一次 500ms 卡死；应看<strong>帧耗时分布 / P99</strong>。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三并发与锁"></a>三、并发与锁</h2>
+<details class="q" id="ios-有哪些锁如何选型"><summary><span class="qn">Q14</span><span class="qt">iOS 有哪些锁？如何选型？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锁</th>
+<th>类型</th>
+<th>特点</th>
+<th>场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>os_<wbr>unfair_<wbr>lock</code></td>
+<td>互斥、自旋等待 + 优先级继承</td>
+<td>最快，替代 <code>OSSpin<wbr>Lock</code>（有优先级反转问题）</td>
+<td>高频短临界区</td>
+</tr>
+<tr>
+<td><code>pthread_<wbr>mutex</code></td>
+<td>互斥</td>
+<td>支持递归/条件变量，跨平台</td>
+<td>通用</td>
+</tr>
+<tr>
+<td><code>NSLock</code></td>
+<td>对 <code>pthread_<wbr>mutex</code> 的封装</td>
+<td>简单易用</td>
+<td>通用</td>
+</tr>
+<tr>
+<td><code>NSRecursive<wbr>Lock</code></td>
+<td>递归锁</td>
+<td>同一线程可重复加锁</td>
+<td>递归调用</td>
+</tr>
+<tr>
+<td><code>@synchronized(obj)</code></td>
+<td>递归 + 异常安全</td>
+<td>最慢（查表 + 异常处理）</td>
+<td>图省事、低频</td>
+</tr>
+<tr>
+<td><code>dispatch_<wbr>semaphore</code></td>
+<td>信号量</td>
+<td>可控制并发数，可跨线程等待</td>
+<td>限流、同步等待</td>
+</tr>
+<tr>
+<td><code>pthread_<wbr>rwlock</code></td>
+<td>读写锁</td>
+<td>多读单写</td>
+<td>读多写少</td>
+</tr>
+<tr>
+<td><code>atomic</code> 属性</td>
+<td>内置</td>
+<td>只保证单次读写</td>
+<td>不推荐依赖</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>选型原则：<strong>临界区越短越好</strong>；不要用锁包裹可能触发 IO/回调的代码（易死锁）</li>
+<li>优先级反转：低优先级线程持锁、高优先级线程等待 → 用 <code>os_unfair_lock</code>（有优先级继承）而不是 <code>OSSpinLock</code></li>
+</ul>
+<blockquote>
+<p>追问：<code>@synchronized</code> 为什么慢？—— 内部维护一张 <code>obj → recursive_mutex</code> 的哈希表，需要加锁查表，且会插入异常处理（<code>objc_sync_enter/exit</code> 有 <code>try/finally</code> 语义）。</p>
+</blockquote></div></details>
+<details class="q" id="gcd-的常见死锁场景有哪些如何避免"><summary><span class="qn">Q15</span><span class="qt">GCD 的常见死锁场景有哪些？如何避免？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>场景 1</strong>：主线程 <code>dispatch_sync(dispatch_get_main_queue(), ^{...})</code> —— 主队列正被当前任务占用，永远等不到</li>
+<li><strong>场景 2</strong>：串行队列内部 <code>dispatch_sync</code> 到自身 —— 同一队列同一时刻只能一个任务</li>
+<li><strong>场景 3</strong>：A 队列 sync 等 B、B 队列 sync 等 A（交叉等待）</li>
+<li><strong>场景 4</strong>：<code>dispatch_semaphore_wait</code> 在主线程等一个需要在主线程执行的回调</li>
+<li><strong>场景 5</strong>：<code>dispatch_group_wait</code> / <code>dispatch_barrier_sync</code> 在主队列</li>
+<li><strong>避免</strong><ul>
+<li>用 <code>dispatch_async</code> 替代 <code>dispatch_sync</code>（除非确实需要结果）</li>
+<li>需要"合并结果"时用 <code>DispatchGroup</code> + <code>notify</code>，不要 <code>wait</code> 在主线程</li>
+<li>用 <code>dispatch_queue_set_specific</code> + <code>dispatch_get_specific</code> 判断当前是否已在目标队列上，是则直连执行</li>
+<li>主线程永远不做同步等待</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：怎么检测当前是否在某个队列上？—— <code>dispatch_queue_set_specific(queue, key, value, NULL)</code> 后用 <code>dispatch_get_specific(key)</code> 比对，比 <code>dispatch_get_current_queue</code>（已废弃）可靠。</p>
+</blockquote></div></details>
+<details class="q" id="nsoperationqueue-和-gcd-的区别如何选型"><summary><span class="qn">Q16</span><span class="qt">NSOperationQueue 和 GCD 的区别？如何选型？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>GCD：底层 C API，轻量、贴近线程池，适合"发起一个任务"的场景</li>
+<li><code>NSOperationQueue</code>：基于 GCD 封装（<code>dispatch_queue</code> + <code>dispatch_group</code>），面向对象<ul>
+<li>支持<strong>依赖关系</strong>（<code>addDependency:</code>）</li>
+<li>支持<strong>取消</strong>（<code>isCancelled</code> 需任务内部轮询）</li>
+<li>支持<strong>并发数控制</strong>（<code>maxConcurrentOperationCount</code>）</li>
+<li>支持<strong>优先级</strong>、<code>qualityOfService</code>、<code>completionBlock</code></li>
+<li>可自定义 <code>NSOperation</code> 子类（重写 <code>main</code>/<code>start</code>，支持 KVO 观察状态）</li>
+</ul>
+</li>
+<li>选型：简单异步用 GCD；需要任务编排、依赖、最大并发控制用 <code>NSOperationQueue</code></li>
+<li>现代替代：Swift Concurrency 的 <code>Task</code> + <code>TaskGroup</code> + 结构化并发</li>
+</ul>
+<blockquote>
+<p>追问：<code>NSOperation</code> 的取消是立即停止吗？—— 不是，只是置 <code>isCancelled = true</code>，需在执行体内自行检查并退出。</p>
+</blockquote></div></details>
+<details class="q" id="线程爆炸thread-explosion是怎么产生的"><summary><span class="qn">Q17</span><span class="qt">线程爆炸（Thread Explosion）是怎么产生的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>libdispatch 的全局并发队列会按需创建线程，理论上限很高（历史版本 64，现为动态），但过多线程会带来：<ul>
+<li>每个线程默认栈 512KB（主线程 1MB），内存暴涨</li>
+<li>上下文切换开销</li>
+<li>锁竞争加剧</li>
+</ul>
+</li>
+<li><strong>成因</strong><ol>
+<li>大量 <code>dispatch_async</code> 到 global queue 做阻塞任务（同步 IO、<code>sleep</code>、同步网络）</li>
+<li>用 <code>dispatch_semaphore_wait</code> 在并发队列中阻塞，libdispatch 会为"让出"的任务补新线程</li>
+<li>每个请求开一条线程（老式写法）</li>
+</ol>
+</li>
+<li><strong>解决</strong><ul>
+<li>阻塞任务放到<strong>自建串行队列</strong>或限制并发数的队列</li>
+<li>用 <code>NSOperationQueue.maxConcurrentOperationCount</code> 或信号量限流</li>
+<li>用异步 IO（<code>URLSession</code>）而不是同步等待</li>
+<li>用 Swift Concurrency 的协作线程池</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：为什么不建议用 <code>dispatch_semaphore</code> 限制并发数？—— 它会阻塞线程而不释放，libdispatch 会补充新线程，最终线程数反而上去；应用 <code>OperationQueue</code> 或 <code>TaskGroup</code> 的并发上限。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四网络与数据"></a>四、网络与数据</h2>
+<details class="q" id="http-缓存机制是怎样的nsurlcache-如何工作"><summary><span class="qn">Q18</span><span class="qt">HTTP 缓存机制是怎样的？NSURLCache 如何工作？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>两级缓存策略<ul>
+<li><strong>强制缓存</strong>：<code>Cache-Control: max-age=N</code>、<code>Expires</code>；命中则直接用本地，不发请求</li>
+<li><strong>协商缓存</strong>：<code>ETag</code> / <code>If-None-Match</code>、<code>Last-Modified</code> / <code>If-Modified-Since</code>；发请求但服务端可能返回 304</li>
+</ul>
+</li>
+<li><code>Cache-Control</code> 优先级高于 <code>Expires</code>；<code>no-cache</code> 表示可缓存但每次需协商，<code>no-store</code> 完全不缓存</li>
+<li>iOS 默认 <code>NSURLSession</code> 使用共享的 <code>NSURLCache</code>（内存 + 磁盘），策略由 <code>NSURLRequestCachePolicy</code> 控制<ul>
+<li><code>.useProtocolCachePolicy</code>（默认，按响应头）</li>
+<li><code>.reloadIgnoringLocalCacheData</code>（跳过缓存）</li>
+<li><code>.returnCacheDataElseLoad</code> / <code>.returnCacheDataDontLoad</code></li>
+</ul>
+</li>
+<li><code>NSURLCache</code> 默认内存 512KB、磁盘 10MB（旧数据），可自定义 <code>memoryCapacity</code> / <code>diskCapacity</code></li>
+<li>常见坑：POST 默认不缓存；<code>Vary</code> 头影响 key；自定义 <code>URLProtocol</code> 会接管缓存逻辑</li>
+</ul>
+<blockquote>
+<p>追问：<code>304</code> 响应会影响 <code>NSURLCache</code> 的过期时间吗？—— 会，服务端返回新的 <code>Cache-Control</code>/<code>ETag</code> 后缓存条目被刷新。</p>
+</blockquote></div></details>
+<details class="q" id="谈谈-https-的证书校验流程以及-app-如何做证书锁定ssl-pinning"><summary><span class="qn">Q19</span><span class="qt">谈谈 HTTPS 的证书校验流程，以及 App 如何做证书锁定（SSL Pinning）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>校验链：叶子证书 → 中间 CA → 根 CA，逐级验签；再校验有效期、域名（SAN）、吊销状态（OCSP/CRL）、密钥用途</li>
+<li>系统信任库：iOS 内置根证书 + 用户手动安装的描述文件（<code>NSAllowsArbitraryLoads</code> 只影响 ATS，不改变证书校验）</li>
+<li><strong>SSL Pinning 做法</strong><ol>
+<li>在 <code>URLSessionDelegate</code> 的 <code>urlSession:didReceiveChallenge:</code> 中取 <code>serverTrust</code></li>
+<li><code>SecTrustEvaluateWithError</code> 做系统校验</li>
+<li>再取出服务器证书/公钥，与内置（bundle 或代码内）的<strong>证书 DER</strong> 或<strong>公钥 SHA256</strong> 比对</li>
+<li>比对失败 <code>cancelAuthenticationChallenge</code></li>
+</ol>
+</li>
+<li>与抓包对抗：中间人证书无法通过 pinning；但 pinning 也会导致证书轮换时 App 无法联网，需要<strong>双证书备份 + 版本化下发</strong></li>
+<li>注意：只 pin 叶子证书风险高（90 天轮换），pin 公钥或中间 CA 更稳</li>
+</ul>
+<blockquote>
+<p>追问：ATS（App Transport Security）和 SSL Pinning 是一回事吗？—— 不是。ATS 强制用 HTTPS + TLS 版本/加密套件要求，是"最低门槛"；pinning 是"只信任我指定的证书"，更严格。</p>
+</blockquote></div></details>
+<details class="q" id="图片加载框架sdwebimage的整体架构是怎样的"><summary><span class="qn">Q20</span><span class="qt">图片加载框架（SDWebImage）的整体架构是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>分层<ul>
+<li><code>SDWebImageManager</code>：协调者，统一入口 <code>loadImageWithURL:</code></li>
+<li><code>SDImageCache</code>：内存缓存（<code>NSCache&lt;NSString, UIImage&gt;</code>，受内存警告自动清理）+ 磁盘缓存（默认 <code>Library/Caches/default</code>，文件名为 URL 的 MD5）</li>
+<li><code>SDWebImageDownloader</code>：基于 <code>NSURLSession</code>，<code>maxConcurrentDownloads</code> 默认 6，相同 URL 的请求会<strong>合并</strong>（<code>URLCallbacks</code> 字典）</li>
+<li><code>SDWebImageCoder</code> / <code>SDImageCoder</code>：解码、编码，解码在子线程完成</li>
+</ul>
+</li>
+<li>加载流程：内存命中 → 磁盘命中（异步读 + 解码）→ 网络下载 → 解码 → 缓存 → 主线程回调</li>
+<li>关键优化<ul>
+<li><strong>后台解码</strong>：<code>CGImageSourceCreateThumbnailAtIndex</code> 按目标尺寸解码，避免全图解码占内存</li>
+<li><strong>降采样</strong>：<code>SDWebImageThumbnailPixelSize</code> 或 <code>imageTransformer</code></li>
+<li><strong>取消机制</strong>：cell 复用时调用 <code>sd_cancelCurrentImageLoad</code></li>
+<li>磁盘缓存用异步 IO（<code>dispatch_io</code>）+ <code>NSData</code> 直接写，避免阻塞</li>
+</ul>
+</li>
+<li>对比：Kingfisher（Swift，基于 <code>URLSession</code> + <code>ImageIO</code>）、YYWebImage（YYCache 内存用 LRU 链表 + 磁盘 mmap）</li>
+</ul>
+<blockquote>
+<p>追问：为什么图片解码要放在子线程？—— <code>UIImage</code> 的 <code>CGImage</code> 在被渲染前需要解码成位图，默认在<strong>主线程首次绘制时</strong>做，大图会造成首帧卡顿。</p>
+</blockquote></div></details>
+<details class="q" id="json-转模型为什么快yymodel--codable-的性能差异在哪"><summary><span class="qn">Q21</span><span class="qt">JSON 转模型为什么快？YYModel / Codable 的性能差异在哪？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>YYModel / MJExtension 思路</strong><ol>
+<li>运行时用 <code>class_copyPropertyList</code> 拿到属性名与类型编码，构建 <code>YYClassInfo</code> 并<strong>全局缓存</strong>（只做一次）</li>
+<li>遍历 JSON 字典，按 key 找缓存中的属性元信息</li>
+<li>用 KVC 或直接 <code>objc_msgSend</code> 调 setter 赋值；类型转换（<code>NSNumber</code> → <code>int</code>/<code>BOOL</code>）在 C 层做</li>
+</ol>
+</li>
+<li><strong>Codable 思路</strong><ul>
+<li>编译期由编译器<strong>自动合成</strong> <code>init(from:)</code> 与 <code>encode(to:)</code>，无运行时反射</li>
+<li>但 <code>JSONDecoder</code> 内部仍走 <code>unkeyedContainer</code>/<code>keyedContainer</code>，且每次 decode 会构造容器</li>
+<li>大量小对象时 Codable 与 YYModel 性能接近；字段很多时 Codable 通常更快（无 KVC 开销）</li>
+</ul>
+</li>
+<li><strong>影响性能的关键</strong><ul>
+<li>是否缓存反射结果（不缓存则每次都遍历属性 → 慢 10 倍以上）</li>
+<li>是否用 KVC（<code>setValue:forKey:</code> 有字符串查找开销）</li>
+<li>是否做类型校验（多一层 <code>isKindOfClass</code>）</li>
+</ul>
+</li>
+<li><strong>进一步优化</strong>：二进制协议（Protobuf / FlatBuffers）替代 JSON；或流式解析避免整棵树驻留内存</li>
+</ul>
+<blockquote>
+<p>追问：Codable 解码失败怎么定位具体字段？—— <code>DecodingError</code> 有 <code>.keyNotFound/.typeMismatch/.valueNotFound/.dataCorrupted</code>，带 <code>codingPath</code> 能指出路径。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五架构与工程化"></a>五、架构与工程化</h2>
+<details class="q" id="mvcmvpmvvm-的区别mvvm-在-ios-上有什么坑"><summary><span class="qn">Q22</span><span class="qt">MVC、MVP、MVVM 的区别？MVVM 在 iOS 上有什么坑？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th></th>
+<th>职责划分</th>
+<th>测试性</th>
+<th>典型问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MVC</td>
+<td>Controller 协调 Model 与 View</td>
+<td>差</td>
+<td>Controller 膨胀（Massive VC）</td>
+</tr>
+<tr>
+<td>MVP</td>
+<td>Presenter 持有 View 协议，完全解耦</td>
+<td>好</td>
+<td>协议与样板代码多</td>
+</tr>
+<tr>
+<td>MVVM</td>
+<td>ViewModel 暴露可观察属性，View 绑定</td>
+<td>好</td>
+<td>绑定机制选型、双向绑定难调试</td>
+</tr>
+<tr>
+<td>VIPER</td>
+<td>五层职责，最彻底</td>
+<td>最好</td>
+<td>文件数爆炸，小功能过度设计</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>MVVM 的坑</strong><ol>
+<li>绑定方案不统一：KVO / Combine / RxSwift / 闭包，混用导致难以追踪</li>
+<li>ViewModel 里塞了导航逻辑（<code>push/present</code>），仍然耦合 UIKit</li>
+<li>ViewModel 持有 View（强引用），循环引用</li>
+<li>双向绑定导致"改 A 影响 B"的隐式数据流，Bug 难定位</li>
+</ol>
+</li>
+<li>实践建议：ViewModel 只做"输入 → 状态"的纯转换，导航由 Router/Coordinator 负责；用 <code>Input/Output</code> 协议显式声明数据流</li>
+</ul>
+<blockquote>
+<p>追问：SwiftUI 下的 MVVM 还成立吗？—— SwiftUI 里 <code>@State</code>/<code>@Observable</code> 让 View 自己持有状态，MVVM 的边界被弱化，更接近 "Model + View" 的单一数据流（TCA/Redux 风格）。</p>
+</blockquote></div></details>
+<details class="q" id="ios-组件化的常见方案如何解决模块间通信"><summary><span class="qn">Q23</span><span class="qt">iOS 组件化的常见方案？如何解决模块间通信？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>为什么要组件化</strong>：编译提速、职责隔离、多人协作、可复用、可灰度</li>
+<li><strong>通信方案对比</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>优点</th>
+<th>缺点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>直接依赖（Pod 私有库）</td>
+<td>简单、类型安全</td>
+<td>强耦合，改一处全量编译</td>
+</tr>
+<tr>
+<td>协议注册（BeeHive / 自研 ServiceRegistry）</td>
+<td>面向接口、可 mock</td>
+<td>需提前定义协议，注册时机要保证</td>
+</tr>
+<tr>
+<td>URL 路由（CTMediator / MGJRouter）</td>
+<td>完全解耦、可跨端/跨 App</td>
+<td>参数是字典，无类型检查，易拼错</td>
+</tr>
+<tr>
+<td>Target-Action（CTMediator）</td>
+<td>无需注册、按需加载</td>
+<td>运行时才报错</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>分层</strong>：基础层（网络/存储/工具）→ 业务通用层（登录/分享/支付）→ 业务层（各功能模块）→ 壳工程</li>
+<li><strong>Swift 的额外问题</strong>：Swift 静态库不能跨模块用 <code>@objc</code> 协议注册（需要 <code>@objc</code> + <code>NSObject</code>）；纯 Swift 可用 <code>protocol + 静态注册表</code></li>
+<li><strong>二进制化</strong>：把稳定模块打成 <code>.framework</code>/<code>.xcframework</code>，配合 <code>cocoapods-binary</code>，可把编译时间从 20 分钟降到 3 分钟</li>
+</ul>
+<blockquote>
+<p>追问：组件化后如何避免循环依赖？—— 依赖方向必须单向（业务 → 通用 → 基础），跨业务通信走协议/路由，CI 加依赖图检查（如 <code>pod lib lint</code> + 自定义脚本）。</p>
+</blockquote></div></details>
+<details class="q" id="依赖注入di在-ios-中如何实现为什么需要它"><summary><span class="qn">Q24</span><span class="qt">依赖注入（DI）在 iOS 中如何实现？为什么需要它？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>目的：<strong>解耦</strong>（不依赖具体实现）、<strong>可测试</strong>（可注入 mock）、<strong>可配置</strong>（不同环境不同实现）</li>
+<li>三种方式<ol>
+<li><strong>构造器注入</strong>：<code>init(dependency: Protocol)</code>，最推荐，依赖显式</li>
+<li><strong>属性注入</strong>：<code>var dependency: Protocol?</code>，适合可选依赖，但要防未注入</li>
+<li><strong>容器注入</strong>：注册表 + 解析（<code>Swinject</code>、<code>Factory</code>、<code>Resolver</code>），适合大型项目</li>
+</ol>
+</li>
+<li>容器实现的坑：循环依赖（需 lazy/延迟解析）、单例作用域与瞬态作用域混淆、启动时全量注册拖慢启动</li>
+<li>轻量做法：用 <code>struct AppDependencies</code> 手动组装，在 App 启动时构建，避免引入重框架</li>
+<li>与 SwiftUI：<code>@Environment</code> + <code>EnvironmentKey</code> 天然是一种 DI</li>
+</ul>
+<blockquote>
+<p>追问：DI 和 Service Locator 的区别？—— DI 由外部把依赖"推"进来（依赖显式）；Service Locator 是对象主动去容器"拉"（隐式依赖，难追踪）。</p>
+</blockquote></div></details>
+<details class="q" id="谈谈-ios-的启动优化pre-main-与-main-之后"><summary><span class="qn">Q25</span><span class="qt">谈谈 iOS 的启动优化（pre-main 与 main 之后）</span><span class="chev"></span></summary><div class="qb md"><p><code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>pre-main 阶段</strong><ul>
+<li>dyld 加载可执行文件与依赖库 → 修复 rebase/bind → ObjC 运行时初始化（类注册、<code>+load</code>、category attach）→ 初始化器</li>
+<li>优化：<strong>减少动态库数量</strong>（动态库合并成 1 个或改静态库）、减少 <code>+load</code>、减少全局 C++ 静态对象、<code>-Wl,-dead_strip</code> 裁剪、<strong>二进制重排（order file）</strong>把启动期函数排到前面减少缺页</li>
+</ul>
+</li>
+<li><strong>main 之后</strong><ul>
+<li><code>didFinishLaunchingWithOptions</code> → 首屏 VC 的 <code>loadView</code>/<code>viewDidLoad</code> → 首次渲染 → <code>didBecomeActive</code></li>
+<li>优化：启动任务<strong>分级 + 异步</strong>（必须同步的极简，其余用启动器分阶段/延后）、懒加载、启动阶段打点</li>
+<li>首屏渲染优化：避免同步网络/数据库、减少视图层级、复用 storyboard 之外的手写布局</li>
+</ul>
+</li>
+<li><strong>度量方法</strong><ul>
+<li><code>CFAbsoluteTimeGetCurrent</code> 在 <code>main</code> 与 <code>didFinishLaunching</code> 打点</li>
+<li><code>DYLD_PRINT_STATISTICS</code> 看 dyld 耗时</li>
+<li>Instruments → App Launch（可看 pre-main 各阶段）</li>
+<li>线上：<code>sysctl</code> 取进程创建时间 + 首屏 <code>viewDidAppear</code> 时间差</li>
+</ul>
+</li>
+<li><strong>验收标准</strong>：冷启动 &lt; 400ms（优秀）、&lt; 800ms（合格），需按机型分档看 P90/P99</li>
+</ul>
+<blockquote>
+<p>追问：二进制重排为什么能提速？—— 启动期执行的函数散落在不同页，重排后集中到少数内存页，减少 page fault（缺页中断）次数。</p>
+</blockquote></div></details>
+<details class="q" id="崩溃类型有哪些如何做符号化"><summary><span class="qn">Q26</span><span class="qt">崩溃类型有哪些？如何做符号化？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>类型</strong><ul>
+<li><code>EXC_BAD_ACCESS</code>（野指针/内存越界，常见 <code>SIGSEGV</code>/<code>SIGBUS</code>）</li>
+<li><code>SIGABRT</code>（断言、<code>NSException</code>、<code>objc_exception_throw</code>）</li>
+<li><code>EXC_CRASH (SIGKILL)</code> —— 被系统杀（<code>0x8badf00d</code> watchdog、<code>0xdead10cc</code> 数据保护、内存 jetsam）</li>
+<li><code>EXC_BREAKPOINT</code> —— Swift 强解包 nil / 数组越界 / <code>fatalError</code></li>
+<li><code>EXC_GUARD</code> —— 文件描述符误用</li>
+<li><code>NSRangeException</code> / <code>NSInvalidArgumentException</code>（OC 异常，可被 <code>NSSetUncaughtExceptionHandler</code> 捕获）</li>
+</ul>
+</li>
+<li><strong>符号化</strong><ul>
+<li>需要 <code>.dSYM</code>（DWARF 调试信息）+ 崩溃时的二进制 UUID（<code>LC_UUID</code>）</li>
+<li>工具：<code>atos -o YourApp.app.dSYM/Contents/Resources/DWARF/YourApp -arch arm64 -l &lt;loadAddress&gt; &lt;address&gt;</code></li>
+<li>系统符号：从 Apple 的符号表下载（Xcode → Devices → View Device Logs 会自动符号化）</li>
+<li>线上平台（Firebase Crashlytics / Bugly / Sentry）需上传 dSYM</li>
+</ul>
+</li>
+<li><strong>关键</strong>：UUID 必须与崩溃包一致，否则符号化结果错乱</li>
+<li>Swift 特有：<code>SIL</code>/<code>mangled name</code> 需要 <code>swift demangle</code>；release 下函数内联会导致堆栈不准</li>
+</ul>
+<blockquote>
+<p>追问：<code>0x8badf00d</code> 是什么？—— 读作 "ate bad food"，表示主线程长时间无响应被 Watchdog 杀掉（启动/后台任务超时最常见）。</p>
+</blockquote></div></details>
+<details class="q" id="swift-的派发方式有几种如何影响性能"><summary><span class="qn">Q27</span><span class="qt">Swift 的派发方式有几种？如何影响性能？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>派发方式</th>
+<th>触发条件</th>
+<th>性能</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>直接派发（Static/Direct）</td>
+<td>值类型方法、<code>final</code>、<code>private</code>、<code>static</code>、全局函数、<code>extension</code> 中的非 <code>@objc</code> 方法</td>
+<td>最快，可内联</td>
+</tr>
+<tr>
+<td>函数表派发（VTable）</td>
+<td>class 的普通方法（非 final）</td>
+<td>一次查表，可接受</td>
+</tr>
+<tr>
+<td>消息派发（<code>objc_<wbr>msg<wbr>Send</code>）</td>
+<td><code>@objc dynamic</code>、继承 <code>NSObject</code> 且被 <code>@objc</code> 暴露、KVO 场景</td>
+<td>最慢（含缓存查找）</td>
+</tr>
+<tr>
+<td>Witness Table</td>
+<td>协议要求的方法（<code>protocol</code> 内声明）</td>
+<td>查协议见证表</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>协议扩展中的<strong>默认实现</strong>是直接派发 → 无法多态（经典坑）</li>
+<li><code>final</code> 可让编译器把 vtable 派发降为直接派发并内联</li>
+<li><code>@inlinable</code> + <code>@usableFromInline</code> 允许跨模块内联（库作者用）</li>
+<li><code>dynamic</code> 强制消息派发（需要 method swizzling / KVO 时）</li>
+<li>大量小对象调用（如 <code>for</code> 循环里调 <code>final</code> 方法）开启 <code>-O</code> 后性能差异可达数倍</li>
+</ul>
+<blockquote>
+<p>追问：<code>@objc</code> 一定意味着消息派发吗？—— 不一定。<code>@objc</code> 只是把符号暴露给 OC，若未标 <code>dynamic</code>，Swift 内部调用仍可走 vtable/直接派发（Swift 4 之后的优化）。</p>
+</blockquote></div></details>
+<details class="q" id="如何设计一个可测试的-ios-网络层"><summary><span class="qn">Q28</span><span class="qt">如何设计一个可测试的 iOS 网络层？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>分层</strong><ul>
+<li><code>Endpoint</code>：URL、method、headers、params、是否需要鉴权</li>
+<li><code>RequestBuilder</code>：把 Endpoint 转成 <code>URLRequest</code>（纯函数，可单测）</li>
+<li><code>Transport</code>：协议 <code>func send(_ request: URLRequest) async throws -&gt; (Data, HTTPURLResponse)</code>，生产用 <code>URLSession</code>，测试用 Mock</li>
+<li><code>Decoder</code>：协议，生产用 <code>JSONDecoder</code>，测试可返回固定数据</li>
+<li><code>Service/Repository</code>：业务语义（<code>fetchUser(id:) -&gt; User</code>），面向协议</li>
+</ul>
+</li>
+<li><strong>可测试性关键</strong><ul>
+<li>所有外部依赖（网络、时间、存储、定位）都通过协议注入</li>
+<li>用 <code>URLProtocol</code> 子类拦截 <code>URLSession</code>（无需改业务代码）</li>
+<li>断言"发出去的请求"而不只是"返回的结果"</li>
+</ul>
+</li>
+<li><strong>健壮性设计</strong><ul>
+<li>统一错误模型：网络错误 / 业务错误（<code>code != 0</code>）/ 解析错误 / 取消</li>
+<li>超时、重试（指数退避 + 抖动）、幂等性（GET/PUT 可重试，POST 需业务确认）</li>
+<li>并发请求合并（同一资源同时请求只发一次）</li>
+<li>鉴权：token 刷新需要串行化，避免并发刷新导致 token 失效</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：如何处理 401 后自动刷新 token？—— 刷新逻辑加互斥（actor 或串行队列），刷新期间其他请求挂起等待，刷新失败统一登出。</p>
+</blockquote></div></details>
+<details class="q" id="combine-的核心概念是什么和-rxswift-有什么区别"><summary><span class="qn">Q29</span><span class="qt">Combine 的核心概念是什么？和 RxSwift 有什么区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>三角色：<strong>Publisher</strong>（发布者）、<strong>Subscriber</strong>（订阅者）、<strong>Subscription</strong>（连接，控制背压）</li>
+<li>关键概念<ul>
+<li><code>Publisher</code> 是值类型（struct），<code>subscribe</code> 后才真正工作（冷）</li>
+<li>背压：<code>Subscriber</code> 通过 <code>request(_:)</code> 声明需求量（<code>Subscribers.Demand</code>），区别于 RxSwift 的无背压</li>
+<li><code>AnyCancellable</code>：订阅的生命周期令牌，<code>store(in: &amp;cancellables)</code> 管理，<code>deinit</code> 时自动取消</li>
+<li>操作符：<code>map</code>/<code>filter</code>/<code>flatMap</code>/<code>combineLatest</code>/<code>merge</code>/<code>debounce</code>/<code>throttle</code></li>
+<li><code>@Published</code> 属性包装器 + <code>ObservableObject</code> / <code>objectWillChange</code></li>
+</ul>
+</li>
+<li>与 RxSwift 的区别<ul>
+<li>Combine 是 Apple 官方，无三方依赖，与 SwiftUI 深度集成</li>
+<li>背压模型更严谨，但操作符数量少于 Rx</li>
+<li>Combine 不支持 Linux（仅 Apple 平台），RxSwift 跨平台</li>
+<li>Combine 的 <code>Publisher</code> 是 struct，组合开销更小；RxSwift 的 <code>Observable</code> 是 class</li>
+<li>错误处理：Combine 用 <code>Failure</code> 关联类型（编译期），Rx 用 <code>Error</code>（运行时）</li>
+</ul>
+</li>
+<li>迁移：<code>async/await</code> + <code>AsyncSequence</code> 正在取代 Combine 的部分场景</li>
+</ul>
+<blockquote>
+<p>追问：<code>@Published</code> 和 <code>CurrentValueSubject</code> 的关系？—— <code>@Published</code> 本质就是一个 <code>Published.Publisher</code>，<code>$property</code> 可当 <code>Publisher</code> 用，内部等价于 <code>CurrentValueSubject</code>。</p>
+</blockquote></div></details>
+<details class="q" id="如何为一个已有项目引入单元测试覆盖率重要吗"><summary><span class="qn">Q30</span><span class="qt">如何为一个已有项目引入单元测试？覆盖率重要吗？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>起手式：<strong>别追求覆盖率</strong>，先覆盖"纯逻辑 + 易出错 + 曾经出过 bug"的代码</li>
+<li>优先级<ol>
+<li>工具类/算法（纯函数，零依赖，最容易测）</li>
+<li>ViewModel / Presenter（注入 mock 后测状态转换）</li>
+<li>网络层（用 <code>URLProtocol</code> 或协议 mock）</li>
+<li>数据层（内存数据库 or 临时文件）</li>
+<li>UI 层（XCUITest，成本最高，只测核心流程）</li>
+</ol>
+</li>
+<li>结构：<code>Given-When-Then</code>；一个测试只断言一件事；测试之间不共享状态</li>
+<li>指标：行覆盖率只是参考，更有意义的是<strong>关键路径覆盖率</strong>与<strong>变异测试</strong>（mutation testing）</li>
+<li>CI 集成：<code>xcodebuild test</code> + <code>xccov</code> 生成报告，覆盖率下降时告警（防劣化）</li>
+<li>常见阻碍：单例、全局状态、<code>Date()</code>/<code>UUID()</code> 等不确定源 → 全部抽象成可注入的 <code>Clock</code>/<code>IDGenerator</code></li>
+</ul>
+<blockquote>
+<p>追问：异步代码怎么测？—— <code>XCTestExpectation</code> + <code>wait(for:timeout:)</code>；Swift Concurrency 可用 <code>async</code> 测试方法直接 <code>await</code>，但注意 <code>@MainActor</code> 隔离。</p>
+</blockquote>
+<h1 id="附录--源码链路验证实验与排障手册">附录 · 源码链路、验证实验与排障手册</h1>
+<blockquote>
+<p><strong>本附录的定位</strong>：正文 30 题要求"能讲清链路"，附录要求"能指出源码里的函数/结构体，并用实验验证自己没背错"。<br>
+每题固定四段：<strong>源码定位 → 可验证实验 → 边界与易错 → 追问链</strong>。<br>
+源码以 objc4-818+ / CF-1153 系列为准；不同版本字段会变，面试时说出"我看的是哪一版、这版的差异"比背死结构更稳妥。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-a--逐题源码精讲对应-q01q30"></a>附录 A · 逐题源码精讲（对应 Q01~Q30）</h2>
+<details class="q" id="a1-runtime-深度q01q07"><summary><span class="qt">A.1 Runtime 深度（Q01~Q07）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--objc_msgsend从汇编入口到-lookupimporforward">A-Q01 · <code>objc_msgSend</code>：从汇编入口到 <code>lookUpImpOrForward</code></h4>
+<p><strong>源码定位</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>文件 / 符号</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>汇编快路径</td>
+<td><code>objc-<wbr>msg-<wbr>arm64.<wbr>s</code> → <code>ENTRY _<wbr>objc_<wbr>msg<wbr>Send</code>、<code>Cache<wbr>Lookup</code> 宏</td>
+</tr>
+<tr>
+<td>取类</td>
+<td><code>Get<wbr>Class<wbr>From<wbr>Isa_<wbr>p16</code>（<code>isa &amp; ISA_<wbr>MASK</code>，含 tagged pointer / ext 分支）</td>
+</tr>
+<tr>
+<td>缓存命中</td>
+<td><code>Cache<wbr>Hit</code> → <code>Tail<wbr>Call<wbr>Cached<wbr>Imp</code>（尾调用，不产生新栈帧）</td>
+</tr>
+<tr>
+<td>缓存未命中</td>
+<td><code>_<wbr>_<wbr>objc_<wbr>msg<wbr>Send_<wbr>uncached</code> → <code>Method<wbr>Table<wbr>Lookup</code> → <code>_<wbr>class_<wbr>lookup<wbr>Method<wbr>And<wbr>Load<wbr>Cache3</code></td>
+</tr>
+<tr>
+<td>慢路径</td>
+<td><code>objc-<wbr>runtime-<wbr>new.<wbr>mm</code> → <code>look<wbr>Up<wbr>Imp<wbr>Or<wbr>Forward(id inst, SEL sel, Class cls, int behavior)</code></td>
+</tr>
+<tr>
+<td>转发入口</td>
+<td><code>_<wbr>objc_<wbr>msg<wbr>Forward_<wbr>impcache</code> → <code>_<wbr>_<wbr>objc_<wbr>msg<wbr>Forward</code> → <code>_<wbr>objc_<wbr>forward_<wbr>handler</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可验证实验</strong>（把消息发送全过程落盘，比背流程可靠）</p>
+<pre><code class="language-objectivec">extern void instrumentObjcMessageSends(BOOL);   // 私有 API，仅调试用
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    instrumentObjcMessageSends(YES);
+    [self.view setBackgroundColor:UIColor.whiteColor];
+    instrumentObjcMessageSends(NO);
+}
+// 日志写到 /tmp/msgSends-&lt;pid&gt;，能看到 + / - 的 cls SEL 调用序列
+</code></pre>
+<pre><code class="language-objectivec">// 环境变量法（Edit Scheme → Arguments → Environment Variables）
+OBJC_PRINT_RESOLVED_METHODS=YES   // 动态方法解析是否被触发
+OBJC_PRINT_CLASS_SETUP=YES        // realizeClass 时机
+OBJC_PRINT_CACHE_SETUP=YES        // 方法缓存扩容
+</code></pre>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li><code>receiver == nil</code> 在汇编入口就返回 0（<code>LNilOrTagged</code>），<strong>不是</strong>走到慢路径后判空；返回结构体/浮点时寄存器返回值是 0 而非"随便"。</li>
+<li><code>lookUpImpOrForward</code> 里会<strong>先再查一次缓存</strong>（<code>cache_getImp</code>）：多线程下别的线程可能已把 IMP 填好，这一步能避免重复加锁与方法列表遍历。</li>
+<li>慢路径里 <code>checkIsKnownClass</code> / <code>realizeClassMaybeSwiftAndLeaveLocked</code> 保证类是 realized 状态；未 realize 的类没有可遍历的 <code>method_array_t</code>。</li>
+<li>找到 IMP 后调 <code>log_and_fill_cache</code> 写缓存，但<strong>只有 <code>behavior &amp; LOOKUP_NOCACHE</code> 未置位</strong>时才写；动态解析阶段用 <code>LOOKUP_NOCACHE</code> 跳过。</li>
+<li>父类链查找是 <code>for (Class curClass = cls; ...; curClass = superclass)</code> 的迭代，会一路到 <code>NSObject</code>；根类找不到才进入 <code>resolveMethod_locked</code>。</li>
+</ul>
+<p><strong>追问链</strong></p>
+<ol>
+<li>为什么 <code>objc_msgSend</code> 必须用汇编？—— 需要精确控制寄存器与尾调用，C 函数会引入额外栈帧并破坏参数寄存器布局，且要为不同架构/返回类型分别优化。</li>
+<li><code>class_getMethodImplementation</code> 与 <code>method_getImplementation</code> 差在哪？—— 前者走完整查找（含父类、可能返回 <code>_objc_msgForward</code>），后者只取给定 <code>Method</code> 的 IMP。</li>
+<li>方法缓存命中率怎么量？—— 用 <code>OBJC_PRINT_CACHE_SETUP</code> 观察扩容频次；或用 DTrace/<code>objc_msgSend</code> hook 统计快慢路径比例（注意线上 hook 本身有开销）。</li>
+</ol>
+<h4 id="a-q02--cache_t版本差异比结论更重要">A-Q02 · <code>cache_t</code>：版本差异比结论更重要</h4>
+<p><strong>源码定位</strong></p>
+<ul>
+<li><code>objc-runtime-new.h</code>：<code>struct cache_t</code>、<code>struct bucket_t</code>、<code>struct bucket_t *buckets()</code>、<code>mask_t mask()</code>。</li>
+<li><strong>旧版（objc4-750 前后）</strong>：<code>_buckets</code>（裸指针）+ <code>_mask</code> + <code>_occupied</code>，扩容条件 <code>_occupied+1 &gt; capacity*3/4</code>。</li>
+<li><strong>新版（objc4-818+）</strong>：<code>_bucketsAndMaybeMask</code> 用一个 <code>uintptr_t</code> 同时编码 buckets 地址与 mask（低 16 位，arm64 上是 <code>maskZeroBits</code> 位移），配合 union 里的 <code>_maybeMask</code> / <code>_flags</code> / <code>_occupied</code>；<code>capacity()</code> 由 <code>mask()+1</code> 推出，<strong>空缓存时 mask 为 0</strong>。</li>
+<li><code>cache_hash(sel, mask) = (mask_t)(uintptr_t)sel &amp; mask</code>；<code>cache_next</code> 的探测方向<strong>按架构分叉</strong>：</li>
+</ul>
+<pre><code class="language-c">// objc-runtime-new.h（简化）
+#if __arm64__
+static inline mask_t cache_next(mask_t i, mask_t mask) { return i ? i-1 : mask; }  // 向前绕回
+#else
+static inline mask_t cache_next(mask_t i, mask_t mask) { return (i+1) &amp; mask; }     // 向后
+#endif
+</code></pre>
+<p><strong>可验证实验</strong></p>
+<pre><code class="language-objectivec">// 用 class_copyMethodList 观察方法列表顺序（与缓存无关，但可佐证分类插入位置）
+unsigned int n = 0;
+Method *list = class_copyMethodList([UIView class], &amp;n);
+for (unsigned i = 0; i &lt; MIN(n, 5); i++) NSLog(@&quot;%@&quot;, NSStringFromSelector(method_getName(list[i])));
+free(list);
+</code></pre>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li>正文里"线性向后探测"是<strong>通用模型</strong>；真机 arm64 实际向前探（递减），面试官若追问架构差异，能说出 <code>__arm64__</code> 分支是加分项。</li>
+<li><code>cache_t::insert</code> 在扩容时<strong>丢弃旧 bucket</strong> 而不是搬迁（<code>collect_free</code> 把旧内存回收），因为 IMP 随时会变，重放一遍代价更大；这也是"缓存命中率在扩容瞬间掉一下"的原因。</li>
+<li>缓存读写不加同一把锁：读取端依赖指针原子性与 <code>bucket_t</code> 的 <code>sel/imp</code> 写入顺序（新版用 <code>atomic</code> 与内存序），写入端用 <code>cacheUpdateLock</code>；多线程下允许出现"读到旧表"，但不会读到半初始化的 bucket。</li>
+<li><code>class_addMethod</code> / method swizzling 会调 <code>flushCaches</code>（把类及父类链的缓存清空），所以<strong>运行时大量 swizzling 会明显拖慢消息发送</strong>。</li>
+<li><code>bucket_t</code> 在真机与模拟器的 <code>imp/sel</code> 字段顺序相反（为了 arm64 的 <code>ldp</code> 指令优化），用 LLDB 直接读内存时别按错顺序。</li>
+</ul>
+<p><strong>追问链</strong></p>
+<ol>
+<li>为什么容量必须是 2 的幂？—— 把取模换成 <code>&amp; mask</code> 位运算，省掉一次除法。</li>
+<li>扩容阈值为什么是 3/4？—— 开放寻址在装载因子超过 0.75 后冲突急剧上升，时间换空间的平衡点。</li>
+<li><code>cache_t</code> 用 <code>_bucketsAndMaybeMask</code> 合二为一的收益？—— 省一个指针（8 字节）并让"读 buckets 指针"与"读 mask"在同一原子字里完成，同时减少缓存行占用。</li>
+</ol>
+<h4 id="a-q03--消息转发_objc_msgforward-之后发生了什么">A-Q03 · 消息转发：<code>_objc_msgForward</code> 之后发生了什么</h4>
+<p><strong>源码定位</strong></p>
+<ol>
+<li><code>lookUpImpOrForward</code> 末尾：<code>imp = (IMP)_objc_msgForward_impcache</code> 并 <code>log_and_fill_cache</code>（注意：<strong>转发的 IMP 也会被缓存</strong>，所以第一次失败后不会每次都重走慢路径）。</li>
+<li><code>objc-msg-arm64.s</code> → <code>STATIC_ENTRY __objc_msgForward</code> → <code>ENTRY __objc_forward_handler</code>，默认 handler 是 <code>objc_defaultForwardHandler</code>（打印 <code>unrecognized selector</code> 后 <code>__builtin_trap</code>）。</li>
+<li>实际调用时 CoreFoundation 把 handler 换成 <code>CF_forwarding_prep_0</code> / <code>___forwarding___</code>（<code>CFRuntime.c</code> 相关实现），依次询问 <code>forwardingTargetForSelector:</code> → <code>methodSignatureForSelector:</code> → 构造 <code>NSInvocation</code> → <code>forwardInvocation:</code> → <code>doesNotRecognizeSelector:</code>。</li>
+<li>动态解析在慢路径里：<code>resolveMethod_locked(inst, sel, cls, behavior)</code> → 发 <code>+resolveInstanceMethod:</code> / <code>+resolveClassMethod:</code> → 解析完成后 <code>retry</code> 重新走一遍查找。</li>
+</ol>
+<p><strong>可验证实验</strong>：最小多播代理</p>
+<pre><code class="language-objectivec">@interface AKMulticastProxy : NSProxy
+@property (nonatomic, strong) NSArray *targets;
+@end
+@implementation AKMulticastProxy
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)sel {
+    for (id t in _targets) { NSMethodSignature *s = [t methodSignatureForSelector:sel]; if (s) return s; }
+    return [NSObject instanceMethodSignatureForSelector:@selector(init)];
+}
+- (void)forwardInvocation:(NSInvocation *)inv {
+    for (id t in _targets) if ([t respondsToSelector:inv.selector]) [inv invokeWithTarget:t];
+}
+@end
+</code></pre>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li><code>NSInvocation</code> 默认<strong>不 retain 参数</strong>，需要跨异步保存时先 <code>[inv retainArguments]</code>，否则 C 字符串/对象参数会失效。</li>
+<li>转发返回值：不调用 <code>invoke</code> 也不 <code>setReturnValue:</code> 时，返回值是未定义的零值；结构体返回要用 <code>NSMethodSignature.methodReturnType</code> 判断再写回。</li>
+<li><code>forwardingTargetForSelector:</code> 只能换<strong>一个</strong>目标，且不能返回 <code>self</code>（死循环）；返回 <code>nil</code> 才进完整转发。</li>
+<li>用转发做"防崩溃"（给 NSObject 加分类吞掉未知消息）风险极高：会掩盖真实 bug、影响系统类的转发语义、且 <code>_objc_msgForward</code> 已被缓存后行为难预测；线上更应做<strong>白名单 + 上报</strong>。</li>
+<li><code>+resolveInstanceMethod:</code> 是<strong>类方法</strong>，别写成实例方法；类方法解析要往元类上 <code>class_addMethod</code>。</li>
+</ul>
+<p><strong>追问链</strong></p>
+<ol>
+<li>动态解析到底会调用几次？—— 每个 selector 的查找失败会触发一次，命中后 IMP 进缓存不再触发；若解析里没加方法，runtime 会置 <code>triedResolver</code> 标记避免同一次查找反复解析。</li>
+<li>为什么 <code>NSProxy</code> 比 <code>NSObject</code> 更适合做代理？—— 不继承大量 NSObject 方法，几乎不会拦截到本该转发的 selector，也不参与响应者链。</li>
+</ol>
+<h4 id="a-q04--category-attach编译顺序如何变成覆盖">A-Q04 · Category attach：编译顺序如何变成"覆盖"</h4>
+<p><strong>源码定位</strong></p>
+<ul>
+<li>编译期：<code>clang</code> 生成 <code>struct category_t { const char *name; classref_t cls; ... }</code>，放进 Mach-O 的 <code>__DATA,__objc_catlist</code> 段。</li>
+<li>运行期：<code>objc_init</code> → <code>map_images</code> → <code>_read_images</code> 发现 category → <code>load_categories_nolock</code> → <code>prepareMethodLists</code> → <code>attachCategories(cls, cats, ...)</code> → <code>rwe-&gt;methods.attachLists(...)</code>。</li>
+<li><code>attachLists</code> 的关键：<code>memmove</code> 把旧数组往后挪，<code>memcpy</code> 把新列表放到<strong>数组头部</strong>，因此后 attach 的分类方法先被 <code>methods()beginCategoryMethodList</code> 遍历到。</li>
+<li>决定"谁在前面"的是<strong>编译顺序</strong>（Xcode <code>Build Phases → Compile Sources</code>），不是字母序，也不是文件创建时间。</li>
+</ul>
+<p><strong>可验证实验</strong></p>
+<pre><code class="language-objectivec">// 两个分类都实现 -akName，改 Compile Sources 顺序后打印命中结果
+NSLog(@&quot;%@&quot;, [obj akName]);
+
+// 列出运行时方法列表，能同时看到主类与两个分类的同名方法
+unsigned int n = 0; Method *ms = class_copyMethodList([AKObj class], &amp;n);
+for (unsigned i = 0; i &lt; n; i++) {
+    SEL s = method_getName(ms[i]);
+    if (s == @selector(akName)) NSLog(@&quot;index %u -&gt; %p&quot;, i, method_getImplementation(ms[i]));
+}
+free(ms);
+</code></pre>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li>分类方法<strong>没有删除主类实现</strong>，只是排在前面先命中；用 <code>class_getInstanceMethod</code> 拿到的是第一个，用 <code>class_copyMethodList</code> 能看到全部。</li>
+<li>分类加属性<strong>不合成 ivar / getter / setter</strong>，<code>@property</code> 只是声明；要用 <code>objc_setAssociatedObject</code> 手写存取。</li>
+<li><code>+load</code> 会为每个分类各调一次，且分类 load 在<strong>所有类的 load 之后</strong>（<code>call_load_methods</code> 先 <code>call_class_loads</code> 再 <code>call_category_loads</code>）。</li>
+<li>二进制重排 / 增量编译改变编译顺序时可能出现"分类覆盖关系变了"的诡异现象，这就是为什么<strong>同名分类方法是工程事故</strong>。</li>
+<li>Swift 的 extension 是编译期静态合并，同名方法直接编译报错，不存在运行时覆盖。</li>
+</ul>
+<p><strong>追问链</strong></p>
+<ol>
+<li><code>class_rw_ext_t (rwe)</code> 什么时候才分配？—— 类被 realize 后默认只有 <code>class_ro_t</code>，一旦需要 attach category、动态加方法/协议/属性或改 flags，才通过 <code>extAlloc</code> 生成 rwe；这是 Apple 为减少 dirty memory 做的优化。</li>
+<li>分类里能不能覆写 <code>+load</code> 之外主类的系统方法（如 <code>dealloc</code>）？—— 技术上能，但会破坏系统语义且影响该类所有实例，属于禁止项。</li>
+</ol>
+<h4 id="a-q05--load-与-initialize把调用栈说完整">A-Q05 · <code>+load</code> 与 <code>+initialize</code>：把调用栈说完整</h4>
+<p><strong>源码定位</strong></p>
+<ul>
+<li><code>load_images</code> → <code>prepare_load_methods</code>（把类 <code>+load</code> 按"父类优先"加入 <code>loadable_classes</code>，分类加入 <code>loadable_categories</code>）→ <code>call_load_methods</code> → <code>call_class_loads</code>（<strong>直接 <code>(*load_method)(cls, @selector(load))</code> 函数指针调用</strong>）→ <code>call_category_loads</code> → 多次循环直到没有新 load（<code>moreCategories</code>）。</li>
+<li><code>+initialize</code> 在 <code>lookUpImpOrForward</code> 里：若类未初始化，<code>initializeAndLeaveLocked</code> → <code>initializeAndMaybeRelock</code> → <code>_class_initialize(cls)</code>（递归先初始化父类）→ <code>callInitialize(cls)</code> → <code>((void(*)(Class, SEL))objc_msgSend)(cls, @selector(initialize))</code>。</li>
+<li><code>_class_initialize</code> 用 <code>classInitLock</code> / 状态机 <code>ITS_INITIALIZING</code>，同一时刻只允许一个线程初始化，其他线程等待；这就是"+initialize 里再触发别的类初始化可能死锁"的源码依据。</li>
+</ul>
+<p><strong>可验证实验</strong></p>
+<pre><code class="language-objectivec">// Environment Variables
+OBJC_PRINT_LOAD_METHODS=YES         // 打印每个 +load 的调用顺序
+OBJC_PRINT_INITIALIZE_METHODS=YES   // 打印 +initialize 触发时机
+</code></pre>
+<pre><code class="language-swift">// Swift 没有 +load / +initialize；替代方案
+final class AKRegistrar {
+    static let register: Void = { print(&quot;懒加载注册，首次访问时执行&quot;) }()
+}
+// 启动时 _ = AKRegistrar.register
+</code></pre>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li><code>+load</code> 是<strong>函数指针直调</strong>，因此分类的 <code>+load</code> 不会"覆盖"主类的，二者都会执行；<code>+initialize</code> 走 <code>objc_msgSend</code>，分类实现会遮蔽主类实现。</li>
+<li><code>+load</code> 执行时 runtime 刚完成 image 映射，很多类还没 realize，<code>+load</code> 里引用其他类要谨慎（会强制触发 realize，甚至递归初始化）。</li>
+<li>子类不实现 <code>+initialize</code> 时，父类的 <code>+initialize</code> 会被<strong>再次调用</strong>（因为消息沿父类链找到了父类实现）；实现里要写 <code>if (self == [AKFoo class])</code> 守卫。</li>
+<li><code>+load</code> 耗时是 pre-main 的主要构成之一（<code>dyld</code> 的 <code>load_images</code> 阶段），启动优化时优先清理；测量用 <code>DYLD_PRINT_STATISTICS=1</code> 看 <code>total time: ... (load images + ...)</code>。</li>
+</ul>
+<p><strong>追问链</strong></p>
+<ol>
+<li>想在 main 之前注册服务，除了 <code>+load</code> 还有什么？—— <code>__attribute__((constructor))</code>、Mach-O <code>__mod_init_func</code>、或显式 <code>+setup</code> 在 <code>didFinishLaunching</code> 调用（推荐，可控可测）。</li>
+<li>为什么 <code>+initialize</code> 是线程安全的却仍可能死锁？—— runtime 锁保证的是"同一类只初始化一次"，跨类互相触发时线程 A 持 A 类初始化等 B、线程 B 持 B 类初始化等 A，锁保护不到这种环。</li>
+</ol>
+<h4 id="a-q06--关联对象两级-hashmap-与释放时机">A-Q06 · 关联对象：两级 HashMap 与释放时机</h4>
+<p><strong>源码定位</strong>（<code>objc-references.mm</code>）</p>
+<pre><code>AssociationsManager（持有一个 static AssociationsHashMap，带 spinlock）
+  └── AssociationsHashMap :  disguised_ptr_t(obj) -&gt; ObjectAssociationMap
+        └── ObjectAssociationMap : const void *key -&gt; ObjcAssociation
+              └── ObjcAssociation { uintptr_t _policy; id _value; }
+</code></pre>
+<ul>
+<li>写入：<code>_object_set_associative_reference</code> → 按策略 <code>acquireValue</code>（<code>retain</code> / <code>copy</code>）→ 若值为 nil 则 <code>erase</code> 该 key → 首次关联时把对象的 isa 标志位 <code>has_assoc</code> 置 1。</li>
+<li>读取：<code>_object_get_associative_reference</code> 直接从二级 map 取值，不参与消息发送。</li>
+<li>释放：<code>dealloc → _objc_rootDealloc → rootDealloc → object_dispose → objc_destructInstance</code> → 若 <code>has_assoc</code> 则 <code>_object_remove_associations(obj, /*deallocating*/true)</code>；之后才清弱引用表、清引用计数。</li>
+<li><code>objc_removeAssociatedObjects</code> 会移除<strong>该对象全部</strong>关联（包括别的模块加的），生产代码基本不该用。</li>
+</ul>
+<p><strong>可验证实验</strong></p>
+<pre><code class="language-objectivec">static char kKey;
+objc_setAssociatedObject(obj, &amp;kKey, @&quot;value&quot;, OBJC_ASSOCIATION_COPY_NONATOMIC);
+NSLog(@&quot;%@&quot;, objc_getAssociatedObject(obj, &amp;kKey));   // value
+objc_setAssociatedObject(obj, &amp;kKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);  // 正确置空方式
+</code></pre>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li>key 要求是<strong>稳定地址</strong>：用 <code>static char kKey</code> 取其地址，或 <code>@selector(xxx)</code>（selector 地址全局唯一）；直接写 <code>objc_setAssociatedObject(obj, @"k", ...)</code> 依赖字符串常量去重，可读性差且不安全。</li>
+<li><code>OBJC_ASSOCIATION_ASSIGN</code> 等价于 <code>assign</code>，对象释放后是野指针；要弱引用语义得包一层 <code>AKWeakBox</code> 或用 <code>objc_AssociationPolicy</code> 之外的方案。</li>
+<li>关联对象不是属性：不会被 <code>class_copyPropertyList</code> 列出，不参与 KVO，也不会被 Xcode Debug Memory Graph 自动画出引用线（排查泄漏时容易漏掉）。</li>
+<li><code>_object_remove_associations</code> 在 <code>dealloc</code> 里执行，因此<strong>分类里用关联对象存 block 并捕获 self</strong> 同样会造成循环引用（对象持有 association → block 持有对象）。</li>
+</ul>
+<p><strong>追问链</strong></p>
+<ol>
+<li>关联对象为什么不用一张全局哈希表就够了？—— 分两级可以在 <code>dealloc</code> 时 O(该对象的关联数) 清理，而不用遍历全表找属于该对象的条目。</li>
+<li>关联对象存储对内存有什么影响？—— 对象本体多了 <code>has_assoc</code> 标志，实际值在堆上的 map 里；大量小对象关联会显著增加 <code>malloc</code> 开销与内存碎片。</li>
+</ol>
+<h4 id="a-q07--class_ro_t--class_rw_t--rweclean-memory-优化">A-Q07 · <code>class_ro_t</code> / <code>class_rw_t</code> / <code>rwe</code>：clean memory 优化</h4>
+<p><strong>源码定位</strong>（<code>objc-runtime-new.h</code>）</p>
+<pre><code>class_ro_t（编译期生成，放在 __DATA,__objc_const，只读、clean）
+  flags / instanceStart / instanceSize / reserved
+  ivarLayout / name / baseMethodList / baseProtocols / ivars
+  weakIvarLayout / baseProperties
+
+class_rw_t（运行时在堆上分配，dirty）
+  flags / witness / ro_or_rw_ext（指向 ro 或 rwe）/ firstSubclass / nextSiblingClass
+
+class_rw_ext_t（按需分配，dirty）
+  methods（method_array_t）/ properties / protocols / demangledName / version
+</code></pre>
+<ul>
+<li><code>realizeClassWithoutSwift</code>：把 <code>ro</code> 里的 <code>baseMethodList</code> 等<strong>直接以只读指针</strong>挂在 <code>method_array_t</code> 上（不复制），并设置 <code>RW_REALIZED</code>。</li>
+<li><code>extAllocIfNeeded</code>：需要修改方法列表/加分类/加协议时，才把 ro 里的列表<strong>拷贝</strong>进 rwe 的可变数组。</li>
+<li>目的：绝大多数类运行时不需要改结构，保持 clean memory，系统内存紧张时可直接丢弃重建（dirty page 不能换出，是 iOS 内存告警的重要来源）。</li>
+</ul>
+<p><strong>可验证实验</strong></p>
+<pre><code class="language-objectivec">// 触发 rwe 分配前后，观察 class_copyMethodList 返回的地址是否变化
+Class c = [AKObj class];
+unsigned n = 0; Method *before = class_copyMethodList(c, &amp;n);
+class_addMethod(c, @selector(akDynamic), (IMP)akDynamicIMP, &quot;v@:&quot;);
+Method *after = class_copyMethodList(c, &amp;n);
+NSLog(@&quot;first before=%p after=%p&quot;, before[0], after[0]);
+free(before); free(after);
+</code></pre>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li>「分类不能加 ivar」的根因：<code>instanceSize</code> 与 ivar 布局在编译期写死进 <code>class_ro_t</code>，运行时改它会让所有已分配实例的内存布局不一致（包括子类）。</li>
+<li>但<strong>关联对象</strong>可以模拟"加属性"，因为它存在全局 map 里，与对象内存布局无关。</li>
+<li><code>class_copyIvarList</code> 读的是 ro 里的 ivars；<code>class_copyMethodList</code> 读的是 rw/rwe 的 <code>methods()</code>（含分类），两者来源不同，别混用。</li>
+<li><code>nonpointer isa</code> 与 <code>class_data_bits_t</code>：<code>class_rw_t *</code> 指针也存在 isa 相邻的类结构里，用 <code>data()</code> 取；<code>ISA_MASK</code> 只能用于对象 isa，别拿去 mask 类数据指针。</li>
+</ul>
+<p><strong>追问链</strong></p>
+<ol>
+<li>为什么 clean memory 对 iOS 特别重要？—— 移动端没有 swap，dirty page 无法换出，内存超限直接 Jetsam；减少 dirty page 是内存治理的核心手段之一。</li>
+<li>动态添加方法会永久破坏这个优化吗？—— 对该类会（rwe 一旦分配就不回收），所以运行时大批量 <code>class_addMethod</code> 有内存代价。</li>
+</ol></div></details>
+<details class="q" id="a2-runloop-与内存q08q10"><summary><span class="qt">A.2 RunLoop 与内存（Q08~Q10）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q08--runloop-源码结构与一次完整迭代">A-Q08 · RunLoop 源码结构与一次完整迭代</h4>
+<p><strong>源码定位</strong>（<code>CFRunLoop.c</code>）</p>
+<pre><code>struct __CFRunLoop {
+    pthread_t _pthread;  CFMutableSetRef _commonModes;
+    CFMutableSetRef _commonModeItems;   // 标记为 common 的 source/timer/observer
+    CFRunLoopModeRef _currentMode;      CFMutableSetRef _modes;
+    ...
+};
+struct __CFRunLoopMode {
+    CFStringRef _name;  CFMutableSetRef _sources0, _sources1, _observers, _timers;
+    mach_port_t _timerPort;  ...
+};
+</code></pre>
+<ul>
+<li><code>__CFRunLoopRun</code> 的 do-while：<code>__CFRunLoopDoObservers(kCFRunLoopBeforeTimers)</code> → <code>BeforeSources</code> → <code>__CFRunLoopDoSources0</code>（需要 <code>CFRunLoopSourceSignal</code> 手动标记 + <code>CFRunLoopWakeUp</code>）→ 检查 <code>__CFRunLoopServiceMachPort</code> 是否有 source1 消息（有则 goto handle_msg）→ <code>BeforeWaiting</code> → <code>mach_msg</code> <strong>阻塞等待</strong>（超时由最近 timer 决定）→ <code>AfterWaiting</code> → 处理 timer/source1 → <code>Exit</code> 前再通知。</li>
+<li><code>kCFRunLoopDefaultMode</code> / <code>UITrackingRunLoopMode</code> / <code>kCFRunLoopCommonModes</code>（<strong>common 是标记集合，不是真实 mode</strong>）。</li>
+<li>主线程 RunLoop 由 <code>UIApplicationMain</code> 启动；子线程 RunLoop 默认不创建，<code>[NSRunLoop currentRunLoop]</code> 首次访问才懒创建，且默认不会自动运行。</li>
+</ul>
+<p><strong>可验证实验</strong>（打印 activity，能直接看到 <code>BeforeWaiting</code> 与 autorelase pool 的对应关系）</p>
+<pre><code class="language-swift">let obs = CFRunLoopObserverCreateWithHandler(nil,
+    CFRunLoopActivity.allActivities.rawValue, true, 0) { _, act in
+    switch act {
+    case .entry:         print(&quot;Entry&quot;)
+    case .beforeTimers:  print(&quot;BeforeTimers&quot;)
+    case .beforeSources: print(&quot;BeforeSources&quot;)
+    case .beforeWaiting: print(&quot;BeforeWaiting  ← CATransaction / autoreleasePool Pop+Push&quot;)
+    case .afterWaiting:  print(&quot;AfterWaiting&quot;)
+    case .exit:          print(&quot;Exit&quot;)
+    default: break
+    }
+}
+CFRunLoopAddObserver(CFRunLoopGetMain(), obs!, .commonModes)
+</code></pre>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li>source0 <strong>无法自己唤醒 RunLoop</strong>（无 mach port），必须 <code>CFRunLoopSourceSignal</code> + <code>CFRunLoopWakeUp</code>；source1 基于 mach port，内核消息到达即唤醒（触摸事件、系统回调）。</li>
+<li><code>mach_msg</code> 返回后 RunLoop 会判断 <code>livePort</code>：是 <code>timerPort</code> 就 <code>DoTimers</code>，是 <code>wakeUpPort</code> 说明被手动唤醒，否则交给 source1 的 <code>DoSource1</code>。</li>
+<li>常驻线程写法容易出错：<code>[[NSRunLoop currentRunLoop] run]</code> 会<strong>无限循环且无法停止</strong>（系统 timer 反复重启），正确做法是 <code>CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1.0e10, false)</code> + 布尔标志，或 <code>runMode:beforeDate:</code> 循环。</li>
+<li><code>performSelector:afterDelay:</code> 依赖 timer 加到当前 RunLoop；在 GCD 子线程里直接调用<strong>不会执行</strong>（子线程 RunLoop 没跑，且方法返回后线程可能已回收）。</li>
+</ul>
+<p><strong>追问链</strong></p>
+<ol>
+<li><code>kCFRunLoopCommonModes</code> 里的 item 到底存在哪？—— 同时被加入所有标记为 common 的 mode 的对应集合，并在新 mode 标记为 common 时自动同步（<code>__CFRunLoopAddItemToCommonModes</code>）。</li>
+<li>RunLoop 与 CADisplayLink 的关系？—— DisplayLink 是 source1（由 VSync 的 mach port 驱动），所以滑动时 mode 切到 <code>UITrackingRunLoopMode</code>，未加 common 的 timer 会停，DisplayLink 也会跟着当前 mode 走。</li>
+</ol>
+<h4 id="a-q09--timer-不准的源码依据与四种替代方案">A-Q09 · Timer 不准的源码依据与四种替代方案</h4>
+<p><strong>源码定位</strong>：<code>__CFRunLoopDoTimer</code> 在 timer 到点时检查 <code>fireTSR &lt;= currentTSR</code>，只<strong>标记</strong> <code>timer-&gt;_fireTSR</code> 并在本次 RunLoop 迭代中调用一次；如果主线程正被长任务占住，多个到期周期会被合并为一次回调（<code>CADisplayLink</code> 则按 VSync 逐帧）。<code>NSTimer</code> 的 <code>tolerance</code> 会让系统把多个 timer 对齐唤醒以省电（<code>__CFRunLoopDoTimers</code> 的 <code>timerPort</code> 唤醒合并）。</p>
+<p><strong>可验证实验</strong></p>
+<pre><code class="language-swift">// 打印真实帧间隔：卡顿期间 timestamp 差会变成 33ms / 50ms
+link = CADisplayLink(target: self, selector: #selector(tick))
+link.add(to: .main, forMode: .common)
+@objc func tick(_ l: CADisplayLink) {
+    let dt = l.targetTimestamp - l.timestamp    // 预算内 ≈ 0.0167
+    if dt &gt; 0.02 { print(&quot;frame budget exceeded: \(dt)&quot;) }
+}
+</code></pre>
+<p><strong>方案对照</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>精度</th>
+<th>是否受 RunLoop mode 影响</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>NSTimer</code> + <code>common<wbr>Modes</code></td>
+<td>低（合并唤醒）</td>
+<td>否（已加 common）</td>
+<td>UI 倒计时、轮询</td>
+</tr>
+<tr>
+<td><code>CADisplay<wbr>Link</code></td>
+<td>随 VSync</td>
+<td>是（按 mode 加入）</td>
+<td>跟帧动画、进度、帧率监控</td>
+</tr>
+<tr>
+<td><code>Dispatch<wbr>Source<wbr>Timer</code></td>
+<td>较高</td>
+<td>不受 RunLoop 影响</td>
+<td>后台线程定时任务</td>
+</tr>
+<tr>
+<td><code>Timer.<wbr>publish</code> / <code>async</code> sleep</td>
+<td>中</td>
+<td>受调度器影响</td>
+<td>Combine / Concurrency 链路</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li><code>Timer.scheduledTimer</code> 默认加到 <code>defaultMode</code>，<strong>滑动 <code>UIScrollView</code> 时 mode 切换会暂停</strong>；修法是 <code>RunLoop.main.add(timer, forMode: .common)</code>。</li>
+<li><code>NSTimer</code> 对 target 强引用，VC 持有 timer → 环；iOS 10+ 用 block 版 + <code>[weak self]</code>，或 <code>NSProxy</code> 中转（老系统）。</li>
+<li><code>invalidate</code> 必须从<strong>创建 timer 的线程</strong>调用（文档要求），且 <code>invalidate</code> 后 RunLoop 会移除它，<code>fire()</code> 可手动立即触发一次。</li>
+<li>后台切前台后 <code>NSTimer</code> 不会"补跑"漏掉的周期；倒计时类业务必须用<strong>绝对结束时间戳</strong>计算，不能累加 <code>count += 1</code>。</li>
+<li><code>CADisplayLink</code> 在 App 进后台会暂停（无 VSync 驱动），恢复时 <code>timestamp</code> 会跳变，要做差值时先重置基准。</li>
+</ul>
+<p><strong>追问链</strong></p>
+<ol>
+<li><code>DispatchSourceTimer</code> 为什么不受滑动影响？—— 它基于 GCD 的 dispatch source（内核 event），不依赖 RunLoop 的 mode 与 <code>mach_msg</code> 循环。</li>
+<li>为什么计时器要设 <code>tolerance</code>？—— 允许系统在邻近时间窗内合并唤醒，减少 CPU 唤醒次数省电；对精度要求高的场景设 0 或改用 <code>DispatchSourceTimer</code>。</li>
+</ol>
+<h4 id="a-q10--autoreleasepool页结构哨兵与-runloop-的三个钩子">A-Q10 · autoreleasepool：页结构、哨兵与 RunLoop 的三个钩子</h4>
+<p><strong>源码定位</strong>（<code>NSObject.mm</code>）</p>
+<pre><code>class AutoreleasePoolPage : private AutoreleasePoolPageData {
+    magic_t const magic;  id *next;  pthread_t const thread;
+    AutoreleasePoolPage * const parent;  AutoreleasePoolPage *child;
+    uint32_t const depth;  uint32_t hiwat;
+    // PAGE_MAX_SIZE = 1 &lt;&lt; 12 (4096 字节)，一页可存约 500 个对象指针
+};
+</code></pre>
+<ul>
+<li><code>objc_autoreleasePoolPush()</code> → <code>AutoreleasePoolPage::push()</code>：在当前 <code>hotPage</code> 写入 <code>POOL_BOUNDARY</code>（哨兵对象，即 <code>nil</code>）并返回其地址（token）。</li>
+<li><code>objc_autorelease</code> → <code>AutoreleasePoolPage::autorelease(id)</code> → <code>add()</code> 把指针压入 <code>next</code>；页满则 <code>autoreleaseNewPage</code> 链上新页。</li>
+<li><code>objc_autoreleasePoolPop(token)</code> → <code>pop()</code>：从 <code>next</code> 反向 <code>release</code> 每个对象，直到遇到该 token 对应的 <code>POOL_BOUNDARY</code>，随后 <code>kill()</code> 回收空页（保留一页复用）。</li>
+<li>主线程 RunLoop 的 <code>_wrapRunLoopWithAutoreleasePoolHandler</code>：<code>Entry</code>（order = <code>INT_MIN</code>，push）、<code>BeforeWaiting</code>（order = <code>INT_MAX</code>，pop + push）、<code>Exit</code>（order = <code>INT_MAX</code>，pop）。</li>
+</ul>
+<p><strong>可验证实验</strong></p>
+<pre><code class="language-swift">// 循环中大量临时对象：显式 pool 能把峰值内存压下来
+for i in 0..&lt;200_000 {
+    autoreleasepool {
+        let img = render(row: i)      // OC 桥接产生的 autorelease 对象
+        process(img)
+    }
+}
+</code></pre>
+<pre><code class="language-objectivec">// 查看 autorelease 对象归属：开启 Zombies / 使用 objc_autoreleasePoolPush 的 token 打印
+extern void *_objc_autoreleasePoolPrint(void);   // 调试符号，打印当前 pool 栈内容
+</code></pre>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li><code>@autoreleasepool</code> 是编译期语法糖，编译器生成 <code>objc_autoreleasePoolPush/Pop</code> 且<strong>保证异常/break 时也 Pop</strong>（通过 <code>@try/@finally</code> 或 cleanup）。</li>
+<li><code>ARC</code> 下不再手动 <code>autorelease</code>，但返回对象的方法仍走 <code>objc_autoreleaseReturnValue</code> + <code>objc_retainAutoreleasedReturnValue</code> 优化对：调用方立刻 retain 时直接把对象从 autorelease 路径"摘走"，避免入池。</li>
+<li><strong>子线程也有 autorelease pool</strong>：<code>autoreleaseNoPage</code> 会在首次 autorelease 时懒创建 <code>hotPage</code>，线程退出时 <code>tls_dealloc</code> 清理；但长时间运行的子线程若不自建 pool，对象会一直堆到线程结束 → 内存峰值问题。</li>
+<li><code>NSError **</code> 参数是 <code>__autoreleasing</code>，跨 <code>@autoreleasepool</code> 边界传出去的对象要靠 pool 保活，这也是"错误对象为什么不会立刻释放"的原因。</li>
+<li>不要把大对象放进外层 pool 期望"自动释放"，RunLoop 的 pop 只在即将休眠时发生，一次事件处理里创建几千个大图仍会撑爆内存。</li>
+</ul>
+<p><strong>追问链</strong></p>
+<ol>
+<li><code>POOL_BOUNDARY</code> 为什么用 <code>nil</code> 而不是特殊对象？—— 哨兵只需要一个不可能与真实对象指针混淆的值，<code>nil</code> 天然满足，且不占额外内存。</li>
+<li>嵌套 pool 的 Pop 传错 token 会怎样？—— runtime 会一路释放到该哨兵（可能越过内层边界），出现过度释放，属于调试期才会遇到的严重错误。</li>
+</ol></div></details>
+<details class="q" id="a3-内存渲染与卡顿q11q13"><summary><span class="qt">A.3 内存、渲染与卡顿（Q11~Q13）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q11--内存泄漏排查从工具到引用图的原理">A-Q11 · 内存泄漏排查：从工具到"引用图"的原理</h4>
+<p><strong>工具链定位</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>工具</th>
+<th>能回答什么</th>
+<th>关键开关</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Xcode Debug Memory Graph</td>
+<td>谁还持有这个对象、环在哪</td>
+<td>运行中点 Debug Memory Graph 按钮，紫色 <code>!</code> 标环</td>
+</tr>
+<tr>
+<td>Instruments → Leaks</td>
+<td>是否有不可达对象、泄漏增长曲线</td>
+<td>勾选 "Snapshot" / "Record reference counts"</td>
+</tr>
+<tr>
+<td>Instruments → Allocations</td>
+<td>峰值、对象分配来源、Generations 增量</td>
+<td>Mark Generation 对比两次操作后的存活对象</td>
+</tr>
+<tr>
+<td><code>VM Tracker</code> / <code>vmmap</code></td>
+<td>dirty / clean / 大块内存归属</td>
+<td>配合 <code>malloc stack logging</code> 看调用栈</td>
+</tr>
+<tr>
+<td>FBRetainCycleDetector</td>
+<td>自动找强引用环</td>
+<td>基于 runtime 遍历 ivar + association</td>
+</tr>
+<tr>
+<td>MLeaksFinder 类系</td>
+<td>VC/view 弹出后仍存活即告警</td>
+<td><code>UIView<wbr>Controller</code> 的 <code>view<wbr>Did<wbr>Disappear</code> 延迟断言</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>FBRetainCycleDetector 原理（面试常被追）</strong></p>
+<ol>
+<li><code>FBGetObjectReferences</code> 用 <code>class_copyIvarList</code> 枚举 ivar、<code>objc_getAssociatedObject</code> 补关联对象、<code>class_getSuperclass</code> 递归父类。</li>
+<li>把对象当顶点、强引用当有向边做 DFS；找到回到起点的路径即为环。</li>
+<li>过滤系统类的"已知安全边"（如 <code>UIView</code> → <code>superview</code> 由系统管理），否则误报爆炸。</li>
+<li>局限：Swift 值类型、闭包捕获的上下文、<code>malloc</code> 内存都看不到，所以工具只做初筛。</li>
+</ol>
+<p><strong>可验证实验</strong></p>
+<pre><code class="language-objectivec">// 用 weak 探针判断对象是否真的释放（比看 dealloc 打印更可靠）
+__weak UIViewController *probe = vc;
+dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    NSLog(probe ? @&quot;❌ still alive&quot; : @&quot;✅ released&quot;);
+});
+</code></pre>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li>"内存一直涨" ≠ 泄漏：可能是缓存（<code>NSCache</code>/<code>NSURLCache</code>/图片缓存）正常增长，或 <code>autoreleasepool</code> 未及时 pop（见 A-Q10）。用 <strong>Generations</strong> 判断"操作后应归零的那部分有没有归零"。</li>
+<li><code>NSTimer</code>、<code>CADisplayLink</code>、<code>NotificationCenter</code> block 观察、<code>WKWebView</code> messageHandler、<code>GCD</code> 延迟 block、单例缓存数组，都是 VC 之外的持有源。</li>
+<li><code>dealloc</code> 不执行也可能是<strong>被 autoreleasepool 延后释放</strong>，别急着加 <code>[weak self]</code>。</li>
+<li>闭包捕获的环在 Debug Memory Graph 里常显示为 <code>closure → self</code>，配合 <code>po</code> 与 <code>bt</code> 看捕获链。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么关联对象容易漏查？—— 它不在 ivar 列表里，工具需显式读 association map。② 线上怎么做？—— 轻量级方案：VC 消失后延迟检测 + 采样上报对象类名与持有链摘要，不引三方库。</p>
+</blockquote>
+<h4 id="a-q12--离屏渲染判据开销来源与不该优化的情况">A-Q12 · 离屏渲染：判据、开销来源与"不该优化"的情况</h4>
+<p><strong>触发条件（Instruments → Core Animation → Color Offscreen-Rendered Yellow）</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>操作</th>
+<th>为什么需要离屏</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>layer.<wbr>corner<wbr>Radius + masks<wbr>To<wbr>Bounds = true</code> 且有多层内容</td>
+<td>需先合成子层再统一裁剪</td>
+</tr>
+<tr>
+<td><code>layer.<wbr>shadow*</code> 无 <code>shadow<wbr>Path</code></td>
+<td>阴影要基于 layer 的 alpha 形状推算</td>
+</tr>
+<tr>
+<td><code>layer.<wbr>mask</code> / <code>layer.<wbr>masks<wbr>To<wbr>Bounds</code> 配合透明内容</td>
+<td>遮罩需要额外 buffer</td>
+</tr>
+<tr>
+<td><code>layer.<wbr>should<wbr>Rasterize = true</code></td>
+<td>主动光栅化缓存（也是离屏）</td>
+</tr>
+<tr>
+<td><code>group<wbr>Opacity = true</code> 且 <code>opacity &lt; 1</code></td>
+<td>子层先合成再整体应用透明度</td>
+</tr>
+<tr>
+<td><code>UIBlur<wbr>Effect</code> / <code>UIVisual<wbr>Effect<wbr>View</code></td>
+<td>多次模糊 + 合成</td>
+</tr>
+<tr>
+<td>自定义 <code>draw(in:<wbr>)</code> / <code>draw<wbr>Rect:</code></td>
+<td>CPU 离屏绘制（不是 GPU 离屏）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键代价</strong></p>
+<ol>
+<li>创建<strong>离屏缓冲区</strong>（额外显存，尺寸与 layer 相当）。</li>
+<li>上下文切换：从当前屏上合成流程切到离屏，完成后再切回（<code>glFlush</code>/命令缓冲切换）。</li>
+<li>结果若不能复用，每帧都要重做 → 掉帧；<strong>能复用时（光栅化缓存命中）反而更快</strong>。</li>
+</ol>
+<p><strong>可验证实验与修复</strong></p>
+<pre><code class="language-swift">// ① 阴影：给 shadowPath，避免系统逐帧推算形状
+v.layer.shadowPath = UIBezierPath(roundedRect: v.bounds, cornerRadius: 12).cgPath
+
+// ② 圆角：避免&quot;圆角 + 裁剪 + 多子层&quot;，改为预渲染图片或用 mask 层单独处理
+let mask = CAShapeLayer()
+mask.path = UIBezierPath(roundedRect: v.bounds, cornerRadius: 12).cgPath
+v.layer.mask = mask        // 注意同样离屏，但可控且可缓存
+
+// ③ 主动光栅化（适合内容不变、反复复用的复杂 layer）
+v.layer.shouldRasterize = true
+v.layer.rasterizationScale = UIScreen.main.scale   // 不设会模糊
+</code></pre>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li>单纯 <code>cornerRadius</code> <strong>不一定</strong>触发离屏：只设圆角、不裁剪内容（<code>masksToBounds = false</code>）、且 backgroundColor 无子层时，iOS 9+ 已优化为直接绘制。</li>
+<li><code>UIImageView</code> 设圆角 + <code>clipsToBounds</code> 的常见组合之所以慢，是因为还有子层与图片内容需要裁剪；用 CoreGraphics 预切圆角图更彻底。</li>
+<li><code>shouldRasterize</code> 缓存在内容变化时会失效并重绘，动态列表 cell 上滥用反而更慢；且缓存上限约为屏幕尺寸的 2.5 倍。</li>
+<li>真机验证为准：模拟器走的是 macOS 的渲染路径，黄色标记与真机不完全一致。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么 <code>shadowPath</code> 能消除离屏？—— 系统不再需要根据 alpha 通道计算阴影形状，可直接按路径绘制。② <code>drawRect:</code> 算离屏渲染吗？—— 算 CPU 侧的离屏绘制（backing store），优化方向是异步绘制而非 GPU 参数调整。</p>
+</blockquote>
+<h4 id="a-q13--卡顿监控三种采样原理各自的盲区">A-Q13 · 卡顿监控：三种采样原理各自的盲区</h4>
+<p><strong>方案一：RunLoop Observer（最经典）</strong></p>
+<pre><code class="language-swift">let obs = CFRunLoopObserverCreateWithHandler(nil,
+    CFRunLoopActivity.beforeSources.rawValue | CFRunLoopActivity.afterWaiting.rawValue |
+    CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in
+    // 记录状态机：beforeSources/afterWaiting 之间 = 处理事件+绘制的时间
+}
+CFRunLoopAddObserver(CFRunLoopGetMain(), obs!, .commonModes)
+// 子线程以 80ms 周期检查：若状态卡在 beforeSources 超过阈值 → 判定一次卡顿
+</code></pre>
+<p>盲区：主线程<strong>完全卡死</strong>时 RunLoop 停在某次迭代内，observer 不再触发 → 依赖子线程定时检查来补；无法区分"一次长任务"与"多次连续短任务累计"。</p>
+<p><strong>方案二：CADisplayLink 帧间隔</strong></p>
+<pre><code class="language-swift">@objc func tick(_ l: CADisplayLink) {
+    let dt = l.targetTimestamp - l.timestamp
+    if dt &gt; 0.0167 * 2 { recordHitch(dt) }     // 连续两帧预算 = hitch
+}
+</code></pre>
+<p>盲区：App 进后台/低电量模式（ProMotion 可变刷新率 60/120Hz）时基准会变，硬编码 16.7ms 会误报；建议用 <code>UIScreen.main.maximumFramesPerSecond</code> 或 <code>displayLink.targetTimestamp - displayLink.timestamp</code> 作为动态基准。</p>
+<p><strong>方案三：子线程 ping 主线程</strong></p>
+<pre><code class="language-swift">DispatchQueue.global().async {
+    while !cancelled {
+        let sem = DispatchSemaphore(value: 0)
+        DispatchQueue.main.async { sem.signal() }
+        if sem.wait(timeout: .now() + 0.05) == .timedOut { reportStack() }
+        Thread.sleep(forTimeInterval: 0.05)
+    }
+}
+</code></pre>
+<p>盲区：主线程繁忙时 <code>async</code> 的任务本身也排队，容易把"主线程忙"和"派发被延迟"混为一谈；抓取堆栈需 <code>thread_get_state</code> 或 <code>backtrace</code> 的异步信号安全实现。</p>
+<p><strong>抓栈与归因</strong></p>
+<ul>
+<li>卡顿发生时抓主线程调用栈（最好是<strong>连续多次采样</strong>取热点，单次栈说服力弱）。</li>
+<li>工具：Instruments → Time Profiler（勾选 "Record Waiting Threads"）、System Trace（看主线程被谁阻塞）、Animation Hitches（iOS 15+ 直接给 hitch 分类：pre-commit / commit / render）。</li>
+<li>MetricKit <code>MXHangsDiagnostic</code>（iOS 14+）能拿到系统判定的 hang 时长与栈，适合线上采样。</li>
+<li>上报策略：按设备/系统/页面聚合，只上报 &gt; 阈值（如 250ms）的事件 + 采样率控制，避免监控本身拖慢 App。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么卡顿阈值常取 250ms 而不是 16.7ms？—— 掉一帧用户几乎无感，250ms 接近"点击无响应"的主观阈值，且能大幅降低上报量。② 监控自身开销怎么控？—— observer 回调只写原子变量，抓栈与序列化放子线程，采样率按会话/设备分层。</p>
+</blockquote></div></details>
+<details class="q" id="a4-并发与锁q14q17"><summary><span class="qt">A.4 并发与锁（Q14~Q17）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q14--锁的选型性能语义与优先级反转">A-Q14 · 锁的选型：性能、语义与优先级反转</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锁</th>
+<th>类型</th>
+<th>递归</th>
+<th>等待方式</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OSSpin<wbr>Lock</code></td>
+<td>自旋</td>
+<td>否</td>
+<td>忙等</td>
+<td>iOS 10 弃用，优先级反转</td>
+</tr>
+<tr>
+<td><code>os_<wbr>unfair_<wbr>lock</code></td>
+<td>互斥</td>
+<td><strong>否</strong></td>
+<td>休眠</td>
+<td>替代 SpinLock，最快，不支持递归</td>
+</tr>
+<tr>
+<td><code>pthread_<wbr>mutex</code></td>
+<td>互斥</td>
+<td>可配</td>
+<td>休眠</td>
+<td>支持 <code>PTHREAD_<wbr>MUTEX_<wbr>RECURSIVE</code></td>
+</tr>
+<tr>
+<td><code>pthread_<wbr>rwlock</code></td>
+<td>读写</td>
+<td>否</td>
+<td>休眠</td>
+<td>读多写少</td>
+</tr>
+<tr>
+<td><code>NSLock</code> / <code>NSRecursive<wbr>Lock</code></td>
+<td>互斥封装</td>
+<td>后者支持</td>
+<td>休眠</td>
+<td>OC 对象，有消息发送开销</td>
+</tr>
+<tr>
+<td><code>NSCondition</code></td>
+<td>条件变量</td>
+<td>否</td>
+<td>休眠 + 信号</td>
+<td>生产者-消费者</td>
+</tr>
+<tr>
+<td><code>@synchronized(obj)</code></td>
+<td>递归互斥</td>
+<td><strong>是</strong></td>
+<td>休眠</td>
+<td>底层 <code>objc_<wbr>sync_<wbr>enter/<wbr>exit</code>，全局表按对象地址加锁</td>
+</tr>
+<tr>
+<td><code>dispatch_<wbr>semaphore</code></td>
+<td>信号量</td>
+<td>否</td>
+<td>休眠</td>
+<td>可跨队列，能控并发数</td>
+</tr>
+<tr>
+<td>串行队列 / <code>actor</code></td>
+<td>隔离</td>
+<td>—</td>
+<td>任务排队</td>
+<td>语义最清晰，推荐业务层使用</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong><code>@synchronized</code> 源码定位</strong>：<code>objc-sync.mm</code> 的 <code>objc_sync_enter/exit</code>，维护一张全局 <code>StripedMap&lt;SyncList&gt;</code>，每个 <code>SyncList</code> 按对象地址哈希挂 <code>SyncData</code>（内含 <code>recursive_mutex_t</code> + 递归计数 + 线程计数）。因此：</p>
+<ul>
+<li>传 <code>nil</code> 对象 → 不加锁（源码里直接返回成功），是隐蔽 bug。</li>
+<li>对短生命周期对象加 <code>@synchronized(self)</code>：对象释放后地址被复用，锁语义失效。</li>
+<li>全局哈希冲突会让不同对象落到同一个 <code>SyncList</code>，性能不如 <code>os_unfair_lock</code>。</li>
+</ul>
+<p><strong>可验证实验</strong></p>
+<pre><code class="language-swift">// 优先级反转复现思路：低优先级线程持锁做长任务，高优先级线程等锁
+// 用 os_unfair_lock 时高优先级线程会休眠并触发优先级继承；OSSpinLock 则忙等把 CPU 占满
+var lock = os_unfair_lock_s()
+os_unfair_lock_lock(&amp;lock); defer { os_unfair_lock_unlock(&amp;lock) }
+</code></pre>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li><code>os_unfair_lock</code> <strong>不是递归锁</strong>，同一线程重复 lock 会死锁；且必须与变量地址绑定，不能拷贝 <code>var lock</code> 后各锁各的（Swift struct 值语义会复制！应封装成 class 或用 <code>UnsafeMutablePointer</code> 分配）。</li>
+<li>锁的粒度要覆盖<strong>整个不变量操作</strong>，而不是每条语句；只给 getter/setter 加锁挡不住复合操作（见初级 A-Q04）。</li>
+<li><code>pthread_mutex</code> 需 <code>pthread_mutex_destroy</code>；<code>NSLock</code> 的 <code>lock/unlock</code> 必须配对，跨线程 unlock 是未定义行为。</li>
+<li>Swift Concurrency 下用 <code>actor</code> / <code>@MainActor</code> 表达隔离，比手写锁更能让编译器帮检查数据竞争。</li>
+</ul>
+<blockquote>
+<p>追问链：① 自旋锁为什么在移动端被淘汰？—— 单核/低优先级线程持锁时，高优先级线程忙等既浪费 CPU 又可能让持锁线程永远得不到调度。② <code>atomic</code> 属性和锁是什么关系？—— <code>atomic</code> 只在 getter/setter 内部用 runtime 级锁，业务复合操作仍需自己加锁。</p>
+</blockquote>
+<h4 id="a-q15--gcd-死锁的五种现场与规避清单">A-Q15 · GCD 死锁的五种现场与规避清单</h4>
+<pre><code class="language-swift">// ① 主线程 sync 到主队列（最常见）
+DispatchQueue.main.sync { }                    // ❌ 在 viewDidLoad 中必死锁
+
+// ② 串行队列内嵌 sync 到同一队列
+let q = DispatchQueue(label: &quot;serial&quot;)
+q.async { q.sync { print(&quot;never&quot;) } }          // ❌
+
+// ③ barrier 与 sync 互等
+let cq = DispatchQueue(label: &quot;concurrent&quot;, attributes: .concurrent)
+cq.async(flags: .barrier) { cq.sync { } }      // ❌ barrier 独占期间 sync 等待自己
+
+// ④ group.wait 阻塞的正是任务要回的队列
+let g = DispatchGroup(); g.enter()
+DispatchQueue.global().async { DispatchQueue.main.sync { g.leave() } }  // ❌ 若 main 正在 wait
+g.wait()
+
+// ⑤ semaphore 在主线程等待网络回调（回调也要回主线程）
+let s = DispatchSemaphore(value: 0)
+api.request { s.signal() }
+s.wait()                                       // ❌ 主线程被卡死，回调永远无法执行
+</code></pre>
+<p><strong>规避清单</strong></p>
+<ol>
+<li><code>sync</code> 只用于"读一个受串行队列保护的值"，且<strong>确认当前不在该队列</strong>（可用 <code>DispatchQueueSpecificKey</code> 做队列身份判断）。</li>
+<li>跨队列取值优先 <code>async + 回调</code> 或 <code>async/await</code>，不要用 <code>sync</code> 把异步伪装成同步。</li>
+<li>需要"等多个任务"用 <code>group.notify</code>，不要 <code>group.wait</code> 在主线程。</li>
+<li>用 <code>DispatchQueue.global().sync</code> 也不会死锁吗？—— 并发队列 <code>sync</code> 通常安全（不会互等同一串行任务），但会阻塞当前线程，主线程慎用。</li>
+<li><code>sync</code> 未必切换线程：GCD 可优化为在<strong>当前线程直接执行</strong>目标队列任务，因此"sync 到别的队列就一定不在主线程"是错误假设。</li>
+</ol>
+<p><strong>定位手段</strong>：卡死时暂停 Xcode，<code>bt</code> 看主线程是否停在 <code>dispatch_sync</code> / <code>_dispatch_sync_f_slow</code> / <code>semaphore_wait_trap</code>；配合 <code>debug swift</code> 队列标签（<code>DispatchQueue.setSpecific</code>）打印当前队列名。</p>
+<blockquote>
+<p>追问链：① <code>DispatchQueue.sync</code> 为什么可能就地执行？—— libdispatch 有 <code>DISPATCH_SYNC</code> 快路径优化，若目标队列空闲且线程合适会直接调用 block。② <code>async(flags: .barrier)</code> 在全局队列上有效吗？—— 无效，只对自建并发队列生效（系统共享队列无法独占）。</p>
+</blockquote>
+<h4 id="a-q16--nsoperationqueue底层也是-gcd但多了状态机">A-Q16 · NSOperationQueue：底层也是 GCD，但多了"状态机"</h4>
+<p><strong>源码/语义定位</strong></p>
+<ul>
+<li><code>Operation</code> 是<strong>状态机</strong>：<code>isReady → isExecuting → isFinished</code>，状态由 KVO 通知驱动队列调度（这也是早期 NSOperation 与 KVO 深度绑定的原因）。</li>
+<li><code>OperationQueue</code> 底层用 GCD 的全局队列按 <code>qualityOfService</code> 分发；<code>maxConcurrentOperationCount = 1</code> 得到串行语义。</li>
+<li><code>cancel()</code> 只置 <code>isCancelled</code> 标志，<strong>协作式取消</strong>：自定义 Operation 的 <code>main</code> 必须自己检查 <code>isCancelled</code> 并提前返回，否则任务照跑完。</li>
+<li>非并发 Operation 只需覆写 <code>main</code>；要异步并发（<code>asynchronous = true</code>）必须覆写 <code>start</code>，自己管理 <code>isExecuting/isFinished</code> 的 KVO 通知，否则队列认为任务瞬间结束、并发失控。</li>
+<li><code>addDependency(op)</code> 让 B 在 A 的 <code>isFinished</code> 后才 ready；依赖<strong>跨队列也生效</strong>，但循环依赖会永久卡死（无编译期检查）。</li>
+</ul>
+<p><strong>可验证实验</strong></p>
+<pre><code class="language-swift">final class AKFetchOp: Operation {
+    override func main() {
+        guard !isCancelled else { return }          // ① 入口检查
+        let a = step1()
+        guard !isCancelled else { return }          // ② 长任务中间检查
+        step2(a)
+    }
+}
+let q = OperationQueue(); q.maxConcurrentOperationCount = 3
+q.addOperation(AKFetchOp())
+</code></pre>
+<p><strong>选型对照</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>需求</th>
+<th>选 GCD</th>
+<th>选 OperationQueue</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>一次性异步派发 / 定时器 / group</td>
+<td>✅</td>
+<td>过重</td>
+</tr>
+<tr>
+<td>需要取消、暂停（<code>is<wbr>Suspended</code>）、依赖关系</td>
+<td>难</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>需要限制并发数</td>
+<td>semaphore（易误用）</td>
+<td><code>max<wbr>Concurrent<wbr>Operation<wbr>Count</code> ✅</td>
+</tr>
+<tr>
+<td>任务本身要封装状态、复用、可观察</td>
+<td>不适合</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Swift Concurrency 新项目</td>
+<td><code>Task<wbr>Group</code> / <code>async let</code></td>
+<td>老代码兼容</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li><code>isSuspended = true</code> 只影响<strong>尚未开始</strong>的任务，正在执行的不暂停。</li>
+<li><code>waitUntilAllOperationsAreFinished</code> 会阻塞调用线程，主线程禁用；用 <code>addBarrierBlock</code> 或 <code>progress</code> 替代。</li>
+<li>已经 <code>isFinished</code> 的 Operation 不能再次加入队列；要重跑必须新建实例。</li>
+</ul>
+<blockquote>
+<p>追问链：① Operation 的取消为什么叫"协作式"？—— GCD 没有抢占式终止线程的能力，强行杀线程会破坏锁与内存状态。② Swift Concurrency 的 <code>Task.cancel()</code> 一样吗？—— 同样协作式，需 <code>Task.checkCancellation()</code> 或 <code>Task.isCancelled</code> 配合，且 <code>async let</code>/TaskGroup 会自动传播取消。</p>
+</blockquote>
+<h4 id="a-q17--线程爆炸成因量化与治理路径">A-Q17 · 线程爆炸：成因量化与治理路径</h4>
+<p><strong>成因链</strong></p>
+<ol>
+<li>大量 <code>dispatch_async</code> 到<strong>并发队列</strong>，每个 block 又因 I/O、锁、信号量而<strong>阻塞</strong>。</li>
+<li>libdispatch 发现"队列里还有任务、现有线程都阻塞"，于是向线程池申请新线程来维持并发度。</li>
+<li>新线程同样阻塞 → 继续创建，直到触达每个优先级队列的线程上限（经验值约 64 根/全局队列）。</li>
+<li>每根线程默认栈约 512KB（主线程 1MB），加上调度与上下文切换，内存与 CPU 同时恶化；主线程还可能因线程饥饿变卡。</li>
+</ol>
+<p><strong>典型触发代码</strong></p>
+<pre><code class="language-swift">// ❌ 1000 个任务里每个都同步等磁盘/网络
+for url in urls {
+    DispatchQueue.global().async {
+        let data = try! Data(contentsOf: url)     // 同步阻塞 I/O
+        semaphore.wait(); cache[url] = data; semaphore.signal()
+    }
+}
+</code></pre>
+<p><strong>治理路径</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层次</th>
+<th>手段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>限并发</td>
+<td><code>Operation<wbr>Queue.<wbr>max<wbr>Concurrent<wbr>Operation<wbr>Count = CPU 数×2</code>；或 <code>Task<wbr>Group</code> 天然受协作线程池限制</td>
+</tr>
+<tr>
+<td>去阻塞</td>
+<td>全部换成异步 API（<code>URLSession</code>、GCD <code>Dispatch<wbr>IO</code>、<code>File<wbr>Handle</code> 异步读写）</td>
+</tr>
+<tr>
+<td>合并 I/O</td>
+<td>批量请求、数据库事务合并、预取与缓存，减少任务总数</td>
+</tr>
+<tr>
+<td>减少锁竞争</td>
+<td>缩小临界区、无锁数据结构、按 key 分片</td>
+</tr>
+<tr>
+<td>观测</td>
+<td>Xcode Debug Navigator 看线程数；Instruments → System Trace 看线程创建与阻塞事件；<code>thread_<wbr>info</code> 采样</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li><code>DispatchSemaphore(value: N)</code> 能限并发，但 <code>wait</code> 仍会阻塞线程；只用于"少量并发 + 不在主线程"的场合，别把它当通用限流。</li>
+<li><code>dispatch_apply</code> 在并发队列上会自动按 CPU 核数并行，比手写 for+async 更不容易爆线程。</li>
+<li>Swift Concurrency 的协作式线程池以<strong>核数</strong>为上限，且 <code>await</code> 会挂起而非阻塞线程，天然规避线程爆炸；但若在 <code>Task</code> 里调用同步阻塞 API（如 <code>Data(contentsOf:)</code>）仍会占住线程。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么"异步"不等于"不阻塞"？—— <code>async</code> 只解决调用方不等待，block 内部若做同步 I/O 仍占住线程。② 如何验证线程数已回落？—— Debug Navigator 线程列表 + <code>ps -M &lt;pid&gt;</code> 或 Instruments 的 Thread State 轨迹，观察治理前后峰值。</p>
+</blockquote></div></details>
+<details class="q" id="a5-网络与数据q18q20"><summary><span class="qt">A.5 网络与数据（Q18~Q20）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q18--http-缓存字段语义与-nsurlcache-落点">A-Q18 · HTTP 缓存：字段语义与 <code>NSURLCache</code> 落点</h4>
+<p><strong>响应头决策顺序</strong></p>
+<pre><code>Cache-Control: max-age=3600, public       → 新鲜期内直接用缓存，不发请求
+Cache-Control: no-cache                   → 可以存，但每次必须向服务端校验（≠ 不缓存）
+Cache-Control: no-store                   → 禁止任何存储（合规场景必用）
+Cache-Control: must-revalidate            → 过期后必须校验，不允许用陈旧副本
+Cache-Control: immutable                  → 新鲜期内连校验都不做（适合带 hash 的静态资源）
+ETag: &quot;v42&quot; / Last-Modified: ...          → 校验凭证；请求带 If-None-Match / If-Modified-Since
+Expires: &lt;HTTP-date&gt;                      → HTTP/1.0 遗留，被 max-age 覆盖
+Vary: Accept-Encoding, Accept-Language    → 缓存 key 的一部分
+</code></pre>
+<p><strong><code>NSURLCache</code> 落点</strong></p>
+<ul>
+<li>
+<p><code>URLSessionConfiguration.urlCache</code> / <code>URLCache.shared</code>；<code>requestCachePolicy</code> 决定策略：<br>
+<code>.useProtocolCachePolicy</code>（默认，遵循 HTTP 头）、<code>.reloadIgnoringLocalCacheData</code>（跳过本地缓存）、<code>.returnCacheDataElseLoad</code>（离线优先）、<code>.returnCacheDataDontLoad</code>（纯离线）。</p>
+</li>
+<li>
+<p><code>URLCache</code> 内存 + 磁盘双层，<code>diskCapacity</code> 满时按 LRU 清；<code>storeCachedResponse(_:for:)</code> 可手写缓存，<code>cachedResponse(for:)</code> 读。</p>
+</li>
+<li><code>URLSessionTask</code> 的 <code>willCacheSuggestedResponse</code>（<code>URLSessionDataDelegate</code>）里可改写/拒绝缓存，如给无缓存头的 H5 资源补 <code>Cache-Control</code>。</li>
+<li><code>URLProtocol</code> 可完全接管请求（mock、离线、自定义协议），但会<strong>绕过</strong>默认缓存链，需要自己实现。</li>
+</ul>
+<p><strong>可验证实验</strong></p>
+<pre><code class="language-swift">let cfg = URLSessionConfiguration.default
+cfg.requestCachePolicy = .useProtocolCachePolicy
+cfg.urlCache = URLCache(memoryCapacity: 20 * 1024 * 1024, diskCapacity: 100 * 1024 * 1024)
+let session = URLSession(configuration: cfg)
+let (data, resp) = try await session.data(for: req)
+if let http = resp as? HTTPURLResponse {
+    print(http.statusCode, http.allHeaderFields[&quot;Cache-Control&quot;] ?? &quot;-&quot;, http.allHeaderFields[&quot;ETag&quot;] ?? &quot;-&quot;)
+}
+// 第二次请求若命中缓存且未过期，抓包里看不到这次网络请求
+</code></pre>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li><code>304 Not Modified</code> 不算新响应：客户端复用本地 body，<code>NSURLCache</code> 会更新头部与新鲜期；业务层拿到的仍是 200 语义。</li>
+<li><code>POST</code> 响应默认不缓存（除非显式带 <code>Cache-Control</code> 且配 <code>Content-Location</code>），别指望 NSURLCache 缓存查询接口。</li>
+<li>后台 session / <code>ephemeral</code> configuration 不写磁盘缓存；App 被系统清理磁盘缓存后要能重新拉取。</li>
+<li>缓存 key 与业务 key 是两回事：带 token 的 URL 会因 token 变化击穿缓存，应剥离无关参数（<code>cacheKeyFilter</code>）。</li>
+</ul>
+<blockquote>
+<p>追问链：① <code>no-cache</code> 和 <code>no-store</code> 的区别？—— 前者允许存储但必须校验，后者完全禁止存储。② 为什么列表接口要显式 <code>reloadIgnoringLocalCacheData</code>？—— 服务端若误带 <code>max-age</code>，用户会看到过期数据，且排查时抓包看不到请求，极易误判。</p>
+</blockquote>
+<h4 id="a-q19--ssl-pinning从-didreceivechallenge-到轮换预案">A-Q19 · SSL Pinning：从 <code>didReceiveChallenge</code> 到轮换预案</h4>
+<p><strong>校验链路</strong></p>
+<ol>
+<li><code>URLSession</code> 收到 <code>NSURLAuthenticationMethodServerTrust</code> 挑战 → <code>URLSessionDelegate.urlSession(_:didReceive:completionHandler:)</code>。</li>
+<li>客户端先做<strong>系统默认校验</strong>：<code>SecTrustEvaluateWithError(trust, &amp;error)</code>（iOS 12+，替代 <code>SecTrustEvaluate</code>），确认链可信、域名匹配（<code>SecPolicyCreateSSL(true, hostname)</code>）、有效期。</li>
+<li>再做 Pinning：取证书链 <code>SecTrustCopyCertificateChain</code> 或公钥 <code>SecTrustCopyKey</code>，算 SHA-256，与内置的 pin 集合比对。</li>
+<li>通过 → <code>.useCredential(URLCredential(trust: trust))</code>；失败 → <code>.cancelAuthenticationChallenge()</code> 并上报。</li>
+</ol>
+<pre><code class="language-swift">func urlSession(_ s: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -&gt; Void) {
+    guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+          let trust = challenge.protectionSpace.serverTrust,
+          SecTrustEvaluateWithError(trust, &amp;err) else {
+        return completionHandler(.cancelAuthenticationChallenge, nil)
+    }
+    let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate] ?? []
+    let pins = AKPinStore.activePins               // 内置 + 远程下发
+    let matched = chain.contains { c in pins.contains(sha256(SecCertificateCopyData(c) as Data)) }
+    matched ? completionHandler(.useCredential, URLCredential(trust: trust))
+            : (AKPinStore.reportFailure(), completionHandler(.cancelAuthenticationChallenge, nil))
+}
+</code></pre>
+<p><strong>工程要点</strong></p>
+<ul>
+<li><strong>公钥 pin（SPKI SHA-256）优于整证书 pin</strong>：证书轮换不改变密钥时无需发版；但换密钥必须提前内置备用 pin。</li>
+<li>至少内置 2~3 个 pin（当前 + 备用 + 根/中间），并在证书轮换前几个版本先下发新 pin。</li>
+<li>必须有<strong>远程降级开关</strong>：pin 配置错误 = 全网请求失败，是比中间人更现实的事故；开关本身要走可信通道且最小化。</li>
+<li>ATS 已要求 TLS 1.2+ / 前向保密，Pinning 是额外收窄信任锚，不是替代证书校验。</li>
+<li>越狱环境可 hook <code>SecTrustEvaluate*</code> 绕过（如 SSL Kill Switch），必要时结合越狱检测与完整性校验，但要明确"客户端永远不可信，敏感判断放服务端"。</li>
+<li><code>WKWebView</code> 的挑战也走类似回调，但 <code>WKNavigationDelegate</code> 的 <code>didReceive challenge</code> 要单独处理，别只覆盖 <code>URLSession</code>。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么不能用 <code>NSAllowsArbitraryLoads</code> 顺带关掉 pin？—— ATS 例外与 pin 是两层；关 ATS 只是放宽系统策略，pin 仍会失败，且会削弱整体安全基线。② 证书过期但 pin 仍匹配会怎样？—— 系统校验先失败，pin 不会"救回"过期证书，必须换证书。</p>
+</blockquote>
+<h4 id="a-q20--图片加载框架架构以-sdwebimage-为例画一遍">A-Q20 · 图片加载框架架构：以 SDWebImage 为例画一遍</h4>
+<p><strong>分层链路</strong></p>
+<pre><code>UIImageView.sd_setImage(with:options:progress:completed:)
+  → sd_cancelCurrentImageLoad()                // 复用 cell 时取消上一次
+  → SDWebImageManager.loadImage(with:context:progress:completed:)
+      → SDImageCache.queryImage(forKey:options:context:)   // memory(SDMemoryCache) → disk(SDDiskCache) → 解码
+      → 命中：回调主线程（可走 transformer / imageModifier）
+      → 未命中：SDWebImageDownloader.downloadImage(...)
+          → SDWebImageDownloaderOperation (NSOperation + URLSessionDataTask)
+          → SDImageCodersManager.decode (PNG/JPEG/WebP/HEIF/动图)
+          → SDImageCache.store (内存 + 磁盘，可只存内存)
+      → SDWebImageManager 回主线程 setImage（transition / placeholder 处理）
+</code></pre>
+<p><strong>关键设计点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>点</th>
+<th>做法</th>
+<th>为什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>缓存 key</td>
+<td><code>cache<wbr>Key<wbr>Filter(url)</code>，默认 URL 绝对字符串</td>
+<td>去掉动态参数、支持按尺寸/裁剪器加后缀</td>
+</tr>
+<tr>
+<td>复用防串图</td>
+<td>每次 setImage 先取消关联的上一次 operation</td>
+<td>cell 复用后旧回调不能覆盖新图</td>
+</tr>
+<tr>
+<td>主线程解码</td>
+<td>后台 <code>decoded<wbr>Image<wbr>With<wbr>Image</code> 强制解码/降采样</td>
+<td>避免首次显示时主线程解码卡顿</td>
+</tr>
+<tr>
+<td>内存缓存</td>
+<td><code>NSCache</code> 子类 + 弱引用表 / <code>did<wbr>Receive<wbr>Memory<wbr>Warning</code> 清理</td>
+<td>控制峰值，系统告警时主动降级</td>
+</tr>
+<tr>
+<td>磁盘缓存</td>
+<td>按 key 哈希分目录 + 过期/容量 LRU</td>
+<td>避免单目录文件过多、支持启动清理</td>
+</tr>
+<tr>
+<td>动图</td>
+<td><code>SDAnimated<wbr>Image</code> + <code>SDAnimated<wbr>Image<wbr>View</code> 按帧解码</td>
+<td>避免把所有帧一次性解到内存</td>
+</tr>
+<tr>
+<td>取消</td>
+<td>Operation <code>cancel</code> + <code>URLSession<wbr>Task.<wbr>cancel</code></td>
+<td>快速滑动时省流量与 CPU</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可验证实验</strong></p>
+<pre><code class="language-swift">imageView.sd_setImage(with: url, placeholderImage: nil, options: [.retryFailed, .scaleDownLargeImages]) { img, err, type, _ in
+    print(&quot;from:&quot;, type == .memory ? &quot;memory&quot; : type == .disk ? &quot;disk&quot; : &quot;network&quot;, err ?? &quot;&quot;)
+}
+// 连续 20 次快速滑动打印 type，验证 memory 命中与取消是否生效
+</code></pre>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li><code>.retryFailed</code> 会把失败 URL 加入黑名单后再重试，配合 <code>.refreshCached</code> 与服务端 <code>ETag</code> 才能正确处理"图片内容更新但 URL 不变"。</li>
+<li>大图必须 <code>.scaleDownLargeImages</code> 或自己 <code>CGImageSourceCreateThumbnailAtIndex</code> 降采样；<code>UIImage</code> 的 <code>size</code> 小不代表解码后内存小。</li>
+<li>缓存清理要在启动/后台/告警时分级做，别每次进页面 <code>clearMemory</code>（会把热门图全部打回磁盘）。</li>
+<li>自己封一层：业务只依赖协议 <code>AKImageLoading</code>，便于换库（Kingfisher/Nuke）或测试时注入 fake。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么 <code>URLSession</code> 已经有 <code>NSURLCache</code> 还要自己做图片缓存？—— 需要按业务 key、按尺寸、按裁剪结果缓存，且要控制解码后的位图内存，系统缓存只管原始 HTTP 响应。② cell 复用串图的根因？—— 异步回调持有旧 cell 或没校验模型标识，与框架无关，业务层要在回调里比对 <code>model.imageURL</code>。</p>
+</blockquote></div></details>
+<details class="q" id="a6-架构与工程化q21q30"><summary><span class="qt">A.6 架构与工程化（Q21~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q21--json-转模型慢在哪一层怎么量">A-Q21 · JSON 转模型：慢在哪一层，怎么量</h4>
+<p><strong>三层开销拆解</strong></p>
+<ol>
+<li><strong>解析层</strong>：<code>NSJSONSerialization</code> / <code>JSONDecoder</code> 把 bytes → <code>NSDictionary/NSArray</code>，与数据量和嵌套深度成正比；Apple 平台上 <code>JSONDecoder</code> 底层仍走 <code>NSJSONSerialization</code> 的解析路径。</li>
+<li><strong>元数据层</strong>：反射类名、属性列表、<code>CodingKeys</code>、类型转换规则——YYModel 把 <code>_YYClassInfo</code> / <code>_YYModelPropertyMeta</code> <strong>按类缓存</strong>，Codable 的 <code>init(from:)</code> 由编译器静态生成，缓存成本更低。</li>
+<li><strong>赋值层</strong>：KVC（<code>setValue:forKey:</code>）走字符串查找 + 消息发送，最慢；YYModel 用缓存的 setter IMP 或 <code>object_setIvar</code> 直接写内存，Codable 直接给属性赋值。</li>
+</ol>
+<p><strong>可验证实验</strong></p>
+<pre><code class="language-swift">let start = CFAbsoluteTimeGetCurrent()
+for _ in 0..&lt;1000 { _ = try! JSONDecoder().decode(Feed.self, from: payload) }
+print(&quot;Codable 1000x: \(CFAbsoluteTimeGetCurrent() - start)s&quot;)
+// 对照：只做 NSJSONSerialization、只做 HandyJSON/YYModel，分别计时拆分各层开销
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>类型安全</th>
+<th>性能</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>手写 <code>dict["k"]</code></td>
+<td>无</td>
+<td>最快（不建模）</td>
+<td>NSNull / 类型错误全靠自己防</td>
+</tr>
+<tr>
+<td>YYModel</td>
+<td>弱（运行时）</td>
+<td>快</td>
+<td>依赖 OC runtime，Swift struct 不支持</td>
+</tr>
+<tr>
+<td><code>Codable</code></td>
+<td>强（编译期）</td>
+<td>中上</td>
+<td>缺字段/类型不符直接抛错，需自定义容错</td>
+</tr>
+<tr>
+<td>Swift 反射（Mirror）</td>
+<td>弱</td>
+<td>最慢</td>
+<td>每次遍历元数据，禁止用于高频路径</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li><code>Codable</code> 默认<strong>严格</strong>：服务端把 <code>Int</code> 下发给 <code>String</code> 属性会整体解码失败；线上要写 <code>@propertyWrapper</code> 做容错（如 <code>DefaultEmpty</code>、<code>StringOrInt</code>）或自定义 <code>init(from:)</code>，别靠 <code>try?</code> 吞掉全部错误。</li>
+<li><code>JSONDecoder.DateDecodingStrategy</code>、<code>keyDecodingStrategy = .convertFromSnakeCase</code> 能省掉大量 <code>CodingKeys</code> 样板代码，但会带来额外字符串处理。</li>
+<li>大列表（几千条）不要一次性全解：分页 + 后台线程解析 + 增量入库；解析放主线程必然掉帧。</li>
+<li><code>NSNull</code> 只在用 <code>JSONSerialization</code> 手解时出现（见初级 A-Q02），<code>Codable</code> 会把 <code>null</code> 映射为 <code>nil</code>。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么"缓存元信息"能带来数量级差异？—— <code>class_copyPropertyList</code> + 字符串匹配每次都要遍历 runtime 结构，缓存后赋值只剩一次函数调用。② <code>Codable</code> 能转 OC 类吗？—— 可以（NSObject 也能 conform），但编译器生成的 <code>init(from:)</code> 要求所有存储属性可解码，混合类型容易踩坑。</p>
+</blockquote>
+<h4 id="a-q22--mvvm-在-ios-上的四个真实坑">A-Q22 · MVVM 在 iOS 上的四个真实坑</h4>
+<p><strong>职责切分</strong>（先说清楚再谈坑）</p>
+<pre><code>View / VC：视图层级、生命周期、动画、事件转发（不写业务判断）
+ViewModel：状态 + 状态转换 + 输入校验（不 import UIKit，可被单测直接跑）
+Model / Service：网络、数据库、领域模型
+Coordinator / Router：页面跳转（把导航从 VC 里挪出去）
+</code></pre>
+<p><strong>四个坑</strong></p>
+<ol>
+<li><strong>绑定方式失控</strong>：KVO 要 <code>@objc dynamic</code>、闭包要手动解绑、Rx/Combine 要管 <code>AnyCancellable</code>；VM 被 View 强持有、闭包又捕获 View → 环。建议统一用 <code>@Published</code> + <code>sink</code>（<code>store(in:)</code>）或 <code>AsyncSequence</code>。</li>
+<li><strong>VM 变成第二个 VC</strong>：把 <code>UIViewController</code> 的跳转、弹窗、<code>UIAlertController</code> 塞进 VM，导致无法单测。判据：VM 里出现 <code>import UIKit</code> 就是信号。</li>
+<li><strong>状态二义</strong>：VC 本地变量与 VM 状态各存一份，异步回调回来只改其中一处。原则：<strong>单一数据源</strong>，View 只读 VM 的输出。</li>
+<li><strong>过度绑定</strong>：把每个 label 的每次变化都做成响应式流，调试时数据流难追踪。简单页面直接 <code>configure(with:)</code> 更清晰。</li>
+</ol>
+<p><strong>可验证实验</strong></p>
+<pre><code class="language-swift">@MainActor
+final class AKLoginVM: ObservableObject {
+    @Published private(set) var state: State = .idle
+    private let service: AKAuthServicing
+    init(service: AKAuthServicing) { self.service = service }
+    func login(_ name: String, _ pwd: String) async {
+        guard !name.isEmpty, !pwd.isEmpty else { state = .invalidInput; return }
+        state = .loading
+        do { state = .success(try await service.login(name, pwd)) }
+        catch { state = .failed(error.localizedDescription) }
+    }
+}
+// VC：sink state → render；测试：注入 MockService 直接 await vm.login 断言状态机
+</code></pre>
+<blockquote>
+<p>追问链：① MVVM 和 MVC 的本质差别是什么？—— 引入一个<strong>可测的、与 UIKit 无关的状态持有者</strong>，把"展示逻辑"从 VC 移出去。② 什么时候不该用 MVVM？—— 静态页、设置页、一次性的表单，引入绑定层的成本大于收益。</p>
+</blockquote>
+<h4 id="a-q23--组件化三种方案的取舍">A-Q23 · 组件化三种方案的取舍</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>代表</th>
+<th>通信方式</th>
+<th>优点</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>URL Router</td>
+<td>MGJRouter / 自研</td>
+<td><code>scheme:<wbr>/<wbr>/<wbr>module/<wbr>page?id=1</code> 注册表</td>
+<td>跨端统一、服务端可下发、页面跳转天然适配</td>
+<td>只传字符串、无编译期检查、参数类型靠约定、路由表易膨胀</td>
+</tr>
+<tr>
+<td>Target-Action（runtime）</td>
+<td>CTMediator</td>
+<td><code>perform<wbr>Target:<wbr>action:<wbr>params:</code> + Category 隔离</td>
+<td>模块零依赖、无需注册</td>
+<td>强依赖 OC runtime（<code>NSClass<wbr>From<wbr>String</code>），<strong>Swift 模块不友好</strong>、无类型检查</td>
+</tr>
+<tr>
+<td>Protocol / Service 注册</td>
+<td>BeeHive、Swinject 类</td>
+<td>接口层（API Module）声明协议，实现方注册，调用方 resolve</td>
+<td>编译期检查、可 mock、Swift 友好</td>
+<td>要维护接口模块与注册时机，启动注册有成本</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>推荐落地结构</strong></p>
+<pre><code>App（壳工程）
+ ├── API Module（纯协议 + 纯数据模型，零实现、零依赖）
+ ├── Biz Module A / B（依赖 API，互不依赖）
+ └── Service Module（注册实现：AKUserService → AKUserServicing）
+</code></pre>
+<ul>
+<li>依赖方向严格单向：Biz → API，App → 所有；<strong>禁止 Biz 互相引用</strong>，跨模块一律走协议或路由。</li>
+<li>注册时机：<code>didFinishLaunching</code> 分级注册（首屏需要的同步注册，其余懒加载），避免把 Service 塞进 <code>+load</code>（拖慢 pre-main）。</li>
+<li>资源隔离：每个组件自己的 <code>.bundle</code>，不要都塞 <code>mainBundle</code>；<code>Bundle(for: SomeClass.self)</code> 定位。</li>
+<li>数据类型：接口参数只用 Foundation 基础类型 / 定义在 API Module 的 DTO，避免把私有模型穿透模块边界。</li>
+<li>二进制化：源码/二进制切换用 <code>Podfile</code> 环境变量或 SPM 的 local package，CI 上要同时验证两种模式，否则"源码能编、二进制崩"。</li>
+</ul>
+<p><strong>可验证实验</strong>：写一条 CI 规则扫描 Biz Module 的 import，出现其它 Biz 模块名就失败；比人工 review 可靠。</p>
+<blockquote>
+<p>追问链：① 为什么 Swift 项目不选 Target-Action？—— Swift 类的反射需要 <code>@objc(名字)</code> + 继承 NSObject 且模块名参与符号名，反射字符串脆弱，泛型/值类型无法传参。② 路由表太大怎么治？—— 按域拆分注册、自动生成路由常量（脚本扫描注解）、下线时加"未注册"上报。</p>
+</blockquote>
+<h4 id="a-q24--依赖注入四种写法与容器边界">A-Q24 · 依赖注入：四种写法与容器边界</h4>
+<pre><code class="language-swift">// ① 构造器注入（首选）：依赖显式、不可变、编译期保证
+final class AKOrderVM { private let api: AKOrderAPI; init(api: AKOrderAPI) { self.api = api } }
+
+// ② 属性注入：适合 xib/Storyboard 创建的对象，用隐式解包标注
+var api: AKOrderAPI!
+
+// ③ 方法注入：只在这一次要用的依赖
+func export(using encoder: AKEncoding) { }
+
+// ④ Property Wrapper + Container（大型项目）
+@propertyWrapper struct Injected&lt;T&gt; {
+    let wrappedValue: T
+    init(_ keyPath: KeyPath&lt;AKContainer, T&gt;) { wrappedValue = AKContainer.shared[keyPath: keyPath] }
+}
+</code></pre>
+<p><strong>容器要解决的四件事</strong></p>
+<ol>
+<li><strong>注册与解析</strong>：<code>register(protocol) { Impl() }</code> → <code>resolve(AKAuthServicing.self)</code>；Swift 用泛型 + <code>ObjectIdentifier(Protocol.self)</code> 做 key。</li>
+<li><strong>生命周期</strong>：<code>transient</code>（每次新建）/ <code>container</code>（容器内单例）/ <code>graph</code>（本次解析图内共享）；别默认全单例，隐藏可变状态又会回到初级 A-Q29 的问题。</li>
+<li><strong>循环依赖</strong>：A 依赖 B、B 依赖 A → 构造器注入会编译期/运行时报错，这是<strong>好事</strong>；改为提取第三方协议或改单向依赖，不要用延迟 resolve 掩盖。</li>
+<li><strong>线程安全</strong>：注册表用串行队列或锁保护；解析发生在启动期可放宽，运行期频繁解析要考虑缓存。</li>
+</ol>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li>Service Locator（<code>AKContainer.shared.resolve()</code> 散落在业务代码里）是反模式：依赖又变隐藏了，且测试必须重置全局容器。原则：<strong>只在组合根（AppDelegate / SceneDelegate / Coordinator）解析</strong>。</li>
+<li>不要注入 <code>Date()</code>、<code>UUID()</code>、<code>UserDefaults.standard</code> 这类不确定源，注入 <code>Clock</code> / <code>IDGenerator</code> / <code>AKStoring</code> 协议（初级 A-Q29 已埋伏笔）。</li>
+<li>默认值注入（<code>init(api: AKOrderAPI = AKDefaultAPI())</code>）方便但也容易让测试漏掉 mock；测试工程里应禁用默认实现。</li>
+</ul>
+<blockquote>
+<p>追问链：① DI 和单例的根本冲突在哪？—— 单例把"谁创建、谁持有"隐含在类型内部，DI 把它显式化到组合根。② SwiftUI 的 <code>@Environment</code> 算 DI 吗？—— 算，沿视图层级传递的依赖注入，作用域由视图树决定。</p>
+</blockquote>
+<h4 id="a-q25--启动优化把-pre-main-和-post-main-分开量">A-Q25 · 启动优化：把 pre-main 和 post-main 分开量</h4>
+<p><strong>测量方法（先有数字再谈优化）</strong></p>
+<pre><code class="language-text">Environment Variables:
+DYLD_PRINT_STATISTICS=1           // dyld 各阶段耗时（iOS 15+ 用 DYLD_PRINT_STATISTICS_DETAILS）
+DYLD_PRINT_APIS=1                 // 谁在 dlopen
+OBJC_PRINT_LOAD_METHODS=1         // 哪些类/分类有 +load
+</code></pre>
+<ul>
+<li>pre-main 分段：<code>dylib loading time</code> → <code>rebase/binding time</code> → <code>ObjC setup time</code> → <code>initializer time</code> → <code>slowest intializers</code>。</li>
+<li>post-main 打点：<code>main</code> 入口 → <code>didFinishLaunching</code> 开始/结束 → 首屏 <code>viewDidAppear</code> → 首帧可交互；用 <code>os_signpost</code> 串起来（Time Profiler 里能对齐）。</li>
+<li>线上：Xcode Organizer 的 Launch Time Metric、MetricKit <code>MXAppLaunchMetric</code>（区分首次安装/冷启动/后台恢复），按设备与系统版本分位数看，别只看平均数。</li>
+<li>冷启动要求：先杀进程、清磁盘缓存预热差异，连续测 10 次取 P50/P90；热启动与冷启动分开统计。</li>
+</ul>
+<p><strong>优化清单（按收益排序）</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>手段</th>
+<th>注意</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>dyld</td>
+<td>减少动态库数量、合并 framework、改静态库</td>
+<td>动态库过多也会拉长 rebase/bind</td>
+</tr>
+<tr>
+<td>ObjC setup</td>
+<td>删 <code>+load</code>、减分类、减无用类（<code>_<wbr>_<wbr>objc_<wbr>classlist</code> 数量）</td>
+<td>用 <code>OBJC_<wbr>PRINT_<wbr>CLASS_<wbr>SETUP</code> 找异常类</td>
+</tr>
+<tr>
+<td>initializer</td>
+<td><code>_<wbr>_<wbr>attribute_<wbr>_<wbr>((constructor))</code>、C++ 静态构造改懒加载</td>
+<td>注意 Swift <code>static let</code> 也是懒加载初始化</td>
+</tr>
+<tr>
+<td>post-main</td>
+<td>任务分级：首屏必需同步、其余 <code>async</code> 到首帧后、非必需延迟到空闲</td>
+<td>别把所有 SDK init 都塞 <code>did<wbr>Finish<wbr>Launching</code></td>
+</tr>
+<tr>
+<td>首屏</td>
+<td>骨架屏、缓存上次数据、减少同步 I/O 与网络串行依赖</td>
+<td>首帧前禁止主线程写数据库/解大图</td>
+</tr>
+<tr>
+<td>Page Fault</td>
+<td>二进制重排（<code>order_<wbr>file</code> + 启动时符号收集）</td>
+<td>收益依赖具体 App，先量 <code>System Trace</code> 的 page fault</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>防劣化</strong>：CI 每次合入跑启动基线（同一机型、固定脚本），超阈值阻断；把 <code>+load</code> 数量、动态库数量作为静态检查项。</p>
+<p><strong>边界与易错</strong>：<code>__attribute__((constructor))</code> 里打点测不到 dyld 自身耗时；<code>didFinishLaunching</code> 结束 ≠ 用户可见，必须以首帧/可交互为终点。</p>
+<blockquote>
+<p>追问链：① 为什么 <code>+load</code> 对启动影响特别大？—— 它在 <code>load_images</code> 阶段同步执行且早于 main，任何耗时都直接计入 pre-main，还会触发其它类 realize。② 二进制重排为什么能提速？—— 把启动期函数聚到少量页，减少冷启动时缺页中断次数；要先收集真实启动符号，凭感觉排没有收益。</p>
+</blockquote>
+<h4 id="a-q26--崩溃分类与符号化从日志到代码行">A-Q26 · 崩溃分类与符号化：从日志到代码行</h4>
+<p><strong>崩溃类型对照</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>典型</th>
+<th>特征</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mach 异常</td>
+<td><code>EXC_<wbr>BAD_<wbr>ACCESS (SIGSEGV/<wbr>SIGBUS)</code></td>
+<td>野指针、对象释放后访问、Zombie 可复现</td>
+</tr>
+<tr>
+<td>Unix 信号</td>
+<td><code>SIGABRT</code>、<code>SIGILL</code>、<code>SIGFPE</code>、<code>SIGPIPE</code></td>
+<td>NSException 未捕获最终转 SIGABRT</td>
+</tr>
+<tr>
+<td>NSException</td>
+<td><code>unrecognized selector</code>、<code>NSRange<wbr>Exception</code>、<code>NSInternal<wbr>Inconsistency<wbr>Exception</code></td>
+<td>日志里有 <code>*** Terminating app due to uncaught exception</code> + reason</td>
+</tr>
+<tr>
+<td>Watchdog</td>
+<td><code>0x8badf00d</code></td>
+<td>启动/切后台/响应事件超时被系统杀</td>
+</tr>
+<tr>
+<td>Jetsam / OOM</td>
+<td>无 crash 日志，只有 <code>Jetsam<wbr>Event</code></td>
+<td>内存超限，需靠 APM 自采</td>
+</tr>
+<tr>
+<td>Swift 运行时</td>
+<td>强制解包 nil、数组越界、<code>try!</code></td>
+<td>栈里有 <code>_<wbr>swift_<wbr>runtime<wbr>Error</code> / <code>fatal error</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>符号化三要素</strong>：<code>dSYM</code>（含 DWARF）+ 对应二进制 <code>UUID</code> + 崩溃栈的 <code>load address / slide</code>。</p>
+<pre><code class="language-bash"># 校验 UUID 是否匹配（不匹配则符号化结果全是错的，且不会报错提示）
+dwarfdump --uuid MyApp.app.dSYM/Contents/Resources/DWARF/MyApp
+# 单行符号化：Binary Image 的 load address + 栈地址
+atos -arch arm64 -o MyApp.app.dSYM/Contents/Resources/DWARF/MyApp -l 0x1000e4000 0x1000f2abc
+# 整份 .crash 用 Xcode 的 symbolicatecrash（需对应 DeviceSupport 符号）
+</code></pre>
+<ul>
+<li>系统框架栈要本机有对应 iOS 版本的 DeviceSupport 才能符号化；自家代码只需 dSYM。</li>
+<li>Bitcode 时代需要 App Store 重新下载 dSYM（现已不强制 Bitcode，Xcode 14 起废弃）。</li>
+<li><code>__TEXT</code> 的 slide：栈地址减去 load address 得到<strong>在二进制内的偏移</strong>，再用 <code>atos -l</code> 反查；ASLR 使每次启动地址不同，别硬编码。</li>
+</ul>
+<p><strong>捕获端要点</strong></p>
+<ul>
+<li><code>NSSetUncaughtExceptionHandler</code> 只接 NSException；signal 用 <code>sigaction</code> + <code>sigaltstack</code>（栈溢出时备用栈），handler 里只能调用<strong>异步信号安全</strong>函数（<code>write</code>、<code>backtrace</code> 严格说不算，生产实现通常采集寄存器后写文件）。</li>
+<li>多 SDK 抢 handler：要保存并链式调用前一个 handler，否则互相覆盖导致崩溃漏报。</li>
+<li>崩溃日志写入必须原子且尽快（下次启动再上报），不要在崩溃时做网络请求或 Objective-C 消息发送。</li>
+<li>OOM 没有信号：靠 <code>applicationDidReceiveMemoryWarning</code>、<code>Jetsam</code> 前后台状态、内存曲线与页面栈做<strong>排除法</strong>归因。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么符号化后全是 <code>0x... + 数字</code> 没有函数名？—— dSYM 的 UUID 与崩溃二进制不匹配，或用了错误架构的 dSYM。② <code>SIGPIPE</code> 要不要忽略？—— 网络层常 <code>signal(SIGPIPE, SIG_IGN)</code> 并把写失败交给 API 错误返回，避免进程被默认信号终止。</p>
+</blockquote>
+<h4 id="a-q27--swift-派发用-sil-验证而不是背规则">A-Q27 · Swift 派发：用 SIL 验证而不是背规则</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>派发方式</th>
+<th>触发条件</th>
+<th>SIL 指令</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>直接派发（可内联）</td>
+<td>struct/enum 方法、<code>final</code>、<code>private</code>、协议扩展新增方法、WMO 推断出的 final</td>
+<td><code>function_<wbr>ref</code></td>
+</tr>
+<tr>
+<td>函数表派发（vtable）</td>
+<td>class 的非 final 方法、可被继承的实现</td>
+<td><code>class_<wbr>method</code></td>
+</tr>
+<tr>
+<td>Witness table</td>
+<td>协议要求的实现（existential / 泛型约束）</td>
+<td><code>witness_<wbr>method</code></td>
+</tr>
+<tr>
+<td>消息派发</td>
+<td><code>@objc dynamic</code>、<code>NSObject</code> 子类 extension、<code>@objc optional</code> 协议</td>
+<td><code>objc_<wbr>method</code> / <code>objc_<wbr>super_<wbr>method</code></td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="language-bash"># 亲眼看到派发方式（面试时能拿出这个命令很有说服力）
+xcrun swiftc -emit-silgen AKDemo.swift | grep -E &quot;function_ref|class_method|objc_method|witness_method&quot;
+</code></pre>
+<p><strong>修饰符的影响</strong></p>
+<ul>
+<li><code>final</code> / <code>private</code> / <code>static</code>：收敛到直接派发，编译器可内联（<strong>主要收益是内联而非省几条查表指令</strong>）。</li>
+<li><code>dynamic</code>：强制消息派发，KVO / swizzling / 动态替换的前提；可与 <code>@objc</code> 组合。</li>
+<li><code>@objc</code>：只暴露给 OC runtime，<strong>不保证</strong>消息派发；Swift 编译器仍可能用 vtable（除非加 <code>dynamic</code> 或 WMO 无法去虚拟化）。</li>
+<li><code>extension</code> 里的方法：默认静态派发（不能被子类覆写），这是"extension 里重写父类方法报错"的根因。</li>
+<li>WMO（Whole Module Optimization）能把同模块内未被覆写的 <code>internal</code> 方法推断为 final，Release 下比 Debug 更快。</li>
+</ul>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li><code>@objc</code> 类里的 Swift 属性要被 KVO 观察，必须 <code>@objc dynamic</code>，否则 <code>observe(\.keyPath)</code> 会崩或收不到通知。</li>
+<li><code>NSObjectProtocol</code> / <code>AnyObject</code> 存在类型（existential）调用协议方法走 witness table，装箱与动态调用有开销；泛型约束 <code>&lt;T: Protocol&gt;</code> 更利于特化。</li>
+<li>大量 <code>@objc dynamic</code> 会同时增加二进制 ObjC 元数据与启动期注册成本（与 A-Q25 联动）。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么 Swift 比 OC 快？—— 静态类型 + 值类型 + 直接派发/内联，让编译器能消除大量运行时查表与引用计数。② <code>dynamic</code> 会不会破坏性能？—— 单次调用影响很小，主要代价是失去内联机会，热路径要谨慎。</p>
+</blockquote>
+<h4 id="a-q28--可测试网络层用-urlprotocol-造一个确定性的世界">A-Q28 · 可测试网络层：用 <code>URLProtocol</code> 造一个确定性的世界</h4>
+<pre><code class="language-swift">final class AKMockURLProtocol: URLProtocol {
+    static var handler: ((URLRequest) throws -&gt; (Data, HTTPURLResponse))!
+    override class func canInit(with request: URLRequest) -&gt; Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -&gt; URLRequest { request }
+    override func startLoading() {
+        do {
+            let (data, resp) = try Self.handler(request)
+            client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocol(self, didFinishLoading())
+        } catch { client?.urlProtocol(self, didFailWithError: error) }
+    }
+    override func stopLoading() {}
+}
+
+// 测试配置：只在这个 session 生效，不污染全局
+let cfg = URLSessionConfiguration.ephemeral
+cfg.protocolClasses = [AKMockURLProtocol.self]
+let service = AKService(session: URLSession(configuration: cfg))
+</code></pre>
+<p><strong>分层设计</strong></p>
+<pre><code>AKEndpoint（只描述 method/path/query/body，纯值类型）
+AKRequestBuilder（签名、公共头、重试策略）
+AKTransport（协议：func data(for: URLRequest) async throws -&gt; (Data, URLResponse)）
+AKService（业务语义：解析、错误映射、缓存策略）
+</code></pre>
+<ul>
+<li>测试点：① 请求构造是否正确（method/header/body 断言）；② 状态码分支（401 刷新、429 退避、5xx 重试）；③ 解析容错（NSNull、类型错位）；④ 取消与超时；⑤ 缓存策略。</li>
+<li>错误注入要覆盖：无网络（<code>NSURLErrorNotConnectedToInternet</code>）、超时、TLS 失败、500、返回空 body、<code>Content-Type</code> 错误。</li>
+<li><strong>不要 sleep 等异步</strong>：用 <code>XCTestExpectation</code> 或 Swift Concurrency 的 <code>async</code> 测试方法；测试必须可重复、不依赖真实时钟。</li>
+<li><code>async/await</code> 下把 <code>AKTransport</code> 换成协议更简单：mock 直接 <code>return (data, resp)</code> 或 <code>throw</code>，不需要 URLProtocol 的回调编排。</li>
+</ul>
+<blockquote>
+<p>追问链：① <code>URLProtocol</code> 全局注册为什么危险？—— <code>URLProtocol.registerClass</code> 影响所有 session（含系统/三方 SDK），测试并行时会互相干扰。② 网络层该不该缓存？—— 缓存策略属于业务决策，放在 Service 层显式声明，别藏在 Transport 里。</p>
+</blockquote>
+<h4 id="a-q29--combine背压switchtolatest-与迁移">A-Q29 · Combine：背压、<code>switchToLatest</code> 与迁移</h4>
+<pre><code class="language-swift">// 搜索防抖：flatMap 会把旧请求的结果也混进来，switchToLatest 只保留最新
+$keyword
+    .removeDuplicates()
+    .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
+    .map { query in api.search(query).catch { _ in Just([]) }.eraseToAnyPublisher() }
+    .switchToLatest()
+    .receive(on: DispatchQueue.main)
+    .sink { [weak self] in self?.items = $0 }
+    .store(in: &amp;cancellables)
+</code></pre>
+<p><strong>核心机制</strong></p>
+<ul>
+<li><code>Publisher</code> 是<strong>值类型</strong>且默认冷：<code>sink</code>/<code>assign</code> 建立 <code>Subscription</code> 后才开始产出。</li>
+<li>背压：<code>Subscriber</code> 用 <code>request(_ demand:)</code> 声明要多少值，<code>Subscribers.Demand</code> 可 <code>.unlimited</code> 或 <code>.max(n)</code>；<code>PassthroughSubject</code> 无缓冲，超出 demand 的值可能被丢弃（取决于具体实现）。</li>
+<li><code>AnyCancellable</code> 是订阅生命周期令牌，<code>deinit</code> 自动 <code>cancel</code>；<code>@Published</code> 的 <code>$property</code> 返回 <code>Published.Publisher</code>，本质近似 <code>CurrentValueSubject</code>（会向新订阅者重放当前值）。</li>
+<li><code>Failure</code> 是<strong>关联类型</strong>：<code>Never</code> 的 publisher 永远不失败，<code>setFailureType(to:)</code> 才能与可能失败的流拼接；类型不匹配时编译器直接挡住。</li>
+<li><code>receive(on:)</code> 改下游调度、<code>subscribe(on:)</code> 改上游订阅/执行调度，二者常被混用；UI 绑定前必须 <code>receive(on: RunLoop.main)</code>。</li>
+</ul>
+<p><strong>与 RxSwift / Concurrency 对照</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th></th>
+<th>Combine</th>
+<th>RxSwift</th>
+<th>Swift Concurrency</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>背压</td>
+<td>有（Demand）</td>
+<td>无</td>
+<td>结构化（Task 挂起）</td>
+</tr>
+<tr>
+<td>类型化错误</td>
+<td>编译期 <code>Failure</code></td>
+<td>运行时 <code>Error</code></td>
+<td><code>throws</code></td>
+</tr>
+<tr>
+<td>平台</td>
+<td>仅 Apple</td>
+<td>跨平台（Linux）</td>
+<td>跨平台</td>
+</tr>
+<tr>
+<td>现状</td>
+<td>与 SwiftUI 深度集成</td>
+<td>存量项目</td>
+<td>新代码首选 <code>Async<wbr>Sequence</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>边界与易错</strong>：<code>assign(to:on:)</code> 对 <code>self</code> 是<strong>强引用</strong>，易造成环，用 <code>assign(to: &amp;$property)</code> 或 <code>sink { [weak self] }</code>；多个 <code>flatMap</code> 并发数不设上限会打爆请求量（<code>flatMap(maxPublishers:)</code>）。</p>
+<blockquote>
+<p>追问链：① <code>PassthroughSubject</code> 与 <code>CurrentValueSubject</code> 区别？—— 后者持有当前值并向新订阅者立即重放，前者只转发订阅之后的事件。② 什么时候该弃用 Combine？—— 新的一次性异步调用用 <code>async/await</code>，持续事件流才用 Combine / <code>AsyncSequence</code>。</p>
+</blockquote>
+<h4 id="a-q30--单测落地从-0-到能进-ci-的最小闭环">A-Q30 · 单测落地：从 0 到能进 CI 的最小闭环</h4>
+<pre><code class="language-swift">func test_login_withEmptyPassword_shouldNotCallService() async {
+    // Given
+    let mock = AKAuthServiceMock()
+    let vm = await AKLoginVM(service: mock)
+    // When
+    await vm.login(&quot;alice&quot;, &quot;&quot;)
+    // Then
+    XCTAssertEqual(mock.callCount, 0)
+    if case .invalidInput = await vm.state {} else { XCTFail(&quot;应为 invalidInput&quot;) }
+}
+</code></pre>
+<p><strong>测试替身术语</strong>（面试常考辨析）</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>名称</th>
+<th>作用</th>
+<th>是否断言行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Dummy</td>
+<td>只为填满参数，不被使用</td>
+<td>否</td>
+</tr>
+<tr>
+<td>Stub</td>
+<td>返回预设值</td>
+<td>否</td>
+</tr>
+<tr>
+<td>Spy</td>
+<td>记录调用（count / 参数）</td>
+<td>可</td>
+</tr>
+<tr>
+<td>Mock</td>
+<td>预设期望并验证交互</td>
+<td>是</td>
+</tr>
+<tr>
+<td>Fake</td>
+<td>简化但可工作的实现（内存数据库）</td>
+<td>否</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>落地顺序</strong></p>
+<ol>
+<li>抽出第一个纯函数 / ViewModel，写第一个 XCTest（先跑通流水线，别一上来定覆盖率指标）。</li>
+<li><code>xcodebuild test -scheme App -destination 'platform=iOS Simulator,name=iPhone 15' -enableCodeCoverage YES</code>。</li>
+<li><code>xcrun xccov view --report &lt;.xcresult&gt;</code> 出报告；CI 里对<strong>改动行</strong>设增量覆盖率门槛。</li>
+<li>关键路径覆盖率 &gt; 行覆盖率；用变异测试（改一行实现看是否有测试失败）检验测试有效性。</li>
+<li>防退化：Bug 修复必须附带回归测试，测试失败即阻断合入。</li>
+</ol>
+<p><strong>边界与易错</strong></p>
+<ul>
+<li>测试之间共享单例/UserDefaults/文件 → 顺序依赖、CI 随机失败；<code>setUp</code> 里重置、<code>tearDown</code> 里清理。</li>
+<li><code>@MainActor</code> 的 VM 在 Swift 5.9 下测试方法也要标 <code>@MainActor</code>，否则编译报隔离错误（或用 <code>await MainActor.run</code>）。</li>
+<li><code>XCTAssert</code> 只断言一件事、命名用 <code>test_条件_预期行为</code>；一个测试失败要能直接看出哪个行为坏了。</li>
+<li>快照测试对像素级变化敏感，字体/系统版本升级会批量失败，只用于关键页面且要基线版本化。</li>
+</ul>
+<blockquote>
+<p>追问链：① 覆盖率 90% 说明质量高吗？—— 不说明，断言缺失的"覆盖"毫无意义；看关键路径与缺陷逃逸率。② UI 自动化要不要全量做？—— 成本高、脆弱，只覆盖 3~5 条核心主流程（登录、下单、支付），其余靠单测与手工探索。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-b--补充高频题-20-道l2-边长考点"></a>附录 B · 补充高频题 20 道（L2 边长考点）</h2>
+<details class="q" id="b-q01-method-swizzling-的正确写法是什么为什么不能直接在分类-load-里-method_exchangeimplementations"><summary><span class="qt">B-Q01. Method Swizzling 的正确写法是什么？为什么不能直接在分类 +load 里 method_exchangeImplementations？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code> <strong>要点</strong>：① 用 <code>dispatch_once</code> 保证只交换一次（重复交换会换回来）；② 先 <code>class_addMethod</code> 尝试添加原实现，成功说明本类原本没有、方法来自父类，此时应 <code>class_replaceMethod</code> 替换分类实现，否则 <code>exchange</code> 会影响父类所有实例；③ 交换后调用"自己"要用<strong>交换后的 selector 名</strong>（<code>[self ak_swizzled_viewWillAppear:]</code>），不是原名，否则递归；④ <code>+load</code> 里做 swizzling 会拖慢 pre-main，新项目改用显式注册；⑤ Swift 方法要 <code>@objc dynamic</code> 才能被交换，纯 Swift 方法走 vtable 无法 hook。</p>
+<blockquote>
+<p>追问：多个 SDK 都 swizzle 同一个方法会怎样？—— 顺序决定 IMP 链，若有人没调原实现就会断链，排查要打印 <code>method_getImplementation</code> 链路。</p>
+</blockquote></div></details>
+<details class="q" id="b-q02-draw_-的调用链是什么为什么重写空-drawrect-也会拖慢性能"><summary><span class="qt">B-Q02. draw(_:) 的调用链是什么？为什么重写空 drawRect: 也会拖慢性能？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L2</code> <strong>要点</strong>：① <code>setNeedsDisplay</code> 标记 dirty → 下一次 <code>CATransaction commit</code> 的 display 阶段 → layer 的 delegate 回调 <code>drawLayer:inContext:</code> → UIView 调 <code>draw(_:)</code>；② 只要重写了 <code>draw(_:)</code>，系统就会为该 layer 分配 <strong>backing store</strong>（位图），即使方法体为空也占内存；③ <code>setNeedsDisplay</code> 只标脏不立刻画，<code>displayIfNeeded</code> 才强制同步；④ 画的内容由 CoreGraphics 写入 backing store，再上传给 RenderServer；⑤ 高性能替代：用 <code>CAShapeLayer</code> / 子 layer 组合，或异步绘制（Texture / <code>UIGraphicsImageRenderer</code> 后台生成图片）。</p>
+<blockquote>
+<p>追问：<code>setNeedsLayout</code> 与 <code>setNeedsDisplay</code> 区别？—— 前者触发 layout（布局），后者触发 display（重绘），两者都在下一次事务提交时才生效。</p>
+</blockquote></div></details>
+<details class="q" id="b-q03-auto-layout-的求解引擎是什么约束冲突时系统怎么恢复"><summary><span class="qt">B-Q03. Auto Layout 的求解引擎是什么？约束冲突时系统怎么&quot;恢复&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L2</code> <strong>要点</strong>：① UIKit 用 Cassowary 线性约束求解器（约束转成线性方程/不等式，目标函数最小化优先级违约）；② 每个约束带 priority，<code>.required</code> 违约不可接受，低优先级可被"打破"；③ 冲突日志 <code>Unable to simultaneously satisfy constraints</code> 会列出互斥约束与 <code>will attempt to recover by breaking constraint</code>；④ <code>UIView.noIntrinsicMetric</code> 表示无固有尺寸，Hugging/Compression 不起作用；⑤ 性能上约束是<strong>批量求解</strong>，视图越多方程越多，复杂 cell 可改手工布局或预排版。</p>
+<blockquote>
+<p>追问：<code>layoutIfNeeded</code> 与 <code>setNeedsLayout</code> 的区别？—— 前者立即同步求解（有开销），后者只是标脏等下一次布局周期。</p>
+</blockquote></div></details>
+<details class="q" id="b-q04-uigesturerecognizer-与-view-的-touches-事件谁先收到如何协调冲突"><summary><span class="qt">B-Q04. UIGestureRecognizer 与 view 的 touches 事件谁先收到？如何协调冲突？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L2</code> <strong>要点</strong>：① 手势识别器<strong>先于</strong> view 收到 touch，识别成功后默认 <code>cancelsTouchesInView = true</code> 给 view 发 <code>touchesCancelled</code>；② 设 <code>cancelsTouchesInView = false</code> 可让两者都收到；③ 用 <code>require(toFail:)</code> 建立优先级（双击失败后才认单击）；④ <code>gestureRecognizer(_:shouldRecognizeSimultaneouslyWith:)</code> 允许并存；⑤ <code>UIGestureRecognizerDelegate</code> 的 <code>shouldReceive touch</code> 可按区域/视图屏蔽（如 tableView 上不响应某个 pan）。</p>
+<blockquote>
+<p>追问：<code>UIScrollView</code> 自带 pan 与自定义 pan 冲突怎么解？—— 设依赖或实现同时识别代理，并在 <code>shouldReceive</code> 里按方向/区域过滤。</p>
+</blockquote></div></details>
+<details class="q" id="b-q05-uicollectionview-自定义-layout-要覆写哪些方法"><summary><span class="qt">B-Q05. UICollectionView 自定义 Layout 要覆写哪些方法？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L2</code> <strong>要点</strong>：① <code>prepare()</code> 预计算所有 item 的 <code>UICollectionViewLayoutAttributes</code> 并缓存；② <code>layoutAttributesForElements(in:)</code> 返回可见区域内的属性（用二分/区间索引，别遍历全部）；③ <code>layoutAttributesForItem(at:)</code> 单条查询；④ <code>collectionViewContentSize</code> 返回内容尺寸；⑤ <code>shouldInvalidateLayout(forBoundsChange:)</code> 决定是否随滚动重算；插入删除用 <code>initialLayoutAttributesForAppearingItem(at:)</code> 做动画。</p>
+<blockquote>
+<p>追问：为什么瀑布流必须预计算？—— 每次滚动都会问一次可见区域属性，现场计算会把滚动掉帧。</p>
+</blockquote></div></details>
+<details class="q" id="b-q06-uiviewcontroller-自定义转场需要实现哪几层"><summary><span class="qt">B-Q06. UIViewController 自定义转场需要实现哪几层？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L2</code> <strong>要点</strong>：① <code>transitioningDelegate</code> 提供 <code>UIViewControllerAnimatedTransitioning</code>（<code>transitionDuration</code> / <code>animateTransition</code>）；② <code>UIViewControllerContextTransitioning</code> 提供 <code>containerView</code>、<code>view(forKey:)</code>、<code>finalFrame(for:)</code>，结束时必须 <code>completeTransition(true)</code>；③ 交互转场用 <code>UIPercentDrivenInteractiveTransition</code> + <code>UIViewControllerInteractiveTransitioning</code>；④ <code>presentationController</code> 管理蒙层与尺寸（<code>UIPresentationController</code>）；⑤ 中断转场（iOS 10+）可用 <code>UIViewPropertyAnimator</code> 的 <code>fractionComplete</code> 驱动。</p>
+<blockquote>
+<p>追问：忘调 <code>completeTransition</code> 会怎样？—— 转场上下文不结束，界面卡在中间态且后续交互失效。</p>
+</blockquote></div></details>
+<details class="q" id="b-q07-wkwebview-与-js-通信的三种方式及内存坑"><summary><span class="qt">B-Q07. WKWebView 与 JS 通信的三种方式及内存坑？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D04</code> <code>L2</code> <strong>要点</strong>：① JS→原生：<code>WKScriptMessageHandler</code> + <code>add(_:name:)</code>，回调在<strong>主线程</strong>；② 原生→JS：<code>evaluateJavaScript(_:completionHandler:)</code>；③ 复杂双向：<code>WKURLSchemeHandler</code> 拦截自定义 scheme 或注入 bridge 脚本；④ <strong>循环引用</strong>：<code>WKUserContentController</code> 对 messageHandler 是强引用，VC 持有 webView → 环，需用弱代理（<code>WKWeakScriptMessageDelegate</code>）或在 <code>deinit</code> 里 <code>removeScriptMessageHandler(forName:)</code>；⑤ WKWebView 是独立进程，崩溃不会带走 App，但会白屏，需监听 <code>webViewWebContentProcessDidTerminate</code> 重建。</p>
+<blockquote>
+<p>追问：<code>UIWebView</code> 为什么被弃用？—— 与 App 同进程、内存与 JS 引擎老、性能差，iOS 12 起废弃。</p>
+</blockquote></div></details>
+<details class="q" id="b-q08-core-data-的线程约束是什么nsmanagedobjectcontext-怎么配"><summary><span class="qt">B-Q08. Core Data 的线程约束是什么？NSManagedObjectContext 怎么配？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code> <strong>要点</strong>：① <code>NSManagedObject</code> <strong>不是线程安全的</strong>，只能在所属 context 的队列里访问；② <code>mainQueueConcurrencyType</code> 用于 UI 绑定，<code>privateQueueConcurrencyType</code> 用于后台写入；③ 跨 context 传对象要用 <code>NSManagedObjectID</code>（不是对象本身），在目标 context 里 <code>object(with:)</code>；④ 父子 context（<code>parent</code>）适合"编辑可丢弃"的表单场景；⑤ 持久化协调器 <code>NSPersistentContainer</code> 的 <code>performBackgroundTask</code> 是后台写入的标准入口。</p>
+<blockquote>
+<p>追问：多线程同时写会怎样？—— 没有合并策略时会抛合并冲突，需设 <code>mergePolicy</code> 并监听 <code>NSManagedObjectContextDidSave</code> 合并变更。</p>
+</blockquote></div></details>
+<details class="q" id="b-q09-sqlite-事务与-wal-模式对-app-有什么意义"><summary><span class="qt">B-Q09. SQLite 事务与 WAL 模式对 App 有什么意义？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code> <strong>要点</strong>：① 默认每条 INSERT 都是一次事务（含 fsync），批量写入不包事务会极慢；② <code>BEGIN TRANSACTION ... COMMIT</code> 把上千次写合并为一次落盘；③ <code>PRAGMA journal_mode = WAL</code> 让读写不互相阻塞（读写并发），代价是产生 <code>-wal/-shm</code> 文件；④ <code>PRAGMA synchronous = NORMAL</code> 在 WAL 下兼顾安全与速度；⑤ 多线程访问要么串行队列 + 单连接，要么连接池 + WAL，别多线程共用一个裸连接。</p>
+<blockquote>
+<p>追问：为什么数据库文件要放 <code>Application Support</code> 而不是 <code>Caches</code>？—— 用户数据不能被系统清理；缓存型数据才放 Caches。</p>
+</blockquote></div></details>
+<details class="q" id="b-q10-后台下载background-urlsession的完整约束是什么"><summary><span class="qt">B-Q10. 后台下载（background URLSession）的完整约束是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D14</code> <code>D06</code> <code>L2</code> <strong>要点</strong>：① 必须用 <code>URLSessionConfiguration.background(withIdentifier:)</code>，且 identifier 全局唯一、每次启动用同一个重建 session；② 系统进程接管下载，App 被挂起/杀掉仍可继续；③ 完成后系统唤醒 App，调 <code>application(_:handleEventsForBackgroundURLSession:completionHandler:)</code>，必须保存 <code>completionHandler</code> 并在所有 delegate 回调结束后调用；④ 只支持 <code>downloadTask</code>/<code>uploadTask</code>（传文件），不支持 dataTask；⑤ <code>discretionary</code>、<code>allowsCellularAccess</code>、<code>timeoutIntervalForResource</code> 由系统按电量/网络调度，不能假设立即完成。</p>
+<blockquote>
+<p>追问：忘调 completionHandler 会怎样？—— 系统认为后台任务未处理完，可能降低后续后台唤醒配额甚至不再唤醒。</p>
+</blockquote></div></details>
+<details class="q" id="b-q11-app-extension-为什么更容易被杀内存上限大概多少"><summary><span class="qt">B-Q11. App Extension 为什么更容易被杀？内存上限大概多少？</span><span class="chev"></span></summary><div class="qb md"><p><code>D14</code> <code>D04</code> <code>L2</code> <strong>要点</strong>：① Extension 与宿主 App 是<strong>独立进程</strong>，内存限额远小于主 App（通知内容扩展通常几十 MB，具体随设备与系统变化）；② 在扩展里加载大图、用整个主 App 的 SDK 栈、做网络重试都容易触发 Jetsam；③ Extension 不能长期后台运行，也不能访问 <code>UIApplication.shared</code>；④ 共享数据靠 App Group（<code>UserDefaults(suiteName:)</code> / 共享容器 / 共享 SQLite）；⑤ 调试要选 Extension 的 scheme 并 attach 到宿主进程，Xcode 里独立看内存曲线。</p>
+<blockquote>
+<p>追问：为什么 Extension 里 <code>UIApplication.shared</code> 编译不过？—— 该 API 标了 <code>NS_EXTENSION_UNAVAILABLE</code>，扩展进程没有 UIApplication 实例。</p>
+</blockquote></div></details>
+<details class="q" id="b-q12-mach-o-里哪些段与启动包体积直接相关"><summary><span class="qt">B-Q12. Mach-O 里哪些段与启动、包体积直接相关？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D17</code> <code>L2</code> <strong>要点</strong>：① <code>__TEXT</code>（代码、只读常量，可共享、clean）、<code>__DATA</code>/<code>__DATA_CONST</code>（全局变量，dirty）、<code>__LINKEDIT</code>（符号表/签名/重定位信息）；② ObjC 元数据在 <code>__objc_classlist</code> / <code>__objc_catlist</code> / <code>__objc_const</code>，类与分类越多，rebase/bind 越慢；③ <code>__TEXT,__text</code> 是主代码段，二进制重排就是调整它的函数顺序；④ 工具：<code>otool -l</code>、<code>xcrun size</code>、<code>MachOView</code>、<code>jtool2</code>；⑤ 包体积看的是<strong>安装后/下载大小</strong>，<code>__TEXT</code> 与资源、Asset 压缩、<code>bitcode</code> 已废、<code>On-Demand Resources</code> 可延迟下载。</p>
+<blockquote>
+<p>追问：为什么删掉一个无用类也能提速启动？—— 少一个类就少一次 realize / method list 处理，也少一页需要 fixup 的数据。</p>
+</blockquote></div></details>
+<details class="q" id="b-q13-xcconfig-与-build-settings-该怎么管理"><summary><span class="qt">B-Q13. xcconfig 与 Build Settings 该怎么管理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 把 Debug/Release/企业包差异写进 <code>.xcconfig</code>（<code>GCC_PREPROCESSOR_DEFINITIONS</code>、<code>OTHER_SWIFT_FLAGS</code>、<code>PRODUCT_BUNDLE_IDENTIFIER</code> 等），避免在工程文件里手点；② <code>#include "Common.xcconfig"</code> 复用，<code>$(inherited)</code> 保留上层设置；③ <code>xcodebuild -showBuildSettings</code> 查看最终生效值（优先级：Target &gt; Project &gt; xcconfig &gt; 默认）；④ <code>pbxproj</code> 合并冲突是多人协作高频事故，配置外置能减少冲突面；⑤ 敏感值不要硬编码进 xcconfig，用 CI 注入 <code>-xcconfig</code> 或环境变量。</p>
+<blockquote>
+<p>追问：<code>$(inherited)</code> 漏写会怎样？—— 直接覆盖掉 Project 层的设置（如 <code>OTHER_LDFLAGS</code>），表现为"莫名其妙链接失败"。</p>
+</blockquote></div></details>
+<details class="q" id="b-q14-swift-与-oc-混编时objc-暴露的接口有哪些限制"><summary><span class="qt">B-Q14. Swift 与 OC 混编时，@objc 暴露的接口有哪些限制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code> <strong>要点</strong>：① 只有继承 <code>NSObject</code> 的类（或标 <code>@objc</code> 且可表示的类型）能被 OC 看到；② <code>struct</code>、泛型、元组、Swift 枚举（除整型 raw value）、<code>throws</code> 方法不能暴露；③ <code>Swift 方法名 → selector</code> 由参数标签生成，用 <code>@objc(名字)</code> 固定；④ <code>*-Swift.h</code> 是生成头文件，OC 里 import 它，Bridging Header 只管 Swift 用 OC；⑤ 混编接口尽量只用 <code>NSString</code>/<code>NSNumber</code>/<code>NSArray</code> 等基础类型，避免隐式桥接带来拷贝开销。</p>
+<blockquote>
+<p>追问：Swift 枚举想给 OC 用怎么办？—— 声明 <code>@objc enum AKState: Int</code> 且原始值为整型，关联值枚举无解，只能改成类/字典传值。</p>
+</blockquote></div></details>
+<details class="q" id="b-q15-os_unfair_lock-在-swift-里为什么容易写错怎么封一层"><summary><span class="qt">B-Q15. os_unfair_lock 在 Swift 里为什么容易写错？怎么封一层？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code> <strong>要点</strong>：① <code>os_unfair_lock</code> 是 C struct，Swift 里 <code>var lock</code> 按值语义可能被复制，锁的"地址"就变了；② 正确做法是分配到稳定内存（<code>UnsafeMutablePointer&lt;os_unfair_lock_s&gt;.allocate</code> + <code>initialize</code>），或封装成 class 持有指针；③ 非递归锁，同线程重入死锁；④ 用 <code>os_unfair_lock_trylock</code> 可避免阻塞但要处理失败路径；⑤ 更高层的选择：串行 <code>DispatchQueue</code> + <code>sync</code> 读、或 <code>actor</code>，让隔离由编译器保证。</p>
+<blockquote>
+<p>追问：Swift 6 严格并发下还能用锁保护可变状态吗？—— 可以，但要通过 <code>@unchecked Sendable</code> 显式承诺，并自己保证临界区完整，属于"把责任拿回来"。</p>
+</blockquote></div></details>
+<details class="q" id="b-q16-actor-与串行队列解决的是同一个问题吗"><summary><span class="qt">B-Q16. actor 与串行队列解决的是同一个问题吗？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code> <strong>要点</strong>：① 都做"状态隔离 + 串行访问"；② <code>actor</code> 的隔离由<strong>编译期检查</strong>（跨 actor 访问必须 <code>await</code>），串行队列靠纪律；③ <code>actor</code> 内部方法是可重入的（<code>await</code> 挂起期间别的任务可进入），所以"检查后使用"仍可能被插入修改，不能当事务用；④ <code>@MainActor</code> 是全局 actor，负责 UI 状态；⑤ 非 <code>Sendable</code> 类型跨 actor 传递在 Swift 6 严格模式下会编译报错，这是数据竞争防护的核心收益。</p>
+<blockquote>
+<p>追问：actor 可重入会造成什么经典 bug？—— <code>guard balance &gt;= amount</code> 后 <code>await</code> 扣款，挂起期间另一任务也通过检查，导致超支；要么把关键段做成同步，要么用状态机重检。</p>
+</blockquote></div></details>
+<details class="q" id="b-q17-如何定位某个属性被谁改了这类问题"><summary><span class="qt">B-Q17. 如何定位&quot;某个属性被谁改了&quot;这类问题？</span><span class="chev"></span></summary><div class="qb md"><p><code>D05</code> <code>D17</code> <code>L2</code> <strong>要点</strong>：① LLDB <code>watchpoint set variable self-&gt;_state</code>（或 <code>watchpoint set expression -- (int)&amp;self-&gt;_state</code>）在写入时断住；② 属性 setter 加符号断点 <code>breakpoint set -F '-[AKObj setState:]'</code>；③ 计算属性/直接改 ivar 会绕过 setter，用 KVO 观察不到，需结合内存断点；④ 打印 <code>bt</code> 与 <code>thread info</code> 拿到写入路径；⑤ Swift 属性可临时加 <code>didSet { print(Thread.callStackSymbols) }</code> 快速定位。</p>
+<blockquote>
+<p>追问：watchpoint 在优化后的 Release 包还能用吗？—— 变量可能被内联/寄存器化，需 <code>-Onone</code> 构建或改用符号断点 + 日志采样。</p>
+</blockquote></div></details>
+<details class="q" id="b-q18-弱网优化在客户端有哪些具体手段"><summary><span class="qt">B-Q18. 弱网优化在客户端有哪些具体手段？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code> <strong>要点</strong>：① 超时分级（连接 / 读取 / 整体），别用一个 60s 兜底；② 幂等请求有限重试 + 指数退避 + 抖动（避免惊群），非幂等绝不自动重试；③ 请求合并、预取、分页、差量同步；④ 离线缓存 + 乐观 UI（先展示本地态再回滚）；⑤ 按 <code>NWPathMonitor</code> 判断网络类型/是否走蜂窝，弱网时降图片质量、关预加载；⑥ QUIC/HTTP3、连接复用与 DNS 优化（HTTPDNS）属于协议层手段。</p>
+<blockquote>
+<p>追问：退避为什么要加随机抖动？—— 大量客户端在同一时刻重试会形成流量尖峰，把刚恢复的服务再打挂。</p>
+</blockquote></div></details>
+<details class="q" id="b-q19-线上部分用户崩溃本地复现不了排查路径是什么"><summary><span class="qt">B-Q19. 线上&quot;部分用户崩溃、本地复现不了&quot;，排查路径是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 先看聚合维度：系统版本、机型、App 版本、越狱、是否后台/前台、内存水位；② 符号化后看栈顶是自家代码还是系统/三方 SDK；③ 复现条件差异：低端机内存、iOS 版本 API 差异、64 位数据、地区/语言（RTL、日期格式）、账户数据（超长昵称、空字段）；④ 用 APM 的页面栈/日志回捞（崩溃前 N 秒用户行为）；⑤ 灰度 + 开关验证假设，优先做<strong>可回滚的兜底</strong>再找根因；⑥ 无法复现时靠埋点增强（在可疑分支加计数），下一版本带数据回来。</p>
+<blockquote>
+<p>追问：为什么"加个 try-catch 包住"不是好兜底？—— 掩盖状态不一致、后续可能二次崩，且 NSException 抛出后对象图已不可信；正确做法是修数据/判空 + 上报。</p>
+</blockquote></div></details>
+<details class="q" id="b-q20-组件化后如何避免编译越来越慢"><summary><span class="qt">B-Q20. 组件化后如何避免&quot;编译越来越慢&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 模块按依赖分层，改动只触发下游增量编译（依赖方向单向是关键）；② 稳定模块二进制化（预编译 framework/xcframework），CI 产出缓存；③ <code>xcodebuild -showBuildTimingSummary</code> / Build Timeline 找最慢阶段（Swift 类型检查、dSYM 生成、脚本阶段）；④ 控制 <code>OTHER_SWIFT_FLAGS</code>，复杂表达式拆分以缓解类型检查器超时；⑤ WMO 在 Release 开、Debug 关（保增量），脚本阶段（CocoaPods / SwiftLint）只在 CI 跑；⑥ 用 <code>xcbeautify</code> 输出 + 编译耗时看板做防劣化。</p>
+<blockquote>
+<p>追问：二进制化为什么反而可能拖慢调试？—— 断点进不去、符号不全、改一行源码要重新打二进制；常见做法是"本地开发源码、CI 与发布二进制"双模式。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-c--l2-排障手册面试现场可直接报命令"></a>附录 C · L2 排障手册（面试现场可直接报命令）</h2>
+<details class="q" id="c1-lldb-高频命令速查"><summary><span class="qt">C.1 LLDB 高频命令速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>目的</th>
+<th>命令</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>打印对象 / 基本值</td>
+<td><code>po obj</code> / <code>p (int)count</code></td>
+</tr>
+<tr>
+<td>运行时改值验证分支</td>
+<td><code>expr self.<wbr>state = 2</code></td>
+</tr>
+<tr>
+<td>看调用栈</td>
+<td><code>bt</code> / <code>bt all</code></td>
+</tr>
+<tr>
+<td>查符号对应地址</td>
+<td><code>image lookup -<wbr>rn "view<wbr>Will<wbr>Appear"</code></td>
+</tr>
+<tr>
+<td>断点到某方法</td>
+<td><code>br s -<wbr>n "-<wbr>[AKVC view<wbr>Did<wbr>Load]"</code></td>
+</tr>
+<tr>
+<td>条件断点</td>
+<td><code>br modify -<wbr>c "i == 42" &lt;bp号&gt;</code></td>
+</tr>
+<tr>
+<td>监视变量被改</td>
+<td><code>watchpoint set variable self-<wbr>&gt;_<wbr>state</code></td>
+</tr>
+<tr>
+<td>崩溃地址还原</td>
+<td><code>image lookup -<wbr>a 0x1000f2abc</code></td>
+</tr>
+<tr>
+<td>强制返回（跳过一段逻辑）</td>
+<td><code>thread return</code> / <code>thread jump -<wbr>-<wbr>by 1</code></td>
+</tr>
+<tr>
+<td>Swift 对象内存</td>
+<td><code>po with<wbr>Unsafe<wbr>Pointer(to: &amp;x) { $0 }</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-instruments-模板对照"><summary><span class="qt">C.2 Instruments 模板对照</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>首选模板</th>
+<th>看什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>掉帧 / 卡顿</td>
+<td>Animation Hitches、Time Profiler、System Trace</td>
+<td>hitch 类型、主线程热点、阻塞事件</td>
+</tr>
+<tr>
+<td>内存持续涨</td>
+<td>Allocations + Generations</td>
+<td>每次操作后未释放的对象</td>
+</tr>
+<tr>
+<td>泄漏</td>
+<td>Leaks / Debug Memory Graph</td>
+<td>引用环、持有链</td>
+</tr>
+<tr>
+<td>离屏渲染</td>
+<td>Core Animation（Color Offscreen-Rendered）</td>
+<td>黄色区域、帧耗时</td>
+</tr>
+<tr>
+<td>启动慢</td>
+<td>App Launch、Time Profiler、System Trace</td>
+<td>pre-main 分段、page fault</td>
+</tr>
+<tr>
+<td>耗电 / 后台唤醒</td>
+<td>Energy Log、System Trace</td>
+<td>网络与定位唤醒频次</td>
+</tr>
+<tr>
+<td>文件 I/O</td>
+<td>File Activity</td>
+<td>主线程同步读写</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c3-崩溃归因标准流程"><summary><span class="qt">C.3 崩溃归因标准流程</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>拿 <code>.crash</code> → 校验 dSYM <code>UUID</code> → 符号化（<code>atos</code> / <code>symbolicatecrash</code> / Xcode Organizer）。</li>
+<li>分类：Mach 异常 / NSException / watchdog <code>0x8badf00d</code> / Jetsam（无日志）/ Swift fatal error。</li>
+<li>聚合：按版本、机型、系统、页面栈分组，判断是<strong>新增回归</strong>还是历史存量。</li>
+<li>增强：崩溃前 N 秒日志回捞、页面栈、内存水位、网络状态。</li>
+<li>假设 → 灰度验证 → 开关兜底（可回滚）→ 根因修复 + 回归测试。</li>
+<li>复盘：写清"为什么没在测试/灰度发现"，把检查项加进 CI 或 checklist。</li>
+</ol></div></details>
+<details class="q" id="c4-二刷路径"><summary><span class="qt">C.4 二刷路径</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>附录 A 按 <code>A-Q01/Q02/Q08/Q10/Q14/Q26/Q27</code> 七题优先：它们分别是 Runtime、RunLoop、锁、崩溃、派发的"链条题"，L2 面试最常被要求完整画流程。</li>
+<li>每个源码结论配一条验证命令（<code>OBJC_PRINT_*</code>、<code>swiftc -emit-silgen</code>、<code>atos</code>），能报出命令就说明不是背的。</li>
+<li>附录 B 限时自答，<code>✗</code> 的题回到正文对应章节。</li>
+<li>达标后进入 <a href="s1-d01-f03.html">L3 高级</a>，把"怎么定位"升级成"怎么建体系、怎么定标准、怎么兜底"。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q07</td>
+<td>Runtime 深度</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q08~Q13</td>
+<td>RunLoop 与内存</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q14~Q17</td>
+<td>并发与锁</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q18~Q21</td>
+<td>网络与数据</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q22~Q30</td>
+<td>架构与工程化</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A</td>
+<td>逐题源码精讲 A-Q01~A-Q30</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B</td>
+<td>补充高频题 B-Q01~B-Q20</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C</td>
+<td>LLDB / Instruments / 崩溃归因手册</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>下一步：</strong> 达标后进入 <a href="s1-d01-f03.html">L3 高级</a>。</p></div>
+</section>
+<nav class="pager"><a href="s1-d01-f01.html"><i>上一篇</i><b>iOS 初级</b></a><a class="home" href="../s1/index.html">目录</a><a href="s1-d01-f03.html" class="nx"><i>下一篇</i><b>iOS 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>
