@@ -1,0 +1,1531 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>存储与网络进阶面试题库 · L3 高级（5 年以上）｜实战题库 · 实战题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s3/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">存储网络 高级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s3-d16-f01.html">存储网络_初级</a><a href="s3-d16-f01-2.html">存储网络_综合</a><a href="s3-d16-f02.html">存储网络_中级</a></div>
+<h1 class="pt">存储与网络进阶面试题库 · L3 高级（5 年以上）｜实战题库</h1>
+<div class="meta">实战题库 · 25 题</div>
+<div class="pre md"><blockquote>
+<p>25 题 ｜ 维度 <code>D06</code> ｜ 目标：复杂场景落地——亿级数据、全域容灾、同步协议、成本与效能治理<br>
+通过线：17/25</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 10 节 / 71 题</summary><nav><a href="#s1"><span>目录</span><i>25</i></a><a href="#s2"><span>附录 A · 25 题实战深化（体系落地 / 治理闭环 / 复盘）</span><i>3</i></a><a href="#s3"><span>附录 B · 20 道补充实战题（体系设计与治理判断）</span><i>20</i></a><a href="#s4"><span>附录 C · 治理资产模板</span><i>5</i></a><a href="#s5"><span>附录 D · 指标字典与评审清单</span><i>3</i></a><a href="#s6"><span>附录 E · 白板模板、成熟度自评与路径</span><i>5</i></a><a href="#s7"><span>附录 F · 十题面试实录（逐层追问）</span><i>10</i></a><a href="#s8"><span>附录 G · 20 条反直觉结论与常见误答</span></a><a href="#s9"><span>附录 H · 15 道快问快答</span></a><a href="#s10"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="目录"></a>目录</h2>
+<div class="md"><ul>
+<li>一、存储体系落地（Q01-Q08）</li>
+<li>二、网络体系落地（Q09-Q16）</li>
+<li>三、故障与治理（Q17-Q25）</li>
+</ul></div>
+<details class="q" id="落地亿级消息库的存储架构"><summary><span class="qn">Q01</span><span class="qt">落地&quot;亿级消息库&quot;的存储架构。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L3</code></p>
+<ul>
+<li>分层：活跃库（近 3 个月，索引齐全）+ 历史库（归档文件/压缩，按需查询）+ 服务端兜底（任意历史）</li>
+<li>写入：单写队列 + 批量事务（每 500 条）；WAL + checkpoint 策略调优</li>
+<li>查询：会话列表用覆盖索引 + 会话消息按 <code>conv_id, seq</code> 复合索引；搜索走 FTS5（预分词）</li>
+<li>清理：活跃库按时间滚动到历史库（后台任务 + 进度持久化 + 可中断）</li>
+<li>度量：写入 P99、会话打开 P90、库体积、滚动任务成功率</li>
+</ul>
+<blockquote>
+<p>追问：为什么"历史数据"不留在主库只加索引？—— 主库页数决定一切查询的 IO 下限；历史数据再便宜也是 IO 负担，物理分离让活跃数据永远在最优 IO 路径上。</p>
+</blockquote></div></details>
+<details class="q" id="设计全端同步引擎的落地架构"><summary><span class="qn">Q02</span><span class="qt">设计&quot;全端同步引擎&quot;的落地架构。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>组件：变更采集（DAO 层 hook）→ oplog 存储 → 调度器（按实体分片并行）→ 传输层（复用网络库）→ 冲突处理 → 水位管理</li>
+<li>服务端：变更日志（分区分段）、合并服务（opId 幂等 + 版本 CAS）、推送通知（变更广播）</li>
+<li>客户端循环：拉增量 → 合并 → 推队列 → 处理冲突 → 存水位；全程幂等可重入</li>
+<li>一致性等级按数据类型配置（余额强一致 / 列表最终一致）</li>
+<li>可观测：同步延迟分布、积压量、冲突率、对账漂移率</li>
+</ul>
+<blockquote>
+<p>追问：为什么"变更采集放 DAO hook"而不是业务代码手动上报？—— 手动上报必然遗漏（新代码忘了）；hook 层自动捕获所有写，保证 oplog 完整性——完备性靠机制不靠自觉。</p>
+</blockquote></div></details>
+<details class="q" id="落地端侧全量加密存储体系"><summary><span class="qn">Q03</span><span class="qt">落地端侧&quot;全量加密存储体系&quot;。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>密钥层次：KEK（安全区/生物识别保护）→ DEK（按数据域分）→ 数据</li>
+<li>分域加密：业务数据 SQLCipher、配置 MMKV 加密模式、文件 AES-GCM（每文件独立 DEK）</li>
+<li>登出链：清内存缓存 → 删 DEK（数据即废）→ 保留 KEK（下次登录重生成）</li>
+<li>换机：敏感数据不迁移（重新登录+服务端拉取）；用户创作数据走端云托管加密</li>
+<li>验证：越狱/Root 设备文件导出测试、备份提取测试</li>
+</ul>
+<blockquote>
+<p>追问：为什么"按数据域分 DEK"而不是全库一个密钥？—— 分域后：注销可只清用户域、不同域可不同轮换策略、单域密钥泄露不波及全库——密钥粒度对应安全边界。</p>
+</blockquote></div></details>
+<details class="q" id="落地弱网优化专项并量化收益"><summary><span class="qn">Q04</span><span class="qt">落地&quot;弱网优化&quot;专项并量化收益。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L3</code></p>
+<ul>
+<li>基线建立：分网络类型/运营商/地域的成功率与耗时分布（先看清现状）</li>
+<li>措施清单（按 ROI）：<ol>
+<li>图片裁切+WebP（流量 -40%+）</li>
+<li>HTTPDNS（DNS 失败率 -50%+）</li>
+<li>超时分级+幂等重试（成功率 +2~5pp）</li>
+<li>预连接/HTTP/2 复用（首屏 -200ms+）</li>
+<li>增量同步（弱网下传输量骤降）</li>
+</ol>
+</li>
+<li>验证方法：灰度 A/B（措施开关独立），弱网分组指标对比</li>
+<li>汇报口径：弱网用户成功率提升、首屏 P90 下降、人均流量下降</li>
+</ul>
+<blockquote>
+<p>追问：为什么弱网优化必须"分组 A/B"而不能只看总体？—— 措施主要影响弱网人群（占比小），总体指标被多数好网络用户稀释；按"弱网分组"对照才能证明因果。</p>
+</blockquote></div></details>
+<details class="q" id="设计并落地接口-sla体系"><summary><span class="qn">Q05</span><span class="qt">设计并落地&quot;接口 SLA&quot;体系。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L3</code></p>
+<ul>
+<li>SLO 定义（客户端视角）：核心接口成功率 ≥ 99%、P90 &lt; 800ms、首屏完成 &lt; 3s</li>
+<li>错误预算：月度失败配额（0.1% × 请求数）→ 消耗速率看板</li>
+<li>违约处理：错误预算耗尽 → 发布冻结（只修质量）——机制化的质量优先</li>
+<li>归因流程：SLO 违约 → 自动归因报告（阶段耗时/错误分布/版本 diff）</li>
+<li>例会：双周 SLO review（趋势 + 违约归因 + 行动项）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"错误预算耗尽冻结发布"要机制化？—— 口头约定"注意质量"没有约束力；预算机制把质量与发布节奏耦合，让"速度与质量"的权衡变成自动规则——SLO 不止是监控，是治理机制。</p>
+</blockquote></div></details>
+<details class="q" id="落地端侧搜索的高性能方案"><summary><span class="qn">Q06</span><span class="qt">落地&quot;端侧搜索&quot;的高性能方案。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L3</code></p>
+<ul>
+<li>选型决策树：数据量 &lt; 1 万 → 内存前缀树；1 万~百万 → FTS5 + 分词；更大/需要相关性 → 服务端搜索 + 本地缓存</li>
+<li>中文优化：预分词列（写入时分词）+ 拼音列（多路检索）</li>
+<li>性能保障：索引异步构建（进度可见）、增量更新（触发器）、搜索防抖（300ms）</li>
+<li>质量评估：召回抽测（人工标注）、Top 结果相关性</li>
+<li>度量：搜索 P90、索引体积、构建时间</li>
+</ul>
+<blockquote>
+<p>追问：为什么"拼音/多路检索"要在建索引时做而不是查询时转换？—— 查询时转换（关键词→拼音）无法处理"拼音前缀"反向匹配；写入时同时存原文与拼音索引，查询时多路并行——索引设计决定检索能力上限。</p>
+</blockquote></div></details>
+<details class="q" id="落地多机房容灾的客户端适配"><summary><span class="qn">Q07</span><span class="qt">落地&quot;多机房容灾&quot;的客户端适配。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>服务端能力假设：多机房部署、DNS/HTTPDNS 调度、机房健康状态接口</li>
+<li>客户端职责：<ol>
+<li>接入点列表管理（多机房入口 + 权重）</li>
+<li>探测与切换（健康检查失败 → 切备机房；恢复 → 回切）</li>
+<li>证书覆盖（各机房证书链都要验证通过）</li>
+<li>会话状态（切机房后 Token 是否有效——单点登录状态需同步）</li>
+</ol>
+</li>
+<li>演练：定期故障注入（屏蔽主机房域名）→ 验证自动切换时间与成功率</li>
+<li>度量：切换触发次数、切换耗时、切换期间成功率曲线</li>
+</ul>
+<blockquote>
+<p>追问：为什么"回切"也要设计？—— 主机房恢复后流量长期留在备机房（容量/合规/延迟都不对）；回切要渐变（按比例迁移）且用户无感——容灾不止"切过去"还有"回得来"。</p>
+</blockquote></div></details>
+<details class="q" id="落地流量成本专项治理"><summary><span class="qn">Q08</span><span class="qt">落地&quot;流量成本&quot;专项治理。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L3</code></p>
+<ul>
+<li>建账：CDN/带宽/回源流量按业务域拆分账单（不可归因的成本无法治理）</li>
+<li>Top 手段：图片裁切与格式升级（用户流量+CDN 双降）、回源优化（缓存命中率提升）、接口压缩与增量</li>
+<li>机制：新资源上线走"体积与流量评估"、大流量功能（视频）单独预算</li>
+<li>度量：月度成本趋势、单 DAU 成本、缓存命中率</li>
+<li>权衡决策：省流量的体验代价（清晰度/预取减少）按网络类型分级，不全局一刀切</li>
+</ul>
+<blockquote>
+<p>追问：为什么"缓存命中率"是成本指标而非性能指标？—— 每次未命中都是回源带宽成本（回源费数倍于边缘流量费）；命中率每提升 5pp 对应直接成本下降——把性能指标翻译成成本语言才能持续获得资源。</p>
+</blockquote></div></details>
+<details class="q" id="落地http3quic的灰度实践"><summary><span class="qn">Q09</span><span class="qt">落地&quot;HTTP/3（QUIC）&quot;的灰度实践。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>前置：CDN 支持、客户端引擎（Cronet/系统）、回落策略完备</li>
+<li>灰度步骤：内部白名单 → 1% 按用户 → 分运营商观察 → 逐步放量</li>
+<li>关键观测：UDP 可达性分布（运营商/企业网屏蔽）、回落耗时（QUIC 失败 → HTTP/2 的延迟必须 &lt; 直接 HTTP/2）、成功率、耗电</li>
+<li>意外发现处理：低端机 CPU 升高 → 机型白名单；UDP 限速网络 → 速率阈值回落</li>
+<li>决策数据：整体成功率/P90 对比决定全量或回退</li>
+</ul>
+<blockquote>
+<p>追问：为什么"回落耗时"是最容易被忽视的指标？—— QUIC 失败用户如果回落要 2s，比一开始就用 HTTP/2（200ms）更差；混合网络下"尝试失败再回落"的用户体验取决于回落速度——负收益人群是灰度的关键观察对象。</p>
+</blockquote></div></details>
+<details class="q" id="落地客户端反劫持体系"><summary><span class="qn">Q10</span><span class="qt">落地&quot;客户端反劫持&quot;体系。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>基础：全站 HTTPS + HSTS + Pinning（双 pin + 远程开关）</li>
+<li>检测：响应完整性校验（关键配置接口带签名）、异常证书统计（自签名/域不匹配上报）</li>
+<li>HTTPDNS：消除 DNS 劫持面</li>
+<li>处置链：检测到劫持 → 上报（运营商/区域聚合）→ 服务端切换接入点 → 高风险操作（支付）拒绝可疑通道</li>
+<li>度量：劫持率按运营商趋势、签名失败率、用户投诉关联分析</li>
+</ul>
+<blockquote>
+<p>追问：为什么"检测上报"比"阻断"更重要？—— 全量阻断会误伤合规代理与企业网络；检测上报积累劫持地图（谁在劫持哪段网络），支撑服务端侧精准处置——先看清敌情再决定动作。</p>
+</blockquote></div></details>
+<details class="q" id="落地数据同步的对账与修复体系"><summary><span class="qn">Q11</span><span class="qt">落地&quot;数据同步&quot;的对账与修复体系。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L3</code></p>
+<ul>
+<li>对账分级：<ul>
+<li>日检：行数对账（按类型，服务端下发计数）</li>
+<li>周检：分片哈希对账（id 分片）</li>
+<li>用户级：投诉触发全量比对</li>
+</ul>
+</li>
+<li>修复：差异项以服务端为准重建（幂等 upsert）；修复动作留痕（审计）</li>
+<li>指标：漂移率（差异行/总行）趋势、自动修复成功率</li>
+<li>预防闭环：每次对账发现的 bug 回溯同步链路 → 补测试用例</li>
+</ul>
+<blockquote>
+<p>追问：为什么"自动修复"也要留痕？—— 自动修复本身可能有 bug（错误覆盖本地数据）；留痕让修复可审计可撤销（备份差异记录），这是自动化修复的安全底线。</p>
+</blockquote></div></details>
+<details class="q" id="落地线上存储问题的应急响应机制"><summary><span class="qn">Q12</span><span class="qt">落地&quot;线上存储问题&quot;的应急响应机制。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L3</code></p>
+<ul>
+<li>场景分级：<ul>
+<li>S1：迁移失败大面积崩溃 → 开关回退迁移逻辑（降级旧库版本/只读模式）+ hotfix</li>
+<li>S2：数据库损坏率上升 → 定位根因（系统版本/机型/写入路径）→ 恢复流程加固</li>
+<li>S3：库体积膨胀投诉 → 紧急清理版本</li>
+</ul>
+</li>
+<li>通用准备：所有迁移/清理逻辑有远程开关、恢复工具（备份/重建）预置、数据上报（损坏/失败原因）</li>
+<li>复盘：每次事件产出"机制补丁"（不只修当下，防同类）</li>
+</ul>
+<blockquote>
+<p>追问：为什么迁移逻辑要"远程开关可回退"？—— 迁移失败无法靠发版止损（用户已在崩溃版本）；开关让"降级为旧逻辑"分钟级生效，是存储事故唯一快速的止血手段。</p>
+</blockquote></div></details>
+<details class="q" id="落地弱网实验室测试基建"><summary><span class="qn">Q13</span><span class="qt">落地&quot;弱网实验室&quot;（测试基建）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D16</code> <code>L3</code></p>
+<ul>
+<li>组成：可编程网络损伤（tc/专用设备）、真机矩阵（低端机优先）、自动化场景（脚本注入弱网档位）、指标采集（成功率/耗时/重试）</li>
+<li>场景库：六种弱网档位 + 网络切换脚本 + 服务端故障注入</li>
+<li>接入流程：核心链路版本发布前必跑弱网回归；新功能提测附带弱网用例</li>
+<li>度量：弱网问题拦截数（相比之前的线上发现数）</li>
+<li>ROI：线上弱网投诉/故障的下降对比投入</li>
+</ul>
+<blockquote>
+<p>追问：为什么弱网测试要"真机矩阵"优先低端机？—— 弱网影响与设备性能耦合（低端机解码/渲染更慢，超时行为不同）；用旗舰机测弱网会得出乐观结论——测试环境要与"最弱用户"对齐。</p>
+</blockquote></div></details>
+<details class="q" id="落地数据合规的端侧工程化"><summary><span class="qn">Q14</span><span class="qt">落地&quot;数据合规&quot;的端侧工程化。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>数据字典：字段级登记（来源/用途/存储位置/期限）——代码与文档双向链接（CI 校验新字段登记）</li>
+<li>删除链路：注销 → 服务端删除 → 本地清除（库/文件/SP/Keychain/WebView/剪贴板）→ 三方 SDK 清理 API → 验证清单</li>
+<li>最小化：采集开关（未同意不初始化采集 SDK）、字段按需（不上报多余字段）</li>
+<li>审计工具：设备上"我的数据"导出功能（JSON）、存储扫描报告（debug 面板）</li>
+<li>度量：注销删除完整率（自动化验证）、违规扫描拦截数</li>
+</ul>
+<blockquote>
+<p>追问：为什么数据字典要"CI 校验代码与登记一致"？—— 文档登记与代码实现必然漂移（新字段忘登记）；把"未登记字段的上报"变成 CI/运行时告警，合规才有执行机制。</p>
+</blockquote></div></details>
+<details class="q" id="落地网络库的版本升级与多版本共存"><summary><span class="qn">Q15</span><span class="qt">落地&quot;网络库&quot;的版本升级与多版本共存。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>挑战：网络库被全 App 依赖，升级风险面大；业务直接引用内部 API 导致无法替换</li>
+<li>解耦：业务只依赖"门面接口"（Request/Response/错误模型），引擎实现可替换</li>
+<li>升级流程：新引擎灰度（按业务接入）→ 双跑对比（成功率/耗时）→ 逐业务迁移 → 旧引擎下线</li>
+<li>兼容期：双引擎共存（包体积代价）+ 行为差异清单（重试/超时/缓存语义对齐）</li>
+<li>度量：迁移进度、双跑差异率、业务适配成本</li>
+</ul>
+<blockquote>
+<p>追问：为什么"行为差异清单"是升级的关键交付物？—— 引擎替换失败常因隐式行为不同（默认重试次数、Header 大小写、超时语义）；显式差异清单让业务自查，而不是等线上事故暴露。</p>
+</blockquote></div></details>
+<details class="q" id="落地端侧容量的长期治理机制"><summary><span class="qn">Q16</span><span class="qt">落地&quot;端侧容量&quot;的长期治理机制。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L3</code></p>
+<ul>
+<li>配额制：模块级容量配额（图片/视频/数据库/缓存），超配额自动清理并上报</li>
+<li>审批制：新增"持久存储"需求走评审（必要性/清理策略/配额）</li>
+<li>观测：人均占用分布（P50/P90/P99）、增长趋势、清理触发率</li>
+<li>用户工具：设置页存储明细 + 清理入口（分级：缓存/可重建/用户数据只展示不可自动清）</li>
+<li>目标：P90 占用稳定（增长曲线拉平）</li>
+</ul>
+<blockquote>
+<p>追问：为什么配额制要"超配额自动清理+上报"？—— 只有上限没有执行，配额就是文档；自动清理执行配额，上报暴露"谁在持续超支"——机制必须包含执行与反馈闭环。</p>
+</blockquote></div></details>
+<details class="q" id="复盘一次线上大面积接口失败事故"><summary><span class="qn">Q17</span><span class="qt">复盘一次&quot;线上大面积接口失败&quot;事故。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L3</code></p>
+<ul>
+<li>案例模板：背景（版本/时间）→ 时间线（监控发现→定位→止血→恢复）→ 根因（机制层）→ 改进行动</li>
+<li>典型案例：证书过期未续（全量 TLS 失败）<ul>
+<li>根因：证书无有效期监控 + 无提前轮换流程</li>
+<li>止损：临时切备用域名（不同证书）+ 服务端换证</li>
+<li>机制补丁：证书台账+60/30/7 天告警、证书轮换 SOP、备用接入点预置</li>
+</ul>
+</li>
+<li>沉淀：进 Runbook + 演练计划（模拟证书过期）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"机制补丁"要比"当下修复"更重要？—— 修当下只解决这次；机制补丁（监控/流程/预案）防同类；事故的投资回报在于机制层改变——复盘质量看"下次同类事故是否还会发生"。</p>
+</blockquote></div></details>
+<details class="q" id="复盘一次同步数据丢失事故"><summary><span class="qn">Q18</span><span class="qt">复盘一次&quot;同步数据丢失&quot;事故。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L3</code></p>
+<ul>
+<li>案例特征：用户草稿在切换设备后消失</li>
+<li>排查：oplog 中该操作从未成功推送（状态 pending 死信）→ 清理逻辑在同步失败时误删</li>
+<li>根因链：清理策略未排除 pending 数据 → 同步失败未告警 → 死信无用户可见提示（三层防线都缺）</li>
+<li>修复：清理排除 pending/死信、死信告警、用户可见的重试入口</li>
+<li>机制补丁：数据丢失类变更（清理/迁移）强制"同步状态感知"评审</li>
+</ul>
+<blockquote>
+<p>追问：为什么"三层防线都缺"比"一处 bug"更值得深挖？—— 单点 bug 是代码问题；三层全缺是设计缺失（从未把"数据丢失"当威胁建模）；复盘要回答"系统为什么允许这种组合存在"，否则只修表象。</p>
+</blockquote></div></details>
+<details class="q" id="落地存储与网络的效能专项降本提效"><summary><span class="qn">Q19</span><span class="qt">落地&quot;存储与网络&quot;的效能专项（降本提效）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D11</code> <code>L3</code></p>
+<ul>
+<li>提效：首屏接口聚合（请求数 -40%）、预取策略（页面打开即有数据）、连接预热</li>
+<li>降本：CDN 命中率提升（URL 规范化）、图片格式升级、接口增量（304/字段裁剪）</li>
+<li>度量：DAU 平均请求数、人均流量、CDN 成本曲线</li>
+<li>防回退：指标进月报，劣化自动告警（优化成果常被后续迭代悄悄侵蚀）</li>
+<li>组织：跨团队接口规范（新接口评审含体积/往返次数）</li>
+</ul>
+<blockquote>
+<p>追问：为什么优化成果会"被侵蚀"？—— 每个新功能都在加请求/加体积，无人为"总量"负责；监控告警把"总量"变成有人看守的指标，评审把约束前置——治理是持续过程不是一次性项目。</p>
+</blockquote></div></details>
+<details class="q" id="落地灰度期间的数据同步风险控制"><summary><span class="qn">Q20</span><span class="qt">落地&quot;灰度期间的数据同步&quot;风险控制。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>风险：新旧版本的同步协议/冲突策略不同 → 同一用户数据被两种逻辑交替处理</li>
+<li>控制：<ol>
+<li>协议版本协商（服务端返回支持的最低协议版本）</li>
+<li>schema 兼容（新字段可空、新状态可忽略）</li>
+<li>灰度期间禁用"破坏性变更"（新冲突策略先观察不生效）</li>
+<li>分组监控：灰度组的同步失败率/冲突率/数据丢失率 vs 对照组</li>
+</ol>
+</li>
+<li>回退：同步协议降级开关（新版本退回旧协议语义）</li>
+</ul>
+<blockquote>
+<p>追问：为什么灰度期要"禁用破坏性变更"？—— 灰度用户是"新旧逻辑混合体"（同账号多设备/回退用户）；破坏性变更在混合态下必然产生数据不一致——灰度验证的前提是变更可逆可观察。</p>
+</blockquote></div></details>
+<details class="q" id="落地证书全生命周期管理体系"><summary><span class="qn">Q21</span><span class="qt">落地&quot;证书全生命周期&quot;管理体系。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>台账：所有证书（HTTPS/推送/API 签名/mTLS）的指纹、有效期、用途、负责人</li>
+<li>自动化：有效期巡检（扫线上服务+App 内配置）、60/30/7 天多级告警、轮换 SOP</li>
+<li>客户端配合：Pinning 双 pin、过期前灰度新 pin、远程应急关闭</li>
+<li>演练：年度"证书过期演练"（模拟过期验证止血流程）</li>
+<li>度量：证书告警响应时长、轮换零事故率</li>
+</ul>
+<blockquote>
+<p>追问：为什么证书管理要"演练"？—— 轮换流程平时不执行，真过期时 SOP 可能是错的（文档过时）；演练验证流程与预案，把"纸面可用"变成"实战可用"——与灾备演练同构。</p>
+</blockquote></div></details>
+<details class="q" id="落地端侧数据的导出功能合规要求"><summary><span class="qn">Q22</span><span class="qt">落地&quot;端侧数据&quot;的导出功能（合规要求）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>范围：账号信息、业务数据、行为记录（分类导出）</li>
+<li>格式：JSON（机器可读）+ 摘要说明（字段含义）</li>
+<li>实现：服务端为主导出（全量权威）+ 端侧补充（本地草稿等端独有数据）</li>
+<li>安全：导出文件加密（用户验证后解密）、有效期、水印/审计</li>
+<li>边界：三方 SDK 数据导出（调其接口或说明获取渠道）</li>
+</ul>
+<blockquote>
+<p>追问：为什么导出要"服务端主导"？—— 端侧只有缓存/子集（可能陈旧或不完整）；服务端是事实源，导出的权威性与完整性由它保证——端侧导出只补充端独有数据。</p>
+</blockquote></div></details>
+<details class="q" id="落地网络质量的地域化运营看板"><summary><span class="qn">Q23</span><span class="qt">落地&quot;网络质量&quot;的地域化运营看板。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D11</code> <code>L3</code></p>
+<ul>
+<li>维度体系：省/市 × 运营商 × 网络类型 × 机型档位 × 接入点</li>
+<li>视图：成功率热力图（定位问题区域）、各维度 P90 排行、劫持/失败类型分布</li>
+<li>联动：异常区域 → 拨测验证 → 接入点调整/HTTPDNS 调度修正</li>
+<li>例会机制：周度看区域异常，月度看趋势</li>
+<li>价值实例：某省运营商 DNS 污染 → 该省强制 HTTPDNS → 成功率恢复</li>
+</ul>
+<blockquote>
+<p>追问：为什么维度要"到市级"？—— 运营商网络质量按地市差异极大（省级平均掩盖局部故障）；调度与排障的最小有效粒度决定"能否定位到具体接入点"——粒度不足的看板只能看不能查。</p>
+</blockquote></div></details>
+<details class="q" id="设计存储网络的架构评审清单adr-化"><summary><span class="qn">Q24</span><span class="qt">设计&quot;存储网络&quot;的架构评审清单（ADR 化）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>存储评审项：数据量预估与增长、索引设计、事务边界、迁移方案、清理策略、加密需求、备份策略、配额</li>
+<li>网络评审项：接口往返数、响应体积、超时重试策略、缓存策略、降级方案、监控埋点、灰度开关</li>
+<li>输出：ADR（决策+理由+替代方案）；清单是"必答题"防止遗漏</li>
+<li>机制：核心链路的设计文档必须过此清单（PR 模板/评审 checklist）</li>
+</ul>
+<blockquote>
+<p>追问：为什么清单要"ADR 化"而不只是 checklist？—— checklist 只保证"想过"，ADR 保存"为什么这样想"；半年后回溯时理由比结论有价值（约束可能变了结论要重推）——决策知识是复用资产。</p>
+</blockquote></div></details>
+<details class="q" id="制定存储与网络方向的下一年度技术规划"><summary><span class="qn">Q25</span><span class="qt">制定存储与网络方向的下一年度技术规划。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>现状盘点：指标基线（成功率/耗时/体积/成本）+ 债务清单（技术债/流程债）</li>
+<li>目标（量化）：核心指标提升 x%、成本降 y%、事故数降 z</li>
+<li>路线：季度主题（Q1 同步引擎重构 / Q2 弱网专项 / Q3 容灾演练体系 / Q4 成本治理）</li>
+<li>资源与风险：人力预估、依赖（服务端/CDN 方）、放弃条件（什么情况下调整方向）</li>
+<li>验收：每季度末对账（目标 vs 实际），滚动修订</li>
+</ul>
+<blockquote>
+<p>追问：为什么规划要带"放弃条件"？—— 无放弃条件的规划会为沉没成本坚持错误方向（迁移做一半发现不合适仍硬推）；事先定义"什么信号说明方向错了"，是理性规划与愿望清单的区别。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="附录-a--25-题实战深化体系落地--治理闭环--复盘"></a>附录 A · 25 题实战深化（体系落地 / 治理闭环 / 复盘）</h2>
+<div class="md"><blockquote>
+<p><strong>与正文的关系</strong>：正文 25 题给出"体系怎么搭、度量什么、追问方向"；本附录每题扩展为<strong>可交付的落地方案</strong>——扩展代码/命令、真实报错、量化判据、性能数字、踩坑清单、扩展场景。<br>
+<strong>覆盖分区</strong>：A.1 存储体系（Q01–Q08）、A.2 网络体系（Q09–Q16）、A.3 故障与治理（Q17–Q25）。</p>
+</blockquote></div>
+<details class="q" id="a1-存储体系落地q01--q08"><summary><span class="qt">A.1 存储体系落地（Q01 – Q08）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--亿级消息库架构深化">A-Q01 · 亿级消息库架构（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 分层：活跃库（近3月，索引齐全）+ 历史库（归档文件，按需查）+ 服务端兜底
+// 活跃库：conv_id, seq 复合索引；会话列表用覆盖索引
+@Query(&quot;SELECT * FROM msg WHERE conv_id=:c AND seq&lt;:before ORDER BY seq DESC LIMIT 50&quot;)
+suspend fun page(c: String, before: Long): List&lt;Msg&gt;
+// 滚动：按时间把 3 月前数据搬到历史库（后台 + 进度持久化 + 可中断）
+// 搜索：FTS5 预分词；写入单队列 + 每 500 条批量事务
+</code></pre>
+<p><strong>真实报错</strong>：主库膨胀到 GB 级后全表 <code>COUNT</code>/<code>ORDER BY</code> 超时；滚动任务中途被杀导致状态不一致。</p>
+<p><strong>判据</strong>：活跃库体积与查询 P90 相关性；滚动任务进度可续（断点表）；会话打开 P90 &lt;150ms。</p>
+<p><strong>性能数字</strong>：百万行主动库会话打开约 10~30ms；主库 10GB 后同查询退化到 300ms+（必须分层）。</p>
+<p><strong>踩坑清单</strong>：① 历史数据只加索引不分离（页数决定 IO 下限）；② 滚动任务不持久化进度（中断重来）；③ 清理与查询抢锁（放后台+分批）；④ 未按 <code>conv_id, seq</code> 建复合索引（分页退化）。</p>
+<p><strong>扩展场景</strong>：历史库用只读附件库（<code>ATTACH</code>）+ 按需加载，主库永远只保留热数据。</p>
+<h4 id="a-q02--全端同步引擎落地架构深化">A-Q02 · 全端同步引擎落地架构（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 组件：变更采集(DAO hook) → oplog → 调度器(按实体分片并行) → 传输 → 冲突处理 → 水位
+@Transaction fun applyChange(c: Change, cursor: Long) { dao.upsert(c); metaDao.save(cursor) }
+// 推：按 hash(entityId)%N 分组，同实体 FIFO；服务端 opId 幂等 + baseVersion CAS
+// 拉：GET /changes?cursor=N&amp;limit=100 → 410 则全量重拉
+</code></pre>
+<p><strong>真实报错</strong>：<code>applyChange</code> 与 <code>save(cursor)</code> 不同事务 → 崩溃后重复或漏；手动上报遗漏新增写路径。</p>
+<p><strong>判据</strong>：任一时刻 cursor 与本地数据一致（同事务）；oplog 覆盖所有写路径（DAO hook 而非业务手写）；服务端 409 能触发合并。</p>
+<p><strong>性能数字</strong>：按实体分片并行吞吐约 N 倍（N=4 时约 3.5x）；单实体串行保证因果序。</p>
+<p><strong>踩坑清单</strong>：① 变更采集靠业务手动上报（必然遗漏）；② cursor 与数据分事务（重复/漏）；③ 全并行导致同实体乱序；④ 无 410 全量重拉路径。</p>
+<p><strong>扩展场景</strong>：一致性等级按数据类型配置（余额强一致 / 列表最终一致），强一致走"写时同步确认"。</p>
+<h4 id="a-q03--全量加密存储体系深化">A-Q03 · 全量加密存储体系（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 密钥层次：KEK（Keystore/生物识别）→ DEK（按数据域）→ 数据
+// 分域：业务库 SQLCipher；配置 MMKV 加密；文件 AES-GCM（每文件独立 DEK）
+// 登出：清内存 → 删 DEK（数据即废）→ 保留 KEK
+// 换机：敏感数据不迁移（重登+服务端拉取）；创作数据端云托管加密
+</code></pre>
+<p><strong>真实报错</strong>：<code>file is not a database</code>（密钥错，误判为损坏）；KEK 进备份导致 crypto-shredding 失效；DB 解密失败无降级路径。</p>
+<p><strong>判据</strong>：登出后无 DEK 可解旧密文；越狱/Root 导出文件无法解密；备份恢复后敏感数据不存在。</p>
+<p><strong>性能数字</strong>：SQLCipher 全库加密读写比明文慢 5%~15%；分域加密让单域轮换成本只与该域数据量相关。</p>
+<p><strong>踩坑清单</strong>：① 全库单密钥（无法分域轮换/销毁）；② KEK 可导出或进备份；③ 登出没删 DEK（明文可解）；④ 解密失败无"重建+重登"路径。</p>
+<p><strong>扩展场景</strong>：信封加密（DEK+KEK）让轮换成本 O(密钥数) 而非 O(数据)，是"加密 + 可运营"的平衡点。</p>
+<h4 id="a-q04--弱网优化专项量化深化">A-Q04 · 弱网优化专项量化（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-text">基线：按网络类型/运营商/地域分组的成功率与耗时（先看清现状）
+措施（按 ROI）：
+① 图片裁切+WebP（流量 -40%+）
+② HTTPDNS（DNS 失败率 -50%+）
+③ 超时分级+幂等重试（成功率 +2~5pp）
+④ 预连接/H2 复用（首屏 -200ms+）
+⑤ 增量同步（弱网传输量骤降）
+验证：灰度 A/B（措施开关独立），弱网分组对照
+</code></pre>
+<p><strong>真实报错</strong>：只看总体指标看不出收益（弱网人群占比小被稀释）；措施叠加无法归因（不知道哪项有效）。</p>
+<p><strong>判据</strong>：弱网分组（RTT&gt;500ms 或丢包&gt;5%）的成功率/首屏 P90 前后对比；每项措施独立开关的 A/B。</p>
+<p><strong>性能数字</strong>：图片裁切省 80%~90%；HTTPDNS 解析从 100~300ms 降到 ~20ms；预连接省 1 RTT（约 80ms）。</p>
+<p><strong>踩坑清单</strong>：① 不分组只看总体（收益被稀释）；② 多措施同时上无法归因；③ 弱网定义不统一（各说各话）；④ 优化后不回测回归（被后续迭代侵蚀）。</p>
+<p><strong>扩展场景</strong>：弱网优化与"请求预算/降级链"联动——弱网自动降图片档位、停预取、收紧预算。</p>
+<h4 id="a-q05--接口-sla-体系落地深化">A-Q05 · 接口 SLA 体系落地（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-yaml"># SLO（客户端视角）：核心接口成功率&gt;=99%、P90&lt;800ms、首屏完成&lt;3s
+slo:
+  - name: core_api_success
+    target: 0.99
+    budget: monthly_fail_quota   # 0.1% × 请求数
+# 错误预算耗尽 → 发布冻结（只修质量）
+# 违约 → 自动归因报告（阶段耗时/错误分布/版本 diff）
+</code></pre>
+<p><strong>真实报错</strong>：SLO 只做监控不做治理（违约无动作）；错误预算无看板（不知道还剩多少）。</p>
+<p><strong>判据</strong>：错误预算消耗速率看板；违约自动归因报告；预算耗尽是否真的冻结发布（有机制而非口号）。</p>
+<p><strong>性能数字</strong>：月度错误预算 = 0.1% × 请求数；预算耗尽前预警（如消耗 80% 告警）。</p>
+<p><strong>踩坑清单</strong>：① SLO 用平均值而非 P90/成功率；② 无错误预算（只有目标没有配额）；③ 违约无归因（人肉排查）；④ 冻结发布不执行（机制形同虚设）。</p>
+<p><strong>扩展场景</strong>：SLO 与灰度/回滚联动——违约时自动收紧灰度放量速度。</p>
+<h4 id="a-q06--端侧搜索高性能方案深化">A-Q06 · 端侧搜索高性能方案（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-sql">-- 选型：&lt;1万 内存前缀树；1万~百万 FTS5+分词；更大/相关性 → 服务端
+CREATE VIRTUAL TABLE search_idx USING fts5(title, body, pinyin, content='msg', content_rowid='id');
+-- 写入时同时存原文与拼音列（多路检索）；查询时 OR 匹配 + bm25 排序
+SELECT rowid FROM search_idx WHERE search_idx MATCH ? ORDER BY bm25(search_idx) LIMIT 30;
+</code></pre>
+<p><strong>真实报错</strong>：查询时把关键词转拼音（无法处理拼音前缀反向匹配）；中文无空白导致整句一个 token。</p>
+<p><strong>判据</strong>：搜索 P90、召回抽测（人工标注 Top 结果相关性）、索引体积与构建时间。</p>
+<p><strong>性能数字</strong>：FTS5 百万行 <code>MATCH</code> &lt;10ms；索引体积约为原文 30%~60%；首建百万行约 5~15s（后台）。</p>
+<p><strong>踩坑清单</strong>：① 查询时转换（丢失索引能力）；② 中文未分词；③ 索引构建阻塞主线程；④ 增量更新漏触发器（搜索缺最新）。</p>
+<p><strong>扩展场景</strong>：搜索防抖 300ms + 结果分页；高频查询结果可短时缓存（同关键词）。</p>
+<h4 id="a-q07--多机房容灾客户端适配深化">A-Q07 · 多机房容灾客户端适配（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 接入点列表（多机房 + 权重）→ 探测 → 切换 → 回切
+class MultiDcClient {
+    val endpoints = listOf(Endpoint(&quot;dc-a&quot;, weight=10), Endpoint(&quot;dc-b&quot;, weight=1))
+    suspend fun probe() = endpoints.map { async { it.healthy = healthCheck(it) } }.awaitAll()
+    // 切备：主机房健康检查失败 → 按权重切；回切：渐变迁移（按比例）
+}
+</code></pre>
+<p><strong>真实报错</strong>：切机房后 Token 失效（会话状态不跨机房）；证书链不全的机房连接失败；切过去后不回切。</p>
+<p><strong>判据</strong>：切换触发次数/切换耗时/切换期成功率曲线；Token 在各机房有效性；回切是否渐变且用户无感。</p>
+<p><strong>性能数字</strong>：健康检查 3s 超时；切换生效 &lt;10s；回切按 10%/50%/100% 分档约 30min。</p>
+<p><strong>踩坑清单</strong>：① 只设计"切过去"不设计"回切"；② 证书未覆盖所有机房（切过去连不上）；③ 会话状态不跨机房（切后要求重登）；④ 回切一次性全量（容量冲击）。</p>
+<p><strong>扩展场景</strong>：定期故障注入（屏蔽主机房域名）验证自动切换与回切，纳入演练计划。</p>
+<h4 id="a-q08--流量成本专项治理深化">A-Q08 · 流量成本专项治理（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-text">建账：CDN/带宽/回源流量按业务域拆分（不可归因的成本无法治理）
+手段：图片裁切与格式升级（用户+CDN双降）、回源优化（命中率↑）、接口压缩与增量
+机制：新资源上线走体积与流量评估；大流量功能（视频）单独预算
+度量：月度成本趋势、单 DAU 成本、缓存命中率
+</code></pre>
+<p><strong>真实报错</strong>：成本无归因（不知道谁在花钱）；只优化客户端流量而忽略回源费用（后者数倍）。</p>
+<p><strong>判据</strong>：命中率每提升 5pp 对应成本下降；单 DAU 成本趋势；回源流量占比。</p>
+<p><strong>性能数字</strong>：回源带宽费约为边缘流量费的 3~10 倍；图片裁切可同时降用户流量与 CDN 成本。</p>
+<p><strong>踩坑清单</strong>：① 只算用户流量不算回源；② 无业务域归因（无法问责）；③ 新功能不做流量评估（成本悄悄涨）；④ 优化牺牲体验一刀切（应按网络分级）。</p>
+<p><strong>扩展场景</strong>：把"性能指标翻译成成本语言"——命中率=回源成本，体积=带宽成本，才能持续拿资源。</p></div></details>
+<details class="q" id="a2-网络体系落地q09--q16"><summary><span class="qt">A.2 网络体系落地（Q09 – Q16）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q09--http3quic灰度实践深化">A-Q09 · HTTP/3（QUIC）灰度实践（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 前置：CDN 支持 + 客户端引擎（Cronet/系统）+ 回落策略完备
+// 灰度：内部白名单 → 1% → 分运营商观察 → 逐步放量
+// 关键观测：UDP 可达性分布、回落耗时（QUIC 失败→H2 的延迟必须 &lt; 直接 H2）
+// 低端机 CPU 升高 → 机型白名单；UDP 限速网络 → 速率阈值回落
+</code></pre>
+<p><strong>真实报错</strong>：UDP 被企业网/运营商屏蔽（QUIC 一直失败再回落，比直接 H2 更慢）；低端机 QUIC 握手 CPU 升高。</p>
+<p><strong>判据</strong>：回落耗时对比（QUIC 失败用户 vs 直接 H2 用户）；UDP 可达性按运营商分布；低端机 CPU/耗电。</p>
+<p><strong>性能数字</strong>：QUIC 0-RTT 省 1 RTT（~80ms）；但回落若耗 2s，对失败用户是负收益（必须优化回落路径）。</p>
+<p><strong>踩坑清单</strong>：① 只看整体成功率高而忽略"回落慢"的负收益人群；② 不做机型白名单（低端机耗电/CPU）；③ UDP 被屏蔽网络不做快速回落；④ 灰度不分运营商（掩盖区域性 UDP 问题）。</p>
+<p><strong>扩展场景</strong>：灰度决策要看"净收益"= 成功用户收益 − 回落用户损失，而非只看平均 P90。</p>
+<h4 id="a-q10--客户端反劫持体系深化">A-Q10 · 客户端反劫持体系（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 基础：全站 HTTPS + HSTS + Pinning（双 pin + 远程开关）
+// 检测：关键配置接口签名校验；异常证书统计（自签名/域不匹配上报）
+// HTTPDNS 消除 DNS 劫持面
+// 处置：检测到 → 上报（运营商/区域聚合）→ 服务端切接入点 → 高风险操作拒可疑通道
+</code></pre>
+<p><strong>真实报错</strong>：<code>SSLHandshakeException</code> 集中某运营商（自签名证书劫持）；配置接口被注入广告 JSON。</p>
+<p><strong>判据</strong>：劫持率按运营商趋势、签名失败率、异常证书上报分布；劫持地图能否定位到具体网络段。</p>
+<p><strong>性能数字</strong>：签名校验增加 ~0.1ms（HMAC）；相比阻断误伤，检测上报的收益是"看清敌情"。</p>
+<p><strong>踩坑清单</strong>：① 只阻断不上报（误伤合规代理/企业网）；② Pinning 单 pin（轮换即全量失败）；③ 关键接口无签名（配置被篡改无感）；④ HTTPDNS 与 pin 未联动（IP 变了 pin 规则没变）。</p>
+<p><strong>扩展场景</strong>：劫持检测与"接入点切换"联动——高劫持区域自动走高防线路或备用域名。</p>
+<h4 id="a-q11--同步对账与修复体系深化">A-Q11 · 同步对账与修复体系（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-text">对账分级：
+  日检：行数对账（服务端下发计数）
+  周检：分片哈希（id 分片）
+  用户级：投诉触发全量比对
+修复：差异项以服务端为准重建（幂等 upsert）；修复动作留痕（审计）
+指标：漂移率趋势、自动修复成功率
+</code></pre>
+<p><strong>真实报错</strong>：自动修复覆盖了本地未上传的离线写（丢数据）；对账规则双端不一致（误报）。</p>
+<p><strong>判据</strong>：漂移率趋势；修复前后差异项归零；双端哈希规则用"已知一致数据集"校验向量对齐。</p>
+<p><strong>性能数字</strong>：行数对账 O(1) 请求成本；分片哈希 O(分片数)；用户级全量比对只对投诉用户跑（成本可控）。</p>
+<p><strong>踩坑清单</strong>：① 自动修复不排除本地 oplog（覆盖未上传数据）；② 双端哈希规则不一致（误报）；③ 修复不留痕（无法审计/回滚）；④ 只对账不追根因（同类 bug 反复）。</p>
+<p><strong>扩展场景</strong>：对账发现的每个 bug 回溯同步链路并补单测，形成"对账→修复→测试"闭环。</p>
+<h4 id="a-q12--存储问题应急响应机制深化">A-Q12 · 存储问题应急响应机制（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-text">场景分级：
+S1 迁移失败大面积崩溃 → 开关回退迁移（降级旧库/只读）+ hotfix
+S2 损坏率上升 → 定位根因（系统版本/机型/写入路径）→ 加固恢复流程
+S3 库体积膨胀 → 紧急清理版本
+通用：迁移/清理有远程开关、恢复工具预置、损坏/失败原因上报
+</code></pre>
+<p><strong>真实报错</strong>：迁移失败后无法靠发版止损（用户已在崩溃版本）；损坏率上升但无按机型/系统维度归因。</p>
+<p><strong>判据</strong>：远程开关能否分钟级降级；损坏率按系统版本/机型分布；恢复工具（备份/重建）是否可用。</p>
+<p><strong>性能数字</strong>：远程开关生效 &lt;15min（vs 发版天级）；恢复流程成功率应 &gt;99%。</p>
+<p><strong>踩坑清单</strong>：① 迁移无远程开关（只能等发版）；② 无恢复工具预置（现场手忙脚乱）；③ 损坏率不分维度（无法定位）；④ 复盘只修当下不打机制补丁。</p>
+<p><strong>扩展场景</strong>：所有破坏性变更（迁移/清理/加密）强制"开关 + 恢复工具 + 演练"三件套。</p>
+<h4 id="a-q13--弱网实验室测试基建深化">A-Q13 · 弱网实验室（测试基建）（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-bash"># 可编程网络损伤（tc/专用设备）+ 真机矩阵（低端机优先）+ 自动化场景脚本
+adb shell tc qdisc add dev wlan0 root netem delay 300ms 100ms loss 5%
+# 场景库：六档弱网 + 网络切换脚本 + 服务端故障注入
+# 接入：核心链路发布前必跑；新功能提测附弱网用例
+</code></pre>
+<p><strong>真实报错</strong>：用旗舰机测弱网得出乐观结论（低端机解码/渲染更慢，超时行为不同）；手工测试不可重复。</p>
+<p><strong>判据</strong>：弱网问题拦截数（相比线上发现数）；自动化场景可重复执行；低端机覆盖比例。</p>
+<p><strong>性能数字</strong>：六档弱网 + 切网脚本，一轮回归约 10~20min；拦截线上问题的 ROI 远高于事后修复。</p>
+<p><strong>踩坑清单</strong>：① 旗舰机测弱网（乐观偏差）；② 只测带宽不测丢包/切网；③ 用例无断言（只看不崩）；④ 不进 CI（回归靠人肉）。</p>
+<p><strong>扩展场景</strong>：弱网实验室与线上弱网指标联动——线上发现的新失败模式补进场景库。</p>
+<h4 id="a-q14--数据合规端侧工程化深化">A-Q14 · 数据合规端侧工程化（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 数据字典：字段级登记（来源/用途/位置/期限），CI 校验新字段登记
+// 删除链路：注销 → 服务端删 → 本地清除（库/文件/SP/Keychain/WebView/剪贴板）→ 三方 SDK → 验证清单
+// 最小化：未同意不初始化采集 SDK；字段按需
+// 审计：设备上&quot;我的数据&quot;导出、存储扫描报告
+</code></pre>
+<p><strong>真实报错</strong>：文档登记与代码漂移（新字段忘登记）；注销漏清 Keychain/Cookie（账号串号）。</p>
+<p><strong>判据</strong>：注销删除完整率（自动化逐点断言）；未登记字段上报的 CI/运行时告警；导出内容完整性。</p>
+<p><strong>性能数字</strong>：注销删除全链路约 1~3s；自动化断言覆盖 10+ 存储点。</p>
+<p><strong>踩坑清单</strong>：① 数据字典只写在文档（代码漂移无人发现）；② 注销只删库（Keychain/Cookie 残留）；③ 未同意就初始化 SDK（合规硬伤）；④ 三方 SDK 私有目录未清。</p>
+<p><strong>扩展场景</strong>：把"数据字典校验"做成 CI 门禁——新增上报字段未登记即阻断。</p>
+<h4 id="a-q15--网络库升级与多版本共存深化">A-Q15 · 网络库升级与多版本共存（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 业务只依赖门面接口（Request/Response/错误模型），引擎可替换
+interface HttpEngine { suspend fun execute(req: Request): Response }
+// 升级：新引擎灰度（按业务接入）→ 双跑对比 → 逐业务迁移 → 旧引擎下线
+// 兼容期：双引擎共存 + 行为差异清单（重试/超时/缓存语义）
+</code></pre>
+<p><strong>真实报错</strong>：业务直接引用引擎内部 API（无法替换）；默认重试/超时语义差异导致线上行为变化。</p>
+<p><strong>判据</strong>：迁移进度（按业务）、双跑差异率、包体积增量；行为差异清单是否逐项对齐。</p>
+<p><strong>性能数字</strong>：双引擎共存包体积增加约 200KB~1MB；差异率应趋近 0 才全量切换。</p>
+<p><strong>踩坑清单</strong>：① 无门面抽象（引擎与业务耦合）；② 忽略隐式行为差异（默认重试次数/Header 大小写/超时语义）；③ 双跑只看成功率不看 P90；④ 旧引擎下线过早（回滚无路）。</p>
+<p><strong>扩展场景</strong>：行为差异清单作为升级的关键交付物，让业务自查而非等线上事故暴露。</p>
+<h4 id="a-q16--端侧容量长期治理深化">A-Q16 · 端侧容量长期治理（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 配额制：模块级容量配额（图片/视频/数据库/缓存），超配额自动清理 + 上报
+// 审批制：新增&quot;持久存储&quot;走评审（必要性/清理策略/配额）
+// 观测：人均占用 P50/P90/P99、增长趋势、清理触发率
+// 用户工具：设置页存储明细 + 清理入口（分级）
+</code></pre>
+<p><strong>真实报错</strong>：只有上限没有执行（配额变文档）；增长曲线无人负责（悄悄膨胀）。</p>
+<p><strong>判据</strong>：P90 占用是否稳定（增长曲线拉平）；超配额模块的清理与上报是否生效；清理触发率。</p>
+<p><strong>性能数字</strong>：目标 P90 占用稳定（如 &lt;500MB）；增长曲线月度斜率趋近 0。</p>
+<p><strong>踩坑清单</strong>：① 配额只有文档没执行；② 无模块级归因（不知道谁在涨）；③ 清理不区分"缓存/可重建/用户数据"（误删）；④ 新增持久存储不评审。</p>
+<p><strong>扩展场景</strong>：容量治理与"低存储水位"联动——水位触发时按配额优先级清理。</p></div></details>
+<details class="q" id="a3-故障与治理q17--q25"><summary><span class="qt">A.3 故障与治理（Q17 – Q25）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q17--大面积接口失败复盘深化">A-Q17 · 大面积接口失败复盘（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-text">模板：背景（版本/时间）→ 时间线（发现→定位→止血→恢复）→ 根因（机制层）→ 改进行动
+典型案例：证书过期未续（全量 TLS 失败）
+  根因：无有效期监控 + 无提前轮换流程
+  止损：切备用域名（不同证书）+ 服务端换证
+  机制补丁：证书台账 + 60/30/7 天告警 + 轮换 SOP + 备用接入点预置
+</code></pre>
+<p><strong>真实报错</strong>：复盘只写"修复了证书"，没写"为什么没有监控"（同类下次再犯）；时间线模糊（无法评估 MTTR）。</p>
+<p><strong>判据</strong>：MTTR（发现→止血）、事故根因是否落在机制层、机制补丁是否有验收与演练。</p>
+<p><strong>性能数字</strong>：证书过期类事故 MTTR 应 &lt;15min（切备用域名）；无预案时 MTTR 可达数小时。</p>
+<p><strong>踩坑清单</strong>：① 只修当下不打机制补丁；② 把"人为疏忽"当根因（未追问机制缺失）；③ 无时间线（无法度量 MTTR）；④ 机制补丁无验收（写在文档没人跟）。</p>
+<p><strong>扩展场景</strong>：事故复盘进 Runbook + 演练计划（模拟证书过期验证止血流程）。</p>
+<h4 id="a-q18--同步数据丢失复盘深化">A-Q18 · 同步数据丢失复盘（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-text">案例：用户草稿切设备后消失
+排查：oplog 中该操作从未成功推送（pending 死信）→ 清理逻辑同步失败时误删
+根因链：清理未排除 pending → 同步失败无告警 → 死信无用户提示（三层防线都缺）
+修复：清理排除 pending/死信、死信告警、用户可见重试入口
+</code></pre>
+<p><strong>真实报错</strong>：三层防线都缺时，单点 bug 变成系统性数据丢失；复盘只修"清理逻辑"一层。</p>
+<p><strong>判据</strong>：清理是否排除 pending；同步失败率是否有告警；死信是否有用户可见提示与重试。</p>
+<p><strong>性能数字</strong>：数据丢失类事故的用户影响面通常 &lt;1%（但投诉率极高）；三层防线补齐后应归零。</p>
+<p><strong>踩坑清单</strong>：① 只修一层（另两层下个 bug 又触发）；② 未把"数据丢失"当威胁建模；③ 死信静默丢（用户无感知）；④ 复盘不回答"系统为何允许这种组合"。</p>
+<p><strong>扩展场景</strong>：数据丢失类变更（清理/迁移）强制"同步状态感知"评审，从流程上防复发。</p>
+<h4 id="a-q19--效能专项降本提效深化">A-Q19 · 效能专项（降本提效）（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-text">提效：首屏接口聚合（请求数 -40%）、预取策略、连接预热
+降本：CDN 命中率（URL 规范化）、图片格式升级、接口增量（304/字段裁剪）
+度量：DAU 平均请求数、人均流量、CDN 成本曲线
+防回退：指标进月报，劣化自动告警
+</code></pre>
+<p><strong>真实报错</strong>：优化成果被后续迭代悄悄侵蚀（每个新功能都在加请求/加体积，无人为总量负责）。</p>
+<p><strong>判据</strong>：DAU 平均请求数/人均流量是否进月报并有告警；新接口评审是否含体积/往返次数。</p>
+<p><strong>性能数字</strong>：接口聚合可减 40% 请求数；URL 规范化提升命中率 5~20pp。</p>
+<p><strong>踩坑清单</strong>：① 只做一次性优化不做防回退；② 无总量负责人（各自优化自家）；③ 新接口无体积/往返评审；④ 只看成本不看体验代价。</p>
+<p><strong>扩展场景</strong>：把"总量指标"变成有人看守的月报 + 告警 + 评审门禁，治理才是持续过程。</p>
+<h4 id="a-q20--灰度期间的数据同步风控深化">A-Q20 · 灰度期间的数据同步风控（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 风险：新旧版本同步协议/冲突策略不同 → 同用户数据被两种逻辑交替处理
+// 控制：
+// ① 协议版本协商（服务端返回最低支持版本）
+// ② schema 兼容（新字段可空、新状态可忽略）
+// ③ 灰度期禁用破坏性变更（新冲突策略先观察不生效）
+// ④ 分组监控：灰度组同步失败率/冲突率/丢失率 vs 对照组
+</code></pre>
+<p><strong>真实报错</strong>：灰度用户是"新旧逻辑混合体"（同账号多设备/回退用户），破坏性变更在混合态必然不一致。</p>
+<p><strong>判据</strong>：灰度组 vs 对照组的同步失败率/冲突率/数据丢失率；协议版本协商是否生效；回退开关可用。</p>
+<p><strong>性能数字</strong>：分组监控需每档 24~48h；破坏性变更一旦在混合态生效，回滚成本极高。</p>
+<p><strong>踩坑清单</strong>：① 灰度期上破坏性变更（混合态不一致）；② 无协议版本协商（新老互读错）；③ 分组监控缺失（问题被平均掩盖）；④ 无回退开关（只能发版）。</p>
+<p><strong>扩展场景</strong>：灰度验证的前提是"变更可逆可观察"——破坏性变更应拆成"观察期 + 生效期"两阶段。</p>
+<h4 id="a-q21--证书全生命周期管理深化">A-Q21 · 证书全生命周期管理（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-text">台账：所有证书（HTTPS/推送/API 签名/mTLS）的指纹、有效期、用途、负责人
+自动化：有效期巡检（线上服务 + App 内配置）、60/30/7 天多级告警、轮换 SOP
+客户端：Pinning 双 pin、过期前灰度新 pin、远程应急关闭
+演练：年度证书过期演练（验证止血流程）
+</code></pre>
+<p><strong>真实报错</strong>：证书无台账（不知道有哪些）；轮换时只换服务端没换客户端 pin（老版本全失败）。</p>
+<p><strong>判据</strong>：台账覆盖率 100%；60/30/7 天告警是否触发；演练 MTTR；pin 覆盖率门槛。</p>
+<p><strong>性能数字</strong>：证书轮换零事故的前提是"双 pin 预部署 + 覆盖率 ≥99% 再删旧 pin"。</p>
+<p><strong>踩坑清单</strong>：① 无台账（漏掉 mTLS/推送证书）；② 只换服务端不换客户端 pin；③ 无演练（SOP 过时）；④ 备用 pin 未随版本铺开（等于单 pin）。</p>
+<p><strong>扩展场景</strong>：Pinning 轮换 = 客户端版本覆盖率的时序管理，按 DAU 分布而非发版天数决定删旧。</p>
+<h4 id="a-q22--端侧数据导出功能深化">A-Q22 · 端侧数据导出功能（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-text">范围：账号信息、业务数据、行为记录（分类导出）
+格式：JSON + 摘要说明（字段含义）
+实现：服务端为主（权威全量）+ 端侧补充（本地独有草稿）
+安全：导出文件加密（验证后解密）、有效期、水印/审计
+边界：三方 SDK 数据（调接口或说明获取渠道）
+</code></pre>
+<p><strong>真实报错</strong>：端侧导出只有缓存子集（不完整/陈旧）；导出文件明文（隐私风险）。</p>
+<p><strong>判据</strong>：导出内容完整性（对比服务端事实源）；文件加密与有效期；三方 SDK 数据说明是否覆盖。</p>
+<p><strong>性能数字</strong>：导出文件通常 1~100MB（视数据量）；加密后体积 +5%~10%；有效期建议 24~72h。</p>
+<p><strong>踩坑清单</strong>：① 端侧主导导出（子集/陈旧）；② 明文导出（隐私违规）；③ 无有效期（文件长期可访问）；④ 三方 SDK 数据漏说明。</p>
+<p><strong>扩展场景</strong>：导出与注销流程共用"数据清单"，保证"能导出的都能删、能删的都登记"。</p>
+<h4 id="a-q23--网络质量地域化运营看板深化">A-Q23 · 网络质量地域化运营看板（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-sql">-- 维度：省/市 × 运营商 × 网络类型 × 机型档位 × 接入点
+SELECT province, city, carrier, net_type,
+  count(*) FILTER (WHERE ok)::float/count(*) AS success_rate,
+  percentile_cont(0.9) WITHIN GROUP (ORDER BY ttfb_ms) AS ttfb_p90
+FROM net_log GROUP BY 1,2,3,4 ORDER BY success_rate LIMIT 50;
+</code></pre>
+<p><strong>真实报错</strong>：省级平均掩盖地市级局部故障（某市某运营商 DNS 污染）；看板粒度不足只能看不能查。</p>
+<p><strong>判据</strong>：异常区域能否定位到"市 + 运营商 + 接入点"；联动拨测验证；调整后成功率恢复曲线。</p>
+<p><strong>性能数字</strong>：地市级维度数据量适中（约 300+ 城市 × 3 运营商）；热力图可直接定位问题区域。</p>
+<p><strong>踩坑清单</strong>：① 只到省级（掩盖局部）；② 无接入点维度（无法定位具体 IP）；③ 看板不联动拨测（看了无法验证）；④ 无周/月例会（数据无人看）。</p>
+<p><strong>扩展场景</strong>：某省运营商 DNS 污染 → 该省强制 HTTPDNS → 成功率恢复，是看板驱动治理的典型闭环。</p>
+<h4 id="a-q24--架构评审清单-adr-化深化">A-Q24 · 架构评审清单 ADR 化（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-text">存储评审项：数据量预估与增长、索引设计、事务边界、迁移方案、清理策略、加密需求、备份策略、配额
+网络评审项：接口往返数、响应体积、超时重试、缓存策略、降级方案、监控埋点、灰度开关
+输出：ADR（决策 + 理由 + 替代方案）
+机制：核心链路设计文档必须过此清单（PR 模板/评审 checklist）
+</code></pre>
+<p><strong>真实报错</strong>：checklist 只保证"想过"，不保存"为什么这样想"；半年后回溯约束变了结论要重推却无据可查。</p>
+<p><strong>判据</strong>：ADR 是否含决策/理由/替代方案；清单是否进 PR 模板；核心链路是否 100% 过评审。</p>
+<p><strong>性能数字</strong>：一份 ADR 约 30min 编写；但避免一次返工（数天）的收益极高。</p>
+<p><strong>踩坑清单</strong>：① 只 checklist 不 ADR（无决策知识）；② 清单不进流程（靠自觉）；③ 评审只看当前不看增长（数据量预估缺失）；④ 替代方案不写（无法复盘）。</p>
+<p><strong>扩展场景</strong>：ADR 与季度复盘联动——约束变化时按 ADR 重推结论，而不是重新讨论一遍。</p>
+<h4 id="a-q25--年度技术规划深化">A-Q25 · 年度技术规划（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-text">现状盘点：指标基线（成功率/耗时/体积/成本）+ 债务清单
+目标（量化）：核心指标提升 x%、成本降 y%、事故数降 z
+路线：季度主题（Q1 同步重构 / Q2 弱网 / Q3 容灾演练 / Q4 成本治理）
+资源与风险：人力、依赖、放弃条件
+验收：季度末对账（目标 vs 实际），滚动修订
+</code></pre>
+<p><strong>真实报错</strong>：规划无放弃条件（为沉没成本坚持错误方向）；目标不可量化（无法验收）。</p>
+<p><strong>判据</strong>：季度末目标 vs 实际对账；放弃条件是否被触发并执行；路线是否有依赖与人力评估。</p>
+<p><strong>性能数字</strong>：规划评审 &lt;1 天；季度对账 &lt;2h；关键是"可验收"而非"写得多漂亮"。</p>
+<p><strong>踩坑清单</strong>：① 目标不可量化；② 无放弃条件（错方向硬推）；③ 不评估依赖（服务端/CDN 不配合）；④ 只规划不对账（年底发现全落空）。</p>
+<p><strong>扩展场景</strong>：规划与 E.4 的 90 天计划同构——季度主题 + 量化目标 + 放弃条件 + 滚动对账。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="附录-b--20-道补充实战题体系设计与治理判断"></a>附录 B · 20 道补充实战题（体系设计与治理判断）</h2>
+<div class="md"><blockquote>
+<p>用法：每题给<strong>体系现象</strong>，反推「哪一层机制、判据、决策」。限时 120 秒/题，答案含 1 条判据 + 1 条取舍。</p>
+</blockquote></div>
+<details class="q" id="b-q01-亿级消息库滚动任务中断后如何保证不重复不丢"><summary><span class="qt">B-Q01. 亿级消息库滚动任务中断后如何保证不重复/不丢？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L3</code></p>
+<ul>
+<li>现象：滚动到一半进程被杀，重启后部分数据搬了两次或漏搬。</li>
+<li>根因：滚动按时间范围但无"已搬水位"持久化，且搬移与删除不在同一事务。</li>
+<li>判据：滚动进度表是否有 <code>last_moved_ts</code>；搬移+删除是否单事务。</li>
+<li>取舍：单事务保证原子但锁久（分批 + 水位记录更稳）。</li>
+</ul></div></details>
+<details class="q" id="b-q02-dao-hook-采集漏了原生-sql-写入"><summary><span class="qt">B-Q02. DAO hook 采集漏了原生 SQL 写入？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>现象：某些变更没进 oplog，端云不一致。</li>
+<li>根因：部分代码绕过 Room/DAO 直接 <code>execSQL</code> 或走原生库。</li>
+<li>判据：全仓搜索 <code>execSQL</code>/<code>rawQuery</code> 与第二个 DB 连接；这些路径是否也采集。</li>
+<li>取舍：统一入口（禁止绕过）比"事后补采集"可靠。</li>
+</ul></div></details>
+<details class="q" id="b-q03-分域-dek-后注销只清用户域会漏什么"><summary><span class="qt">B-Q03. 分域 DEK 后注销只清用户域会漏什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>现象：注销后仍有数据可解。</li>
+<li>根因：跨域派生数据（索引、日志、缩略图）用了其它域 DEK，或缓存未加密。</li>
+<li>判据：注销后全存储点扫描能否解密出任意明文。</li>
+<li>取舍：分域越细越安全，但"派生数据归属"必须登记，否则漏删。</li>
+</ul></div></details>
+<details class="q" id="b-q04-弱网优化-ab-分组怎么划分才可信"><summary><span class="qt">B-Q04. 弱网优化 A/B 分组怎么划分才可信？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L3</code></p>
+<ul>
+<li>现象：A/B 结果波动大，无法判断措施是否有效。</li>
+<li>根因：分组按随机而非"弱网人群"，且弱网判定标准不统一。</li>
+<li>判据：分组前先按 RTT/丢包打标；两组网络分布是否可比（同运营商/地域）。</li>
+<li>取舍：按网络质量分层抽样比纯随机更能测出弱网措施的效果。</li>
+</ul></div></details>
+<details class="q" id="b-q05-slo-错误预算耗尽但业务强烈要求发版"><summary><span class="qt">B-Q05. SLO 错误预算耗尽但业务强烈要求发版？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L3</code></p>
+<ul>
+<li>现象：预算已耗尽，业务方要求"这次例外"。</li>
+<li>根因：机制没有例外流程，只能靠人情突破（一次例外=机制失效）。</li>
+<li>判据：例外是否有审批+补偿（如强制随版本修复一个质量项）。</li>
+<li>取舍：允许"有代价的例外"，而不是"绝对冻结"或"随意突破"。</li>
+</ul></div></details>
+<details class="q" id="b-q06-端侧搜索拼音索引体积过大"><summary><span class="qt">B-Q06. 端侧搜索拼音索引体积过大？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L3</code></p>
+<ul>
+<li>现象：FTS 索引体积接近原文的 2 倍，低端机存储吃紧。</li>
+<li>根因：原文+拼音+分词多列全量索引。</li>
+<li>判据：索引体积 / 原文字节比；拼音列是否只对"标题"建。</li>
+<li>取舍：只对高频检索字段建拼音索引，正文只做分词。</li>
+</ul></div></details>
+<details class="q" id="b-q07-多机房回切如何做到用户无感"><summary><span class="qt">B-Q07. 多机房回切如何做到用户无感？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>现象：主机房恢复后一次性全量回切，容量冲击 + 部分请求失败。</li>
+<li>根因：回切没有渐变与健康再验证。</li>
+<li>判据：回切按 10%/50%/100% 分档、每档观察成功率；失败自动回退。</li>
+<li>取舍：回切慢一点（30min）比"切回去又挂"更可接受。</li>
+</ul></div></details>
+<details class="q" id="b-q08-流量成本归因到模块后如何推动治理"><summary><span class="qt">B-Q08. 流量成本归因到模块后如何推动治理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D11</code> <code>L3</code></p>
+<ul>
+<li>现象：账单出来了，但没人认领、没人改。</li>
+<li>根因：成本指标不进负责人考核/评审，只是"参考数据"。</li>
+<li>判据：模块成本是否进月报并关联负责人；新功能是否含体积/流量评估。</li>
+<li>取舍：把成本翻译成"资源申请门槛"（要预算先给优化方案）。</li>
+</ul></div></details>
+<details class="q" id="b-q09-quic-灰度净收益为负怎么决策"><summary><span class="qt">B-Q09. QUIC 灰度净收益为负怎么决策？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>现象：成功用户 P90 降了，但回落用户变慢，整体净收益接近 0 或负。</li>
+<li>根因：回落路径未优化（失败后等超时再回落）。</li>
+<li>判据：净收益 = 成功收益 − 回落损失；回落耗时是否 &lt; 直接 H2。</li>
+<li>取舍：先优化回落（快速失败 + 并行 H2）再放量，而不是直接回退。</li>
+</ul></div></details>
+<details class="q" id="b-q10-反劫持检测误报如何降"><summary><span class="qt">B-Q10. 反劫持检测误报如何降？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>现象：企业网/合规代理被误判为劫持，告警噪音大。</li>
+<li>根因：只按"证书异常"判定，未区分企业自签代理与恶意劫持。</li>
+<li>判据：误报样本的证书链特征（企业 CA vs 未知 CA）；按网络段聚合。</li>
+<li>取舍：检测分级（阻断级/观察级），观察级只上报不处置。</li>
+</ul></div></details>
+<details class="q" id="b-q11-对账自动修复覆盖了离线写"><summary><span class="qt">B-Q11. 对账自动修复覆盖了离线写？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L3</code></p>
+<ul>
+<li>现象：修复后用户本地草稿消失。</li>
+<li>根因：修复"以服务端为准"时未排除本地 oplog 中 pending 的操作。</li>
+<li>判据：修复前是否检查该实体存在未上传 op；修复动作是否留痕可撤销。</li>
+<li>取舍：修复要"服务端为准 + 本地未上传优先合并"，而非单向覆盖。</li>
+</ul></div></details>
+<details class="q" id="b-q12-存储-s1-事故开关回退后数据怎么处理"><summary><span class="qt">B-Q12. 存储 S1 事故开关回退后数据怎么处理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L3</code></p>
+<ul>
+<li>现象：回退到旧库版本后，已迁移用户的数据新版本读不了。</li>
+<li>根因：迁移是单向不可逆，回退只回代码没回数据。</li>
+<li>判据：回退开关是否配套"数据兼容读"或"备份恢复"路径。</li>
+<li>取舍：破坏性迁移必须两阶段（双写/兼容读），否则开关只是假回退。</li>
+</ul></div></details>
+<details class="q" id="b-q13-弱网实验室如何避免测过但线上仍炸"><summary><span class="qt">B-Q13. 弱网实验室如何避免&quot;测过但线上仍炸&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D16</code> <code>L3</code></p>
+<ul>
+<li>现象：实验室六档全过，线上仍有弱网故障。</li>
+<li>根因：实验室造不出"真实运营商 + 切网 + 服务端故障"的组合。</li>
+<li>判据：线上故障模式是否回灌场景库；是否覆盖低端机 + 真机 tc。</li>
+<li>取舍：实验室保底 + 线上真实流量兜底（灰度/拨测），两者互补。</li>
+</ul></div></details>
+<details class="q" id="b-q14-数据字典-ci-校验如何落地"><summary><span class="qt">B-Q14. 数据字典 CI 校验如何落地？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>现象：字典写了但新字段仍漏登记。</li>
+<li>根因：上报字段在运行时拼装，CI 无法静态识别。</li>
+<li>判据：上报 SDK 是否走统一 schema（字段白名单）；未登记字段是否运行时告警。</li>
+<li>取舍：静态校验（schema 生成代码）+ 运行时兜底（未知字段上报）双保险。</li>
+</ul></div></details>
+<details class="q" id="b-q15-网络库双引擎差异率不收敛"><summary><span class="qt">B-Q15. 网络库双引擎差异率不收敛？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>现象：双跑差异率长期 2%，无法全量切换。</li>
+<li>根因：默认行为差异（重试/超时/Header）未逐项对齐，或对比口径不同。</li>
+<li>判据：差异项按类型分类（成功/失败/耗时），逐项定位。</li>
+<li>取舍：先对齐"可观测差异"再切，不可见的差异靠行为清单兜底。</li>
+</ul></div></details>
+<details class="q" id="b-q16-容量配额执行后用户投诉缓存被清"><summary><span class="qt">B-Q16. 容量配额执行后用户投诉&quot;缓存被清&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L3</code></p>
+<ul>
+<li>现象：超配额自动清理把用户"看起来有用"的缓存清了。</li>
+<li>根因：清理未分级（可重建/需保留/用户数据），一刀切。</li>
+<li>判据：清理是否只针对可重建缓存；是否保留最近访问热点。</li>
+<li>取舍：清理裁到水位（80%）而非清空，保住热点体验。</li>
+</ul></div></details>
+<details class="q" id="b-q17-证书演练发现-sop-错误怎么办"><summary><span class="qt">B-Q17. 证书演练发现 SOP 错误怎么办？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>现象：演练时发现换证步骤缺一步（客户端 pin 未更新）。</li>
+<li>根因：SOP 长期不执行，文档过时。</li>
+<li>判据：演练 MTTR 与失败点；SOP 是否随演练更新。</li>
+<li>取舍：年度演练必须真实执行（不是桌面推演），否则"纸面可用"。</li>
+</ul></div></details>
+<details class="q" id="b-q18-数据导出与注销清单如何共用"><summary><span class="qt">B-Q18. 数据导出与注销清单如何共用？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>现象：能导出的数据在注销时没删干净。</li>
+<li>根因：两份清单各自维护，天然漂移。</li>
+<li>判据：是否共用同一份"数据资产清单"（导出/删除都由它驱动）。</li>
+<li>取舍：单一清单（能导=能删=已登记）是合规工程化的基础。</li>
+</ul></div></details>
+<details class="q" id="b-q19-地域看板发现异常后如何闭环"><summary><span class="qt">B-Q19. 地域看板发现异常后如何闭环？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D11</code> <code>L3</code></p>
+<ul>
+<li>现象：看板红了，但没人处理。</li>
+<li>根因：看板与拨测/调度/工单未联动。</li>
+<li>判据：异常区域是否自动触发拨测；是否生成工单与负责人；恢复是否回填。</li>
+<li>取舍：看板要"可下钻可行动"，否则只是装饰。</li>
+</ul></div></details>
+<details class="q" id="b-q20-年度规划目标定太高太低怎么办"><summary><span class="qt">B-Q20. 年度规划目标定太高/太低怎么办？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D11</code> <code>L3</code></p>
+<ul>
+<li>现象：目标年年落空或毫无挑战。</li>
+<li>根因：目标与基线/资源脱节，且无滚动修订机制。</li>
+<li>判据：目标是否基于基线 + 资源估算；季度对账是否触发修订。</li>
+<li>取舍：目标要"有挑战但可验收"，并带放弃条件与滚动修订。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="附录-c--治理资产模板"></a>附录 C · 治理资产模板</h2>
+<details class="q" id="c1-存储健康巡检表"><summary><span class="qt">C.1 存储健康巡检表</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>判据</th>
+<th>阈值</th>
+<th>动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>库完整性</td>
+<td><code>PRAGMA quick_<wbr>check</code></td>
+<td>全 ok</td>
+<td>停写→备份→重建</td>
+</tr>
+<tr>
+<td>WAL 体积</td>
+<td><code>-<wbr>wal</code> 字节</td>
+<td>&lt;4×limit</td>
+<td>查长事务</td>
+</tr>
+<tr>
+<td>表体积</td>
+<td><code>dbstat</code> 聚合</td>
+<td>按配额</td>
+<td>冷热分离</td>
+</tr>
+<tr>
+<td>迁移成功率</td>
+<td>按版本</td>
+<td>&gt;99.5%</td>
+<td>暂停放量</td>
+</tr>
+<tr>
+<td>损坏率</td>
+<td>按机型/系统</td>
+<td>&lt;0.01%</td>
+<td>定位写入路径</td>
+</tr>
+<tr>
+<td>慢查询 P99</td>
+<td>SQL 模板</td>
+<td>基线×1.5</td>
+<td>进优化清单</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-同步契约模板"><summary><span class="qt">C.2 同步契约模板</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">拉：GET /changes?cursor=N&amp;limit=100 → {items,nextCursor,hasMore}；410 → 全量重拉
+推：POST /ops [{opId,entityId,type,payload,baseVersion}]；opId 幂等；409 → 合并
+事务：apply 与 cursor 同事务；oplog 与本地写同事务
+顺序：hash(entityId)%N 通道，同实体 FIFO
+状态：pending→sending→done/failed/dead
+对账：日计数 / 周分片哈希 / 投诉全量
+</code></pre></div></details>
+<details class="q" id="c3-证书台账模板"><summary><span class="qt">C.3 证书台账模板</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">字段：指纹 | 域名 | 用途(HTTPS/推送/签名/mTLS) | 有效期 | 负责人 | 备用 pin | 轮换状态
+告警：60/30/7 天多级；到期未换升级为 P0
+流程：新证书预签 → 双 pin 铺开 → 覆盖率≥99% → 灰度启用 → 旧证书下线
+演练：年度过期演练，验证 MTTR&lt;15min
+</code></pre></div></details>
+<details class="q" id="c4-容量配额模板"><summary><span class="qt">C.4 容量配额模板</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">模块 | 配额 | 当前 P90 | 清理策略 | 超配额动作 | 负责人
+图片 | 200MB | 180MB | LRU 裁到 80% | 自动清理+上报 | xx
+视频 | 500MB | 620MB | 按时间滚删 | 拒新缓存+告警 | xx
+DB   | 300MB | 280MB | 滚动归档 | 归档+告警 | xx
+</code></pre></div></details>
+<details class="q" id="c5-事故复盘模板"><summary><span class="qt">C.5 事故复盘模板</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">① 背景：版本/时间/影响面
+② 时间线：发现→定位→止血→恢复（各阶段耗时）
+③ 根因：代码层 + 机制层（为什么允许发生）
+④ 改进行动：当下修复 + 机制补丁（监控/流程/预案）
+⑤ 验收：补丁如何验证 + 演练计划
+⑥ 沉淀：Runbook 条目 + 单测/门禁
+</code></pre></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="附录-d--指标字典与评审清单"></a>附录 D · 指标字典与评审清单</h2>
+<details class="q" id="d1-指标字典"><summary><span class="qt">D.1 指标字典</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>定义</th>
+<th>健康区间</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>活跃库体积</td>
+<td>主库 + WAL</td>
+<td>按配额</td>
+</tr>
+<tr>
+<td>会话打开 P90</td>
+<td>进入会话到首屏</td>
+<td>&lt;150ms</td>
+</tr>
+<tr>
+<td>同步延迟</td>
+<td>本地写到服务端确认</td>
+<td>P90 &lt;2s</td>
+</tr>
+<tr>
+<td>冲突率</td>
+<td>409/写操作</td>
+<td>&lt;1%</td>
+</tr>
+<tr>
+<td>漂移率</td>
+<td>差异实体/总数</td>
+<td>&lt;0.01%</td>
+</tr>
+<tr>
+<td>首屏完成 P90</td>
+<td>全部首屏接口完成</td>
+<td>&lt;3s</td>
+</tr>
+<tr>
+<td>核心接口成功率</td>
+<td>按接口</td>
+<td>≥99%</td>
+</tr>
+<tr>
+<td>错误预算消耗</td>
+<td>月度配额</td>
+<td>&lt;80% 预警</td>
+</tr>
+<tr>
+<td>弱网成功率</td>
+<td>RTT&gt;500ms 分组</td>
+<td>按 SLO</td>
+</tr>
+<tr>
+<td>缓存命中率</td>
+<td>边缘/CDN</td>
+<td>&gt;90%</td>
+</tr>
+<tr>
+<td>人均流量</td>
+<td>月/DAU</td>
+<td>趋势平稳</td>
+</tr>
+<tr>
+<td>单 DAU 成本</td>
+<td>月度</td>
+<td>趋势平稳</td>
+</tr>
+<tr>
+<td>证书剩余天数</td>
+<td>台账</td>
+<td>&gt;30 天</td>
+</tr>
+<tr>
+<td>注销删除完整率</td>
+<td>自动化断言</td>
+<td>100%</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-架构评审清单20-问"><summary><span class="qt">D.2 架构评审清单（20 问）</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>[ ] 数据量预估与 12 个月增长？</li>
+<li>[ ] 索引设计是否覆盖高频查询（含排序）？</li>
+<li>[ ] 事务边界是否与业务操作对齐？</li>
+<li>[ ] 迁移是否可逆/可灰度/有备份？</li>
+<li>[ ] 清理是否排除 pending/未同步数据？</li>
+<li>[ ] 加密粒度是否对应安全边界（分域 DEK）？</li>
+<li>[ ] 密钥丢失是否有重建路径？</li>
+<li>[ ] 备份排除是否端到端验证过？</li>
+<li>[ ] 接口往返数与响应体积是否评估？</li>
+<li>[ ] 超时/重试是否区分幂等与分级？</li>
+<li>[ ] 缓存策略是否声明式（TTL/SWR）？</li>
+<li>[ ] 降级方案是否覆盖弱网/低存储/时钟异常？</li>
+<li>[ ] 监控埋点是否分阶段且低基数？</li>
+<li>[ ] 灰度开关是否远程可控且能一键关？</li>
+<li>[ ] 同步协议是否版本协商 + 兼容旧版？</li>
+<li>[ ] 冲突策略是否按数据类型区分？</li>
+<li>[ ] 对账是否有三级且能定位到 id？</li>
+<li>[ ] 证书/pin 是否有双份与轮换 SOP？</li>
+<li>[ ] 容量配额是否可执行可告警？</li>
+<li>[ ] ADR 是否记录决策/理由/替代方案？</li>
+</ul></div></details>
+<details class="q" id="d3-两个端到端案例"><summary><span class="qt">D.3 两个端到端案例</span><span class="chev"></span></summary><div class="qb md"><p><strong>案例 1 · 亿级消息库滚动 + 同步 + 对账</strong></p>
+<pre><code class="language-text">问题：会话打开 P90 300ms、库 8GB、端云偶发不一致
+① 分层：活跃库保留 3 月（索引齐全），历史库 ATTACH 只读
+② 滚动：按 ts 分批搬移 + 进度水位持久化 + 可中断续跑
+③ 同步：DAO hook 采集 + cursor 同事务 + 410 全量重拉
+④ 对账：日计数 + 周分片哈希 → 定位到会话 id
+⑤ 度量：会话打开 P90 降到 90ms、库 2.5GB、漂移率 0.002%
+</code></pre>
+<p><strong>案例 2 · 弱网专项从基线到收益证明</strong></p>
+<pre><code class="language-text">问题：弱网用户成功率 92%、首屏 P90 6s
+① 基线：按运营商/地域/网络类型分组（先看清）
+② 措施：图片裁切(+WebP)、HTTPDNS、超时分级+幂等重试、预连接
+③ 验证：每项独立开关 + 弱网分组 A/B
+④ 收益：成功率 92%→97.5%、首屏 P90 6s→2.6s、人均流量 -42%
+⑤ 防回退：指标进月报 + 新接口体积评审
+</code></pre></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-e--白板模板成熟度自评与路径"></a>附录 E · 白板模板、成熟度自评与路径</h2>
+<details class="q" id="e1-高级白板模板150-秒"><summary><span class="qt">E.1 高级白板模板（150 秒）</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 定性 + 边界（15s）：这是体系/治理问题，一致性边界在 seq 提交点
+② 画架构（30s）：分层 + 数据流，标【提交点】【因果域】【治理环】
+③ 决策与参数（20s）：报 2~3 个阈值与理由
+④ 取舍矩阵（30s）：3 方案 × 3 维度，说清为什么不选另两个
+⑤ 失效与降级（25s）：2 条失效 + 1 条降级
+⑥ 度量与验证（20s）：2 个指标 + 1 条可复现判据
+⑦ 组织与流程（10s）：谁负责、怎么防回退
+</code></pre></div></details>
+<details class="q" id="e2-成熟度自评l3l5"><summary><span class="qt">E.2 成熟度自评（L3→L5）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>级别</th>
+<th>表现</th>
+<th>对应</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L3</td>
+<td>能答体系怎么搭、度量什么</td>
+<td>正文 + A</td>
+</tr>
+<tr>
+<td>L4</td>
+<td>能报参数/判据/取舍矩阵/降级</td>
+<td>A + B + C</td>
+</tr>
+<tr>
+<td>L5</td>
+<td>有 Runbook/演练/看板/灰度/复盘闭环</td>
+<td>C + D + E</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e3-术语索引24-条"><summary><span class="qt">E.3 术语索引（24 条）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>一句话</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>活跃库/历史库</td>
+<td>热数据与归档物理分离</td>
+</tr>
+<tr>
+<td>滚动水位</td>
+<td>搬移进度持久化，可续跑</td>
+</tr>
+<tr>
+<td>DAO hook</td>
+<td>变更采集靠机制不靠自觉</td>
+</tr>
+<tr>
+<td>分域 DEK</td>
+<td>密钥粒度对应安全边界</td>
+</tr>
+<tr>
+<td>crypto-shredding</td>
+<td>销毁密钥使密文不可解</td>
+</tr>
+<tr>
+<td>弱网分组 A/B</td>
+<td>按网络质量分层才测得准</td>
+</tr>
+<tr>
+<td>SLO/错误预算</td>
+<td>质量与发布节奏耦合的机制</td>
+</tr>
+<tr>
+<td>净收益</td>
+<td>成功收益 − 回落损失（QUIC）</td>
+</tr>
+<tr>
+<td>回落耗时</td>
+<td>QUIC 失败到 H2 的延迟</td>
+</tr>
+<tr>
+<td>反劫持检测分级</td>
+<td>观察级/阻断级分开</td>
+</tr>
+<tr>
+<td>对账三级</td>
+<td>计数/分片哈希/用户级</td>
+</tr>
+<tr>
+<td>自动修复留痕</td>
+<td>可审计可撤销</td>
+</tr>
+<tr>
+<td>远程开关</td>
+<td>存储/网络事故唯一快速止血</td>
+</tr>
+<tr>
+<td>弱网实验室</td>
+<td>可编程损伤 + 真机矩阵</td>
+</tr>
+<tr>
+<td>数据字典</td>
+<td>字段级登记 + CI 校验</td>
+</tr>
+<tr>
+<td>双引擎差异率</td>
+<td>网络库升级的收敛指标</td>
+</tr>
+<tr>
+<td>容量配额</td>
+<td>执行 + 上报闭环</td>
+</tr>
+<tr>
+<td>证书台账</td>
+<td>指纹/有效期/负责人</td>
+</tr>
+<tr>
+<td>双 pin 覆盖率</td>
+<td>按 DAU 版本分布判定</td>
+</tr>
+<tr>
+<td>导出/删除同源</td>
+<td>单一数据资产清单</td>
+</tr>
+<tr>
+<td>地域看板</td>
+<td>省/市 × 运营商 × 接入点</td>
+</tr>
+<tr>
+<td>ADR</td>
+<td>决策 + 理由 + 替代方案</td>
+</tr>
+<tr>
+<td>放弃条件</td>
+<td>理性规划与愿望清单的分界</td>
+</tr>
+<tr>
+<td>防回退</td>
+<td>指标进月报 + 评审门禁</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e4-90-天落地计划"><summary><span class="qt">E.4 90 天落地计划</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>交付</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>D1-14</td>
+<td>基线 + 资产清单 + 指标看板</td>
+<td>巡检表跑通</td>
+</tr>
+<tr>
+<td>D15-30</td>
+<td>止血：迁移开关/长事务/证书台账</td>
+<td>事故 MTTR 可测</td>
+</tr>
+<tr>
+<td>D31-60</td>
+<td>建体系：同步契约/对账/容量配额</td>
+<td>注入漏推能定位</td>
+</tr>
+<tr>
+<td>D61-75</td>
+<td>安全：加密分域/pin 轮换/注销验证</td>
+<td>断言全空</td>
+</tr>
+<tr>
+<td>D76-90</td>
+<td>演练 + 复盘 + 防回退门禁</td>
+<td>演练通过</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e5-二刷路径与达标清单"><summary><span class="qt">E.5 二刷路径与达标清单</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>[ ] 能用 E.1 模板 150 秒讲清任意一题，含取舍矩阵与治理动作。</li>
+<li>[ ] 能报出 D.1 中至少 8 个指标定义与健康区间。</li>
+<li>[ ] 附录 B 的 20 题 ≥16/20，含判据 + 取舍。</li>
+<li>[ ] 能默画：消息库分层、同步引擎、加密层次、容灾切换四张图。</li>
+<li>[ ] 能对每个方案说出"什么时候不该用"。</li>
+<li>[ ] 能把 C 中任意 2 份模板改写成自己项目的 Runbook。</li>
+<li>[ ] 能讲 D.3 两个端到端案例的"基线→措施→收益→防回退"。</li>
+<li>[ ] 能说明"为什么治理是持续过程而非一次性项目"。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-f--十题面试实录逐层追问"></a>附录 F · 十题面试实录（逐层追问）</h2>
+<div class="md"><blockquote>
+<p>用法：遮住回答，按「主问 → 追问 1（机制）→ 追问 2（边界）→ 追问 3（线上）」自问自答。能答到第三层的才算通过高级题。</p>
+</blockquote></div>
+<details class="q" id="f-q01--亿级消息库"><summary><span class="qt">F-Q01 · 亿级消息库</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li><strong>主问</strong>：怎么存亿级消息？→ 活跃库（3 月，索引齐全）+ 历史库（归档，按需查）+ 服务端兜底。</li>
+<li><strong>追问 1</strong>：为什么不只加索引？→ 主库页数决定一切查询的 IO 下限；历史数据再便宜也是 IO 负担。</li>
+<li><strong>追问 2</strong>：滚动任务中断怎么办？→ 进度水位持久化 + 分批搬移 + 可续跑；搬移与删除原子化。</li>
+<li><strong>追问 3（线上）</strong>：出过什么问题？→ 主库 8GB 时会话打开 P90 从 30ms 退化到 300ms；分层后回到 90ms。</li>
+</ul></div></details>
+<details class="q" id="f-q02--同步引擎"><summary><span class="qt">F-Q02 · 同步引擎</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li><strong>主问</strong>：全端同步怎么设计？→ 变更采集(DAO hook) + oplog + 按实体分片 + opId 幂等 + cursor 同事务。</li>
+<li><strong>追问 1</strong>：为什么不用业务手动上报？→ 手动上报必然遗漏（新代码忘了）；hook 保证完备性靠机制。</li>
+<li><strong>追问 2</strong>：cursor 丢了怎么办？→ 服务端 410 → 全量重拉；这条路径必须实现。</li>
+<li><strong>追问 3（线上）</strong>：数据丢失怎么发生的？→ 清理未排除 pending + 失败无告警 + 死信无提示，三层防线都缺。</li>
+</ul></div></details>
+<details class="q" id="f-q03--全量加密"><summary><span class="qt">F-Q03 · 全量加密</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li><strong>主问</strong>：端侧全量加密怎么落地？→ KEK→DEK→数据，分域加密，登出删 DEK。</li>
+<li><strong>追问 1</strong>：为什么按域分 DEK？→ 注销可只清用户域、单域泄露不波及全库、轮换粒度对应安全边界。</li>
+<li><strong>追问 2</strong>：密钥丢了怎么办？→ 重建空库 + 重登 + 全量同步；本地独有数据要托管。</li>
+<li><strong>追问 3（线上）</strong>：踩过什么？→ KEK 进备份导致销毁失效；改为 ThisDeviceOnly + 不可导出。</li>
+</ul></div></details>
+<details class="q" id="f-q04--弱网优化"><summary><span class="qt">F-Q04 · 弱网优化</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li><strong>主问</strong>：弱网怎么系统性优化？→ 基线分组 → 按 ROI 措施 → A/B 验证 → 防回退。</li>
+<li><strong>追问 1</strong>：为什么必须分组？→ 弱网人群占比小，总体指标被好网络稀释，看不出因果。</li>
+<li><strong>追问 2</strong>：哪项 ROI 最高？→ 图片裁切（省 80~90%）+ HTTPDNS（DNS 失败 -50%）。</li>
+<li><strong>追问 3（线上）</strong>：怎么证明有效？→ 弱网分组成功率 92%→97.5%、首屏 6s→2.6s、流量 -42%。</li>
+</ul></div></details>
+<details class="q" id="f-q05--多机房容灾"><summary><span class="qt">F-Q05 · 多机房容灾</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li><strong>主问</strong>：客户端怎么适配多机房？→ 多入口+权重、探测切换、证书全覆盖、会话跨机房。</li>
+<li><strong>追问 1</strong>：切过去就完了吗？→ 还要设计回切（渐变 10%/50%/100%），否则容量/延迟不对。</li>
+<li><strong>追问 2</strong>：证书有什么坑？→ 各机房证书链必须都验证通过；漏一个切过去就连不上。</li>
+<li><strong>追问 3（线上）</strong>：为什么演练？→ 定期屏蔽主机房验证切换与回切；没演练的容灾只是纸面。</li>
+</ul></div></details>
+<details class="q" id="f-q06--http3-灰度"><summary><span class="qt">F-Q06 · HTTP/3 灰度</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li><strong>主问</strong>：QUIC 怎么灰度？→ 白名单→1%→分运营商→放量，关键看回落耗时与 UDP 可达性。</li>
+<li><strong>追问 1</strong>：最容易忽视什么？→ 回落耗时：失败用户若回落 2s，比直接 H2（200ms）更差。</li>
+<li><strong>追问 2</strong>：净收益怎么算？→ 成功用户收益 − 回落用户损失；接近 0 或负就不该全量。</li>
+<li><strong>追问 3（线上）</strong>：低端机怎么处理？→ CPU/耗电升高 → 机型白名单；UDP 限速 → 快速回落。</li>
+</ul></div></details>
+<details class="q" id="f-q07--对账修复"><summary><span class="qt">F-Q07 · 对账修复</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li><strong>主问</strong>：端云不一致怎么发现和修？→ 三级对账（计数/分片哈希/用户级）+ 服务端为准重建 + 留痕。</li>
+<li><strong>追问 1</strong>：自动修复有什么风险？→ 可能覆盖本地离线写；必须先检查 oplog 并留痕可撤销。</li>
+<li><strong>追问 2</strong>：双端哈希总误报？→ 字段顺序/空值/时间精度不一致；先用已知一致数据集校验规则。</li>
+<li><strong>追问 3（线上）</strong>：怎么闭环？→ 每个 bug 回溯同步链路 + 补单测 + 漂移率看板。</li>
+</ul></div></details>
+<details class="q" id="f-q08--存储应急"><summary><span class="qt">F-Q08 · 存储应急</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li><strong>主问</strong>：存储事故怎么止血？→ 远程开关回退迁移/清理 + 恢复工具（备份/重建）+ 按场景分级。</li>
+<li><strong>追问 1</strong>：为什么必须远程开关？→ 迁移失败无法发版止损（用户已在崩溃版本）；开关分钟级生效。</li>
+<li><strong>追问 2</strong>：开关回退就安全吗？→ 破坏性迁移是单向的，回退要配套"兼容读/备份恢复"，否则是假回退。</li>
+<li><strong>追问 3（线上）</strong>：怎么防复发？→ 每次事故产"机制补丁"（监控/流程/预案）+ 演练。</li>
+</ul></div></details>
+<details class="q" id="f-q09--合规与导出"><summary><span class="qt">F-Q09 · 合规与导出</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li><strong>主问</strong>：数据合规端侧怎么做？→ 数据字典 + 删除链路 + 最小化 + 审计工具。</li>
+<li><strong>追问 1</strong>：字典怎么不漂移？→ CI 校验代码与登记一致；未登记字段上报即告警。</li>
+<li><strong>追问 2</strong>：导出为什么服务端主导？→ 端侧只是缓存子集；服务端是事实源，保证权威完整。</li>
+<li><strong>追问 3（线上）</strong>：最容易漏什么？→ Keychain/Cookie 不随卸载删除；注销必须显式清理并断言。</li>
+</ul></div></details>
+<details class="q" id="f-q10--年度规划"><summary><span class="qt">F-Q10 · 年度规划</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li><strong>主问</strong>：明年技术规划怎么写？→ 基线盘点 + 量化目标 + 季度主题 + 资源风险 + 放弃条件 + 滚动对账。</li>
+<li><strong>追问 1</strong>：为什么要放弃条件？→ 无放弃条件会为沉没成本坚持错方向；事先定义"什么信号说明错了"。</li>
+<li><strong>追问 2</strong>：目标怎么定？→ 基于基线 + 资源估算，有挑战但可验收；不可量化的目标等于没有。</li>
+<li><strong>追问 3（线上）</strong>：怎么保证落地？→ 季度末对账 + 指标进月报 + 防回退门禁。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-g--20-条反直觉结论与常见误答"></a>附录 G · 20 条反直觉结论与常见误答</h2>
+<div class="md"><blockquote>
+<p>用法：这些是高级面试"答对但不加分、答错直接扣分"的分界点。每条给"直觉 → 实际 → 判据"。</p>
+</blockquote>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>直觉</th>
+<th>实际</th>
+<th>判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>加索引一定更快</td>
+<td>写入变慢、空间变大；低基数列几乎无收益</td>
+<td>对比同查询计划与写入 P90</td>
+</tr>
+<tr>
+<td>2</td>
+<td>主库大就加索引</td>
+<td>页数决定 IO 下限，索引救不了全表扫描</td>
+<td><code>dbstat</code> 体积与查询 P90 相关性</td>
+</tr>
+<tr>
+<td>3</td>
+<td>缓存命中率高体验就好</td>
+<td>命中旧数据也伤体验（陈旧度高）</td>
+<td><code>fetched<wbr>At</code> 陈旧度分布</td>
+</tr>
+<tr>
+<td>4</td>
+<td>弱网优化看整体指标</td>
+<td>弱网人群占比小被稀释，看不出因果</td>
+<td>弱网分组 A/B</td>
+</tr>
+<tr>
+<td>5</td>
+<td>QUIC 一定更快</td>
+<td>回落慢时净收益为负</td>
+<td>净收益 = 成功 − 回落损失</td>
+</tr>
+<tr>
+<td>6</td>
+<td>HTTPDNS 解决所有 DNS 问题</td>
+<td>证书/SNI 问题它管不了</td>
+<td>分阶段耗时 + <code>s_<wbr>client</code></td>
+</tr>
+<tr>
+<td>7</td>
+<td>熔断越激进越安全</td>
+<td>核心接口被误杀 = 用户全不可用</td>
+<td>按接口分级的熔断事件</td>
+</tr>
+<tr>
+<td>8</td>
+<td>幂等是服务端的事</td>
+<td>客户端不持久化 opId，服务端无从幂等</td>
+<td>重试复用同一 opId</td>
+</tr>
+<tr>
+<td>9</td>
+<td>对账越频繁越好</td>
+<td>成本高且误报多，需分级</td>
+<td>日计数/周哈希/投诉全量</td>
+</tr>
+<tr>
+<td>10</td>
+<td>加密越重越好</td>
+<td>全库单钥无法分域轮换/销毁</td>
+<td>DEK 分域 + 轮换成本</td>
+</tr>
+<tr>
+<td>11</td>
+<td>迁移越原子越好</td>
+<td>单事务大表锁库、WAL 暴涨</td>
+<td>分批 + 最小切换窗口</td>
+</tr>
+<tr>
+<td>12</td>
+<td>容量清得越干净越好</td>
+<td>清到 0 造成回源风暴</td>
+<td>裁到 80% 水位</td>
+</tr>
+<tr>
+<td>13</td>
+<td>pin 越严越安全</td>
+<td>单 pin 轮换即全量失败</td>
+<td>双 pin + 覆盖率门槛</td>
+</tr>
+<tr>
+<td>14</td>
+<td>灰度范围越大越安全</td>
+<td>破坏性变更在混合态必出问题</td>
+<td>灰度期禁破坏性变更</td>
+</tr>
+<tr>
+<td>15</td>
+<td>SLO 达标用户就满意</td>
+<td>长尾/分群故障被平均掩盖</td>
+<td>分群 SLO</td>
+</tr>
+<tr>
+<td>16</td>
+<td>成本优化 = 流量优化</td>
+<td>回源费数倍于边缘流量费</td>
+<td>命中率与回源占比</td>
+</tr>
+<tr>
+<td>17</td>
+<td>同步越实时越好</td>
+<td>频繁推送放大功耗与流量</td>
+<td>增量 + 批量 + 合并</td>
+</tr>
+<tr>
+<td>18</td>
+<td>告警越多越安全</td>
+<td>疲劳导致真告警被忽略</td>
+<td>告警-行动转化率</td>
+</tr>
+<tr>
+<td>19</td>
+<td>复盘是找责任人</td>
+<td>要回答"机制为何允许"</td>
+<td>机制补丁 + 演练</td>
+</tr>
+<tr>
+<td>20</td>
+<td>规划是列愿望</td>
+<td>无放弃条件与对账就是愿望清单</td>
+<td>量化目标 + 季度对账</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>三条常见误答模板（务必避免）</strong></p>
+<ul>
+<li>「加个索引就好了」—— 未区分"查询慢"是索引缺失、统计过期还是页数/IO 问题，直接给方案等于没分析。</li>
+<li>「用缓存兜底」—— 未说明缓存新鲜度、失效策略与一致性代价；缓存不是万能降级。</li>
+<li>「灰度一下看看」—— 未说明观察指标、放量节奏、回滚条件与破坏性变更禁令；灰度不是"发布后再说"。</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-h--15-道快问快答"></a>附录 H · 15 道快问快答</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>问题</th>
+<th>答句</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>亿级消息库第一刀切哪？</td>
+<td>冷热分离：活跃库只留 3 个月，历史归档按需查</td>
+</tr>
+<tr>
+<td>2</td>
+<td>同步引擎最容易被忽略的路径？</td>
+<td>410 全量重拉（长期离线用户必走）</td>
+</tr>
+<tr>
+<td>3</td>
+<td>日志采集为什么放 DAO hook？</td>
+<td>完备性靠机制不靠自觉，手动上报必然遗漏</td>
+</tr>
+<tr>
+<td>4</td>
+<td>分域 DEK 的最大收益？</td>
+<td>注销只清用户域、单域泄露不波及全库</td>
+</tr>
+<tr>
+<td>5</td>
+<td>弱网优化怎么证明有效？</td>
+<td>弱网分组 A/B，不是看总体平均</td>
+</tr>
+<tr>
+<td>6</td>
+<td>错误预算耗尽的正确动作？</td>
+<td>冻结发布只修质量（允许有代价的例外）</td>
+</tr>
+<tr>
+<td>7</td>
+<td>多机房容灾最常漏的一环？</td>
+<td>回切（渐变 + 再验证）</td>
+</tr>
+<tr>
+<td>8</td>
+<td>QUIC 灰度的决策指标？</td>
+<td>净收益 = 成功收益 − 回落损失</td>
+</tr>
+<tr>
+<td>9</td>
+<td>反劫持为什么要"分级"？</td>
+<td>企业代理/合规网络误伤成本高</td>
+</tr>
+<tr>
+<td>10</td>
+<td>对账自动修复的安全底线？</td>
+<td>排除本地 oplog + 留痕可撤销</td>
+</tr>
+<tr>
+<td>11</td>
+<td>存储事故唯一快速止血手段？</td>
+<td>远程开关降级（发版来不及）</td>
+</tr>
+<tr>
+<td>12</td>
+<td>弱网实验室的核心配置？</td>
+<td>真机矩阵优先低端机 + 可编程损伤</td>
+</tr>
+<tr>
+<td>13</td>
+<td>数据字典怎么防漂移？</td>
+<td>CI 校验代码与登记一致 + 未登记告警</td>
+</tr>
+<tr>
+<td>14</td>
+<td>网络库升级的关键交付物？</td>
+<td>行为差异清单（重试/超时/缓存语义）</td>
+</tr>
+<tr>
+<td>15</td>
+<td>年度规划的理性标志？</td>
+<td>有放弃条件与季度对账</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>最后一条建议</strong>：高级题的加分点不在"知道更多名词"，而在<strong>能给出取舍矩阵、量化判据与降级路径</strong>。任何一个方案，先问自己三个问题——「什么时候不该用」「失效时怎么退」「怎么证明它在工作」。这三问答得上，L3 就稳了。</p></div>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>分区</th>
+<th>题号</th>
+<th>掌握度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>存储体系</td>
+<td>Q01-Q08</td>
+<td></td>
+</tr>
+<tr>
+<td>网络体系</td>
+<td>Q09-Q16</td>
+<td></td>
+</tr>
+<tr>
+<td>故障与治理</td>
+<td>Q17-Q25</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s3-d16-f01.html">01_存储网络_初级</a> · <a href="s3-d16-f02.html">02_存储网络_中级</a> · <a href="s3-d16-f01-2.html">综合文件</a> · <a href="s1-d16-f03.html">基础题库</a> · <a href="s3-dx-f00.html">实战题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s3-d16-f02.html"><i>上一篇</i><b>存储网络 中级</b></a><a class="home" href="../s3/index.html">目录</a><a href="s3-d17-f01.html" class="nx"><i>下一篇</i><b>安全 综合</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

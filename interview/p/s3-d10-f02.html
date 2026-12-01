@@ -1,0 +1,1589 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>构建与发布工程面试题库 · L2 中级（2 ~ 5 年）｜实战题库 · 实战题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s3/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">构建 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s3-d10-f01.html">构建_初级</a><a href="s3-d10-f01-2.html">构建_综合</a><a href="s3-d10-f03.html">构建_高级</a></div>
+<h1 class="pt">构建与发布工程面试题库 · L2 中级（2 ~ 5 年）｜实战题库</h1>
+<div class="meta">实战题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题 + 3 套配置模板库 + 9 个专题附录</strong> ｜ 维度 <code>D17</code> ｜ 目标岗位：客户端中高级 / 模块负责人 / 工程效能<br>
+<strong>核心判据：</strong> 能搭流水线、能做自动化签名、能治理体积、能扛发布事故——给出可复制的配置与流程<br>
+<strong>配套：</strong> <a href="s3-d10-f01.html">01_构建_初级</a> ｜ <a href="s3-d10-f03.html">03_构建_高级</a> ｜ <a href="s3-d10-f01-2.html">综合文件</a> ｜ <a href="s1-d10-f02.html">基础题库 L2</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 14 节 / 42 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、CI 流水线搭建</span><i>5</i></a><a href="#s3"><span>二、自动化签名与证书管理</span><i>3</i></a><a href="#s4"><span>三、体积与质量治理</span><i>3</i></a><a href="#s5"><span>四、发布自动化</span><i>4</i></a><a href="#s6"><span>五、崩溃与符号实战</span><i>3</i></a><a href="#s7"><span>六、事故与流程</span><i>12</i></a><a href="#s8"><span>七、配置模板库（可直接抄）</span><i>6</i></a><a href="#s9"><span>八、度量看板怎么搭</span><i>3</i></a><a href="#s10"><span>九、面试表达模板</span><i>3</i></a><a href="#s11"><span>附录 A 参数与命令对照表</span></a><a href="#s12"><span>附录 B 反模式清单（面试可主动提）</span></a><a href="#s13"><span>附录 C 团队落地检查表</span></a><a href="#s14"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>每题给出<strong>配置片段 / 流程步骤 / 度量口径</strong>，只讲思路不给落地细节视为未掌握</li>
+<li>与基础题库 L2（优化原理）、综合文件（8 题精要）选题不重复</li>
+<li>通过线：30 题答对 21 题（70%），至少 5 题能讲出完整因果链</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一ci-流水线搭建"></a>一、CI 流水线搭建</h2>
+<details class="q" id="用-github-actions-搭一条-android-发布流水线关键配置是什么"><summary><span class="qn">Q01</span><span class="qt">用 GitHub Actions 搭一条 Android 发布流水线，关键配置是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<pre><code class="language-yaml">jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: actions/cache@v4   # Gradle 缓存
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('**/*.gradle*', '**/libs.versions.toml') }}
+      - name: Decode keystore
+        run: echo $KEYSTORE_B64 | base64 -d &gt; release.jks
+      - run: ./gradlew assembleRelease bundleRelease
+      - run: ./gradlew uploadBuglyMapping   # 符号上传
+</code></pre>
+<ul>
+<li><strong>要点</strong>：<code>fetch-depth: 0</code>（changelog 需要历史）、缓存 key 绑定依赖声明、keystore 用 base64 secret 注入且<strong>不入库</strong></li>
+<li><strong>度量</strong>：流水线时长 P50/P90、缓存命中率</li>
+</ul>
+<blockquote>
+<p>追问：为什么 keystore 用 base64 环境变量而不是仓库文件？—— 仓库文件任何有读权限的人都能拿到签名私钥（等价于丢了 keystore）；CI Secret 是加密注入，泄露面收敛到仓库管理员。</p>
+</blockquote></div></details>
+<details class="q" id="ios-流水线的最大障碍是什么怎么解决-macos-runner-问题"><summary><span class="qn">Q02</span><span class="qt">iOS 流水线的最大障碍是什么？怎么解决 macOS runner 问题？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>障碍</strong>：iOS 构建必须在 macOS + 指定 Xcode 版本</li>
+<li><strong>方案对比</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>成本</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GitHub 托管 macOS runner</td>
+<td>贵（分钟价 10 倍于 Linux）</td>
+<td>小团队</td>
+</tr>
+<tr>
+<td>自建 Mac mini 池</td>
+<td>硬件+运维</td>
+<td>中大团队</td>
+</tr>
+<tr>
+<td>云 Mac 服务（MacStadium 等）</td>
+<td>租金</td>
+<td>折中</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>Xcode 版本管理</strong>：<code>xcodes</code>/<code>xcode-install</code> 固定版本；CI 镜像标明 Xcode 版本号</li>
+<li><strong>签名</strong>：fastlane match + 临时钥匙串（CI 无头环境 <code>security create-keychain</code> + <code>set-key-partition-list</code>）</li>
+<li><strong>度量</strong>：runner 排队时长、构建时长分布</li>
+</ul>
+<blockquote>
+<p>追问：为什么 CI 上签名常报 "keychain not found / user interaction not allowed"？—— 无头 macOS 没有登录用户的默认钥匙串，且私钥需要 <code>partition-list</code> 授权命令行访问；这是 iOS CI 最典型的环境坑，配钥匙串初始化脚本是标配。</p>
+</blockquote></div></details>
+<details class="q" id="怎么设计流水线的分支触发策略"><summary><span class="qn">Q03</span><span class="qt">怎么设计流水线的分支触发策略？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>分级触发</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>触发</th>
+<th>内容</th>
+<th>时长目标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PR</td>
+<td>lint + 单测 + 编译 + 体积 diff</td>
+<td>&lt; 10 分钟</td>
+</tr>
+<tr>
+<td>合入主干</td>
+<td>全量构建 + 打包测试包 + 通知</td>
+<td>&lt; 15 分钟</td>
+</tr>
+<tr>
+<td>打 tag（release/*）</td>
+<td>发布包 + 符号归档 + 上传市场</td>
+<td>无上限</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>控制手段</strong>：<code>paths</code> 过滤（文档改动不触发）、并发锁（<code>concurrency</code> 同分支取消旧构建）、手动审批（release 环境保护）</li>
+<li><strong>度量</strong>：PR 等待时长（影响合入速度）、每日构建次数</li>
+</ul>
+<blockquote>
+<p>追问：为什么 PR 流水线必须控制在 10 分钟内？—— 超过 10 分钟开发者会切去别的事，回来再处理失败，上下文切换成本高且合并排队变长；慢的检查下移到合入后跑，是流水线分层的基本原则。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-双端流水线怎么组织"><summary><span class="qn">Q04</span><span class="qt">Flutter 双端流水线怎么组织？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>结构</strong>：一个 workflow，两个 job（Android/Linux、iOS/macOS），公共步骤用 composite action 复用</li>
+</ul>
+<pre><code class="language-yaml">jobs:
+  android: { runs-on: ubuntu-latest, steps: [flutter pub get, flutter build appbundle, ...] }
+  ios:     { runs-on: macos-14,      steps: [flutter pub get, flutter build ipa, ...] }
+</code></pre>
+<ul>
+<li><strong>关键点</strong><ol>
+<li>双端用同一 commit、同一 <code>--dart-define</code> 参数集（保证环境一致）</li>
+<li>Flutter SDK 版本锁定（<code>fvm</code>/submodule，CI 安装指定版本）</li>
+<li>pub 缓存（<code>~/.pub-cache</code>）与 Gradle/CocoaPods 缓存分别配</li>
+</ol>
+</li>
+<li><strong>产物</strong>：aab + ipa + 双端 symbols（split-debug-info）统一归档</li>
+</ul>
+<blockquote>
+<p>追问：为什么双端必须用同一套 dart-define？—— 双端行为不一致的配置（如同一环境变量两端不同值）会造成"iOS 是生产、Android 是测试"这类事故；配置注入应作为流水线输入统一管理，而不是各端各自传。</p>
+</blockquote></div></details>
+<details class="q" id="怎么把-ci-构建时间从-30-分钟降到-10-分钟以内"><summary><span class="qn">Q05</span><span class="qt">怎么把 CI 构建时间从 30 分钟降到 10 分钟以内？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>先度量</strong>：流水线分阶段计时（检出/依赖/编译/打包/符号/上传），找 Top3</li>
+<li><strong>常见手段（按 ROI）</strong><ol>
+<li>缓存：Gradle/CocoaPods/pub 缓存 + 远端构建缓存（命中率 &gt; 60% 时收益巨大）</li>
+<li>增量：PR 流水线只编受影响模块（<code>-x lint</code> 分离重检查）</li>
+<li>并行：多 runner 分模块矩阵、<code>org.gradle.workers.max</code> 匹配机器</li>
+<li>削减：PR 阶段不打全渠道包，只打冒烟包</li>
+<li>硬件：自建 runner 升配（CPU 核数与内存匹配）</li>
+</ol>
+</li>
+<li><strong>度量</strong>：阶段耗时看板、优化前后 P50 对比、缓存命中率趋势</li>
+</ul>
+<blockquote>
+<p>追问：为什么"先度量再优化"在 CI 上特别重要？—— 流水线各阶段占比与直觉常不符（常见是依赖解析与符号上传被低估）；不做分阶段计时，优化往往打在最不疼的地方。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二自动化签名与证书管理"></a>二、自动化签名与证书管理</h2>
+<details class="q" id="fastlane-match-在团队的完整落地流程是什么"><summary><span class="qn">Q06</span><span class="qt">fastlane match 在团队的完整落地流程是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<pre><code class="language-ruby"># Matchfile
+git_url(&quot;https://git.internal/certs.git&quot;)
+app_identifier([&quot;com.x.app&quot;, &quot;com.x.app.staging&quot;])
+type(&quot;appstore&quot;)
+</code></pre>
+<ul>
+<li><strong>初始化</strong>：负责人 <code>match nuke</code> 清理旧证书 → <code>match appstore</code> 生成并加密入库</li>
+<li><strong>成员/CI</strong>：<code>match appstore --readonly</code> 还原</li>
+<li><strong>新设备</strong>：<code>match adhoc --include-devices</code>（更新 profile 设备列表并入库）</li>
+<li><strong>续期</strong>：证书临期前 <code>match force_for_new_devices</code>/重新生成，仓库有版本历史</li>
+<li><strong>配套</strong>：<code>MATCH_PASSWORD</code>（加密口令）入团队密码管理器与 CI Secret</li>
+</ul>
+<blockquote>
+<p>追问：为什么"nuke"要慎用且只能负责人做？—— nuke 会吊销所有证书，导致 App Store 上已发布的历史版本信息与签名链记录混乱（虽然已上架包不受影响），且全员都要重新拉取；这是有团队影响的破坏性操作。</p>
+</blockquote></div></details>
+<details class="q" id="ci-上的-android-签名注入方案怎么设计"><summary><span class="qn">Q07</span><span class="qt">CI 上的 Android 签名注入方案怎么设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>方案</strong>：keystore + 密码都走 CI Secret → base64 解码到工作目录 → 环境变量传给 Gradle</li>
+</ul>
+<pre><code class="language-kotlin">signingConfigs {
+  create(&quot;release&quot;) {
+    storeFile = file(System.getenv(&quot;KEYSTORE_PATH&quot;))
+    storePassword = System.getenv(&quot;KEYSTORE_PASSWORD&quot;)
+    keyAlias = System.getenv(&quot;KEY_ALIAS&quot;)
+  }
+}
+</code></pre>
+<ul>
+<li><strong>本地保护</strong>：开发者本地用 <code>keystore.properties</code>（gitignore）+ 提供模板文件</li>
+<li><strong>加固</strong>：私服/云 KMS 托管 keystore，CI 构建时临时下载、构建后即删（日志不落盘）</li>
+<li><strong>校验</strong>：构建后 <code>apksigner verify</code> 确认签名者是预期证书</li>
+</ul>
+<blockquote>
+<p>追问：为什么"临时下载、即用即删"比常驻 CI 磁盘好？—— CI 磁盘在构建间可能残留（缓存目录、崩溃转储），常驻密钥等于把 keystore 暴露给任何能进构建机的路径；缩短密钥生命周期是纵深防御。</p>
+</blockquote></div></details>
+<details class="q" id="app-store-connect-api-key-怎么配到-fastlane"><summary><span class="qn">Q08</span><span class="qt">App Store Connect API Key 怎么配到 fastlane？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<pre><code class="language-ruby">app_store_connect_api_key(
+  key_id: ENV[&quot;ASC_KEY_ID&quot;],
+  issuer_id: ENV[&quot;ASC_ISSUER_ID&quot;],
+  key_filepath: ENV[&quot;ASC_KEY_PATH&quot;],
+  duration: 1200,
+  in_house: false
+)
+</code></pre>
+<ul>
+<li><strong>获取</strong>：App Store Connect → 集成 → API 密钥（Admin 生成，下载 <code>.p8</code> 只有一次）</li>
+<li><strong>权限原则</strong>：CI 用 "App Manager" 角色（能上传、能提审，不能动财务/用户）；<code>.p8</code> 入 CI Secret</li>
+<li><strong>有效期</strong>：Key 本身不过期（区别于 App 专用密码），token 有效期 20 分钟自动续</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>.p8</code> 下载只有一次、丢了怎么办？—— Apple 不存私钥（安全设计）；丢了只能吊销重建并更新所有 CI Secret——这要求把密钥备份纳入团队密码库管理。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三体积与质量治理"></a>三、体积与质量治理</h2>
+<details class="q" id="怎么落地一套包体积门禁"><summary><span class="qn">Q09</span><span class="qt">怎么落地一套包体积门禁？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>流程</strong>：PR 构建产物 → 计算与基线版本的体积 diff → 超阈值阻断或标记</li>
+<li><strong>阈值设计</strong><ol>
+<li>绝对增量：单 PR 新增 &gt; 500KB 阻断</li>
+<li>分项：dex/lib/res/assets 各自设阈值（资源类更敏感）</li>
+<li>例外的白名单：新业务模块引入的基础库，走审批豁免</li>
+</ol>
+</li>
+<li><strong>报告</strong>：PR 评论贴体积 Top10 新增项（指向具体文件/依赖），reviewer 一眼定位</li>
+<li><strong>工具</strong>：<code>apkanalyzer</code>/LinkMap 解析脚本 + CI 产物存储（基线包从制品库取）</li>
+</ul>
+<blockquote>
+<p>追问：为什么门禁要在"PR 阶段"而不是发布前？—— 发布前发现超了只能回退整版（成本最高）；PR 阶段是"引入体积的人正在改代码"的时刻，反馈最即时、修复最便宜——门禁前移是核心设计。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做依赖体积与无用依赖的定期治理"><summary><span class="qn">Q10</span><span class="qt">怎么做依赖体积与无用依赖的定期治理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>分析手段</strong><ol>
+<li>Android：<code>./gradlew app:dependencies</code> 树 + <code>apkanalyzer</code> 按依赖分组看体积</li>
+<li>iOS：<code>du</code> 各 Pod 产物 + LinkMap 按目标文件聚合</li>
+<li>Flutter：<code>flutter build apk --analyze-size</code></li>
+</ol>
+</li>
+<li><strong>治理节奏</strong>：季度专项——无用依赖移除（代码引用扫描）、重复功能库合并（如两个图片库）、大依赖替换评估</li>
+<li><strong>度量</strong>：依赖总数趋势、Top10 依赖体积、"库均体积"</li>
+<li><strong>流程</strong>：删依赖也走 PR 门禁（防止删了还能编译但运行报错——保留全量回归）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"编译通过"不等于"可以删依赖"？—— 反射、ServiceLoader、资源动态引用等路径静态分析看不到；删依赖必须配灰度回归而不是只看编译，这是治理流程里的强制项。</p>
+</blockquote></div></details>
+<details class="q" id="启动耗时怎么与构建发布体系联动治理"><summary><span class="qn">Q11</span><span class="qt">启动耗时怎么与构建发布体系联动治理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>联动点</strong><ol>
+<li>发布前门禁：冒烟自动测启动耗时（Macrobenchmark/PerfDog），P90 超阈值提醒</li>
+<li>Baseline Profile：构建时自动收集与打包（profile 更新随版本）</li>
+<li>灰度期监控：线上启动 P90 与上版本对比，劣化即暂停放量</li>
+</ol>
+</li>
+<li><strong>常见劣化源</strong>：新 SDK 的 Application 初始化、多维 dex 增多、资源膨胀</li>
+<li><strong>度量</strong>：冷启动 P50/P90/P99 趋势、与体积门禁共用"增量报告"思路</li>
+</ul>
+<blockquote>
+<p>追问：为什么"发布前测一次启动"不够？—— 实验室设备与真实用户分布差异大（低端机、网络、预装）；发布前的测试只能抓大劣化，真正的回归必须靠灰度期线上对比——两道防线互补。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四发布自动化"></a>四、发布自动化</h2>
+<details class="q" id="怎么用-fastlane-把上传-testflight--截图--元数据自动化"><summary><span class="qn">Q12</span><span class="qt">怎么用 fastlane 把&quot;上传 TestFlight + 截图 + 元数据&quot;自动化？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<pre><code class="language-ruby">lane :beta do
+  match(type: &quot;appstore&quot;, readonly: true)
+  increment_build_number(build_number: latest_testflight_build_number + 1)
+  build_app(scheme: &quot;App&quot;)
+  upload_to_testflight(
+    skip_waiting_for_build_processing: false,
+    changelog: File.read(&quot;CHANGELOG.md&quot;)
+  )
+end
+</code></pre>
+<ul>
+<li><strong>要点</strong>：build 号从 TestFlight 自动取最大值 +1（解决撞号）；changelog 从文件读（与 PR 描述联动）</li>
+<li><strong>双端对齐</strong>：Android lane（supply 上 Play / script 传国内渠道）放同一 Fastfile，版本号同源</li>
+<li><strong>度量</strong>：从"代码冻结"到"测试包可装"的时长</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>skip_waiting_for_build_processing</code> 设 false？—— 等待处理完成才能确认 TestFlight 真正可用（否则通知发了包还没出来）；流程自动化的目标是"通知即事实"，宁可流水线多等。</p>
+</blockquote></div></details>
+<details class="q" id="多渠道包的自动化生产与校验怎么做"><summary><span class="qn">Q13</span><span class="qt">多渠道包的自动化生产与校验怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>生产</strong>：优先 Walle 类方案（单包写渠道号，秒级出 N 个）；需差异化资源的才用 flavors</li>
+</ul>
+<pre><code class="language-bash">python walle.py put -c huawei,oppo,vivo app-release.apk
+</code></pre>
+<ul>
+<li><strong>校验（自动化）</strong>：每渠道包安装到模拟器 → 读渠道号 → 与目标比对；失败即拦截</li>
+<li><strong>归因核对</strong>：渠道号与统计后台的"安装来源"报表对账（写错渠道 = 结算与归因全错）</li>
+<li><strong>归档</strong>：渠道包 + mapping 按版本目录统一入库</li>
+</ul>
+<blockquote>
+<p>追问：为什么"渠道号校验"必须是自动化的一环？—— 渠道号写在签名块里，肉眼看包完全一样，写错无法发现；唯一的验证方式是安装读取，人工做不现实——这是必须自动化的重复校验。</p>
+</blockquote></div></details>
+<details class="q" id="版本发布说明changelog怎么自动化生成"><summary><span class="qn">Q14</span><span class="qt">版本发布说明（changelog）怎么自动化生成？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>数据源</strong>：conventional commits（<code>feat:</code>/<code>fix:</code>）+ PR 标签</li>
+<li><strong>脚本思路</strong>：<code>git log --pretty</code> 取上个 tag 到 HEAD 的提交 → 按 type 分组 → 过滤 chore/docs → 生成 Markdown</li>
+<li><strong>进阶</strong>：PR 模板强制写用户视角描述（"用户能感知什么"），脚本聚合 PR 描述而非 commit（更可读）</li>
+<li><strong>规范</strong>：release 分支冻结时生成草案 → PM 审校 → 随包上传市场</li>
+<li><strong>度量</strong>：changelog 生成覆盖率（多少提交进了说明）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"聚合 PR 描述"比"聚合 commit"更好？—— commit 面向开发者（可能包含多次 fixup），PR 描述是审查过的用户视角变更；changelog 的读者是用户，信息源应该按读者组织。</p>
+</blockquote></div></details>
+<details class="q" id="发布审批流怎么嵌入-ci双人复核"><summary><span class="qn">Q15</span><span class="qt">发布审批流怎么嵌入 CI（双人复核）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>机制</strong><ol>
+<li>release 环境（生产发布 job）设为 <code>environment: production</code> + required reviewers（GitHub Environments / GitLab protected）</li>
+<li>发布变更单：自动生成（版本、diff 范围、门禁结果链接），审批人在变更单上确认</li>
+<li>双人 = 提交人之外的代码 owner + 发布负责人</li>
+</ol>
+</li>
+<li><strong>校验前置</strong>：审批页必须展示"所有门禁绿灯"（签名校验、体积、崩溃率基线），不允许盲批</li>
+<li><strong>记录</strong>：审批记录与产物哈希绑定归档（审计）</li>
+</ul>
+<blockquote>
+<p>追问：为什么审批人要看到"产物哈希"？—— 防止"批的是 A 包、发的是 B 包"（工作区残留、缓存污染）；审批时把构建产物的 SHA256 写入变更单，发布脚本发布前重新计算并比对，形成闭环。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五崩溃与符号实战"></a>五、崩溃与符号实战</h2>
+<details class="q" id="拿到一段混淆崩溃栈完整还原流程是什么"><summary><span class="qn">Q16</span><span class="qt">拿到一段混淆崩溃栈，完整还原流程是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<pre><code class="language-bash"># Android（mapping）
+retrace mapping.txt stack.txt        # R8 官方
+# 或 Bugly/Firebase 后台自动还原
+# iOS（dSYM）
+atos -arch arm64 -o App.dSYM/Contents/Resources/DWARF/App \
+  -l 0x104000000 0x104abc123
+# 验证 dSYM 匹配
+dwarfdump --uuid App.dSYM   # 与崩溃日志 UUID 比对
+</code></pre>
+<ul>
+<li><strong>流程</strong>：确认崩溃包版本 → 找对应符号（版本+build 匹配）→ 还原 → 与代码 commit 对照</li>
+<li><strong>常见失败</strong>：拿错变体的 mapping（debug/release 不同）、UUID 不匹配、符号库缺该版本</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>-l</code> 的加载地址不能省？—— ASLR 使每次加载地址不同；崩溃日志里的 load address 把运行时地址平移回二进制偏移，再由 dSYM 查符号，省略它查出来的一定是错误符号。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-的-dart-崩溃怎么符号化怎么建立自动闭环"><summary><span class="qn">Q17</span><span class="qt">Flutter 的 Dart 崩溃怎么符号化？怎么建立自动闭环？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>构建</strong>：<code>flutter build apk --obfuscate --split-debug-info=build/symbols</code>（产出 <code>app.android-arm64.symbols</code>）</li>
+<li><strong>还原</strong>：<code>flutter symbolize -d app.android-arm64.symbols -i stack.txt</code></li>
+<li><strong>闭环设计</strong><ol>
+<li>CI 构建后自动把 symbols 按版本归档并上传崩溃平台</li>
+<li>Dart 侧崩溃上报带版本与架构标识</li>
+<li>平台自动匹配还原（Firebase Crashlytics 支持 NDK/Dart 符号上传）</li>
+</ol>
+</li>
+<li><strong>注意</strong>：<code>--obfuscate</code> 后日志里类名全是混淆名，本地复现需用未混淆 debug 包</li>
+</ul>
+<blockquote>
+<p>追问：为什么混淆 Dart 代码前要先确认崩溃体系就绪？—— 混淆一旦开启，所有线上 Dart 崩溃都是偏移地址；符号归档缺失时整版崩溃不可读。混淆开关是"符号体系的前置依赖"，顺序不能反。</p>
+</blockquote></div></details>
+<details class="q" id="native-崩溃so的符号化怎么做"><summary><span class="qn">Q18</span><span class="qt">Native 崩溃（so）的符号化怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>准备</strong>：构建时保留带符号的 so（不 strip 的副本）或生成 breakpad 符号（<code>dump_syms</code>）</li>
+<li>
+<p><strong>还原</strong><br>
+<code>bash
+  addr2line -e libapp.so -f -C 0x12345      # 带符号 so
+  ndk-stack -sym obj/arm64-v8a &lt; crash.txt  # tombstone</code></p>
+</li>
+<li>
+<p><strong>匹配键</strong>：GNU build-id（<code>readelf -n libapp.so | grep "Build ID"</code>）必须与崩溃日志一致</p>
+</li>
+<li><strong>治理</strong>：CI 归档"未 strip 的 so 按版本"；三方 so 向供应商索要符号版</li>
+</ul>
+<blockquote>
+<p>追问：为什么 strip 后的 so 无法还原？—— strip 删除 <code>.symtab</code>（符号名表），地址还在但名字没了；所以归档必须在 strip 前（或保留 unstripped 副本）——这是构建脚本里 strip 与归档的顺序约束。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="六事故与流程"></a>六、事故与流程</h2>
+<details class="q" id="生产包发成了测试环境配置完整复盘与防复发方案"><summary><span class="qn">Q19</span><span class="qt">&quot;生产包发成了测试环境配置&quot;，完整复盘与防复发方案？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>复盘要素</strong><ol>
+<li>时间线：配置何时改错、哪个环节应拦未拦</li>
+<li>影响面：多少用户、是否数据污染</li>
+<li>止损：热修配置（若有开关）/发补丁版/接口层隔离</li>
+</ol>
+</li>
+<li><strong>防复发（分层）</strong><ol>
+<li>编译期：环境由 flavor/xcconfig 决定，代码里不允许 <code>isDebug</code> 手改</li>
+<li>构建后校验：CI 自动扫产物中的测试域名/标记（strings 扫描门禁）</li>
+<li>分发层：测试包与生产包 Bundle ID 后缀区分，物理上不能互相覆盖</li>
+<li>流程：发布变更单含"环境检查项"勾选</li>
+</ol>
+</li>
+<li><strong>度量</strong>：门禁拦截次数（说明在起作用）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"包名后缀区分"是终极防线？—— 前面的校验都可能被绕过或遗漏，但不同 applicationId 意味着测试包物理上装不进生产用户的场景（不会误发给用户覆盖生产）；利用安装系统做最后隔离。</p>
+</blockquote></div></details>
+<details class="q" id="怎么设计紧急发布通道hotfix-流程"><summary><span class="qn">Q20</span><span class="qt">怎么设计&quot;紧急发布&quot;通道（hotfix 流程）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>触发条件</strong>：P0 崩溃/资损/安全漏洞，常规版本等不了</li>
+<li><strong>流程设计</strong><ol>
+<li>从最近 release tag 拉 <code>hotfix/x</code> 分支（不带走未发布代码）</li>
+<li>极简门禁：编译 + 冒烟 + 相关模块回归（跳过全量）</li>
+<li>特批审批（值班负责人 + 技术负责人）</li>
+<li>快速灰度（1%~5% 先行），观察崩溃率 1~2 小时再放量</li>
+<li>合回主干（防止下版丢修复）</li>
+</ol>
+</li>
+<li><strong>度量</strong>：从决策到上架的时长（目标 &lt; 4 小时）；每年演练一次</li>
+</ul>
+<blockquote>
+<p>追问：为什么 hotfix 必须从 release tag 拉分支？—— 从主干拉会夹带未验证的开发中代码，等于做了一次未测试的发布；tag 是"已验证版本"的快照，最小 diff 才是热修的风险控制核心。</p>
+</blockquote></div></details>
+<details class="q" id="怎么建立发布-runbook故障手册"><summary><span class="qn">Q21</span><span class="qt">怎么建立发布 Runbook（故障手册）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>内容结构</strong><ol>
+<li>角色与值班表（谁决策、谁执行、谁对外）</li>
+<li>止损手段清单（按响应速度）：远程开关 → 服务端降级 → 暂停灰度 → 撤包</li>
+<li>常见故障剧本：崩溃激增（步骤+阈值+命令）、上传失败、审核被拒</li>
+<li>联系人与升级路径（客服/PR/法务）</li>
+</ol>
+</li>
+<li><strong>纪律</strong>：每次真实事故后更新 Runbook；季度演练（模拟崩溃激增，走一遍开关与撤量）</li>
+<li><strong>存放</strong>：全员可查，不依赖某人记忆</li>
+</ul>
+<blockquote>
+<p>追问：为什么止损手段要按"响应速度"排序？—— 故障时间是指数代价；能 1 分钟生效的开关永远先于 2 小时的补丁发布，排序就是决策顺序，减少事故现场的讨论成本。</p>
+</blockquote></div></details>
+<details class="q" id="agpgradle-大版本升级怎么安全落地"><summary><span class="qn">Q22</span><span class="qt">AGP/Gradle 大版本升级怎么安全落地？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>流程</strong><ol>
+<li>查兼容矩阵：AGP ↔ Gradle ↔ Kotlin ↔ KSP/Lint（官方 release notes）</li>
+<li>专项分支升级，先跑全量编译 + 单测 + lint</li>
+<li>重点回归：DSL 变更（AGP 8 移除大量 API）、配置缓存兼容、R8 行为变化（混淆产物差异）</li>
+<li>灰度：升级版只在 CI 出包一周，对比体积/启动/崩溃无劣化再全量</li>
+</ol>
+</li>
+<li><strong>工具</strong>：<code>./gradlew wrapper --gradle-version x</code> + AGP 官方 Upgrade Assistant</li>
+<li><strong>度量</strong>：升级后构建时长、产物 diff（体积/方法数）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 R8 行为变化要单独灰度？—— R8 升级可能改变 keep 语义与优化策略，反射类被误删的崩溃只在线上特定路径暴露；这类风险无法被编译测试覆盖，只能用灰度+崩溃率验证。</p>
+</blockquote></div></details>
+<details class="q" id="怎么管理构建机的证书池与并发排队"><summary><span class="qn">Q23</span><span class="qt">怎么管理构建机的证书池与并发排队？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>证书池</strong>：多套分发证书轮换（避免单证书高频使用触发 Apple 限流/吊销风险）；<code>match</code> 多 profile 维度（appstore/adhoc/enterprise 分库）</li>
+<li><strong>排队机制</strong>：CI 按任务优先级排队（发布 &gt; 主干 &gt; PR）；release 任务独占 runner（防抢资源）</li>
+<li><strong>macOS 池管理</strong>：runner 自动注册/注销、Xcode 版本标签调度、磁盘定期清理（DerivedData 会撑爆）</li>
+<li><strong>度量</strong>：排队 P90、runner 磁盘水位、证书使用频次</li>
+</ul>
+<blockquote>
+<p>追问：为什么 release 任务要独占 runner？—— 发布构建的资源波动（iOS 签名、多渠道打包）会影响其他任务，且发布失败重跑成本高；独占换来确定性，确定性是发布环节最贵的资源。</p>
+</blockquote></div></details>
+<details class="q" id="怎么给团队定构建规范并让它真的被执行"><summary><span class="qn">Q24</span><span class="qt">怎么给团队定&quot;构建规范&quot;并让它真的被执行？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>规范内容</strong>：分支命名、commit 规范、依赖引入流程、锁文件纪律、环境配置规则、产物命名</li>
+<li><strong>执行机制（关键）</strong>：能自动化的不靠自觉<ol>
+<li>commitlint + husky 拦截提交</li>
+<li>CI 检查 lock 文件 diff、gitignore 合规</li>
+<li>新依赖走模板 PR（自动带上体积/许可证分析）</li>
+</ol>
+</li>
+<li><strong>推广</strong>：规范文档 &lt; 2 页 + 一个"违规了会怎样"的说明；先警告期再强制</li>
+<li><strong>度量</strong>：违规拦截量、规范 PR 通过时长</li>
+</ul>
+<blockquote>
+<p>追问：为什么"规范要写成检查器而不是文档"？—— 文档依赖人的记忆与自觉，会漂移；检查器把规范变成构建的一部分，违规在提交/PR 即被拦截——执行成本转移给了机器。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做依赖锁文件冲突的团队协作约定"><summary><span class="qn">Q25</span><span class="qt">怎么做依赖锁文件冲突的团队协作约定？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>约定</strong><ol>
+<li>lock 冲突不手选，<strong>重新生成 + 跑回归</strong>后提交</li>
+<li>锁文件变更必须独立 PR（diff 可审），禁止夹带在功能 PR</li>
+<li>CI 检测"代码与 lock 不同步"（本地改了没提交 lock）即失败</li>
+</ol>
+</li>
+<li><strong>机制</strong>：<code>git config merge.lockDriver</code> 自定义驱动（对 lock 文件取"重新解析"策略）；或 CODEOWNERS 指定 lock 文件由构建负责人审</li>
+<li><strong>度量</strong>：lock 相关冲突的重做率（应趋零）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"手选一边"几乎总是错的？—— 冲突意味着两边各自解析过，选择任意一边都与另一侧的实际安装结果不对应（Pods/缓存已按那边生成）；唯一一致状态是重新解析，这是 lock 文件语义决定的。</p>
+</blockquote></div></details>
+<details class="q" id="怎么统计与优化开发者本地构建等待时间"><summary><span class="qn">Q26</span><span class="qt">怎么统计与优化&quot;开发者本地构建等待时间&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>采集</strong>：Gradle Build Scan 匿名聚合（IDE 插件上报）、定期问卷定位最痛环节</li>
+<li><strong>常见根因与对策</strong><ol>
+<li>sync 慢 → 配置缓存、减少 flavor</li>
+<li>全量编译 → 模块化 + implementation</li>
+<li>依赖解析慢 → 私服代理</li>
+<li>装包慢 → 单 ABI 测试包、无线 adb（Android 11+）</li>
+</ol>
+</li>
+<li><strong>度量</strong>：本地构建 P50/P90、一天内的构建次数 × 时长 = 总等待（大数视角）</li>
+<li><strong>呈现</strong>：季度效能报告："人均每天节省 X 分钟"</li>
+</ul>
+<blockquote>
+<p>追问：为什么用"次数 × 时长"而不是单次时长汇报？—— 每天构建 50 次 × 每次 3 分钟 = 2.5 小时/人/天，总量视角能算清投入产出（优化投入 vs 团队时间节省），这是向管理层要资源的语言。</p>
+</blockquote></div></details>
+<details class="q" id="cocoapodsspm-混用的工程怎么管理"><summary><span class="qn">Q27</span><span class="qt">CocoaPods/SPM 混用的工程怎么管理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>现状</strong>：大工程常见 SPM（新依赖）+ CocoaPods（存量）并存</li>
+<li><strong>管理要点</strong><ol>
+<li>新增依赖默认 SPM（团队规则），CocoaPods 只减不增</li>
+<li>注意双工具引同一库 → 符号重复（链接期冲突）；CI 加重复符号检查</li>
+<li>xcconfig 双来源：<code>$(inherited)</code> 必须保留（Pods 注入 + SPM 设置共存）</li>
+<li>迁移路径：按依赖图从叶到根逐个迁，每迁一批跑全量回归</li>
+</ol>
+</li>
+<li><strong>度量</strong>：Pod 数量趋势（目标单调下降）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"双工具引同一库"会符号重复而不是二选一？—— CocoaPods 编出静态库、SPM 编出目标文件，是两份独立编译产物；链接器看到同名符号即冲突，构建系统层面互相不知道对方的存在。</p>
+</blockquote></div></details>
+<details class="q" id="怎么验证一条新流水线的可靠性再切换"><summary><span class="qn">Q28</span><span class="qt">怎么验证一条新流水线的可靠性再切换？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>双轨验证法</strong><ol>
+<li>新旧流水线并行跑 ≥ 2 周（旧线发布，新线只出包）</li>
+<li>比对产物：同一 commit 的包哈希（理想一致）或安装后关键行为（版本/配置/功能自检）</li>
+<li>比对指标：时长 P50/P90、失败率、缓存命中率</li>
+</ol>
+</li>
+<li><strong>切换策略</strong>：先切测试包 → 再切灰度渠道 → 最后切正式发布</li>
+<li><strong>回退预案</strong>：旧流水线保留一键启用（冻结 1 个月）</li>
+<li><strong>度量</strong>：双轨期间的产物差异清单归零</li>
+</ul>
+<blockquote>
+<p>追问：为什么产物哈希不一致也要能接受？—— 构建环境微差（时间戳、构建机路径）常导致字节不同；关键是"行为等价"可验证（自检清单），追求字节级一致需要可重现构建的全部投入，按需选择标准。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做构建产物完整性审计谁知道什么在什么环境下构建的"><summary><span class="qn">Q29</span><span class="qt">怎么做&quot;构建产物完整性审计&quot;（谁知道什么在什么环境下构建的）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>审计记录字段</strong>：commit、构建人/触发者、流水线 ID、机器信息（OS/工具链版本）、依赖快照（lock+verification）、产物哈希、签名指纹</li>
+<li><strong>载体</strong>：产物旁的 <code>build-manifest.json</code> 随包归档；产物库建立索引</li>
+<li><strong>用途</strong>：事故溯源（这个包哪来的）、合规审计（谁批准的）、供应链比对（依赖快照 vs 声明）</li>
+<li><strong>自动化</strong>：CI 生成 manifest + 上传时校验必填字段</li>
+<li><strong>度量</strong>：manifest 覆盖率（100% 为目标）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"依赖快照"要进 manifest？—— 出问题时"这个版本用了哪个版本的 okhttp"必须有答案（漏洞响应的第一步）；lock 文件在仓库会变，只有随产物固化的快照才是当时事实。</p>
+</blockquote></div></details>
+<details class="q" id="怎么评估与汇报构建体系的年度成效"><summary><span class="qn">Q30</span><span class="qt">怎么评估与汇报构建体系的年度成效？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D11</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>指标体系</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>指标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>效率</td>
+<td>本地/CI 构建时长 P50、PR 等待时长</td>
+</tr>
+<tr>
+<td>稳定</td>
+<td>流水线失败率、"本地过 CI 挂"事故数</td>
+</tr>
+<tr>
+<td>质量</td>
+<td>体积增长、崩溃还原率、门禁拦截量</td>
+</tr>
+<tr>
+<td>发布</td>
+<td>发布周期、hotfix 时长 MTTR、灰度异常拦截数</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>汇报结构</strong>：基线 → 干预 → 前后对比 → 投入产出（节省人时 × 时薪）</li>
+<li><strong>节奏</strong>：月度看板 + 季度专项报告</li>
+<li><strong>要资源的话术</strong>：用"团队时间节省"换"平台投入"，量化到人天</li>
+</ul>
+<blockquote>
+<p>追问：为什么"门禁拦截量"是正指标？—— 拦截 = 在合入前阻止了问题进入主干，每次拦截对应避免了一次线上排查/回滚；把"预防成本"与"事故成本"放同一报表，才能持续证明体系价值。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="七配置模板库可直接抄"></a>七、配置模板库（可直接抄）</h2>
+<div class="md"><blockquote>
+<p>中级岗的核心区分点是"能不能给出可运行的配置"。以下模板覆盖 90% 的日常需求，面试时说出结构与关键参数即可，不必逐字背。</p>
+</blockquote></div>
+<details class="q" id="gitlab-ci-完整骨架"><summary><span class="qn">7.1</span><span class="qt">GitLab CI 完整骨架</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-yaml">stages: [check, build, sign, distribute, observe]
+
+variables:
+  GRADLE_USER_HOME: &quot;$CI_PROJECT_DIR/.gradle&quot;
+  GRADLE_OPTS: &quot;-Dorg.gradle.daemon=false -Dorg.gradle.parallel=true&quot;
+
+.gradle-cache: &amp;gradle-cache
+  key:
+    files:
+      - gradle/wrapper/gradle-wrapper.properties
+      - gradle/libs.versions.toml
+  paths:
+    - .gradle/caches/modules-2
+    - .gradle/caches/jars-9
+    - .gradle/wrapper
+  policy: pull-push
+
+lint:
+  stage: check
+  image: eclipse-temurin:17-jdk
+  cache: *gradle-cache
+  script:
+    - ./gradlew ktlintCheck detekt
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == &quot;merge_request_event&quot;'
+
+unit-test:
+  stage: check
+  image: eclipse-temurin:17-jdk
+  cache: *gradle-cache
+  script:
+    - ./gradlew testDebugUnitTest --continue
+  artifacts:
+    when: always
+    reports:
+      junit: &quot;**/build/test-results/testDebugUnitTest/*.xml&quot;
+    expire_in: 7 days
+
+assemble:
+  stage: build
+  image: eclipse-temurin:17-jdk
+  cache: *gradle-cache
+  script:
+    - ./gradlew :app:bundleRelease -PversionCode=$CI_PIPELINE_IID
+  artifacts:
+    paths:
+      - app/build/outputs/bundle/release/*.aab
+      - app/build/outputs/mapping/release/mapping.txt
+    expire_in: 30 days
+  rules:
+    - if: '$CI_COMMIT_BRANCH == &quot;main&quot;'
+
+publish-internal:
+  stage: distribute
+  needs: [assemble]
+  image: curlimages/curl
+  script:
+    - |
+      curl -F &quot;file=@app/build/outputs/bundle/release/app-release.aab&quot; \
+           -F &quot;token=$UPLOAD_TOKEN&quot; \
+           &quot;$UPLOAD_ENDPOINT/internal&quot;
+  environment:
+    name: internal
+    url: https://dist.internal/app
+  rules:
+    - if: '$CI_COMMIT_BRANCH == &quot;main&quot;'
+      when: manual
+      allow_failure: false
+</code></pre>
+<p><strong>Gradle 缓存的两条经验：</strong></p>
+<ol>
+<li>只缓存 <code>caches/modules-2</code>（依赖下载）与 <code>wrapper</code>，<strong>不要</strong>缓存整个 <code>.gradle</code>（含锁文件与临时状态，容易坏）。</li>
+<li><code>key</code> 必须绑定依赖声明文件（<code>libs.versions.toml</code>），否则升依赖后仍命中旧缓存。</li>
+</ol></div></details>
+<details class="q" id="jenkins-声明式流水线"><summary><span class="qn">7.2</span><span class="qt">Jenkins 声明式流水线</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-groovy">pipeline {
+  agent { docker { image 'eclipse-temurin:17-jdk'; args '-v /data/m2:/root/.m2' } }
+  options {
+    timeout(time: 45, unit: 'MINUTES')
+    buildDiscarder(logRotator(numToKeepStr: '30'))
+    disableConcurrentBuilds()
+  }
+  environment {
+    KEYSTORE_PATH = credentials('android-release-keystore')   // 文件型凭据
+    KEYSTORE_PASSWORD = credentials('android-ks-pass')
+    KEY_ALIAS = credentials('android-key-alias')
+  }
+  stages {
+    stage('Checkout') { steps { checkout scm } }
+    stage('Compile') {
+      steps { sh './gradlew :app:assembleRelease --build-cache' }
+    }
+    stage('Gate') {
+      steps {
+        sh './gradlew :app:sizeGate :app:dependencyCheck'
+        sh 'python3 tools/scan_secrets.py app/build/outputs/apk/release/'
+      }
+    }
+    stage('Publish') {
+      when { branch 'main' }
+      steps {
+        sh './gradlew :app:uploadSymbols'
+        archiveArtifacts artifacts: 'app/build/outputs/apk/release/*.apk', fingerprint: true
+        archiveArtifacts artifacts: 'app/build/outputs/mapping/release/mapping.txt'
+      }
+    }
+  }
+  post {
+    always { junit '**/build/test-results/**/*.xml' }
+    failure {
+      slackSend channel: '#build', color: 'danger',
+                message: &quot;构建失败: ${env.JOB_NAME} #${env.BUILD_NUMBER} ${env.BUILD_URL}&quot;
+    }
+  }
+}
+</code></pre>
+<p><strong>关键参数解释：</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>作用</th>
+<th>不写的后果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>timeout</code></td>
+<td>防挂死占 executor</td>
+<td>队列被僵尸任务吃满</td>
+</tr>
+<tr>
+<td><code>disable<wbr>Concurrent<wbr>Builds</code></td>
+<td>同 job 串行</td>
+<td>两构建同时写同一工作区，产物错乱</td>
+</tr>
+<tr>
+<td><code>credentials('id')</code></td>
+<td>凭据注入，日志自动脱敏</td>
+<td>密码进日志</td>
+</tr>
+<tr>
+<td><code>fingerprint: true</code></td>
+<td>记录产物哈希与来源</td>
+<td>无法审计"这个包哪来的"</td>
+</tr>
+<tr>
+<td><code>archive<wbr>Artifacts</code></td>
+<td>产物留存</td>
+<td>重跑后旧包丢失</td>
+</tr>
+<tr>
+<td><code>post.<wbr>failure</code></td>
+<td>失败通知</td>
+<td>失败无人知</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="fastlane-全套ios"><summary><span class="qn">7.3</span><span class="qt">fastlane 全套（iOS）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-ruby"># Appfile
+app_identifier(&quot;com.example.app&quot;)
+apple_id(&quot;dev@example.com&quot;)
+team_id(&quot;XXXXXXXXXX&quot;)
+itc_team_id(&quot;123456789&quot;)
+
+# Matchfile
+git_url(&quot;git@git.internal:certs/app-certs.git&quot;)
+storage_mode(&quot;git&quot;)
+type(&quot;appstore&quot;)
+app_identifier([&quot;com.example.app&quot;, &quot;com.example.app.staging&quot;])
+readonly(true)          # CI 只读，写操作在本地由负责人执行
+</code></pre>
+<pre><code class="language-ruby"># Fastfile
+default_platform(:ios)
+
+platform :ios do
+  before_all do
+    setup_ci if ENV['CI']          # 创建临时钥匙串，解决无头环境签名
+  end
+
+  desc &quot;拉取证书&quot;
+  lane :certs do
+    match(type: &quot;appstore&quot;, readonly: true)
+  end
+
+  desc &quot;出包并上传 TestFlight&quot;
+  lane :beta do
+    certs
+    increment_build_number(
+      build_number: latest_testflight_build_number + 1
+    )
+    build_app(
+      workspace: &quot;App.xcworkspace&quot;,
+      scheme: &quot;App&quot;,
+      configuration: &quot;Release&quot;,
+      export_method: &quot;app-store&quot;,
+      include_bitcode: false,
+      xcargs: &quot;-quiet&quot;
+    )
+    upload_to_testflight(
+      skip_waiting_for_build_processing: false,
+      changelog: File.read(&quot;../CHANGELOG.md&quot;),
+      groups: [&quot;Internal QA&quot;]
+    )
+    slack(
+      message: &quot;v#{get_version_number} (#{get_build_number}) 已上 TestFlight&quot;,
+      slack_url: ENV[&quot;SLACK_WEBHOOK&quot;]
+    )
+  end
+
+  desc &quot;提审&quot;
+  lane :submit do
+    certs
+    deliver(
+      submit_for_review: true,
+      automatic_release: false,          # 手动发布，配合灰度
+      phased_release: true,              # 7 天分阶段
+      force: true,
+      precheck_include_in_app_purchases: false
+    )
+  end
+
+  error do |lane, exception|
+    slack(message: &quot;Lane #{lane} 失败: #{exception.message}&quot;, success: false,
+          slack_url: ENV[&quot;SLACK_WEBHOOK&quot;])
+  end
+end
+</code></pre>
+<p><strong>四个必须知道的细节：</strong></p>
+<ol>
+<li><code>setup_ci</code> 会创建临时 keychain 并 <code>set-key-partition-list</code>，否则 CI 报 <code>user interaction not allowed</code>。</li>
+<li><code>latest_testflight_build_number + 1</code> 避免撞号；本地手动改号一定会撞。</li>
+<li><code>automatic_release: false</code> + <code>phased_release: true</code> 是"可控发布"的最小配置。</li>
+<li><code>readonly(true)</code> 在 Matchfile 里锁死，防止 CI 静默生成新证书。</li>
+</ol></div></details>
+<details class="q" id="gradle-侧版本号签名产物命名统一注入"><summary><span class="qn">7.4</span><span class="qt">Gradle 侧：版本号/签名/产物命名统一注入</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">// app/build.gradle.kts
+import java.util.Properties
+
+val keystoreProps = Properties().apply {
+  val f = rootProject.file(&quot;keystore.properties&quot;)
+  if (f.exists()) f.inputStream().use { load(it) }
+}
+
+fun envOrProp(key: String, prop: String): String? =
+  System.getenv(key) ?: keystoreProps.getProperty(prop)
+
+android {
+  defaultConfig {
+    versionCode = (System.getenv(&quot;CI_PIPELINE_IID&quot;) ?: &quot;1&quot;).toInt()
+    versionName = &quot;1.7.5&quot;
+    buildConfigField(&quot;String&quot;, &quot;BUILD_COMMIT&quot;, &quot;\&quot;${gitCommit()}\&quot;&quot;)
+    buildConfigField(&quot;String&quot;, &quot;BUILD_TIME&quot;, &quot;\&quot;${buildTimeUtc()}\&quot;&quot;)
+  }
+
+  signingConfigs {
+    create(&quot;release&quot;) {
+      storeFile = envOrProp(&quot;KEYSTORE_PATH&quot;, &quot;storeFile&quot;)?.let { file(it) }
+      storePassword = envOrProp(&quot;KEYSTORE_PASSWORD&quot;, &quot;storePassword&quot;)
+      keyAlias = envOrProp(&quot;KEY_ALIAS&quot;, &quot;keyAlias&quot;)
+      keyPassword = envOrProp(&quot;KEY_PASSWORD&quot;, &quot;keyPassword&quot;)
+    }
+  }
+
+  buildTypes {
+    release { signingConfig = signingConfigs.getByName(&quot;release&quot;) }
+  }
+}
+
+fun gitCommit(): String =
+  providers.exec { commandLine(&quot;git&quot;, &quot;rev-parse&quot;, &quot;--short&quot;, &quot;HEAD&quot;) }
+    .standardOutput.asText.get().trim()
+
+fun buildTimeUtc(): String =
+  java.time.Instant.now().toString()   // 注意：参与缓存 key，会降低命中率
+</code></pre>
+<blockquote>
+<p>注意 <code>BUILD_TIME</code> 的副作用：它会让 <code>BuildConfig</code> 每次变化 → 触发重编 → 缓存命中率下降。折中方案：只在 release 构建注入时间，或改用 <code>SOURCE_DATE_EPOCH</code>。</p>
+</blockquote>
+<pre><code class="language-kotlin">// 产物改名（按版本+commit+渠道）
+androidComponents {
+  onVariants { variant -&gt;
+    variant.outputs.forEach { output -&gt;
+      val name = output.outputFileName.get()
+        .replace(&quot;.apk&quot;, &quot;_${variant.versionName}_${gitCommit()}.apk&quot;)
+      output.outputFileName.set(name)
+    }
+  }
+}
+</code></pre></div></details>
+<details class="q" id="门禁脚本合集"><summary><span class="qn">7.5</span><span class="qt">门禁脚本合集</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash">#!/usr/bin/env bash
+# gate.sh —— PR 门禁总入口，失败即非 0 退出
+set -euo pipefail
+FAIL=0
+
+check() {  # $1=名称 $2=命令
+  echo &quot;=== $1 ===&quot;
+  if eval &quot;$2&quot;; then echo &quot;PASS: $1&quot;; else echo &quot;FAIL: $1&quot;; FAIL=1; fi
+}
+
+check &quot;重复类&quot;       &quot;./gradlew :app:checkDuplicateClasses&quot;
+check &quot;体积增量&quot;     &quot;python3 tools/size_diff.py --max-kb 500&quot;
+check &quot;敏感字符串&quot;   &quot;python3 tools/scan_secrets.py app/build/outputs/apk/release/&quot;
+check &quot;许可证白名单&quot; &quot;python3 tools/license_check.py --allow MIT,Apache-2.0,BSD-3&quot;
+check &quot;Lint 无新增&quot;  &quot;python3 tools/lint_diff.py --baseline lint-baseline.xml&quot;
+
+exit $FAIL
+</code></pre>
+<pre><code class="language-python"># tools/size_diff.py（核心逻辑，30 行）
+import sys, json, urllib.request, zipfile, os
+
+def size_of_apk(path):
+    with zipfile.ZipFile(path) as z:
+        return {i.filename: i.file_size for i in z.infolist()}
+
+new = size_of_apk(sys.argv[1])
+base_path = sys.argv[2] if len(sys.argv) &gt; 2 else None
+base = size_of_apk(base_path) if base_path else {}
+
+delta = []
+for name, sz in new.items():
+    diff = sz - base.get(name, 0)
+    if abs(diff) &gt; 50 * 1024:          # 只报 50KB 以上的变化
+        delta.append((diff, name))
+
+delta.sort(reverse=True)
+total = sum(d for d, _ in delta)
+print(f&quot;体积增量: {total/1024:.0f} KB&quot;)
+for d, n in delta[:15]:
+    print(f&quot;  {d/1024:+8.0f} KB  {n}&quot;)
+
+threshold = int(os.environ.get(&quot;MAX_KB&quot;, &quot;500&quot;)) * 1024
+sys.exit(1 if total &gt; threshold else 0)
+</code></pre></div></details>
+<details class="q" id="阶段计时与指标上报"><summary><span class="qn">7.6</span><span class="qt">阶段计时与指标上报</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash">#!/usr/bin/env bash
+# stage_timer.sh —— 每个阶段包一层，产出可上报的 JSON
+set -euo pipefail
+STAGE=&quot;$1&quot;; shift
+START=$(python3 -c 'import time;print(int(time.time()*1000))')
+&quot;$@&quot;
+END=$(python3 -c 'import time;print(int(time.time()*1000))')
+cat &gt;&gt; build-metrics.jsonl &lt;&lt;EOF
+{&quot;stage&quot;:&quot;$STAGE&quot;,&quot;ms&quot;:$((END-START)),&quot;commit&quot;:&quot;$(git rev-parse --short HEAD)&quot;,&quot;pipeline&quot;:&quot;${CI_PIPELINE_IID:-local}&quot;}
+EOF
+</code></pre>
+<p>用 <code>jq</code> 汇总：</p>
+<pre><code class="language-bash">jq -s 'group_by(.stage) | map({stage: .[0].stage, p50: (map(.ms)|sort|.[length/2]), p90: (map(.ms)|sort|.[(length*0.9|floor)])})' \
+  build-metrics.jsonl
+</code></pre></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="八度量看板怎么搭"></a>八、度量看板怎么搭</h2>
+<details class="q" id="指标定义表避免各说各话"><summary><span class="qn">8.1</span><span class="qt">指标定义表（避免各说各话）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>精确定义</th>
+<th>采集方式</th>
+<th>责任方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PR 反馈时长</td>
+<td><code>push</code> 事件时间 → 首次结论时间</td>
+<td>CI API</td>
+<td>平台</td>
+</tr>
+<tr>
+<td>排队时长</td>
+<td>job 创建 → 开始执行</td>
+<td>CI API</td>
+<td>平台</td>
+</tr>
+<tr>
+<td>构建时长 P50/P90</td>
+<td>开始执行 → 结束（分阶段）</td>
+<td>阶段计时脚本</td>
+<td>平台</td>
+</tr>
+<tr>
+<td>缓存命中率</td>
+<td><code>FROM-<wbr>CACHE</code> 任务 / 可缓存任务</td>
+<td>Build Scan / 日志解析</td>
+<td>平台</td>
+</tr>
+<tr>
+<td>流水线成功率</td>
+<td>成功 / (总 - 取消)</td>
+<td>CI API</td>
+<td>平台</td>
+</tr>
+<tr>
+<td>门禁拦截数</td>
+<td>阻断次数（按门禁分）</td>
+<td>gate 脚本上报</td>
+<td>质量</td>
+</tr>
+<tr>
+<td>体积增量</td>
+<td>新版 - 基线（分 dex/lib/res）</td>
+<td>size_diff</td>
+<td>客户端</td>
+</tr>
+<tr>
+<td>符号覆盖率</td>
+<td>已归档符号版本 / 线上版本</td>
+<td>制品库对账</td>
+<td>客户端</td>
+</tr>
+<tr>
+<td>崩溃还原率</td>
+<td>还原成功 / 上报总数</td>
+<td>崩溃平台</td>
+<td>客户端</td>
+</tr>
+<tr>
+<td>发布 Lead Time</td>
+<td>代码合入 → 全量可下载</td>
+<td>发布单时间戳</td>
+<td>发布</td>
+</tr>
+<tr>
+<td>MTTR</td>
+<td>告警 → 止血</td>
+<td>事故记录</td>
+<td>值班</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="看板分层三层足够"><summary><span class="qn">8.2</span><span class="qt">看板分层（三层足够）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>受众</th>
+<th>内容</th>
+<th>更新频率</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L1 概览</td>
+<td>管理层</td>
+<td>发布次数、成功率、平均构建时长、体积趋势</td>
+<td>周</td>
+</tr>
+<tr>
+<td>L2 诊断</td>
+<td>团队</td>
+<td>分阶段耗时、失败 Top 原因、缓存命中、门禁拦截</td>
+<td>日</td>
+</tr>
+<tr>
+<td>L3 明细</td>
+<td>平台同学</td>
+<td>单次构建的任务瀑布、缓存 key、机器负载</td>
+<td>实时</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="汇报话术把技术指标翻译成钱"><summary><span class="qn">8.3</span><span class="qt">汇报话术（把技术指标翻译成钱）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>技术指标</th>
+<th>业务语言</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PR 等待从 22min → 8min</td>
+<td>每次提交省 14 分钟，团队日均 60 次提交 ≈ 14 人时/天</td>
+</tr>
+<tr>
+<td>体积季度 -12MB</td>
+<td>安装转化提升 X%，按投放成本折算 ≈ Y 万元/季</td>
+</tr>
+<tr>
+<td>崩溃还原率 60% → 96%</td>
+<td>平均定位时长 4h → 40min，年省 Z 人天</td>
+</tr>
+<tr>
+<td>MTTR 2h → 25min</td>
+<td>单次 P0 损失下降一个量级，按过去 12 次事故折算</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="九面试表达模板"></a>九、面试表达模板</h2>
+<div class="md"><blockquote>
+<p>中级岗的失分点往往不是"不会"，而是"讲不清"。以下三个模板可直接套用自己的项目。</p>
+</blockquote></div>
+<details class="q" id="讲我搭了一条流水线star"><summary><span class="qn">9.1</span><span class="qt">讲&quot;我搭了一条流水线&quot;（STAR）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">S（背景）：30 人客户端团队，双端发布靠手动，每次发版 2 人 × 半天，且常出&quot;包发错环境&quot;。
+T（目标）：把发版变成一键，且环境错误归零。
+A（动作）：
+  1. 分级流水线（PR 8min / 主干 15min / 发布手动触发）
+  2. 签名与密钥走 CI Secret + 临时文件即用即删
+  3. 产物双校验：签名指纹 + 敏感字符串扫描
+  4. 符号与包同目录归档，缺失即失败
+R（结果）：发版 30min → 8min；连续 6 个月 0 次环境事故；门禁拦截 37 次。
+</code></pre>
+<p><strong>要点</strong>：结果必须带<strong>数字</strong>与<strong>时间范围</strong>；不吹"完全自动化"，讲清"哪一步仍需人工审批"。</p></div></details>
+<details class="q" id="讲我治理了包体积"><summary><span class="qn">9.2</span><span class="qt">讲&quot;我治理了包体积&quot;</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">S：包体一年从 120MB 涨到 210MB，商店安装转化跌了 6%。
+T：一个季度压回 170MB 以内，且建立防反弹机制。
+A：
+  1. 建体积账本（apkanalyzer + LinkMap 归因到模块/依赖）
+  2. 三档治理：R8 full + 资源压缩（-18MB）；单 ABI + AAB（-25MB）；图片 WebP + 大图 CDN（-9MB）
+  3. 门禁：单 PR 增量 &gt; 500KB 阻断，季度预算分配到 owner
+R：170MB，转化回升；后续两个季度增量均 &lt; 2MB/版本。
+</code></pre></div></details>
+<details class="q" id="讲我处理了一次发布事故"><summary><span class="qn">9.3</span><span class="qt">讲&quot;我处理了一次发布事故&quot;</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">S：灰度 5% 时崩溃率从 0.15% 升到 0.9%，集中在 Android 12 的某机型。
+T：30 分钟内止血，且不影响后续版本。
+A：
+  1. 先止损：暂停放量 + 服务端开关关闭新功能（4 分钟）
+  2. 再定位：mapping 还原 + 机型分层，定位到某 SDK 的权限适配
+  3. 修复：热修包 + 只对受影响机型放量
+R：MTTR 22 分钟；影响用户 0.3%（远小于全量）；复盘产出 3 条门禁改进。
+</code></pre>
+<p><strong>三个模板的共同结构</strong>：数字化的目标 → 分层动作 → <strong>可验证的结果</strong> → 留下的机制（防止复发）。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="附录-a-参数与命令对照表"></a>附录 A 参数与命令对照表</h2>
+<div class="md"><p><strong>A1. Gradle 常用属性</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>属性</th>
+<th>默认</th>
+<th>建议</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>org.<wbr>gradle.<wbr>jvmargs</code></td>
+<td>512m</td>
+<td><code>-<wbr>Xmx6g</code>（按机器）</td>
+<td>构建 JVM 内存</td>
+</tr>
+<tr>
+<td><code>org.<wbr>gradle.<wbr>parallel</code></td>
+<td>false</td>
+<td>true</td>
+<td>多模块并行</td>
+</tr>
+<tr>
+<td><code>org.<wbr>gradle.<wbr>caching</code></td>
+<td>false</td>
+<td>true</td>
+<td>构建缓存</td>
+</tr>
+<tr>
+<td><code>org.<wbr>gradle.<wbr>configuration-<wbr>cache</code></td>
+<td>false</td>
+<td>true</td>
+<td>配置缓存</td>
+</tr>
+<tr>
+<td><code>org.<wbr>gradle.<wbr>workers.<wbr>max</code></td>
+<td>CPU 核数</td>
+<td>核数或核数-2</td>
+<td>并行 worker</td>
+</tr>
+<tr>
+<td><code>org.<wbr>gradle.<wbr>daemon</code></td>
+<td>true</td>
+<td>CI 建议 false</td>
+<td>常驻进程</td>
+</tr>
+<tr>
+<td><code>android.<wbr>non<wbr>Transitive<wbr>RClass</code></td>
+<td>true（AGP8）</td>
+<td>true</td>
+<td>模块独立 R</td>
+</tr>
+<tr>
+<td><code>android.<wbr>non<wbr>Final<wbr>Res<wbr>Ids</code></td>
+<td>true（AGP8）</td>
+<td>true</td>
+<td>资源 ID 非 final</td>
+</tr>
+<tr>
+<td><code>android.<wbr>enable<wbr>Jetifier</code></td>
+<td>false</td>
+<td>尽快移除</td>
+<td>兼容老 support 库</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>A2. 构建阶段与耗时典型分布（多模块 App）</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>冷构建</th>
+<th>热构建</th>
+<th>优化手段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>配置</td>
+<td>8~20s</td>
+<td>1~3s</td>
+<td>配置缓存、少用 <code>after<wbr>Evaluate</code></td>
+</tr>
+<tr>
+<td>依赖解析</td>
+<td>10~60s</td>
+<td>0~2s</td>
+<td>缓存、私服镜像、<code>-<wbr>-<wbr>offline</code></td>
+</tr>
+<tr>
+<td>资源处理</td>
+<td>20~60s</td>
+<td>2~8s</td>
+<td>增量资源、少用 png</td>
+</tr>
+<tr>
+<td>Kotlin 编译</td>
+<td>60~180s</td>
+<td>5~30s</td>
+<td>模块化、K2、避免全量 <code>api</code></td>
+</tr>
+<tr>
+<td>dex/R8</td>
+<td>30~120s</td>
+<td>10~40s</td>
+<td>R8 full、debug 不 minify</td>
+</tr>
+<tr>
+<td>打包签名</td>
+<td>10~30s</td>
+<td>10~30s</td>
+<td>单 ABI、v2 签名</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>A3. 常用 API/参数速查</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>需求</th>
+<th>命令/参数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>只编某 ABI</td>
+<td><code>-<wbr>Pandroid.<wbr>injected.<wbr>build.<wbr>abi=arm64-<wbr>v8a</code></td>
+</tr>
+<tr>
+<td>跳过 lint</td>
+<td><code>-<wbr>x lint</code>（仅本地）</td>
+</tr>
+<tr>
+<td>只跑某模块</td>
+<td><code>.<wbr>/<wbr>gradlew :<wbr>feature:<wbr>x:<wbr>assemble<wbr>Debug</code></td>
+</tr>
+<tr>
+<td>打印依赖差异</td>
+<td><code>-<wbr>-<wbr>configuration release<wbr>Runtime<wbr>Classpath</code></td>
+</tr>
+<tr>
+<td>强制重跑</td>
+<td><code>-<wbr>-<wbr>rerun-<wbr>tasks</code></td>
+</tr>
+<tr>
+<td>禁用缓存</td>
+<td><code>-<wbr>-<wbr>no-<wbr>build-<wbr>cache</code></td>
+</tr>
+<tr>
+<td>诊断配置缓存</td>
+<td><code>-<wbr>-<wbr>configuration-<wbr>cache-<wbr>problems=fail</code></td>
+</tr>
+<tr>
+<td>生成 Build Scan</td>
+<td><code>-<wbr>-<wbr>scan</code></td>
+</tr>
+<tr>
+<td>查看 daemon</td>
+<td><code>.<wbr>/<wbr>gradlew -<wbr>-<wbr>status</code></td>
+</tr>
+<tr>
+<td>停止 daemon</td>
+<td><code>.<wbr>/<wbr>gradlew -<wbr>-<wbr>stop</code></td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<section class="sec">
+<h2 id="s12"><a class="anc" id="附录-b-反模式清单面试可主动提"></a>附录 B 反模式清单（面试可主动提）</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>反模式</th>
+<th>后果</th>
+<th>替代</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>密钥写进仓库/<code>build.<wbr>gradle</code></td>
+<td>泄露即灾难</td>
+<td>CI Secret + KMS</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>version<wbr>Code</code> 手改</td>
+<td>撞号、商店拒收</td>
+<td>CI 流水号</td>
+</tr>
+<tr>
+<td>3</td>
+<td>每次发版 <code>clean</code></td>
+<td>全量重编</td>
+<td>定位缓存问题</td>
+</tr>
+<tr>
+<td>4</td>
+<td>PR 门禁跑全量 UI</td>
+<td>团队绕过门禁</td>
+<td>分层 + 受影响选择</td>
+</tr>
+<tr>
+<td>5</td>
+<td>只归档 APK 不归档 mapping</td>
+<td>崩溃不可还原</td>
+<td>符号与包同归档</td>
+</tr>
+<tr>
+<td>6</td>
+<td>用 <code>flavor</code> 表达 buildType</td>
+<td>维度爆炸</td>
+<td>两维正交</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>allprojects {}</code> 统一配置</td>
+<td>破坏隔离与缓存</td>
+<td>convention plugin</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>tasks.<wbr>create</code> 动态任务</td>
+<td>配置慢、不兼容缓存</td>
+<td><code>register</code></td>
+</tr>
+<tr>
+<td>9</td>
+<td>测试包与生产包同包名</td>
+<td>覆盖安装出事故</td>
+<td>包名后缀</td>
+</tr>
+<tr>
+<td>10</td>
+<td>灰度不看分层指标</td>
+<td>假阴性（低端机没覆盖）</td>
+<td>按机型/OS 分层</td>
+</tr>
+<tr>
+<td>11</td>
+<td>混淆开关与功能一起灰度</td>
+<td>混淆问题被功能问题掩盖</td>
+<td>独立验证</td>
+</tr>
+<tr>
+<td>12</td>
+<td>符号上传放"最后一步可选"</td>
+<td>失败没人发现</td>
+<td>设为必需步骤</td>
+</tr>
+<tr>
+<td>13</td>
+<td>用 <code>latest</code> 镜像跑 CI</td>
+<td>环境漂移不可复现</td>
+<td>固定版本/摘要</td>
+</tr>
+<tr>
+<td>14</td>
+<td>fork PR 注入 secret</td>
+<td>密钥被偷</td>
+<td><code>pull_<wbr>request_<wbr>target</code> 谨慎使用</td>
+</tr>
+<tr>
+<td>15</td>
+<td>只测 release 包不测混淆包</td>
+<td>keep 问题漏到线上</td>
+<td>内测即开混淆</td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<section class="sec">
+<h2 id="s13"><a class="anc" id="附录-c-团队落地检查表"></a>附录 C 团队落地检查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>事项</th>
+<th>是否具备</th>
+<th>补课优先级</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>版本号由 CI 注入且可反查 commit</td>
+<td></td>
+<td>高</td>
+</tr>
+<tr>
+<td>签名密钥在 Secret/KMS，且本地有模板</td>
+<td></td>
+<td>高</td>
+</tr>
+<tr>
+<td>产物有环境校验门禁（域名/签名/可调试）</td>
+<td></td>
+<td>高</td>
+</tr>
+<tr>
+<td>mapping/dSYM/symbols 按版本归档</td>
+<td></td>
+<td>高</td>
+</tr>
+<tr>
+<td>PR 流水线 &lt; 10 分钟</td>
+<td></td>
+<td>中</td>
+</tr>
+<tr>
+<td>构建缓存 + 配置缓存开启且有命中率看板</td>
+<td></td>
+<td>中</td>
+</tr>
+<tr>
+<td>体积增量门禁（PR 阶段）</td>
+<td></td>
+<td>中</td>
+</tr>
+<tr>
+<td>灰度档位与停量阈值有明文</td>
+<td></td>
+<td>中</td>
+</tr>
+<tr>
+<td>新功能开关默认关闭且登记 owner</td>
+<td></td>
+<td>中</td>
+</tr>
+<tr>
+<td>hotfix 流程演练过</td>
+<td></td>
+<td>低</td>
+</tr>
+<tr>
+<td>发布 Runbook 全员可查</td>
+<td></td>
+<td>低</td>
+</tr>
+<tr>
+<td>季度效能报告（含投入产出）</td>
+<td></td>
+<td>低</td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<section class="sec">
+<h2 id="s14"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q05</td>
+<td>CI 流水线搭建与提速</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q06~Q08</td>
+<td>自动化签名与密钥</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q09~Q11</td>
+<td>体积与质量治理</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q12~Q15</td>
+<td>发布自动化与审批</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q16~Q18</td>
+<td>崩溃符号闭环</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q19~Q30</td>
+<td>事故流程与体系运营</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>七</td>
+<td>配置模板库（能默写 GitLab/Fastfile 骨架）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>八</td>
+<td>度量看板（能定义 6 个指标口径）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>九</td>
+<td>面试表达（三个 STAR 模板各讲一遍）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A~C</td>
+<td>参数表、反模式、落地检查</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>自测口径：</strong></p>
+<ol>
+<li>给出任何一道题，能在 2 分钟内说出"配置片段 + 关键参数 + 不做会怎样"</li>
+<li>能默写一条 CI 流水线的 stage 划分与缓存 key 设计</li>
+<li>能把自己的项目套进 STAR 模板，讲出带数字的结果</li>
+<li>能列出团队当前缺失的 3 项能力，并给出补齐顺序</li>
+</ol>
+<p><strong>配套：</strong> <a href="s3-d10-f01.html">01_构建_初级</a> ｜ <a href="s3-d10-f03.html">03_构建_高级</a> ｜ <a href="s3-d10-f01-2.html">综合文件</a> ｜ <a href="s1-d10-f02.html">基础题库 L2</a> ｜ <a href="s3-dx-f00.html">实战题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s3-d10-f01-2.html"><i>上一篇</i><b>构建 综合</b></a><a class="home" href="../s3/index.html">目录</a><a href="s3-d10-f03.html" class="nx"><i>下一篇</i><b>构建 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1560 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>存储与网络进阶面试题库 · L1 初级（0 ~ 2 年）｜实战题库 · 实战题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s3/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">存储网络 初级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s3-d16-f01-2.html">存储网络_综合</a><a href="s3-d16-f02.html">存储网络_中级</a><a href="s3-d16-f03.html">存储网络_高级</a></div>
+<h1 class="pt">存储与网络进阶面试题库 · L1 初级（0 ~ 2 年）｜实战题库</h1>
+<div class="meta">实战题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p>30 题 ｜ 维度 <code>D06</code> ｜ 目标：动手能力——真实命令、真实报错、真实代码片段<br>
+通过线：22/30</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 6 节 / 60 题</summary><nav><a href="#s1"><span>目录</span><i>30</i></a><a href="#s2"><span>附录 A · 30 题实战深化（命令 / 报错 / 判据 / 数字 / 踩坑）</span><i>3</i></a><a href="#s3"><span>附录 B · 20 道补充实战题（故障归因与换问法）</span><i>20</i></a><a href="#s4"><span>附录 C · 实战速查卡</span><i>4</i></a><a href="#s5"><span>附录 D · 白板模板、术语索引与二刷路径</span><i>3</i></a><a href="#s6"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="目录"></a>目录</h2>
+<div class="md"><ul>
+<li>一、数据库实操（Q01-Q10）</li>
+<li>二、网络实操（Q11-Q20）</li>
+<li>三、调试与排障（Q21-Q30）</li>
+</ul></div>
+<details class="q" id="怎么在设备上导出并查看-sqlite-数据库"><summary><span class="qn">Q01</span><span class="qt">怎么在设备上导出并查看 SQLite 数据库？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<pre><code class="language-bash"># Android（debug 包）
+adb exec-out run-as com.x.app cat databases/app.db &gt; app.db
+# WAL 模式要一起导，否则数据不全
+adb exec-out run-as com.x.app cat databases/app.db-wal &gt; app.db-wal
+# 本地打开
+sqlite3 app.db
+sqlite&gt; .tables          # 列表
+sqlite&gt; .schema msg      # 表结构
+sqlite&gt; SELECT * FROM msg LIMIT 5;
+</code></pre>
+<ul>
+<li>iOS：Xcode → Devices → 下载容器，从 <code>Application Support</code> 取库</li>
+<li>图形化：DB Browser for SQLite / TablePlus</li>
+</ul>
+<blockquote>
+<p>追问：为什么 WAL 模式的库"导出来数据是旧的"？—— 最新写入还在 <code>-wal</code> 文件里没 checkpoint 回主库；只拷主库等于丢了近期数据，必须三件套一起导。</p>
+</blockquote></div></details>
+<details class="q" id="用-explain-验证一条-sql-是否走索引"><summary><span class="qn">Q02</span><span class="qt">用 EXPLAIN 验证一条 SQL 是否走索引？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<pre><code class="language-sql">EXPLAIN QUERY PLAN
+SELECT id, title FROM msg WHERE user_id = 1 ORDER BY ts DESC LIMIT 20;
+-- 好的结果：
+-- SEARCH msg USING INDEX idx_user_ts (user_id=?)
+-- 坏的结果：
+-- SCAN msg
+-- USE TEMP B-TREE FOR ORDER BY
+</code></pre>
+<ul>
+<li>建索引：<code>CREATE INDEX idx_user_ts ON msg(user_id, ts DESC);</code></li>
+<li>验证后再对比耗时：<code>.timer on</code></li>
+</ul>
+<blockquote>
+<p>追问：为什么建了索引结果还是 SCAN？—— 查询条件对列做了函数/类型不匹配，或返回行太多优化器判断全扫更快；先核对条件写法再看 <code>ANALYZE</code> 更新统计。</p>
+</blockquote></div></details>
+<details class="q" id="批量插入-1000-条数据的标准写法"><summary><span class="qn">Q03</span><span class="qt">批量插入 1000 条数据的标准写法？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<pre><code class="language-kotlin">db.beginTransaction()
+try {
+    for (item in items) db.insert(&quot;msg&quot;, null, values(item))
+    db.setTransactionSuccessful()
+} finally {
+    db.endTransaction()
+}
+</code></pre>
+<ul>
+<li>Room：<code>@Insert</code> 传 List（自动包事务）；循环单条 <code>insert</code> 每次都是独立事务</li>
+<li>量级差异：1000 条逐条 vs 单事务，差距 10~100 倍（每条一次 fsync vs 一次）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"每条一个事务"这么慢？—— 每条提交都要落盘等待；机械语义上 1000 次磁盘同步，单事务只同步一次。</p>
+</blockquote></div></details>
+<details class="q" id="怎么写一个安全的数据库升级-migration"><summary><span class="qn">Q04</span><span class="qt">怎么写一个安全的数据库升级 Migration？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L1</code></p>
+<pre><code class="language-kotlin">val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(&quot;ALTER TABLE msg ADD COLUMN sticker TEXT&quot;)
+    }
+}
+Room.databaseBuilder(ctx, AppDb::class.java, &quot;app.db&quot;)
+    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+</code></pre>
+<ul>
+<li>纪律：version 递增、迁移链完整（1→2→3）、新加列给默认值、上线前用旧 schema 数据实测</li>
+<li>禁止：<code>fallbackToDestructiveMigration</code> 用于业务数据</li>
+</ul>
+<blockquote>
+<p>追问：为什么"加列"也要测迁移？—— 表结构不匹配（Room schema 校验）会直接崩溃；用 <code>exportSchema</code> 的旧版本 schema 造数据跑一遍才能发现遗漏。</p>
+</blockquote></div></details>
+<details class="q" id="怎么把-token-安全地存起来双端代码"><summary><span class="qn">Q05</span><span class="qt">怎么把 Token 安全地存起来（双端代码）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L1</code></p>
+<pre><code class="language-swift">// iOS Keychain（KeychainAccess 库）
+Keychain(service: &quot;com.x.app&quot;).set(token, key: &quot;access_token&quot;)
+
+// Android EncryptedSharedPreferences
+val sp = EncryptedSharedPreferences.create(ctx, &quot;secure&quot;, masterKey,
+    PrefKeyEncryptionScheme.AES256_SIV, PrefValueEncryptionScheme.AES256_GCM)
+sp.edit().putString(&quot;token&quot;, token).apply()
+</code></pre>
+<ul>
+<li>不做：SP/UserDefaults 明文、硬编码、打日志</li>
+<li>兜底：KeyStore 密钥失效（换机/刷机）→ 引导重新登录</li>
+</ul>
+<blockquote>
+<p>追问：为什么 EncryptedSharedPreferences 也会"丢"？—— 其主密钥在 AndroidKeyStore，系统密钥库损坏/清除后密文无法解密；读时捕获异常按"未登录"处理。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现清理缓存功能"><summary><span class="qn">Q06</span><span class="qt">怎么实现&quot;清理缓存&quot;功能？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<pre><code class="language-kotlin">fun clearCache() = coroutineScope {
+    // 1. 统计（先给用户看大小）
+    val size = cacheDir.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+    // 2. 后台清理
+    withContext(Dispatchers.IO) { cacheDir.deleteRecursively() }
+    // 3. 上报清理量
+}
+</code></pre>
+<ul>
+<li>只清 <code>cacheDir</code>/<code>Caches</code>，绝不动 <code>filesDir</code>/<code>Documents</code></li>
+<li>数据库清理走业务 SQL（<code>DELETE + VACUUM</code>），不走删文件</li>
+<li>UI 展示"可清理 xx MB"</li>
+</ul>
+<blockquote>
+<p>追问：为什么"清缓存"不能顺手删数据库文件？—— 库里有业务数据（非缓存）；删文件等于删用户数据，且框架持有的连接会指向失效文件。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现文件下载的进度回调"><summary><span class="qn">Q07</span><span class="qt">怎么实现文件下载的进度回调？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<pre><code class="language-kotlin">val response = client.newCall(req).execute()
+val body = response.body ?: error(&quot;no body&quot;)
+val total = body.contentLength()
+val input = body.byteStream()
+val buf = ByteArray(8192)
+var read: Int; var done = 0L
+while (input.read(buf).also { read = it } != -1) {
+    out.write(buf, 0, read); done += read
+    listener((done * 100 / total).toInt())
+}
+</code></pre>
+<ul>
+<li>注意：<code>contentLength()</code> 可能 -1（chunked）→ 进度不可用</li>
+<li>回调节流（每 100ms 或每 1%），别每 8KB 回调一次刷 UI</li>
+</ul>
+<blockquote>
+<p>追问：为什么回调太频繁会"越下载越卡"？—— 每 8KB 一次主线程回调，网络快时每秒几百次；UI 线程被打满，下载反而变慢——IO 线程聚合后再通知。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现断点续传的核心代码"><summary><span class="qn">Q08</span><span class="qt">怎么实现断点续传的核心代码？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<pre><code class="language-kotlin">val downloaded = tmpFile.length()
+val req = Request.Builder()
+    .url(url)
+    .header(&quot;Range&quot;, &quot;bytes=$downloaded-&quot;)
+    .header(&quot;If-Range&quot;, savedEtag)   // 可选但强烈建议
+    .build()
+val resp = client.newCall(req).execute()
+if (resp.code == 206) {
+    // 续传：追加写入
+    out = FileOutputStream(tmpFile, true)
+} else {
+    // 200：服务端不支持/文件变了，从头下
+    tmpFile.delete(); tmpFile.createNewFile()
+    out = FileOutputStream(tmpFile, false)
+}
+</code></pre>
+<blockquote>
+<p>追问：为什么收到 200 必须从头开始？—— 200 表示返回的是完整文件（服务端忽略了 Range 或文件已变）；此时本地偏移无效，追加写入会得到错位损坏文件。</p>
+</blockquote></div></details>
+<details class="q" id="怎么用-okhttp-拦截器实现401-自动刷新重放"><summary><span class="qn">Q09</span><span class="qt">怎么用 OkHttp 拦截器实现&quot;401 自动刷新重放&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L1</code></p>
+<pre><code class="language-kotlin">class AuthInterceptor(private val auth: AuthManager) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val req = chain.request().newBuilder()
+            .header(&quot;Authorization&quot;, &quot;Bearer ${auth.token}&quot;).build()
+        val resp = chain.proceed(req)
+        if (resp.code == 401 &amp;&amp; auth.refreshBlocking()) {
+            resp.close()
+            val retry = chain.request().newBuilder()
+                .header(&quot;Authorization&quot;, &quot;Bearer ${auth.token}&quot;).build()
+            return chain.proceed(retry)
+        }
+        return resp
+    }
+}
+</code></pre>
+<ul>
+<li><code>refreshBlocking()</code> 内部必须单飞（多个 401 只刷一次）</li>
+<li>刷新失败 → 发登出事件 → 返回原 401</li>
+</ul>
+<blockquote>
+<p>追问：为什么刷新要"阻塞式单飞"？—— 并发 401 各自刷新会因 refresh token 轮换而互相失效；加锁让第二个请求等待第一个的结果后直接用新 Token。</p>
+</blockquote></div></details>
+<details class="q" id="怎么给请求加公共参数与签名"><summary><span class="qn">Q10</span><span class="qt">怎么给请求加&quot;公共参数与签名&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L1</code></p>
+<pre><code class="language-kotlin">class CommonInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val ts = System.currentTimeMillis() / 1000
+        val nonce = UUID.randomUUID().toString()
+        val req = chain.request()
+        val sign = Signer.sign(req, ts, nonce)   // 参数排序拼接 + HMAC
+        val newReq = req.newBuilder()
+            .header(&quot;X-Timestamp&quot;, ts.toString())
+            .header(&quot;X-Nonce&quot;, nonce)
+            .header(&quot;X-Sign&quot;, sign).build()
+        return chain.proceed(newReq)
+    }
+}
+</code></pre>
+<ul>
+<li>参数排序（字典序）+ 统一编码（UTF-8）是双端一致的关键</li>
+<li>密钥放 NDK/安全区，不放 Java 字符串常量</li>
+</ul>
+<blockquote>
+<p>追问：为什么"参数排序"最容易出错？—— 双端各自实现时排序规则、编码、空值处理稍有差异签名就对不上；联调时用同一组参数对照双方中间串逐字符 diff。</p>
+</blockquote></div></details>
+<details class="q" id="怎么配置超时与取消"><summary><span class="qn">Q11</span><span class="qt">怎么配置超时与取消？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<pre><code class="language-kotlin">val client = OkHttpClient.Builder()
+    .connectTimeout(5, TimeUnit.SECONDS)
+    .readTimeout(15, TimeUnit.SECONDS)
+    .writeTimeout(15, TimeUnit.SECONDS)
+    .callTimeout(30, TimeUnit.SECONDS)   // 含重试的总预算
+    .build()
+
+// 页面销毁取消
+val call = client.newCall(request)
+override fun onDestroy() { call.cancel() }
+</code></pre>
+<ul>
+<li>上传/下载单独放宽（<code>callTimeout</code> 按体积计算）</li>
+<li>iOS 对应：<code>timeoutIntervalForRequest</code> / <code>timeoutIntervalForResource</code></li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>callTimeout</code> 会"误杀"慢下载？—— callTimeout 覆盖整个调用含读 body；大文件要单独 client 配置或用下载管理器（读超时按"两次数据间隔"计算）。</p>
+</blockquote></div></details>
+<details class="q" id="怎么打一个请求的完整日志debug"><summary><span class="qn">Q12</span><span class="qt">怎么打一个请求的完整日志（Debug）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<pre><code class="language-kotlin">val logging = HttpLoggingInterceptor().apply {
+    level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BODY
+            else HttpLoggingInterceptor.Level.NONE
+}
+</code></pre>
+<ul>
+<li>BODY 级别打印完整请求/响应（含头与 body）</li>
+<li>自定义敏感头脱敏（Authorization/签名）</li>
+<li>iOS：<code>URLProtocol</code> 注册测试实现或 Charles 抓包</li>
+<li>发布包必须 NONE（防泄露 + 性能）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 BODY 日志在 release 也不能"悄悄留着"？—— 明文 body（含用户数据）进 logcat/日志文件属隐私违规；且序列化大 body 有性能开销。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做接口-mock联调服务端没好的场景"><summary><span class="qn">Q13</span><span class="qt">怎么做接口 Mock（联调服务端没好的场景）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D16</code> <code>L1</code></p>
+<ul>
+<li>OkHttp：拦截器按 URL 匹配返回本地 JSON</li>
+</ul>
+<pre><code class="language-kotlin">if (request.url.encodedPath == &quot;/api/feed&quot;) {
+    return Response.Builder().code(200)
+        .body(&quot;&quot;&quot;{...}&quot;&quot;&quot;.toResponseBody(JSON.toMediaType()))
+        .protocol(Protocol.HTTP_1_1).request(request).build()
+}
+</code></pre>
+<ul>
+<li>iOS：<code>URLProtocol</code> 子类拦截 / 本地 stub server（WireMock）</li>
+<li>开关：Debug 面板选择 Mock/真实，默认真实</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Mock 数据要"schema 校验"？—— 手写 JSON 与真实结构漂移会让客户端按错误结构开发；用同一份 OpenAPI/schema 生成 Mock 才有契约价值。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现弱网测试环境"><summary><span class="qn">Q14</span><span class="qt">怎么实现弱网测试环境？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D16</code> <code>L1</code></p>
+<ul>
+<li>iOS：开发者选项装 <code>Network Link Conditioner</code>（3G/High Latency DNS/100% Loss 预设）</li>
+<li>Android：<code>adb shell settings</code> 开发者选项网络模拟；或 Charles <code>Throttle</code>（限速+延迟+丢包）</li>
+<li>自研：拦截器注入延迟与随机失败</li>
+</ul>
+<pre><code class="language-kotlin">Thread.sleep(slowMs)   // 模拟延迟
+if (Random.nextInt(100) &lt; lossPercent) return errorResponse()
+</code></pre>
+<ul>
+<li>测试项：loading 态、失败重试、缓存兜底、重试幂等</li>
+</ul>
+<blockquote>
+<p>追问：为什么"断网飞行模式"不能代替弱网？—— 断网是确定失败，弱网是"慢且部分失败"；重试、超时、部分成功的逻辑只有弱网环境能测出来。</p>
+</blockquote></div></details>
+<details class="q" id="怎么排查接口在部分用户设备上失败率高"><summary><span class="qn">Q15</span><span class="qt">怎么排查&quot;接口在部分用户设备上失败率高&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L1</code></p>
+<ul>
+<li>先看分布：机型/系统/运营商/地域/网络类型 的失败率对比</li>
+<li>看失败类型：DNS 失败（UnknownHost）/ TLS 失败 / 超时 / 5xx——各对应不同责任方</li>
+<li>典型结论：<ul>
+<li>某运营商 DNS 失败高 → 劫持/污染 → HTTPDNS</li>
+<li>老系统 TLS 失败 → 证书链不全</li>
+<li>某机型超时 → 设备性能/该机型网络模块</li>
+</ul>
+</li>
+<li>手段：客户端分阶段耗时上报（DNS/TCP/TLS/TTFB）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"整体失败率正常"也可能有问题？—— 长尾设备的失败被大样本稀释；分位数与分组对比才能暴露特定人群的故障。</p>
+</blockquote></div></details>
+<details class="q" id="怎么接入-sqlcipher"><summary><span class="qn">Q16</span><span class="qt">怎么接入 SQLCipher？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L1</code></p>
+<pre><code class="language-kotlin">// build.gradle: net.zetetic:android-database-sqlcipher
+val factory = SupportOpenHelperFactory(passphraseBytes)
+Room.databaseBuilder(ctx, AppDb::class.java, &quot;app.db&quot;)
+    .openHelperFactory(factory).build()
+</code></pre>
+<ul>
+<li>passphrase 从 AndroidKeyStore 派生（不硬编码）</li>
+<li>已有明文库 → 打开后 <code>ATTACH</code> 加密库 + <code>sqlcipher_export</code> 迁移</li>
+<li>iOS：GRDB 的 SQLCipher 变体（ CocoaPods 子 spec）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"首次打开很慢"？—— PBKDF2 密钥派生（默认几十万轮）故意设计为慢（抗暴力破解）；可在安全前提下降低轮数或缓存派生结果（会话内）。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现下拉刷新--本地缓存的离线可用列表"><summary><span class="qn">Q17</span><span class="qt">怎么实现&quot;下拉刷新 + 本地缓存&quot;的离线可用列表？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L1</code></p>
+<pre><code class="language-kotlin">val flow = dao.observeList()          // 本地库（唯一读源）
+suspend fun refresh() {
+    val remote = api.getFeed()
+    db.withTransaction { dao.upsert(remote.items) }   // 落库
+}
+</code></pre>
+<ul>
+<li>UI 订阅本地库 → 打开即有数据（离线可用）→ 后台 refresh 成功后 Flow 自动发射新列表</li>
+<li>刷新失败：保留旧数据 + 提示"更新失败"</li>
+<li>关键：<strong>UI 不直接订阅网络结果</strong></li>
+</ul>
+<blockquote>
+<p>追问：为什么"直接展示网络返回"而不是落库再读？—— 直接展示绕过本地库，离线/下次打开就没有数据；单一路径（库）保证离线一致性与状态唯一。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现图片文件的-lru-磁盘缓存"><summary><span class="qn">Q18</span><span class="qt">怎么实现图片/文件的 LRU 磁盘缓存？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>直接用成熟库：Coil/Glide（自带磁盘 LRU）、SDWebImage/AlamofireImage（iOS）</li>
+<li>参数：缓存目录（<code>Caches</code>）、上限（如 200MB）、清理触发（超出裁到 80%）</li>
+<li>自研要点：访问更新 <code>lastModified</code>（LRU 依据）、清理后台执行、原子写</li>
+<li>度量：命中率（内存/磁盘分层统计）</li>
+</ul>
+<blockquote>
+<p>追问：为什么清理要"裁到 80% 而不是 0"？—— 清到 0 会造成下次大量回源请求（体验与流量双输）；裁剪到安全水位保留热点数据。</p>
+</blockquote></div></details>
+<details class="q" id="怎么处理接口数据解析失败不崩溃"><summary><span class="qn">Q19</span><span class="qt">怎么处理&quot;接口数据解析失败不崩溃&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<pre><code class="language-kotlin">// Kotlin：字段可空 + 默认值
+data class Item(val title: String = &quot;&quot;, val price: Double? = null)
+
+// 列表解析：单条失败跳过
+val items = json.optJSONArray(&quot;items&quot;)?.let { arr -&gt;
+    (0 until arr.length()).mapNotNull { i -&gt;
+        runCatching { parseItem(arr.getJSONObject(i)) }.getOrNull()
+    }
+} ?: emptyList()
+</code></pre>
+<ul>
+<li>iOS：<code>decodeIfPresent</code> + 自定义 init(from:)</li>
+<li>禁止：对服务端字段强解（<code>!!</code>/force unwrap）</li>
+<li>埋点解析失败率（新字段结构异常预警）</li>
+</ul>
+<blockquote>
+<p>追问：为什么要埋"解析失败率"？—— 服务端悄悄改结构时，客户端静默丢数据（列表变空）无崩溃无报警；解析失败率是协议兼容性的唯一监控信号。</p>
+</blockquote></div></details>
+<details class="q" id="怎么排查数据库越用越大"><summary><span class="qn">Q20</span><span class="qt">怎么排查&quot;数据库越用越大&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L1</code></p>
+<ol>
+<li>看文件构成：<code>app.db</code> vs <code>app.db-wal</code>（WAL 大 → checkpoint 问题）</li>
+<li>看表行数分布：<code>SELECT count(*) FROM each</code>——找到增长表</li>
+<li>看删除行为：业务是否从不清理（消息/日志表）</li>
+<li><code>VACUUM</code> 前后对比：能缩 → 是"删除未回收"；不能缩 → 是"数据真的多"</li>
+<li>治理：加保留策略（按时间删）+ 定期 <code>wal_checkpoint(TRUNCATE)</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>VACUUM</code> 能缩小而 <code>DELETE</code> 不能？—— DELETE 只把页标记为可复用，文件不收缩；VACUUM 重建文件物理回收空间。</p>
+</blockquote></div></details>
+<details class="q" id="抓包配不通时的排查清单"><summary><span class="qn">Q21</span><span class="qt">抓包配不通时的排查清单？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D16</code> <code>L1</code></p>
+<ol>
+<li>代理设置了？（WiFi 代理指向电脑 IP:8888）</li>
+<li>证书装了且信任了？（iOS 还要在"证书信任设置"里开启；Android 7+ 需要 <code>networkSecurityConfig</code>）</li>
+<li>App 是否 SSL Pinning？（换 debug 包或用 Frida/JustTrustMe 绕过——仅限自研 App）</li>
+<li>走了 HTTP/3？（QUIC 不走 HTTP 代理 → 关闭 HTTP/3 或用 VPN 型抓包）</li>
+<li>自建 socket 不走系统代理 → 用 VPN 层工具</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Android 7+ 默认抓不到 HTTPS？—— 系统不再信任用户安装的 CA（安全策略）；要么在 <code>networkSecurityConfig</code> 里信任用户证书（debug 变体），要么装系统级证书（需 root）。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现上传文件的分片与秒传"><summary><span class="qn">Q22</span><span class="qt">怎么实现&quot;上传文件的分片与秒传&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<pre><code>1. 计算文件哈希（MD5/SHA-256）→ 问服务端：已存在？
+   → 存在：秒传成功，直接建引用
+2. 不存在：申请分片上传任务 → 得到 uploadId
+3. 分片并发上传（每片 5MB，记录成功分片）
+4. 全部完成 → 调合并接口 → 服务端校验哈希
+</code></pre>
+<ul>
+<li>失败重传：只重传失败分片（本地记录分片状态）</li>
+<li>断点：uploadId + 已传分片持久化</li>
+</ul>
+<blockquote>
+<p>追问：为什么秒传要"服务端校验最终哈希"？—— 客户端哈希只用于查询；合并时服务端校验才能防止"哈希对但内容伪造"（碰撞）与分片缺失。</p>
+</blockquote></div></details>
+<details class="q" id="怎么给网络层加埋点分阶段耗时"><summary><span class="qn">Q23</span><span class="qt">怎么给网络层加&quot;埋点（分阶段耗时）&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L1</code></p>
+<pre><code class="language-kotlin">class MetricsInterceptor : EventListener() {
+    var dnsStart = 0L
+    override fun dnsStart(call: Call, domainName: String) { dnsStart = now() }
+    override fun dnsEnd(call: Call, domainName: String, inetAddressList: List&lt;InetAddress&gt;) {
+        report(&quot;dns&quot;, now() - dnsStart)
+    }
+    // connectStart/End、secureConnectStart/End、responseHeadersStart/End ...
+}
+</code></pre>
+<ul>
+<li>iOS：<code>URLSessionTaskMetrics</code> 一次拿到全部阶段</li>
+<li>上报维度：域名、接口、状态码、网络类型；模板归一化防高基数</li>
+</ul>
+<blockquote>
+<p>追问：为什么必须"分阶段"而不是只报总耗时？—— 总耗时无法区分 DNS/建连/服务端问题；分阶段数据才能回答"该客户端优化还是后端优化"。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现请求优先级让埋点不抢首屏带宽"><summary><span class="qn">Q24</span><span class="qt">怎么实现&quot;请求优先级&quot;？让埋点不抢首屏带宽？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L1</code></p>
+<ul>
+<li>方案：埋点/日志用独立 OkHttpClient（小连接池 + 低优先级），关键 API 用主 client</li>
+<li>或统一 client + 自建队列：P0 直接发，P2 在"在途请求 &lt; N"时才放行</li>
+<li>iOS：<code>URLSessionConfiguration</code> 分默认/后台两组会话</li>
+<li>验证：弱网下首屏接口耗时是否稳定</li>
+</ul>
+<blockquote>
+<p>追问：为什么"独立 client"就有效？—— OkHttp Dispatcher 的并发上限按 client 独立计算；埋点 client 的并发不会占用主 client 的请求名额。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现下拉刷新时合并重复请求"><summary><span class="qn">Q25</span><span class="qt">怎么实现&quot;下拉刷新时合并重复请求&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L1</code></p>
+<pre><code class="language-kotlin">private val inFlight = mutableMapOf&lt;String, Deferred&lt;Response&gt;&gt;()
+suspend fun fetch(key: String, loader: suspend () -&gt; Response): Response {
+    synchronized(inFlight) {
+        inFlight[key]?.let { return it.await() }
+        val d = async { loader() }
+        inFlight[key] = d
+        d.invokeOnCompletion { synchronized(inFlight) { inFlight.remove(key) } }
+        return d.await()
+    }
+}
+</code></pre>
+<ul>
+<li>key = URL + 归一化参数；仅用于读请求</li>
+<li>与缓存关系：in-flight 解决"并发击穿"，缓存解决"短时重复"</li>
+</ul>
+<blockquote>
+<p>追问：为什么请求完成要立刻从 map 移除？—— 不移除会变成"永久缓存"（旧数据一直返回）；in-flight 合并只在"进行中"有效。</p>
+</blockquote></div></details>
+<details class="q" id="怎么定位一次间歇性请求失败"><summary><span class="qn">Q26</span><span class="qt">怎么定位一次&quot;间歇性请求失败&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L1</code></p>
+<ol>
+<li>拿到失败样本：错误类型、时间点、设备、网络类型分布</li>
+<li>分阶段看：DNS 失败（域名/运营商）？TLS（中间设备）？读超时（服务端慢）？</li>
+<li>对照时间线：是否与网络切换/后台恢复重合（切网请求失败是正常的，要有重试）</li>
+<li>复现：同参数重放、弱网模拟</li>
+<li>修复验证：修复后同维度对比失败率曲线</li>
+</ol>
+<blockquote>
+<p>追问：为什么"间歇性"要看"网络切换时间点"？—— WiFi↔蜂窝切换后旧连接全部失效，未重试的请求必然失败；这不是服务端问题，客户端要在切网事件后做请求恢复。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现上传下载的后台继续"><summary><span class="qn">Q27</span><span class="qt">怎么实现&quot;上传/下载的后台继续&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>iOS：<code>URLSession</code> background configuration（系统代理下载，App 被杀也继续）→ 回调经Delegate 恢复</li>
+<li>Android：WorkManager（约束条件：网络类型/充电）+ 前台服务（可见进度）</li>
+<li>状态持久化：任务表 <code>{url, file, offset, status}</code> → App 重启后恢复未完成任务</li>
+<li>注意：后台下载的网络类型约束（蜂窝提示）、完成通知</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Android 用 WorkManager 而不是纯 Service？—— Service 进程可能被杀；WorkManager 任务持久化由系统调度恢复，配合前台服务展示进度，是生命周期安全的标准组合。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做数据库加密密钥丢失的降级处理"><summary><span class="qn">Q28</span><span class="qt">怎么做&quot;数据库加密密钥丢失&quot;的降级处理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L1</code></p>
+<pre><code class="language-kotlin">try {
+    openDatabase(key)
+} catch (e: SQLiteException) {   // 解不开 = 密钥失效或库损坏
+    // 1. 上报（脱敏：错误码，不含数据）
+    // 2. 备份密文文件（供后续分析/找回可能）
+    // 3. 重建空库 + 引导重新登录 + 全量同步
+}
+</code></pre>
+<ul>
+<li>场景：换机恢复备份（密钥在 Keychain 未随备份迁移）、系统密钥库损坏</li>
+<li>设计原则：密钥不可用时<strong>绝不硬猜</strong>（可能暴力解错）；快速进入"重新登录+重建"路径</li>
+</ul>
+<blockquote>
+<p>追问：为什么"密钥丢失"场景必须能全量重建？—— 本地数据只是缓存/派生（服务端是事实源）的架构下，重建是唯一安全路径；如果本地有"服务端没有的数据"（草稿），那加密方案设计时就必须考虑密钥托管。</p>
+</blockquote></div></details>
+<details class="q" id="怎么写一个统一错误模型让-ui-只处理文案"><summary><span class="qn">Q29</span><span class="qt">怎么写一个&quot;统一错误模型&quot;让 UI 只处理文案？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L1</code></p>
+<pre><code class="language-kotlin">sealed class ApiError : Exception() {
+    object NetworkUnreachable : ApiError()      // 无网 → &quot;网络不可用，请检查&quot;
+    data class Server(val code: Int) : ApiError() // 5xx → &quot;服务繁忙，稍后再试&quot;
+    data class Business(val code: Int, val msg: String) : ApiError() // 直接展示
+    data class Parse(val raw: String) : ApiError()  // 静默上报，用户看到&quot;数据异常&quot;
+}
+</code></pre>
+<ul>
+<li>网络层把 Throwable → ApiError；UI 只 match ApiError 分支</li>
+<li>业务错误码表集中维护（服务端 code → 文案/动作：如 40101 → 跳登录）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"解析错误"要单独一类且不展示技术细节？—— 展示堆栈/JSON 给用户无意义；但必须上报（协议兼容性监控的信号源），分类是为了"用户文案"与"技术处理"解耦。</p>
+</blockquote></div></details>
+<details class="q" id="怎么验证迁移后的数据完整性"><summary><span class="qn">Q30</span><span class="qt">怎么验证&quot;迁移后的数据完整性&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L1</code></p>
+<ol>
+<li>准备：用旧版本 schema 造典型数据（含边界：null、超长、特殊字符、0/负数）</li>
+<li>升级：跑迁移脚本</li>
+<li>校验：<ul>
+<li>行数守恒（无迁移丢失：<code>count(old) == count(new)</code>，除非有业务过滤）</li>
+<li>抽样字段比对（脚本逐行 diff 关键字段）</li>
+<li>新字段默认值正确</li>
+<li>索引存在（<code>.schema</code> 检查）</li>
+</ul>
+</li>
+<li>自动化：迁移测试进 CI（每个 migration 一个用例）</li>
+</ol>
+<blockquote>
+<p>追问：为什么边界数据（null/特殊字符）最容易暴露迁移 bug？—— 迁移 SQL 的隐式类型转换、默认值填充对边界值行为不同（如 <code>''</code> vs <code>NULL</code>）；典型 happy path 测不出，脏数据一跑就崩。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="附录-a--30-题实战深化命令--报错--判据--数字--踩坑"></a>附录 A · 30 题实战深化（命令 / 报错 / 判据 / 数字 / 踩坑）</h2>
+<div class="md"><blockquote>
+<p><strong>本附录与正文的关系</strong>：正文 30 题给的是"会做这件事的最小命令/代码"；本附录把每题扩展成<strong>可在产线复用的完整实战包</strong>——扩展命令、真实报错样例、可量化判据、性能数字、踩坑清单。每条结论都带一条可观测证据，不靠"经验感觉"。<br>
+<strong>覆盖分区</strong>：A.1 数据库实操（Q01–Q10）、A.2 网络实操（Q11–Q20）、A.3 调试与排障（Q21–Q30）。<br>
+<strong>判据优先</strong>：凡带「判据：」的项，都是面试与排障时"凭什么这么判断"的依据。</p>
+</blockquote></div>
+<details class="q" id="a1-数据库实操q01--q10"><summary><span class="qt">A.1 数据库实操（Q01 – Q10）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--导出查看-sqlite深化">A-Q01 · 导出查看 SQLite（深化）</h4>
+<p><strong>扩展命令</strong></p>
+<pre><code class="language-bash"># 三方 ROM 拿不到 run-as 时，root 或 backup 方式
+adb exec-out run-as com.x.app cat databases/app.db &gt; app.db
+adb exec-out run-as com.x.app cat databases/app.db-shm &gt; app.db-shm   # WAL 共享内存
+adb exec-out run-as com.x.app cat databases/app.db-wal &gt; app.db-wal
+# 非 debug / 无 root：用 `adb backup` 导出再 dd 解（Android 12+ 已限制 backup）
+# iOS：xcrun devicectl 或 Xcode → Devices → 下载容器 → 看 Application Support / Documents
+sqlite3 app.db &quot;.recover&quot; &gt; recovered.sql     # 损坏时尽量捞数据
+sqlite3 app.db &quot;PRAGMA integrity_check;&quot;      # 先确认完整性再查
+</code></pre>
+<p><strong>真实报错</strong>：<code>unable to open database file</code>（权限/路径错）、<code>file is not a database</code>（不是 SQLite 或被加密/前缀损坏）、<code>database disk image is malformed</code>（页损坏）。</p>
+<p><strong>判据</strong>：只导主库却查不到新数据 → 必是 WAL 未 checkpoint，三件套一起导或先 <code>PRAGMA wal_checkpoint(TRUNCATE)</code>。</p>
+<p><strong>性能数字</strong>：<code>run-as</code> + <code>cat</code> 一个 50MB 库约 2~5s；<code>sqlite3</code> 打开无索引全表扫描 10 万行约 200ms。</p>
+<p><strong>踩坑清单</strong>：① 忘导 <code>-wal</code>/<code>-shm</code> 导致数据不全；② 真机非 debug 包无 <code>run-as</code>；③ 用 <code>pull</code>（整目录）比 <code>exec-out cat</code> 慢且可能损坏；④ iOS 容器路径因沙盒 UUID 变化，脚本要动态取。</p>
+<p><strong>扩展场景</strong>：CI 里用 <code>sqlite3</code> 自动跑 schema 断言（表/索引/默认约束），比人工打开稳定。</p>
+<h4 id="a-q02--explain-验证索引深化">A-Q02 · EXPLAIN 验证索引（深化）</h4>
+<p><strong>扩展命令</strong></p>
+<pre><code class="language-sql">EXPLAIN QUERY PLAN SELECT * FROM msg WHERE user_id=? ORDER BY ts DESC LIMIT 20;
+-- 期望：SEARCH msg USING INDEX idx_user_ts (user_id=?)
+-- 坏：SCAN msg / USE TEMP B-TREE FOR ORDER BY
+-- 更细：EXPLAIN SELECT ... 看 opcode（Search/Seek vs Rewind/Column）
+ANALYZE;                              -- 更新统计，让优化器选对索引
+SELECT * FROM sqlite_master WHERE type='index';   -- 列出全部索引
+</code></pre>
+<p><strong>真实报错</strong>：索引建了仍 <code>SCAN</code> → 条件对列做了函数（<code>DATE(created_at)</code>）或隐式类型转换（<code>user_id</code> 是 TEXT 却传整数）。</p>
+<p><strong>判据</strong>：<code>EXPLAIN QUERY PLAN</code> 出现 <code>TEMP B-TREE</code> 必是排序没用上索引；出现 <code>SCAN</code> 必是全表扫描。</p>
+<p><strong>性能数字</strong>：10 万行 <code>WHERE user_id=? ORDER BY ts</code> 无索引约 180ms，有 <code>(user_id, ts)</code> 复合索引约 0.3ms（差 600 倍）。</p>
+<p><strong>踩坑清单</strong>：① 复合索引顺序错（<code>ts,user_id</code> 无法服务 <code>user_id=?</code> 前缀查询）；② <code>LIKE '%x'</code> 用不上索引；③ 低基数列（如 <code>gender</code>）建索引反而拖慢写；④ 忘了 <code>ANALYZE</code> 导致优化器误判。</p>
+<p><strong>扩展场景</strong>：联合查询的"覆盖索引"——把需要的列都放进索引可避免回表（<code>SELECT id,title</code> 走 <code>idx_user_ts</code> 若含 title 则 <code>USING INDEX ... (cover)</code>）。</p>
+<h4 id="a-q03--批量插入-1000-条深化">A-Q03 · 批量插入 1000 条（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 最优：单事务 + 编译语句复用（SQLiteStatement）
+db.beginTransaction()
+try {
+    val stmt = db.compileStatement(&quot;INSERT INTO msg(thread,body,ts) VALUES(?,?,?)&quot;)
+    for (item in items) { stmt.bindAllArgsAsArray(item.thread,item.body,item.ts); stmt.executeInsert() }
+    db.setTransactionSuccessful()
+} finally { db.endTransaction() }
+// Room：@Insert(onConflict=REPLACE) fun insertAll(List&lt;Msg&gt;)  // 内部已包事务
+// 量级再大（&gt;1万）：enableWAL + 临时调大 wal_autocheckpoint，或批量 500 一提交
+</code></pre>
+<pre><code class="language-swift">// iOS Core Data 批量：用 batch insert（iOS 13+）
+let req = NSBatchInsertRequest(entity: Msg.entity(), objects: items.map { /* dict */ })
+try ctx.execute(req)    // 不经 row cache，内存恒定
+</code></pre>
+<p><strong>真实报错</strong>：逐条 <code>insert</code> 千条耗时数秒卡 UI；<code>too many SQL variables</code>（单语句 &gt;999 绑定时需分批）。</p>
+<p><strong>判据</strong>：<code>.timer on</code> 对比"逐条"与"单事务"耗时，差距应是 10~100 倍（每条一次提交 fsync vs 一次）。</p>
+<p><strong>性能数字</strong>：1000 条逐条 ~800ms；单事务 ~15ms；<code>NSBatchInsertRequest</code> 1 万条 ~50ms 且内存不涨。</p>
+<p><strong>踩坑清单</strong>：① 在事务里还顺带做网络/文件 IO，放大持锁时间；② 用 <code>execSQL</code> 拼字符串（注入 + 慢）；③ 分批时每批都开新事务（应一个事务内多批或整体一个事务）；④ Room 的 <code>insertAll</code> 默认已优化，手写循环反而慢。</p>
+<p><strong>扩展场景</strong>：导入型任务（通讯录/历史消息）要配合进度回调与可取消，避免 ANR。</p>
+<h4 id="a-q04--索引设计深化">A-Q04 · 索引设计（深化）</h4>
+<p><strong>扩展命令</strong></p>
+<pre><code class="language-sql">-- 高频查询驱动索引设计
+CREATE INDEX idx_thread_ts ON msg(thread_id, ts DESC);     -- 会话消息列表
+CREATE INDEX idx_user_status ON msg(user_id, sync_status); -- 待同步队列查询
+-- 覆盖索引：SELECT id FROM msg WHERE thread_id=? 若 idx 含 id 则免回表
+DROP INDEX IF EXISTS idx_unused;     -- 删除上线后从未命中的索引（sqlite_stat 观察）
+</code></pre>
+<p><strong>真实报错</strong>：写变慢（索引多）→ <code>database is locked</code>（写放大引发更多页分裂与锁竞争）；索引失效导致查询退化。</p>
+<p><strong>判据</strong>：<code>sqlite3 db ".stat"</code> 或业务端监控"索引命中率"；重构后对比同查询 <code>EXPLAIN QUERY PLAN</code> 与 <code>.timer</code>。</p>
+<p><strong>性能数字</strong>：每多一个索引，单行写入多一次 B 树更新；10 列各建索引的表比零索引写入慢 3~8 倍。</p>
+<p><strong>踩坑清单</strong>：① 对 TEXT 大字段建索引（索引体积爆炸）；② 低基数列建索引无收益；③ 忘了 <code>ANALYZE</code> 让优化器认新索引；④ 表达式查询（<code>WHERE ts/1000=?</code>）无法命中普通索引，需建表达式索引 <code>CREATE INDEX ... AS (ts/1000)</code>。</p>
+<p><strong>扩展场景</strong>：FTS5 全文检索（消息/笔记搜索）用 <code>CREATE VIRTUAL TABLE ... USING fts5(content)</code> 而非 <code>LIKE</code>。</p>
+<h4 id="a-q05--事务边界深化">A-Q05 · 事务边界（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 把&quot;扣库存+写订单&quot;放进一个事务（Repository 层，而非 DAO）
+@Transaction   // Room：业务原子性
+fun placeOrder(order: Order, deduct: Inventory) {
+    inventoryDao.decrement(deduct.sku, deduct.qty)
+    orderDao.insert(order)
+    oplogDao.insert(/* 同步待推 */)
+}
+// 错误：在调用方分别调用两个 @Transaction 方法 → 各是独立事务，中间崩溃会半成功
+</code></pre>
+<p><strong>真实报错</strong>：<code>IllegalStateException: Cannot access database on the main thread</code>（Room 默认禁主线程）；<code>database is locked</code>（长事务持锁）。</p>
+<p><strong>判据</strong>：崩溃恢复后检查"库存已扣但订单没写"是否可能发生——若两操作不在同一事务则必然可能。</p>
+<p><strong>性能数字</strong>：单事务内多写操作只 fsync 一次；跨事务每多一个提交多一次 fsync（~ms 级）。</p>
+<p><strong>踩坑清单</strong>：① 事务里含网络/UI 回调（持锁时间不可控）；② 在循环里每步开事务；③ Room <code>@Transaction</code> 调两个 <code>@Transaction</code> 方法不会合并（仍嵌套）；④ 忘了 <code>setTransactionSuccessful</code> 导致静默回滚。</p>
+<p><strong>扩展场景</strong>：跨表一致性（如"转账"）必须单事务 + 后续异步同步，不能"先落库再发网络"。</p>
+<h4 id="a-q06--wal-模式深化">A-Q06 · WAL 模式（深化）</h4>
+<p><strong>扩展命令</strong></p>
+<pre><code class="language-bash">adb shell sqlite3 /data/.../app.db &quot;PRAGMA journal_mode;&quot;        # 看当前模式
+adb shell sqlite3 /data/.../app.db &quot;PRAGMA wal_checkpoint(TRUNCATE);&quot;  # 强制回写并清 WAL
+# 监控 WAL 体积
+ls -l /data/.../databases/app.db-wal
+sqlite3 app.db &quot;PRAGMA wal_checkpoint;&quot;       # 返回 wal 页数、checkpointed 页数
+</code></pre>
+<p><strong>真实报错</strong>：<code>database is locked</code>（WAL 下读不被写阻塞，但写写仍互斥）；WAL 文件异常膨胀（长读事务钉住快照）。</p>
+<p><strong>判据</strong>：<code>PRAGMA wal_checkpoint(PASSIVE)</code> 返回 <code>busy=1</code> 说明有读者钉住快照，WAL 无法回收。</p>
+<p><strong>性能数字</strong>：WAL 下读写并发比 rollback-journal 高数倍；<code>synchronous=NORMAL</code> 崩溃最多丢最近一个事务，性能比 <code>FULL</code> 高 30%~50%。</p>
+<p><strong>踩坑清单</strong>：① 备份只拷主库漏 WAL；② 长事务导致 WAL 暴涨（检查点推不动）；③ 多进程共用同一 db 路径但各自打开（WAL 锁冲突）；④ 把 <code>-wal</code>/<code>-shm</code> 当缓存删掉（数据回退）。</p>
+<p><strong>扩展场景</strong>：低存储设备用 <code>PRAGMA journal_size_limit=4MB</code> 限制 WAL 残留，配合闲时 checkpoint。</p>
+<h4 id="a-q07--room-迁移深化">A-Q07 · Room 迁移（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(&quot;ALTER TABLE msg ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0&quot;)
+        // 大表：先加临时列 / 建新表 + 回填 + 改名，避免锁表过久
+    }
+}
+Room.databaseBuilder(ctx, DB::class.java, &quot;app.db&quot;)
+    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+    .fallbackToDestructiveMigrationOnDowngrade()   // 谨慎：会丢数据
+    .build()
+</code></pre>
+<p><strong>真实报错</strong>：<code>IllegalStateException: Migration didn't properly handle</code>（新旧 schema 比对失败）；升级后 <code>SQLiteConstraintException</code>（默认值约束不满足）。</p>
+<p><strong>判据</strong>：Room 会在编译期生成 <code>schemas/</code> 的 JSON，迁移后用 <code>appDb.getOpenHelper().getWritableDatabase()</code> 不应抛 schema 不匹配。</p>
+<p><strong>性能数字</strong>：<code>ALTER TABLE ADD COLUMN</code> 对百万行表通常 &lt;1s；重建表（建新+回填+改名）百万行约 5~15s，需放后台。</p>
+<p><strong>踩坑清单</strong>：① 删除列/改类型 SQLite 不支持，必须建新表；② 新列 <code>NOT NULL</code> 无默认值会失败；③ 跨多版本升级要写全增量链（2→3→4，不能只写 2→4）；④ CI 用旧版本造数据跑迁移测试漏掉中间版本。</p>
+<p><strong>扩展场景</strong>：破坏性迁移（改主键/拆分表）做成"新建表 + 双写 + 回填 + 切读 + 删旧"两阶段，避免一次性锁表。</p>
+<h4 id="a-q08--查询优化深化">A-Q08 · 查询优化（深化）</h4>
+<p><strong>扩展命令</strong></p>
+<pre><code class="language-sql">-- 避免 SELECT *；只取需要的列，配合覆盖索引
+EXPLAIN QUERY PLAN SELECT id, thread_id, body FROM msg WHERE thread_id=? ORDER BY ts DESC LIMIT 20;
+-- 分页用 keyset 而非 OFFSET（OFFSET 越大越慢）
+SELECT * FROM msg WHERE thread_id=? AND ts &lt; :lastTs ORDER BY ts DESC LIMIT 20;
+-- 监控慢查询
+SELECT * FROM sqlite_db_vfsstat;   -- 或直接用业务端计时打点
+</code></pre>
+<p><strong>真实报错</strong>：列表滑动卡顿（每次滚动重查无缓存）；<code>CursorWindow</code> 异常（单行 &gt;2MB 撑爆窗口）。</p>
+<p><strong>判据</strong>：<code>.timer on</code> 对比 <code>SELECT *</code> 与投影列；<code>OFFSET 10000</code> 比 keyset 慢 10 倍以上。</p>
+<p><strong>性能数字</strong>：<code>OFFSET 50000 LIMIT 20</code> 约 80ms，等价 keyset 约 1ms；<code>SELECT *</code> 比投影列多传输 3~10 倍数据。</p>
+<p><strong>踩坑清单</strong>：① 用 <code>OFFSET</code> 做深翻页；② 列表查询不限制返回列导致 CursorWindow 溢出；③ 没给排序/过滤列建索引；④ 主线程跑大查询（Room 默认禁止）。</p>
+<p><strong>扩展场景</strong>：流式分页（Paging3）配合 Room <code>LimitOffsetPagingSource</code> 或自定义 keyset 数据源。</p>
+<h4 id="a-q09--数据库损坏修复深化">A-Q09 · 数据库损坏修复（深化）</h4>
+<p><strong>扩展命令</strong></p>
+<pre><code class="language-bash">sqlite3 app.db &quot;PRAGMA integrity_check;&quot;          # 完整检查（慢，全表）
+sqlite3 app.db &quot;PRAGMA quick_check;&quot;              # 采样检查（快，上线自检）
+sqlite3 app.db &quot;.recover&quot; &gt; recovered.sql         # 尽最大努力捞数据
+sqlite3 new.db &lt; recovered.sql                    # 重建到新库
+# 自动化：App 启动时跑 quick_check，失败则备份损坏文件 + 重建空库 + 引导重登
+</code></pre>
+<p><strong>真实报错</strong>：<code>database disk image is malformed</code>（页校验失败）；<code>file is not a database</code>（第一页损坏或加密头被覆盖）。</p>
+<p><strong>判据</strong>：<code>quick_check</code> 采样返回非空即视为损坏；崩溃恢复后首启自检是上线 SOP，不应等用户投诉。</p>
+<p><strong>性能数字</strong>：<code>quick_check</code> 抽样 1% 通常 &lt;50ms；<code>integrity_check</code> 全表对 100MB 库约 1~3s（不能放启动路径）。</p>
+<p><strong>踩坑清单</strong>：① 直接删库丢用户数据（应先备份密文再恢复）；② 把"密钥错误"误判为"损坏"（SQLCipher 解不开第一页报的是 <code>file is not a database</code>）；③ <code>*_journal</code> 残留导致恢复不一致。</p>
+<p><strong>扩展场景</strong>：SQLCipher 下损坏与"密钥不可用"是两回事——前者重建，后者需走"重新登录 + 服务端重建"。</p>
+<h4 id="a-q10--加密-sqlite深化">A-Q10 · 加密 SQLite（深化）</h4>
+<p><strong>扩展命令</strong></p>
+<pre><code class="language-bash"># SQLCipher 命令行验证（确定用的是 SQLCipher 而非系统 sqlite）
+sqlcipher app.db
+sqlite&gt; PRAGMA key='mykey';
+sqlite&gt; PRAGMA cipher_page_size=4096;
+sqlite&gt; SELECT count(*) FROM sqlite_master;   -- 解不开会报 file is not a database
+</code></pre>
+<pre><code class="language-kotlin">// Android：SQLCipher 或 Jetpack Security（EncryptedFile / MasterKey）
+val masterKey = MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+// 注意：密钥存 AndroidKeyStore，不可导出；kdf_iter 调高会拉长开库时间
+</code></pre>
+<p><strong>真实报错</strong>：<code>file is not a database</code>（密钥错，第一页解不开）；开库慢（PBKDF2 高迭代在低端机）。</p>
+<p><strong>判据</strong>：用正确密钥能 <code>SELECT</code>，错误密钥报 <code>file is not a database</code> → 区分"密钥失效"与"库损坏"。</p>
+<p><strong>性能数字</strong>：<code>kdf_iter=256000</code> 在低端 Android 上开库派生约 200~800ms；降到 1/4 约 50~200ms（安全评审后）。</p>
+<p><strong>踩坑清单</strong>：① 密钥硬编码在代码（反编译即得）；② 把密钥与密文放同一目录；③ 没考虑换机/备份恢复（Keystore 不随备份迁移）；④ 开库放在启动主线程导致白屏。</p>
+<p><strong>扩展场景</strong>：信封加密（DEK 加密库、KEK 在 Keystore）让密钥轮换成本降到 O(密钥数)，而非全库重写。</p></div></details>
+<details class="q" id="a2-网络实操与存储联调q11--q20"><summary><span class="qt">A.2 网络实操与存储联调（Q11 – Q20）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q11--超时与取消深化">A-Q11 · 超时与取消（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 大文件/上传专用 client：callTimeout 按体积动态放宽，读超时按&quot;两次数据间隔&quot;
+val uploadClient = OkHttpClient.Builder()
+    .connectTimeout(10, SECONDS)
+    .readTimeout(30, SECONDS)        // 两次字节间隔，不是总时长
+    .callTimeout(0, SECONDS)         // 0 = 不限总时长（配合进度与取消）
+    .build()
+// iOS：URLSession 的 waitsForConnectivity + timeoutIntervalForResource
+</code></pre>
+<p><strong>真实报错</strong>：<code>java.net.SocketTimeoutException: timeout</code>（读超时）、<code>Cancelled</code>/<code>IOException: Canceled</code>（主动取消）、<code>deadline reached</code>（callTimeout 误杀慢下载）。</p>
+<p><strong>判据</strong>：失败日志区分 <code>connect</code>/<code>read</code>/<code>call</code> 超时；慢下载被 <code>callTimeout</code> 误杀的特征是"固定 30s 必失败"且文件大小越大越易触发。</p>
+<p><strong>性能数字</strong>：蜂窝建连 + TLS 1.3 约 200~400ms；10MB 文件在 50kbps 弱网下需 ~30min——必须断点续传而非 <code>callTimeout</code>。</p>
+<p><strong>踩坑清单</strong>：① 单一 <code>callTimeout=30s</code> 套所有请求；② 页面销毁未 <code>call.cancel()</code> 造成资源泄漏；③ <code>readTimeout</code> 在 chunked 流里按"单字节间隔"算，设太小会被正常长连接误杀；④ iOS 后台任务超时与 <code>timeoutIntervalForResource</code> 混淆。</p>
+<p><strong>扩展场景</strong>：请求取消要连带取消底层 socket（OkHttp <code>cancel()</code> 会半关闭），否则在途字节仍占用带宽。</p>
+<h4 id="a-q12--请求日志深化">A-Q12 · 请求日志（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">class SensitiveLogging : HttpLoggingInterceptor.Logger {
+    override fun log(message: String) {
+        if (message.contains(&quot;Authorization&quot;) || message.contains(&quot;X-Sign&quot;))
+            return  // 脱敏：跳过鉴权/签名头
+        Log.d(&quot;OkHttp&quot;, message.take(2000))   // 截断超长 body，防 OOM
+    }
+}
+</code></pre>
+<p><strong>真实报错</strong>：release 包仍打印 BODY 导致隐私合规问题；超大文件 body 进日志引发 OOM。</p>
+<p><strong>判据</strong>：CI 用 <code>apkanalyzer</code>/<code>classyshark</code> 或 grep 扫描构建产物，确认无 <code>Level.BODY</code> 残留；或运行时用 <code>BuildConfig.DEBUG</code> 强制 NONE。</p>
+<p><strong>性能数字</strong>：BODY 日志对大响应序列化开销约 1~5ms/请求；千级 QPS 下累积可观。</p>
+<p><strong>踩坑清单</strong>：① 临时调试改了 release 漏改回；② 只屏蔽 <code>Authorization</code> 漏了 <code>Cookie</code>/<code>X-Sign</code>；③ 日志库本身异步但 body 同步序列化；④ Charles 抓包与代码日志混用，排查时分不清哪层。</p>
+<p><strong>扩展场景</strong>：生产环境用结构化日志 + 采样（1% 链路级 body），debug 全量，兼顾排查与合规。</p>
+<h4 id="a-q13--接口-mock深化">A-Q13 · 接口 Mock（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">class MockInterceptor : Interceptor {
+    val routes = mapOf(&quot;/api/feed&quot; to &quot;&quot;&quot;{&quot;items&quot;:[...]}&quot;&quot;&quot;,
+                       &quot;/api/profile&quot; to &quot;&quot;&quot;{&quot;name&quot;:&quot;mock&quot;}&quot;&quot;&quot;)
+    override fun intercept(chain: Interceptor.Chain): Response {
+        routes[chain.request().url.encodedPath]?.let { json -&gt;
+            return Response.Builder().code(200).request(chain.request())
+                .body(json.toResponseBody(&quot;application/json&quot;.toMediaType())).build()
+        }
+        return chain.proceed(chain.request())
+    }
+}
+</code></pre>
+<p><strong>真实报错</strong>：Mock 数据与真实 schema 漂移 → 联调时按错误结构开发；Mock 拦截器放 <code>application</code> 层导致命中缓存路径的请求不被拦截。</p>
+<p><strong>判据</strong>：Mock 响应结构与 OpenAPI/<code>kotlinx.serialization</code> 模型对得上（编译期或契约测试）；CI 跑一份"Mock 可解析"用例。</p>
+<p><strong>性能数字</strong>：本地 Mock 省去一次网络往返（~200ms），联调效率提升明显；但错误 Mock 造成的返工成本远高于收益。</p>
+<p><strong>踩坑清单</strong>：① Mock 开关忘记默认关（发版带 Mock）；② 拦截器顺序错（在缓存之后）；③ 手写 JSON 漏字段；④ 只 Mock 成功路径，失败/超时/空数据未覆盖。</p>
+<p><strong>扩展场景</strong>：用录制回放（见高级附录 B）替代手写 Mock，保真度更高且自带 schema 校验。</p>
+<h4 id="a-q14--弱网测试深化">A-Q14 · 弱网测试（深化）</h4>
+<p><strong>扩展命令</strong></p>
+<pre><code class="language-bash"># Android 真机/模拟器：tc 注入真实网络层丢包与延迟（比&quot;慢网速&quot;更接近真实）
+adb shell tc qdisc add dev wlan0 root netem delay 300ms 100ms loss 5%
+adb shell tc qdisc del dev wlan0 root
+# iOS/macOS：对模拟器用 dnctl + pfctl，或 Network Link Conditioner 选 &quot;Very Bad Network&quot;
+</code></pre>
+<p><strong>真实报错</strong>：只在"调慢网速"测过，上线后高铁/电梯场景大量投诉（丢包、切网 RST 未被测出）。</p>
+<p><strong>判据</strong>：<code>tc netem loss 5% delay 300ms</code> 下失败分布与模拟器"慢网速"明显不同 → 证明必须真机注入；用例必须有断言（重试幂等、缓存兜底、超时取消）。</p>
+<p><strong>性能数字</strong>：无重试时 5% 丢包让请求成功率掉到 ~95%，长链路（多请求页面）整体成功率掉到 60%+；合理重试后回升到 99%+。</p>
+<p><strong>踩坑清单</strong>：① 代理注入只影响走系统代理的库（QUIC/自建 socket 要 VPN 层）；② 注入器放 application 层跳过缓存路径；③ 注入延迟用 <code>Thread.sleep</code> 不能进生产；④ 弱网用例只"看一眼不崩"无断言。</p>
+<p><strong>扩展场景</strong>：把弱网档位做进 Debug 面板（高延迟/高丢包/低带宽/频繁断连/长无响应/服务异常），纳入 CI 回归。</p>
+<h4 id="a-q15--分群失败率排查深化">A-Q15 · 分群失败率排查（深化）</h4>
+<p><strong>扩展命令</strong></p>
+<pre><code class="language-bash"># 服务端/埋点侧按维度聚合
+SELECT carrier, os_version, count(*) FILTER (WHERE success=0)::float/count(*) AS fail_rate
+FROM api_log GROUP BY carrier, os_version ORDER BY fail_rate DESC LIMIT 20;
+# 客户端分阶段耗时直方图：dns/connect/tls/ttfb/transfer 分位数
+</code></pre>
+<p><strong>真实报错</strong>：<code>UnknownHostException</code>（DNS）、<code>SSLHandshakeException</code>（TLS 链/中间设备）、<code>SocketTimeoutException</code>（服务端/链路）、<code>503</code>（后端容量）。</p>
+<p><strong>判据</strong>：失败率按机型/系统/运营商/地域/网络类型分组后，某分群显著高于基线 → 定位到具体人群而非"整体正常"掩盖长尾。</p>
+<p><strong>性能数字</strong>：某运营商 DNS 失败率 3% 在整体 0.3% 下被稀释 10 倍；分群对比才能暴露。</p>
+<p><strong>踩坑清单</strong>：① 只看整体 P90 不看分位/分群；② 把"切网瞬间的偶发失败"当 bug（正常，靠重试吸收）；③ 失败归因错方（客户端 DNS 失败其实是运营商劫持）；④ 没有分阶段耗时，无法判断是客户端还是后端。</p>
+<p><strong>扩展场景</strong>：失败率看板按"省份+运营商"粒度，因为网络质量地市级差异极大。</p>
+<h4 id="a-q16--sqlcipher-接入深化">A-Q16 · SQLCipher 接入（深化）</h4>
+<p><strong>扩展命令</strong></p>
+<pre><code class="language-bash"># 明文库加密迁移
+sqlcipher plaintext.db
+sqlite&gt; ATTACH DATABASE 'enc.db' AS enc KEY 'newkey';
+sqlite&gt; SELECT sqlcipher_export('enc');
+sqlite&gt; DETACH DATABASE enc;
+# 性能：PRAGMA cipher_page_size=4096; PRAGMA kdf_iter=256000;
+</code></pre>
+<p><strong>真实报错</strong>：<code>file is not a database</code>（密钥错，第一页解不开）；首开慢（PBKDF2 派生）。</p>
+<p><strong>判据</strong>：用正确密钥 <code>SELECT count(*)</code> 成功、错误密钥报 <code>file is not a database</code> → 区分"密钥失效"与"库损坏"。</p>
+<p><strong>性能数字</strong>：<code>kdf_iter=256000</code> 低端机开库 200~800ms；降到 64000（安全评审后）约 50~200ms；整库 <code>rekey</code> 是数据量线性。</p>
+<p><strong>踩坑清单</strong>：① 密钥硬编码在 Java 字符串（反编译即得）；② 没缓存派生密钥导致每次打开都派生；③ iOS/Android 两侧 <code>kdf_iter</code>/<code>page_size</code> 不一致导致文件不互通；④ 忘记"密钥丢失"降级路径（重建空库 + 重登）。</p>
+<p><strong>扩展场景</strong>：信封加密（DEK 加密库、KEK 在 Keystore）让轮换成本降到 O(密钥数)，且密钥不随密文落同一文件。</p>
+<h4 id="a-q17--离线可用列表深化">A-Q17 · 离线可用列表（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 单一读源 + 后台刷新，UI 不直接订阅网络
+fun feedFlow(): Flow&lt;List&lt;FeedItem&gt;&gt; = dao.observeFeed()
+    .onStart { refresh() }   // 订阅即触发一次刷新
+    .catch { emit(dao.observeFeed().first()) }  // 刷新异常保留旧数据
+suspend fun refresh() = runCatching {
+    db.withTransaction { dao.upsert(api.getFeed().items) }
+}.onFailure { reporter.report(it) }
+</code></pre>
+<p><strong>真实报错</strong>：首屏空白（直接展示网络、网差时没数据）；<code>IllegalStateException: Can't access db on main</code>（Room 主线程禁查）。</p>
+<p><strong>判据</strong>：飞行模式下打开 App，列表应秒出（来自本地库）；<code>feedFlow</code> 订阅即刷新，刷新失败不影响已有数据展示。</p>
+<p><strong>性能数字</strong>：本地读取 1000 条约 5~20ms；网络刷新 P90 约 300ms（离线时 0ms 出数据）。</p>
+<p><strong>踩坑清单</strong>：① UI 直接展示 <code>api.getFeed()</code> 返回（绕过库，离线无数据）；② 刷新失败直接清空本地（应保留旧）；③ 列表订阅不在 <code>Dispatchers.IO</code> 导致主线程读库崩；④ 没标记"数据陈旧"（用户以为是最新）。</p>
+<p><strong>扩展场景</strong>：<code>stale-while-revalidate</code> + 在 UI 显示"上次更新：xx"，把离线态显式告知用户。</p>
+<h4 id="a-q18--lru-磁盘缓存深化">A-Q18 · LRU 磁盘缓存（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 成熟库优先：Coil/Glide 自带磁盘 LRU；自研要点如下
+class DiskLruCacheV2(dir: File, maxBytes: Long) {
+    // 访问更新 LRU 依据（lastModified 或访问计数）+ 后台裁剪
+    fun trimTo(maxBytes: Long) { /* 按 LRU 删到 80% 水位 */ }
+}
+// 度量：命中率 = (命中次数)/(命中+未命中)，分内存/磁盘两层统计
+</code></pre>
+<p><strong>真实报错</strong>：缓存目录无限增长（没设上限/没清理）；清理时 UI 卡顿（主线程删）。</p>
+<p><strong>判据</strong>：<code>du -sh cacheDir</code> 长期稳定在上限附近波动；命中率稳定（如 &gt;70%）；清理后非必要全清（裁到 80% 保留热点）。</p>
+<p><strong>性能数字</strong>：磁盘缓存命中读取约 1~5ms（省去一次网络 + 解码）；命中率每降 10%，回源请求与流量升一档。</p>
+<p><strong>踩坑清单</strong>：① 不设上限导致存储爆；② 清到 0 而非裁到水位（下次大量回源）；③ 主线程删文件卡 UI；④ 缓存键没包含尺寸/格式（<code>?w=300</code> 与 <code>?w=600</code> 串味）。</p>
+<p><strong>扩展场景</strong>：配合服务端按显示尺寸裁切（URL 参数），客户端只负责命中与过期。</p>
+<h4 id="a-q19--解析失败兜底深化">A-Q19 · 解析失败兜底（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 单条失败不影响整列表；并上报解析失败率
+val items = json.optJSONArray(&quot;items&quot;)?.let { arr -&gt;
+    (0 until arr.length()).mapNotNull { i -&gt;
+        runCatching { parseItem(arr.getJSONObject(i)) }.onFailure {
+            reporter.parseFail(&quot;feed.item&quot;, it)   // 协议兼容性监控信号
+        }.getOrNull()
+    }
+} ?: emptyList()
+</code></pre>
+<p><strong>真实报错</strong>：<code>JSONException</code>/<code>kotlinx.serialization</code> 反序列化崩溃；服务端加字段导致旧版本强解失败。</p>
+<p><strong>判据</strong>：解析失败率埋点 &gt;0 即预警（哪怕 &lt;1%）；单条跳过保证列表不空；崩溃收集里有 <code>MissingFieldException</code> 对应服务端改结构。</p>
+<p><strong>性能数字</strong>：解析失败率正常应 =0；一旦 &gt;0.1% 通常意味着服务端悄悄改了协议或灰度异常。</p>
+<p><strong>踩坑清单</strong>：① 列表级 <code>try/catch</code> 外层导致一条坏数据全列表空；② 强制 <code>!!</code>/<code>force unwrap</code> 字段；③ 解析失败率没埋点，协议漂移数月才发现；④ iOS 用 <code>decodeIfPresent</code> 漏掉必填字段。</p>
+<p><strong>扩展场景</strong>：与后端约定"向前兼容"——新增字段可选、删除字段走版本号，解析层只告警不崩。</p>
+<h4 id="a-q20--数据库膨胀排查深化">A-Q20 · 数据库膨胀排查（深化）</h4>
+<p><strong>扩展命令</strong></p>
+<pre><code class="language-sql">-- 表体积分布
+SELECT name, sum(pgsize) AS bytes FROM dbstat GROUP BY name ORDER BY bytes DESC LIMIT 10;
+-- 删除未回收 vs 真增长
+PRAGMA wal_checkpoint(TRUNCATE);   -- 先看 WAL 是否占大头
+VACUUM;                            -- 能缩 → 删除未回收；不能缩 → 真增长
+</code></pre>
+<p><strong>真实报错</strong>：<code>SQLiteFullException</code>/<code>ENOSPC</code>（磁盘满）；<code>CursorWindow</code> 异常（单行过大）。</p>
+<p><strong>判据</strong>：<code>VACUUM</code> 前后体积差大 → 是"删除未回收"（需重建 + 定期 checkpoint）；差小 → 是"数据真多"（加保留策略）。</p>
+<p><strong>性能数字</strong>：消息表不清理，半年可达数百 MB；<code>DELETE</code> 只标记不收缩，<code>VACUUM</code> 才会回收（但锁库、耗 IO）。</p>
+<p><strong>踩坑清单</strong>：① 业务从不清理（消息/日志/草稿表）；② 只在崩溃后才查；③ <code>VACUUM</code> 放启动路径（锁库卡顿）；④ 忘了 WAL 也算体积（<code>-wal</code> 文件大）。</p>
+<p><strong>扩展场景</strong>：加保留策略（按时间滚删）+ 日历化 <code>wal_checkpoint(TRUNCATE)</code> + 低存储时主动清理可重建缓存。</p></div></details>
+<details class="q" id="a3-调试与排障q21--q30"><summary><span class="qt">A.3 调试与排障（Q21 – Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q21--抓包配不通排查深化">A-Q21 · 抓包配不通排查（深化）</h4>
+<p><strong>扩展命令</strong></p>
+<pre><code class="language-bash"># 确认代理生效
+adb shell settings get global http_proxy          # 应指向电脑 IP:8888
+# Charles/Proxyman 抓 HTTPS：iOS 证书信任设置；Android 7+ networkSecurityConfig
+# 关闭 HTTP/3（QUIC 不走 HTTP 代理）
+curl -I --http1.1 https://api.x          # 确认降级到 h1/h2 可抓
+# VPN 型抓包（自建 socket 也走）：mitmproxy + 手机 VPN 指向电脑
+</code></pre>
+<p><strong>真实报错</strong>：<code>SSLHandshakeException</code>（证书未信任/有 Pinning）、QUIC 包抓不到（UDP 绕过代理）、<code>java.net.UnknownHostException</code>（代理 DNS 不通）。</p>
+<p><strong>判据</strong>：关闭 HTTP/3 后能抓到 TLS 握手 → 之前是 QUIC 问题；iOS "证书信任设置"未开 → 即便装了证书仍失败。</p>
+<p><strong>性能数字</strong>：抓包代理对请求延迟增加 5~20ms（可接受）；但代理异常时会造成大面积超时（代理机网不通）。</p>
+<p><strong>踩坑清单</strong>：① Android 7+ 默认不信任用户 CA；② 有 Pinning 的 App 需 debug 包绕过；③ QUIC 绕代理需关闭 h3 或用 VPN 抓；④ 自建 socket/WebSocket 不走系统代理。</p>
+<p><strong>扩展场景</strong>：生产抓不到时改用"客户端分阶段耗时埋点"（A-Q23）定位，不依赖抓包。</p>
+<h4 id="a-q22--分片上传与秒传深化">A-Q22 · 分片上传与秒传（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 秒传：先问再传；分片：并发 + 断点 + 失败重传
+val exist = api.checkHash(sha256)            // 已存在 → 秒传
+if (exist.url != null) return exist.url
+val task = api.createMultipart(size, total = ceil(size/CHUNK))
+val done = loadUploadedChunks(task.id)       // 断点续传：本地记录
+(0 until total).filter { it !in done }.chunked(4).forEach { batch -&gt;
+    batch.map { i -&gt; async { api.uploadChunk(task.id, i, readChunk(i)) } }.awaitAll()
+}
+api.complete(task.id, sha256)                // 服务端校验最终哈希
+</code></pre>
+<p><strong>真实报错</strong>：分片缺失/乱序导致合并失败；哈希碰撞伪造（秒传被绕过）；断点后 uploadId 过期。</p>
+<p><strong>判据</strong>：合并接口返回 hash 不匹配 → 分片传输损坏或伪造；重传只传未完成分片（本地状态表比对）。</p>
+<p><strong>性能数字</strong>：5MB 分片 + 4 并发在 100Mbps 下约 50MB/s；秒传省去整个上传（仅一次哈希查询 ~200ms）。</p>
+<p><strong>踩坑清单</strong>：① 并发写同一文件（要按分片随机写）；② uploadId 过期未重新申请；③ 秒传只信客户端哈希（需服务端最终校验）；④ 大文件不落临时文件导致重复计算哈希。</p>
+<p><strong>扩展场景</strong>：分片大小按网络动态调整（弱网用小分片便于断点），且每个分片带 MD5 供服务端逐片校验。</p>
+<h4 id="a-q23--分阶段耗时埋点深化">A-Q23 · 分阶段耗时埋点（深化）</h4>
+<p><strong>扩展命令</strong></p>
+<pre><code class="language-bash"># 服务端/埋点侧聚合
+SELECT endpoint,
+  percentile_cont(0.9) WITHIN GROUP (ORDER BY dns_ms) AS dns_p90,
+  percentile_cont(0.9) WITHIN GROUP (ORDER BY ttfb_ms) AS ttfb_p90
+FROM api_metrics GROUP BY endpoint;
+</code></pre>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// OkHttp EventListener：dns/connect/tls/ttfb/transfer 各阶段
+// iOS URLSessionTaskMetrics：一次拿到 transactionMetrics 数组（含每个复用连接）
+// 模板归一化：path 里 {id} 占位，避免高基数（/users/123 与 /users/456 算一个模板）
+</code></pre>
+<p><strong>真实报错</strong>：只报总耗时无法区分责任方；path 未归一化导致埋点基数爆炸（存储成本）。</p>
+<p><strong>判据</strong>：分阶段后若 <code>ttfb_p90</code> 高而 <code>dns/connect</code> 低 → 后端慢；反之 → 客户端/链路问题。</p>
+<p><strong>性能数字</strong>：分阶段埋点每请求多 ~0.5KB 上报；归一化后模板数应 &lt;1000，否则基数失控。</p>
+<p><strong>踩坑清单</strong>：① 只报总耗时；② path 含动态 id 未归一化；③ 高基数导致存储/聚合成本爆炸；④ 只在失败时上报（成功样本缺失，分布偏斜）。</p>
+<p><strong>扩展场景</strong>：把 metrics 与 traceId 关联，弱网/失败样本可下钻到单次全链路。</p>
+<h4 id="a-q24--请求优先级深化">A-Q24 · 请求优先级（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 埋点/日志独立 client + 独立连接池与并发上限
+val analyticsClient = OkHttpClient.Builder()
+    .dispatcher(Dispatcher(Executors.newFixedThreadPool(2)))   // 低并发
+    .connectionPool(businessPool)                              // 共享池复用连接
+    .build()
+// 或单 client + 队列：P0 直接发，P2 在&quot;在途 &lt; N&quot;时放行
+</code></pre>
+<p><strong>真实报错</strong>：埋点在弱网抢占首屏带宽 → 首屏加载慢；<code>Waiting</code>/<code>Executing</code> 队列堆积。</p>
+<p><strong>判据</strong>：弱网下首屏接口 P90 在引入埋点独立 client 前后对比，应稳定；Dispatcher 的 <code>queuedCallsCount</code> 分 client 监控。</p>
+<p><strong>性能数字</strong>：独立 client 让 P2 并发上限 =2，P0 不受影响；共享连接池避免建连浪费。</p>
+<p><strong>踩坑清单</strong>：① 埋点与业务共用 client（无隔离）；② 优先级只在 HTTP 层而连接池混用；③ 队列阈值过高等于没隔离；④ iOS 没分默认/后台会话。</p>
+<p><strong>扩展场景</strong>：按域名/业务分并发域（P0 关键 API / P1 常规 / P2 媒体 / P3 埋点），共享 Pool 隔离 Dispatcher。</p>
+<h4 id="a-q25--并发去重深化">A-Q25 · 并发去重（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// in-flight 合并：仅用于读请求；写请求严禁合并
+private val inflight = ConcurrentHashMap&lt;String, Deferred&lt;T&gt;&gt;()
+suspend fun &lt;T&gt; coalesce(key: String, block: suspend () -&gt; T): T {
+    inflight[key]?.let { return it.await() }
+    val d = CoroutineScope(Dispatchers.IO).async { block() }
+    inflight[key] = d
+    try { return d.await() } finally { inflight.remove(key) }
+}
+</code></pre>
+<p><strong>真实报错</strong>：首屏多个 Fragment 各发同请求 → 重复网络、浪费、可能重复下单（若误用于写）。</p>
+<p><strong>判据</strong>：Charles 计数首屏同 URL 请求数；合并后 =1（完成前）或 =缓存命中数（完成后）。</p>
+<p><strong>性能数字</strong>：6 个同请求合并为 1，弱网下省 5 次往返（约 1~3s）；对热点接口效果显著。</p>
+<p><strong>踩坑清单</strong>：① 合并用于写请求（重复副作用）；② 完成不移除 map（变永久缓存）；③ key 没归一化（参数顺序不同算两个）；④ 与缓存混用导致"完成后再发"重复。</p>
+<p><strong>扩展场景</strong>：单飞（in-flight）解决"并发击穿"，LRU/磁盘缓存解决"短时重复"，两者互补。</p>
+<h4 id="a-q26--间歇失败定位深化">A-Q26 · 间歇失败定位（深化）</h4>
+<p><strong>扩展命令</strong></p>
+<pre><code class="language-bash"># 按时间点对齐网络切换事件
+adb shell dumpsys connectivity              # 看最近网络切换
+# 客户端日志：请求失败时间戳 vs NetworkCallback onAvailable/onLost 时间戳
+# 弱网复现：tc netem 注入，对比修复前后同维度失败率曲线
+</code></pre>
+<p><strong>真实报错</strong>：切网后旧连接失败（正常）、间歇性 <code>SocketTimeout</code>、偶发 <code>Connection reset by peer</code>（NAT 回收）。</p>
+<p><strong>判据</strong>：失败时间点与 <code>NetworkCallback</code>/网络切换 80% 重合 → 是切网未恢复，不是后端问题；其余才是真故障。</p>
+<p><strong>性能数字</strong>：切 WiFi↔蜂窝 每秒一次请求，切网瞬间失败率瞬时冲到 30%+，重试吸收后回落；无重试则这部分永久失败。</p>
+<p><strong>踩坑清单</strong>：① 把"切网瞬间失败"当后端 bug；② 没做切网后请求恢复（等超时）；③ 重试不带退避（惊群）；④ 失败样本无网络类型维度。</p>
+<p><strong>扩展场景</strong>：<code>NetworkCallback</code>/<code>NWPathMonitor</code> 触发主动清连接池 + 重解析 + 重建（不等心跳超时）。</p>
+<h4 id="a-q27--后台继续上传下载深化">A-Q27 · 后台继续上传/下载（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// Android：WorkManager + 前台服务
+val req = OneTimeWorkRequestBuilder&lt;UploadWorker&gt;()
+    .setConstraints(Constraints.Builder().setRequiredNetworkType(NOT_ROAMING).build())
+    .setInputData(workDataOf(&quot;taskId&quot; to id)).build()
+// 状态表 {url, file, offset, status} 持久化 → 重启恢复
+// iOS：URLSession background → 系统代理下载，App 被杀经 delegate 回调
+</code></pre>
+<p><strong>真实报错</strong>：Service 被杀导致任务丢；后台下载被系统挂起；蜂窝网络未提示用户。</p>
+<p><strong>判据</strong>：App 强制退出后任务仍在系统队列（WorkManager <code>getWorkInfosByTag</code>）；iOS 后台会话 <code>URLSession</code> 数量。</p>
+<p><strong>性能数字</strong>：后台会话下载不占 App 内存；但每任务有系统开销，过多任务会被节流。</p>
+<p><strong>踩坑清单</strong>：① 纯 Service 不管生命周期（被杀丢任务）；② 进度不持久化（重启从头）；③ 蜂窝后台下载未提示（流量投诉）；④ iOS 后台会话与 App 内的会话混用。</p>
+<p><strong>扩展场景</strong>：大文件用"断点续传 + 任务表持久化 + 系统级调度"，而非自己 hold 进程。</p>
+<h4 id="a-q28--密钥丢失降级深化">A-Q28 · 密钥丢失降级（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">try { openDatabase(key) }
+catch (e: SQLiteException) {
+    reporter.report(&quot;db_open_fail&quot;, code = e.message?.take(80))   // 脱敏
+    backupCipherFile()                                            // 备份密文供分析
+    rebuildEmptyDbAndRelogin()                                    // 重建 + 全量同步
+}
+// 区分：密钥错(file is not a database) vs 损坏(malformed)——两者都走重建，但指标不同
+</code></pre>
+<p><strong>真实报错</strong>：换机恢复备份（密钥在 Keychain 未迁移）、系统密钥库损坏、<code>file is not a database</code>。</p>
+<p><strong>判据</strong>：正确密钥能开、错误密钥报 <code>file is not a database</code> → 密钥失效；<code>malformed</code> 才是真损坏。</p>
+<p><strong>性能数字</strong>：重建空库 + 全量同步在良好网络下 ~1~3s；但本地"服务端没有的草稿"会丢——设计时要有密钥托管或草稿上云。</p>
+<p><strong>踩坑清单</strong>：① 硬猜密钥（可能解错）而非重建；② 没备份损坏文件（无法事后分析）；③ 本地有未同步数据却直接清；④ 把"密钥错"当"损坏"统计（治理方向错）。</p>
+<p><strong>扩展场景</strong>：使用本机不可导出的 KEK + 服务端托管的 DEK 信封结构，密钥失效可从服务端重下发，无需全量重建。</p>
+<h4 id="a-q29--统一错误模型深化">A-Q29 · 统一错误模型（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">sealed class ApiError : Exception() {
+    object NetworkUnreachable : ApiError()
+    data class Server(val code: Int) : ApiError()
+    data class Business(val code: Int, val msg: String) : ApiError()
+    data class Parse(val raw: String) : ApiError()   // 上报不展示
+    data class Canceled : ApiError()                 // 用户取消/页面销毁
+}
+// 网络层 Throwable → ApiError 映射；UI 只 match 分支
+</code></pre>
+<p><strong>真实报错</strong>：UI 直接捕获 <code>Exception</code> 展示 <code>e.message</code>（含技术栈/JSON）；业务错误码散落各处硬编码文案。</p>
+<p><strong>判据</strong>：错误码→文案映射集中在 <code>errorCodeMap</code>；<code>Parse</code>/<code>Canceled</code> 类不展示技术细节但进上报。</p>
+<p><strong>性能数字</strong>：统一后业务错误文案维护成本趋近于 0（一处改全局生效）；崩溃类错误可一键屏蔽。</p>
+<p><strong>踩坑清单</strong>：① 展示堆栈/JSON 给用户；② 业务码文案硬编码在每个页面；③ <code>Parse</code> 没上报（协议兼容性失明）；④ 没区分"用户取消"与"真失败"（取消不应弹错误）。</p>
+<p><strong>扩展场景</strong>：错误模型再分"用户可见文案"与"技术处理动作"（跳登录/重试/上报），解耦展示与处理。</p>
+<h4 id="a-q30--迁移完整性校验深化">A-Q30 · 迁移完整性校验（深化）</h4>
+<p><strong>扩展命令</strong></p>
+<pre><code class="language-bash"># 自动化：旧版 schema 造数据 → 跑迁移 → 校验
+sqlite3 old.db &quot;.dump&quot; | sqlite3 -  # 或 Room schema JSON 造数据
+# CI：每个 migration 一个用例（含边界：null/超长/特殊字符/0/负数）
+</code></pre>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">@Test fun migration_2_3_keepsRows() {
+    val db = helper.createDatabase(TEST_DB, 2)
+    db.insertSample(100)                       // 含边界数据
+    val migrated = helper.runMigrationsAndValidate(TEST_DB, 3, true, MIGRATION_2_3)
+    assertEquals(100, countRows(migrated))     // 行数守恒
+    assertColumnDefault(migrated, &quot;pinned&quot;, 0) // 新列默认值
+}
+</code></pre>
+<p><strong>真实报错</strong>：迁移漏字段导致 <code>IllegalStateException</code>；默认值约束失败；跨版本升级断链。</p>
+<p><strong>判据</strong>：边界数据（null/特殊字符）迁移后字段值正确；<code>runMigrationsAndValidate</code> 不抛 schema 不匹配；行数守恒。</p>
+<p><strong>性能数字</strong>：自动化迁移测试每个 migration 跑一遍 &lt;1s；但漏掉中间版本链会在真实升级时崩溃（用户侧）。</p>
+<p><strong>踩坑清单</strong>：① happy path 测不出、脏数据一跑崩；② 只测"最新→目标"漏中间版本；③ 破坏性迁移无回滚预案；④ 大表迁移锁表过久无分片。</p>
+<p><strong>扩展场景</strong>：破坏性迁移做成两阶段（建新表 + 双写 + 回填 + 切读 + 删旧），CI 覆盖全版本链。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="附录-b--20-道补充实战题故障归因与换问法"></a>附录 B · 20 道补充实战题（故障归因与换问法）</h2>
+<div class="md"><blockquote>
+<p>用法：每题给<strong>现象</strong>，要求反推「哪一层、什么根因、怎么判据、怎么修」。限时 60 秒/题，答案必须含 1 条判据 + 1 条修复动作。</p>
+</blockquote></div>
+<details class="q" id="b-q01-wal-文件越来越大且-checkpoint-不推进"><summary><span class="qt">B-Q01. WAL 文件越来越大且 checkpoint 不推进？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>现象：<code>-wal</code> 文件稳定在数百 MB，库体积虚高。</li>
+<li>根因：长生命周期只读连接/长事务钉住快照，<code>PRAGMA wal_checkpoint</code> 返回 <code>busy=1</code>。</li>
+<li>判据：<code>PRAGMA wal_checkpoint(PASSIVE)</code> 的 <code>busy</code> 位为 1，<code>log &gt; checkpointed</code>。</li>
+<li>修复：短化只读事务；闲时 <code>TRUNCATE</code>；设 <code>journal_size_limit</code> + WAL 大小告警。</li>
+</ul></div></details>
+<details class="q" id="b-q02-批量插入反而比单条还慢"><summary><span class="qt">B-Q02. 批量插入反而比单条还慢？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>现象：循环插 1000 条耗时数秒，比预期慢。</li>
+<li>根因：每批又开新事务、或没复用编译语句、或在事务里做 IO。</li>
+<li>判据：<code>.timer on</code> 对比"单事务+复用 statement"与"循环单条"。</li>
+<li>修复：一个 <code>beginTransaction</code> 包所有插入；<code>compileStatement</code> 复用；事务内不碰网络。</li>
+</ul></div></details>
+<details class="q" id="b-q03-索引建了查询还是-scan"><summary><span class="qt">B-Q03. 索引建了查询还是 SCAN？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>现象：<code>EXPLAIN QUERY PLAN</code> 仍是全表扫描。</li>
+<li>根因：条件对列做了函数（<code>DATE(ts)</code>）或隐式类型转换（<code>user_id</code> TEXT vs 整数）。</li>
+<li>判据：计划出现 <code>SCAN</code>/<code>TEMP B-TREE</code>；核对条件写法与列类型。</li>
+<li>修复：去掉列上函数、统一类型、必要时建表达式索引 <code>AS (ts/1000)</code>。</li>
+</ul></div></details>
+<details class="q" id="b-q04-离线优先-app-数据丢失"><summary><span class="qt">B-Q04. 离线优先 App 数据丢失？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L1</code></p>
+<ul>
+<li>现象：用户提交后离开，重进发现没保存。</li>
+<li>根因：<code>pending</code> 数据被"清理缓存/低水位清理"一并清除（未排除同步状态）。</li>
+<li>判据：清理逻辑是否"先看同步状态再删"，pending 数据是否在清除名单。</li>
+<li>修复：清理策略排除未同步数据；同步状态可观测；失败时显式提示用户。</li>
+</ul></div></details>
+<details class="q" id="b-q05-401-刷新后偶发重复跳登录"><summary><span class="qt">B-Q05. 401 刷新后偶发重复跳登录？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L1</code></p>
+<ul>
+<li>现象：并发 401 后部分请求拿到旧 token 或重复刷新互相失效。</li>
+<li>根因：刷新未单飞 + refresh token 轮换后旧 token 失效。</li>
+<li>判据：多个 401 是否共享一次刷新；刷新后是否用同一把锁。</li>
+<li>修复：刷新加"阻塞式单飞"（第二个等第一个结果）；刷新失败统一登出。</li>
+</ul></div></details>
+<details class="q" id="b-q06-弱网下重复下单"><summary><span class="qt">B-Q06. 弱网下重复下单？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L1</code></p>
+<ul>
+<li>现象：超时后重试，服务端出现两笔订单。</li>
+<li>根因：非幂等 POST 自动重试或用户手动重试，服务端无幂等键。</li>
+<li>判据：服务端按 <code>Idempotency-Key</code> 统计是否为空/重复。</li>
+<li>修复：客户端生成并持久化幂等键（重试复用）；非幂等请求关自动重试。</li>
+</ul></div></details>
+<details class="q" id="b-q07-清缓存后流量暴涨"><summary><span class="qt">B-Q07. 清缓存后流量暴涨？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L1</code></p>
+<ul>
+<li>现象：清理功能后首屏大量回源，流量翻倍。</li>
+<li>根因：清到 0 而非裁到安全水位，热点数据全部失效。</li>
+<li>判据：<code>du -sh cacheDir</code> 清后为 0 且回源请求数骤增。</li>
+<li>修复：清理裁到 80% 水位；只清可重建缓存；保留热点文件。</li>
+</ul></div></details>
+<details class="q" id="b-q08-图片列表滑动越来越卡"><summary><span class="qt">B-Q08. 图片列表滑动越来越卡？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>现象：滑到一半整页重新加载。</li>
+<li>根因：LRU 没按字节重写 <code>sizeOf</code>（按条数），实际内存超限被系统回收。</li>
+<li>判据：<code>onEvict</code> 次数异常、内存峰值；去掉 sizeOf 后 64 张原图≈200MB。</li>
+<li>修复：按字节 <code>sizeOf</code> + 按设备内存分档 + LRU/TTL 组合。</li>
+</ul></div></details>
+<details class="q" id="b-q09-接口只在某运营商失败率高"><summary><span class="qt">B-Q09. 接口只在某运营商失败率高？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L1</code></p>
+<ul>
+<li>现象：整体失败率正常，但某运营商/地域高。</li>
+<li>根因：DNS 劫持/污染、该运营商链路质量差、HTTPDNS 未启用。</li>
+<li>判据：按 carrier 分组失败率排序，<code>UnknownHostException</code> 集中。</li>
+<li>修复：接入 HTTPDNS；跳过被污染 LocalDNS；分阶段耗时定位。</li>
+</ul></div></details>
+<details class="q" id="b-q10-抓不到-https-包"><summary><span class="qt">B-Q10. 抓不到 HTTPS 包？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D16</code> <code>L1</code></p>
+<ul>
+<li>现象：Charles 装了证书仍解密失败或根本没流量。</li>
+<li>根因：Android 7+ 不信任用户 CA / App 有 Pinning / 走了 QUIC（UDP）。</li>
+<li>判据：关闭 HTTP/3 后能抓到 TLS 握手 → 之前是 QUIC；iOS 证书信任设置未开。</li>
+<li>修复：<code>networkSecurityConfig</code> 信任用户 CA（debug）；绕过 Pinning；关 h3 或 VPN 抓。</li>
+</ul></div></details>
+<details class="q" id="b-q11-后台下载任务丢失"><summary><span class="qt">B-Q11. 后台下载任务丢失？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>现象：App 被杀后任务没了。</li>
+<li>根因：纯 Service 不管生命周期；任务状态没持久化。</li>
+<li>判据：<code>WorkManager.getWorkInfosByTag</code> 是否还有任务；状态表是否有记录。</li>
+<li>修复：WorkManager/系统后台会话 + 任务表持久化（url/offset/status）。</li>
+</ul></div></details>
+<details class="q" id="b-q12-解析失败导致整个列表空"><summary><span class="qt">B-Q12. 解析失败导致整个列表空？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>现象：服务端改字段后列表变空，无崩溃。</li>
+<li>根因：列表级 <code>try/catch</code> 外层，一条坏数据拖垮全部。</li>
+<li>判据：解析失败率埋点 &gt;0；崩溃收集 <code>MissingFieldException</code>。</li>
+<li>修复：单条 <code>runCatching</code> 跳过；解析失败率埋点；向前兼容约定。</li>
+</ul></div></details>
+<details class="q" id="b-q13-数据库越用越大"><summary><span class="qt">B-Q13. 数据库越用越大？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L1</code></p>
+<ul>
+<li>现象：存储占用持续上涨，清缓存无效。</li>
+<li>根因：消息/日志表从不清理；<code>DELETE</code> 不回收空间（需 VACUUM）。</li>
+<li>判据：<code>dbstat</code> 按表体积排序；<code>VACUUM</code> 前后对比能否收缩。</li>
+<li>修复：保留策略（按时间滚删）+ 定期 <code>wal_checkpoint(TRUNCATE)</code>。</li>
+</ul></div></details>
+<details class="q" id="b-q14-请求偶发失败但整体正常"><summary><span class="qt">B-Q14. 请求偶发失败但整体正常？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L1</code></p>
+<ul>
+<li>现象：失败率曲线偶发尖峰，整体 P90 达标。</li>
+<li>根因：失败时间点与网络切换重合（旧连接失效），无切网恢复。</li>
+<li>判据：失败时间戳 vs <code>NetworkCallback</code> 时间戳 80% 重合。</li>
+<li>修复：切网事件触发清池 + 重解析 + 重建；重试吸收瞬时失败。</li>
+</ul></div></details>
+<details class="q" id="b-q15-sqlcipher-首开很慢"><summary><span class="qt">B-Q15. SQLCipher 首开很慢？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L1</code></p>
+<ul>
+<li>现象：加密库首次打开白屏几百 ms。</li>
+<li>根因：<code>kdf_iter</code> 高（PBKDF2 派生慢）；每次打开都重新派生。</li>
+<li>判据：<code>sqlite3_key</code> 到首查耗时随 kdf_iter 线性；未缓存派生密钥。</li>
+<li>修复：会话内缓存派生密钥；安全评审后降 <code>kdf_iter</code>；或 KEK 直接用 Keystore。</li>
+</ul></div></details>
+<details class="q" id="b-q16-升级后库打不开"><summary><span class="qt">B-Q16. 升级后库打不开？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L1</code></p>
+<ul>
+<li>现象：版本升级后崩溃或数据丢。</li>
+<li>根因：迁移断链（只写 2→4 漏 2→3）；或密钥版本不匹配。</li>
+<li>判据：<code>runMigrationsAndValidate</code> 抛不匹配；旧版本用户升级路径覆盖全版本链。</li>
+<li>修复：写全增量链；CI 覆盖每个 migration；密钥带 <code>keyVersion</code>。</li>
+</ul></div></details>
+<details class="q" id="b-q17-埋点抢占首屏带宽"><summary><span class="qt">B-Q17. 埋点抢占首屏带宽？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L1</code></p>
+<ul>
+<li>现象：弱网下首屏加载慢，埋点请求排在最前。</li>
+<li>根因：埋点与业务共用 client/连接池，无并发隔离。</li>
+<li>判据：弱网首屏 P90 在引入独立 client 前后对比，Dispatcher 队列分 client 监控。</li>
+<li>修复：埋点独立 client（独立并发上限）+ 共享连接池；或按域名分并发域。</li>
+</ul></div></details>
+<details class="q" id="b-q18-首屏同接口发多次"><summary><span class="qt">B-Q18. 首屏同接口发多次？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L1</code></p>
+<ul>
+<li>现象：Charles 看首屏同 URL 请求数 = 6。</li>
+<li>根因：多个 Fragment 各自在 <code>onCreate</code> 拉取，无 in-flight 合并。</li>
+<li>判据：首屏同 URL 请求计数；合并后应为 1（完成前）。</li>
+<li>修复：in-flight 去重（key=归一化 URL，仅读请求）；或上提共享 ViewModel。</li>
+</ul></div></details>
+<details class="q" id="b-q19-切-wifi-后请求卡-30s"><summary><span class="qt">B-Q19. 切 WiFi 后请求卡 30s？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D2</code> <code>L1</code></p>
+<ul>
+<li>现象：网络切换后请求很久才失败。</li>
+<li>根因：IP 变了旧连接必然失效，但客户端没监听网络变化，等超时。</li>
+<li>判据：<code>NetworkCallback</code> 无重建日志；超时恰好等于配置值。</li>
+<li>修复：<code>NetworkCallback</code>/<code>NWPathMonitor</code> 清池 + HTTPDNS 重解析 + 重建。</li>
+</ul></div></details>
+<details class="q" id="b-q20-密钥丢失全量重建丢草稿"><summary><span class="qt">B-Q20. 密钥丢失全量重建丢草稿？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L1</code></p>
+<ul>
+<li>现象：换机/密钥库损坏后数据全清，本地草稿没了。</li>
+<li>根因：架构把"本地"当纯缓存/派生，无密钥托管；本地草稿未上云。</li>
+<li>判据：重建路径是否区分"服务端有/本地独有"数据；草稿是否单独托管。</li>
+<li>修复：本地独有数据（草稿）单独上云或密钥托管；重建仅针对缓存/派生数据。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="附录-c--实战速查卡"></a>附录 C · 实战速查卡</h2>
+<details class="q" id="c1-bash-命令工具箱"><summary><span class="qt">C.1 bash 命令工具箱</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>想验证</th>
+<th>命令</th>
+<th>判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>导库（WAL）</td>
+<td><code>adb exec-<wbr>out run-<wbr>as pkg cat databases/<wbr>app.<wbr>db(-<wbr>wal/<wbr>-<wbr>shm)</code></td>
+<td>三件套齐才数据全</td>
+</tr>
+<tr>
+<td>索引计划</td>
+<td><code>sqlite3 db "EXPLAIN QUERY PLAN SELECT.<wbr>.<wbr>.<wbr>"</code></td>
+<td><code>SEARCH .<wbr>.<wbr>. USING INDEX</code></td>
+</tr>
+<tr>
+<td>完整性</td>
+<td><code>sqlite3 db "PRAGMA integrity_<wbr>check/<wbr>quick_<wbr>check"</code></td>
+<td>返回空=正常</td>
+</tr>
+<tr>
+<td>WAL 体积</td>
+<td><code>ls -<wbr>l .<wbr>.<wbr>.<wbr>/<wbr>app.<wbr>db-<wbr>wal</code> + <code>PRAGMA wal_<wbr>checkpoint</code></td>
+<td><code>busy=1</code> 表示被钉住</td>
+</tr>
+<tr>
+<td>表体积</td>
+<td><code>SELECT name,sum(pgsize) FROM dbstat GROUP BY name</code></td>
+<td>找到增长表</td>
+</tr>
+<tr>
+<td>弱网注入</td>
+<td><code>adb shell tc qdisc add dev wlan0 root netem delay 300ms loss 5%</code></td>
+<td>比"慢网速"更接近真</td>
+</tr>
+<tr>
+<td>分阶段耗时</td>
+<td>OkHttp <code>Event<wbr>Listener</code> / <code>URLSession<wbr>Task<wbr>Metrics</code></td>
+<td>区分 DNS/TLS/TTFB</td>
+</tr>
+<tr>
+<td>SQLCipher 验密</td>
+<td><code>sqlcipher db</code> + <code>PRAGMA key=</code></td>
+<td>错密报 <code>not a database</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-关键数字面试可脱口"><summary><span class="qt">C.2 关键数字（面试可脱口）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>数字</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单事务 vs 逐条</td>
+<td>10~100×</td>
+<td>每条一次 fsync vs 一次</td>
+</tr>
+<tr>
+<td><code>OFFSET</code> 深翻 vs keyset</td>
+<td>10×+</td>
+<td>keyset 用索引边界推进</td>
+</tr>
+<tr>
+<td>复合索引命中前缀</td>
+<td>必须左前缀</td>
+<td><code>(a,b)</code> 不能服务 <code>WHERE b=?</code></td>
+</tr>
+<tr>
+<td>WAL 读写并发</td>
+<td>数倍于 rollback</td>
+<td>写写仍互斥</td>
+</tr>
+<tr>
+<td><code>synchronous=NORMAL</code></td>
+<td>比 FULL 快 30~50%</td>
+<td>崩溃最多丢最近事务</td>
+</tr>
+<tr>
+<td>PBKDF2 派生</td>
+<td>低端机 200~800ms</td>
+<td><code>kdf_<wbr>iter=256000</code></td>
+</tr>
+<tr>
+<td>弱网 5% 丢包</td>
+<td>长链路成功率 &lt;60%</td>
+<td>合理重试回升到 99%+</td>
+</tr>
+<tr>
+<td>图片裁切</td>
+<td>省 80~90%</td>
+<td>服务端按尺寸</td>
+</tr>
+<tr>
+<td>索引多一个</td>
+<td>写入慢 3~8×</td>
+<td>每索引一次 B 树更新</td>
+</tr>
+<tr>
+<td>重复请求合并</td>
+<td>省 5×往返</td>
+<td>弱网省 1~3s</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c3-双端-api-速查"><summary><span class="qt">C.3 双端 API 速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>Android</th>
+<th>iOS</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>数据库</td>
+<td>Room / SQLite</td>
+<td>Core Data / GRDB</td>
+</tr>
+<tr>
+<td>键值</td>
+<td>DataStore / EncryptedSP</td>
+<td>UserDefaults / Keychain</td>
+</tr>
+<tr>
+<td>网络</td>
+<td>OkHttp / Retrofit</td>
+<td>URLSession / Alamofire</td>
+</tr>
+<tr>
+<td>缓存</td>
+<td>Coil/Glide + DiskLruCache</td>
+<td>SDWebImage + 磁盘缓存</td>
+</tr>
+<tr>
+<td>图片</td>
+<td>WebP/AVIF 裁切</td>
+<td>HEIC/WebP 降采样</td>
+</tr>
+<tr>
+<td>后台任务</td>
+<td>WorkManager + 前台服务</td>
+<td>URLSession background</td>
+</tr>
+<tr>
+<td>弱网</td>
+<td><code>tc netem</code> / Charles</td>
+<td>Network Link Conditioner</td>
+</tr>
+<tr>
+<td>抓包</td>
+<td><code>network<wbr>Security<wbr>Config</code></td>
+<td>证书信任设置</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c4-上线前调试清单"><summary><span class="qt">C.4 上线前调试清单</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>[ ] 数据库：WAL 体积有告警；长事务有上限；迁移全版本链 CI 通过</li>
+<li>[ ] 网络：超时分级；401 单飞刷新；重试区分幂等；分阶段耗时埋点</li>
+<li>[ ] 缓存：LRU 按字节 + TTL；清理裁到水位；清缓存排除 pending</li>
+<li>[ ] 安全：Token 不落明文；日志脱敏；release 无 BODY 级日志</li>
+<li>[ ] 弱网：注入六档 + 断言用例（loading/重试/缓存/超时取消）</li>
+<li>[ ] 隔离：埋点独立并发域；关键请求优先级保障</li>
+<li>[ ] 降级：密钥丢失重建路径；解析失败兜底；失败分群监控</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="附录-d--白板模板术语索引与二刷路径"></a>附录 D · 白板模板、术语索引与二刷路径</h2>
+<details class="q" id="d1-初级白板模板90-秒"><summary><span class="qt">D.1 初级白板模板（90 秒）</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 定位层（10s）：这是&quot;数据库/网络/调试&quot;哪一类，正题还是异常路径
+② 给命令/代码（25s）：最小可运行命令或片段，不空讲
+③ 报判据（20s）：凭什么这么判断（命令输出 / 日志 / 指标）
+④ 报数字（15s）：量级对比（10×、80%、200ms）
+⑤ 踩坑（15s）：至少 2 条真实踩过或易踩的坑
+⑥ 收口（5s）：一句话结论 + 等追问
+</code></pre></div></details>
+<details class="q" id="d2-术语索引40-条"><summary><span class="qt">D.2 术语索引（40 条）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>一句话</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>WAL</td>
+<td>写前日志，读写并发；<code>-<wbr>wal</code>/<code>-<wbr>shm</code> 必一起导</td>
+</tr>
+<tr>
+<td>checkpoint</td>
+<td>回写 WAL 到主库；<code>busy=1</code> 表示读者钉住</td>
+</tr>
+<tr>
+<td>复合索引左前缀</td>
+<td><code>(a,b)</code> 只能服务含 <code>a</code> 的查询</td>
+</tr>
+<tr>
+<td>keyset 分页</td>
+<td>用排序边界推进，优于 <code>OFFSET</code></td>
+</tr>
+<tr>
+<td>覆盖索引</td>
+<td>索引含查询所需列，免回表</td>
+</tr>
+<tr>
+<td>CursorWindow</td>
+<td>Android 单行 &gt;2MB 撑爆</td>
+</tr>
+<tr>
+<td>quick_check</td>
+<td>采样完整性检查，可上启动自检</td>
+</tr>
+<tr>
+<td>sqlcipher_export</td>
+<td>明文库加密迁移命令</td>
+</tr>
+<tr>
+<td>kdf_iter</td>
+<td>PBKDF2 轮数，决定开库速度与抗暴力</td>
+</tr>
+<tr>
+<td>file is not a database</td>
+<td>密钥错或文件非 SQLite 的首页解不开</td>
+</tr>
+<tr>
+<td>in-flight 合并</td>
+<td>并发读去重，仅限 GET</td>
+</tr>
+<tr>
+<td>401 单飞</td>
+<td>并发刷新只用一次，避免 refresh token 竞态</td>
+</tr>
+<tr>
+<td>Idempotency-Key</td>
+<td>非幂等请求重试复用的幂等键</td>
+</tr>
+<tr>
+<td>断点续传</td>
+<td><code>Range</code> + <code>If-<wbr>Range</code>，206 vs 200</td>
+</tr>
+<tr>
+<td>分阶段耗时</td>
+<td>DNS/connect/TLS/TTFB 分别上报</td>
+</tr>
+<tr>
+<td>并发域</td>
+<td>按业务关键度隔离（P0~P3）</td>
+</tr>
+<tr>
+<td>网络切换恢复</td>
+<td>清池 + 重解析 + 重建，不等超时</td>
+</tr>
+<tr>
+<td>HTTPDNS</td>
+<td>绕过 LocalDNS，防劫持</td>
+</tr>
+<tr>
+<td>弱网注入</td>
+<td><code>tc netem</code> 造真实丢包/抖动</td>
+</tr>
+<tr>
+<td>清理裁到水位</td>
+<td>清到 80% 而非 0，保留热点</td>
+</tr>
+<tr>
+<td>解析失败率</td>
+<td>协议兼容性唯一监控信号</td>
+</tr>
+<tr>
+<td>迁移全版本链</td>
+<td>跨版本增量迁移不能断</td>
+</tr>
+<tr>
+<td>EncryptedSharedPreferences</td>
+<td>主密钥在 Keystore 的加密 SP</td>
+</tr>
+<tr>
+<td>MasterKey</td>
+<td>Jetpack Security 的密钥封装</td>
+</tr>
+<tr>
+<td>原子写</td>
+<td>tmp + rename + fsync</td>
+</tr>
+<tr>
+<td>单写者</td>
+<td>写操作串行，避免 BUSY</td>
+</tr>
+<tr>
+<td>会话内缓存派生</td>
+<td>避免每次开库都 PBKDF2</td>
+</tr>
+<tr>
+<td>信封加密</td>
+<td>DEK 加密数据，KEK 加密 DEK</td>
+</tr>
+<tr>
+<td>dbstat</td>
+<td>SQLite 表体积统计虚拟表</td>
+</tr>
+<tr>
+<td>EXPLAIN QUERY PLAN</td>
+<td>看索引命中与临时 B 树</td>
+</tr>
+<tr>
+<td>ANALYZE</td>
+<td>更新统计让优化器选对索引</td>
+</tr>
+<tr>
+<td>秒传校验</td>
+<td>服务端最终哈希校验防伪造</td>
+</tr>
+<tr>
+<td>VACUUM</td>
+<td>重建文件回收删除空间（锁库）</td>
+</tr>
+<tr>
+<td>journal_size_limit</td>
+<td>WAL 残留上限</td>
+</tr>
+<tr>
+<td>cursor（同步）</td>
+<td>增量拉取水位</td>
+</tr>
+<tr>
+<td>tombstone</td>
+<td>删除标记，窗口内保留</td>
+</tr>
+<tr>
+<td>降级路径</td>
+<td>密钥丢失/损坏 → 重建 + 重登</td>
+</tr>
+<tr>
+<td>错误模型</td>
+<td>sealed class 分支映射</td>
+</tr>
+<tr>
+<td>弱网断言</td>
+<td>loading/重试/缓存/超时取消</td>
+</tr>
+<tr>
+<td>清理排除 pending</td>
+<td>未同步数据不参与清理</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d3-二刷路径与达标清单"><summary><span class="qt">D.3 二刷路径与达标清单</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>天</th>
+<th>范围</th>
+<th>动作</th>
+<th>达标判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>D1</td>
+<td>Q01-Q10 + A.1</td>
+<td>手敲导出/索引/事务/SQLCipher 命令</td>
+<td>能背出判据与数字</td>
+</tr>
+<tr>
+<td>D2</td>
+<td>Q11-Q20 + A.2</td>
+<td>配置超时/日志/401/弱网/Mock</td>
+<td>Charles 复现六种场景</td>
+</tr>
+<tr>
+<td>D3</td>
+<td>Q21-Q30 + A.3</td>
+<td>抓包/分片/埋点/降级演练</td>
+<td>能定位间歇失败与切网</td>
+</tr>
+<tr>
+<td>D4</td>
+<td>B + C</td>
+<td>20 题限时自测 + 速查卡复述</td>
+<td>≥16/20，每题含判据+修复</td>
+</tr>
+<tr>
+<td>D5</td>
+<td>D</td>
+<td>用 D.1 模板讲 5 道随机题</td>
+<td>90 秒不卡壳</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>[ ] 能默写出 C.1 命令工具箱的前 8 条。</li>
+<li>[ ] 能报出 C.2 中至少 8 个关键数字。</li>
+<li>[ ] 能给每个机制至少 2 条踩坑（A.1~A.3 已列）。</li>
+<li>[ ] 附录 B 的 20 题 ≥16/20，答案含 1 条判据 + 1 条修复。</li>
+<li>[ ] 能用 D.1 模板在 90 秒内讲清任意一道正文题。</li>
+<li>[ ] 能区分"密钥错"与"库损坏"两种开库失败。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>分区</th>
+<th>题号</th>
+<th>掌握度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>数据库实操</td>
+<td>Q01-Q10</td>
+<td></td>
+</tr>
+<tr>
+<td>网络实操</td>
+<td>Q11-Q20</td>
+<td></td>
+</tr>
+<tr>
+<td>调试排障</td>
+<td>Q21-Q30</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s3-d16-f02.html">02_存储网络_中级</a> · <a href="s3-d16-f03.html">03_存储网络_高级</a> · <a href="s3-d16-f01-2.html">综合文件</a> · <a href="s1-d16-f01.html">基础题库</a> · <a href="s3-dx-f00.html">实战题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s3-d15-f03.html"><i>上一篇</i><b>适配 高级</b></a><a class="home" href="../s3/index.html">目录</a><a href="s3-d16-f01-2.html" class="nx"><i>下一篇</i><b>存储网络 综合</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

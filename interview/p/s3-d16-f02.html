@@ -1,0 +1,1351 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>存储与网络进阶面试题库 · L2 中级（2 ~ 5 年）｜实战题库 · 实战题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s3/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">存储网络 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s3-d16-f01.html">存储网络_初级</a><a href="s3-d16-f01-2.html">存储网络_综合</a><a href="s3-d16-f03.html">存储网络_高级</a></div>
+<h1 class="pt">存储与网络进阶面试题库 · L2 中级（2 ~ 5 年）｜实战题库</h1>
+<div class="meta">实战题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p>30 题 ｜ 维度 <code>D06</code> ｜ 目标：体系级实战——网络层架构落地、同步系统实现、线上问题治理<br>
+通过线：21/30</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 6 节 / 59 题</summary><nav><a href="#s1"><span>目录</span><i>30</i></a><a href="#s2"><span>附录 A · 30 题实战深化（落地 / 排障 / 治理闭环）</span><i>3</i></a><a href="#s3"><span>附录 B · 20 道补充实战题（体系落地与故障归因）</span><i>20</i></a><a href="#s4"><span>附录 C · 治理速查卡</span><i>3</i></a><a href="#s5"><span>附录 D · 白板模板、术语索引与二刷路径</span><i>3</i></a><a href="#s6"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="目录"></a>目录</h2>
+<div class="md"><ul>
+<li>一、存储工程（Q01-Q10）</li>
+<li>二、网络工程（Q11-Q20）</li>
+<li>三、线上治理与闭环（Q21-Q30）</li>
+</ul></div>
+<details class="q" id="怎么搭建项目的数据层repository-模式落地"><summary><span class="qn">Q01</span><span class="qt">怎么搭建项目的&quot;数据层&quot;（Repository 模式落地）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<pre><code>UI（只依赖 ViewModel/Flow）
+  → Repository（唯一数据入口，策略：缓存/同步/合并）
+      ├── LocalDataSource（Room/GRDB）
+      └── RemoteDataSource（Retrofit/Alamofire）
+</code></pre>
+<ul>
+<li>规则：UI 永远不碰 DataSource；Repository 决定"读本地/读网络/先本地后网络"</li>
+<li>返回类型：读用 <code>Flow</code>/<code>combine</code>（响应式），写用 <code>suspend</code>（结果明确）</li>
+<li>事务边界在 Repository（"扣库存+写订单"一个方法一个事务）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"事务边界放 Repository"而不是 DAO？—— 跨表一致性是业务语义（DAO 只有单表视图）；事务边界跟业务操作对齐，才能保证"业务原子性"而不是"表级原子性"。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做一套离线优先的写入路径"><summary><span class="qn">Q02</span><span class="qt">怎么做一套&quot;离线优先&quot;的写入路径？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>写入流程：本地写（<code>status=pending</code>）→ oplog 入队 → 后台 worker 推送 → 成功置 <code>synced</code></li>
+<li>worker：WorkManager（网络约束）+ 指数退避；App 杀掉重启后从队列续传</li>
+<li>UI 展示同步状态（pending/failed 徽标）；失败可重试/删除</li>
+<li>死信：超过 N 次失败的 op 提示用户（不静默丢弃）</li>
+<li>服务端：opId 幂等 + 实体版本 CAS</li>
+</ul>
+<blockquote>
+<p>追问：为什么"本地先写"必须带 pending 状态？—— 用户提交后立即离开，若状态不可见，同步失败时用户以为已保存（投诉/资损）；状态可见是离线优先的 UX 责任。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现-token-无感刷新完整方案"><summary><span class="qn">Q03</span><span class="qt">怎么实现 Token 无感刷新（完整方案）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>组件：AuthManager（token 状态 + 刷新锁）+ AuthInterceptor（注入与 401 处理）+ RefreshApi</li>
+<li>关键点：<ol>
+<li>刷新互斥（Mutex/single-flight）：并发 401 只一次刷新</li>
+<li>刷新请求<strong>不走拦截器</strong>（避免递归）</li>
+<li>重放限一次；刷新失败广播登出</li>
+<li>刷新接口本身 401 → 直接登出（refresh token 过期）</li>
+</ol>
+</li>
+<li>测试：并发 10 个 401 的单测（验证只刷一次）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"刷新接口不走拦截器"很重要？—— 走了拦截器：刷新请求 401 → 触发刷新 → 递归无限循环；必须区分"业务请求"与"认证请求"的通道。</p>
+</blockquote></div></details>
+<details class="q" id="怎么设计请求缓存策略按接口声明"><summary><span class="qn">Q04</span><span class="qt">怎么设计请求缓存策略（按接口声明）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D2</code> <code>L2</code></p>
+<pre><code class="language-kotlin">@GET(&quot;feed&quot;)
+@CacheStrategy(ttl = 60, staleWhileRevalidate = true)
+suspend fun feed(): FeedResp
+</code></pre>
+<ul>
+<li>策略枚举：<code>NO_CACHE</code> / <code>TTL(x)</code> / <code>SWR</code>（先旧后新）/ <code>ONLY_OFFLINE</code>（离线兜底）</li>
+<li>实现：响应存 KV（key=URL 归一化 + body hash），拦截器按注解读策略</li>
+<li>与 HTTP 缓存分工：HTTP 缓存由服务端控制；此层是客户端主动策略</li>
+<li>失效钩子：写操作成功后按"资源类型"失效相关缓存</li>
+</ul>
+<blockquote>
+<p>追问：为什么"写后失效"比"写后更新缓存"更稳？—— 并发写下更新顺序不可控（旧值后写覆盖新值）；失效后下次读重建，正确性不依赖时序。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做分阶段耗时的线上监控闭环"><summary><span class="qn">Q05</span><span class="qt">怎么做&quot;分阶段耗时&quot;的线上监控闭环？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L2</code></p>
+<ul>
+<li>采集：EventListener（Android）/ TaskMetrics（iOS）→ DNS/TCP/TLS/TTFB/下载各段</li>
+<li>上报：采样（全量太贵）+ 错误请求 100% 上报；维度（域名/接口/网络类型/运营商）</li>
+<li>分析：看板——成功率、各阶段 P90、按版本 diff</li>
+<li>告警规则：某运营商 DNS P90 翻倍、某域名 TLS 失败率 &gt; 1%</li>
+<li>闭环动作：HTTPDNS 接入、证书链修复、超时调参</li>
+</ul>
+<blockquote>
+<p>追问：为什么"错误请求全量上报"？—— 错误样本占比小但信息密度最高；按比例采样错误会被稀释掉，恰恰丢掉最重要的数据。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现多-ip-容灾httpdns--ip-直连"><summary><span class="qn">Q06</span><span class="qt">怎么实现多 IP 容灾（HTTPDNS + IP 直连）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>流程：HTTPDNS 获取 IP 列表 → 缓存（带 TTL）→ 请求时选 IP + <strong>SNI=域名</strong> → 失败换下一个 IP → 全失败回 LocalDNS</li>
+<li>OkHttp 实现：<code>Dns</code> 接口自定义（返回预解析 IP）；SNI 通过 <code>Request.url</code> 保持域名 + <code>dns</code> 层替换解析结果（比手动改 Host 安全）</li>
+<li>失败摘除：IP 级计数（连续 N 失败冷却 M 分钟）</li>
+<li>灰度：HTTPDNS 按用户比例开启，观察对比</li>
+</ul>
+<blockquote>
+<p>追问：为什么推荐"自定义 Dns 接口"而不是"URL 换成 IP"？—— URL 换 IP 会破坏证书域名校验、Cookie、日志语义；Dns 层替换只影响连接目标，上层全透明。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做数据库迁移的灰度与回滚"><summary><span class="qn">Q07</span><span class="qt">怎么做&quot;数据库迁移&quot;的灰度与回滚？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L2</code></p>
+<ul>
+<li>前置：迁移前备份 db 文件（复制到 backup 目录，保留 1 版）</li>
+<li>灰度：新版本迁移逻辑先在 1% 包启用（开关控制"是否执行新迁移"）</li>
+<li>监控：迁移耗时 P99、失败率、启动耗时增量</li>
+<li>失败处理：捕获迁移异常 → 恢复备份文件 → 标记降级模式（只读或重试下次启动）</li>
+<li>回滚现实：已迁移的用户无法回滚 App（数据库版本不可逆）→ 唯一回滚是"恢复备份文件"</li>
+</ul>
+<blockquote>
+<p>追问：为什么"捕获异常恢复备份"比"重建空库"优先？—— 备份恢复零数据损失；重建损失未同步数据，只作为备份恢复也失败时的最后手段——恢复路径按损失从小到大排列。</p>
+</blockquote></div></details>
+<details class="q" id="怎么治理大-offset-分页的列表接口"><summary><span class="qn">Q08</span><span class="qt">怎么治理&quot;大 OFFSET 分页&quot;的列表接口？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>现象：<code>LIMIT 20 OFFSET 100000</code> 越翻越慢（扫描丢弃）</li>
+<li>客户端改造：无限滚动列表改用游标（<code>since_id</code>/<code>before_id</code>）</li>
+<li>服务端配合：游标语义 + 顺序保证（<code>ORDER BY id</code> 索引）</li>
+<li>迁移过渡：旧版本继续 OFFSET，服务端对大 OFFSET 限流；新版本全游标</li>
+<li>数据：分页接口 P90 对比（优化前后）</li>
+</ul>
+<blockquote>
+<p>追问：为什么客户端也要改（服务端改不就行了）？—— 客户端的"页码模型"（跳页）与游标模型冲突；跳页本身是慢的根源，产品上用无限滚动替代跳页才能根治。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做本地搜索fts5-接入实战"><summary><span class="qn">Q09</span><span class="qt">怎么做&quot;本地搜索&quot;（FTS5 接入实战）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L2</code></p>
+<pre><code class="language-sql">CREATE VIRTUAL TABLE msg_fts USING fts5(title, body, content='msg', content_rowid='id');
+-- 同步触发器
+CREATE TRIGGER msg_ai AFTER INSERT ON msg BEGIN
+  INSERT INTO msg_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
+END;  -- UPDATE/DELETE 类似
+-- 查询
+SELECT m.* FROM msg_fts f JOIN msg m ON m.id = f.rowid
+WHERE msg_fts MATCH '关键词' ORDER BY bm25(msg_fts);
+</code></pre>
+<ul>
+<li>中文：预分词列（jieba）或 trigram tokenizer</li>
+<li>首建索引：后台线程 + 进度提示</li>
+<li>验证：搜索 P90 与召回抽测</li>
+</ul>
+<blockquote>
+<p>追问：为什么用 <code>content=</code> 外部内容表？—— 避免正文双份存储（FTS 表自身不存原文只存索引），体积减半；代价是要维护触发器同步。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现跨页面共享的缓存失效"><summary><span class="qn">Q10</span><span class="qt">怎么实现&quot;跨页面共享的缓存失效&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>方案：失效总线（键空间通知）——Repository 写入时发布 <code>invalidate(type, id)</code> → 各缓存层订阅清理</li>
+<li>分层失效：内存缓存立即失效 → 磁盘缓存标记 stale → 数据库由 upsert 覆盖（天然最新）</li>
+<li>页面级：回到前台的页面按"失效时间戳"决定是否重拉</li>
+<li>关键纪律：<strong>失效广播不携带数据</strong>（只通知"脏了"），数据统一从 Repository 读——避免双源</li>
+</ul>
+<blockquote>
+<p>追问：为什么失效通知"不携带数据"？—— 携带数据会形成多份数据源（广播里的数据 vs 库里数据），时序竞争后不一致；通知只做"意图"，数据走单一路径。</p>
+</blockquote></div></details>
+<details class="q" id="怎么设计重试与熔断的组合策略"><summary><span class="qn">Q11</span><span class="qt">怎么设计&quot;重试与熔断&quot;的组合策略？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>重试层：单请求级（3 次，指数退避+抖动，只重试幂等）</li>
+<li>熔断层：接口级计数器（滑动窗口 30s 内失败率 &gt; 50% 或连续失败 &gt; 5）→ 熔断 30s → 半开试探</li>
+<li>降级：熔断期间读缓存/默认值/直接提示</li>
+<li>参数分级：核心接口（登录/支付）熔断阈值更宽松（宁重试不熔断）；非核心更快熔断（保资源）</li>
+<li>可观测：熔断事件上报（哪个接口、持续多久、半开恢复成功率）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"核心接口不轻易熔断"？—— 熔断=用户完全不可用；登录类接口失败重试的代价小于"用户无法登录"；熔断策略要按业务代价分级，不是全局统一。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现上传队列多文件并发取消"><summary><span class="qn">Q12</span><span class="qt">怎么实现&quot;上传队列&quot;（多文件并发+取消）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>结构：任务表 <code>{id, filePath, url, status, uploadedBytes, chunksDone}</code> → 队列调度器（并发 3）</li>
+<li>分片状态持久化（重启用续传）；取消 = 标记取消 + 中断在途分片</li>
+<li>生命周期绑定：页面退出取消 UI 任务，"必须完成"的任务（发帖）转后台继续</li>
+<li>触发时机：WiFi 才传大文件（可选）、低电量暂停</li>
+<li>进度：任务级聚合（分片完成度）而非字节回调</li>
+</ul>
+<blockquote>
+<p>追问：为什么"分片状态要持久化而不是内存"？—— App 被杀后内存状态丢失；持久化分片表让重启后精确续传（只补缺失分片），这是大文件可靠上传的基础。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做线上接口兼容性保障多版本客户端并存"><summary><span class="qn">Q13</span><span class="qt">怎么做&quot;线上接口兼容性&quot;保障（多版本客户端并存）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>服务端纪律：只加不改不删；改类型=新字段（V2）；删字段等"最低版本已淘汰"</li>
+<li>客户端纪律：解析防御（可空+默认值）、未知字段忽略</li>
+<li>测试：契约测试——用"最老支持版本"的解析代码跑当前接口响应（CI 定期）</li>
+<li>监控：解析失败率按客户端版本分组（某版本突增=服务端改坏了）</li>
+<li>流程：接口变更单关联"影响的最低版本"</li>
+</ul>
+<blockquote>
+<p>追问：为什么契约测试要跑"最老版本"的解析器？—— 新接口只需兼容老客户端；用最老版本解析当前响应是最严格的兼容性测试，能提前发现破坏性变更。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做数据库读写性能的线上观测"><summary><span class="qn">Q14</span><span class="qt">怎么做&quot;数据库读写性能&quot;的线上观测？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L2</code></p>
+<ul>
+<li>埋点：DAO 层代理（每个方法计时）→ SQL 模板归一化 → 上报（慢查询 100%）</li>
+<li>指标：P90/P99、按表聚合、启动阶段 vs 运行阶段分开</li>
+<li>告警：新版本某 SQL P99 翻倍、事务平均时长增长</li>
+<li>归因字段：调用方（页面/模块）、行数、设备存储状态</li>
+<li>巡检：版本发布后 7 天为观察期，Top 慢 SQL 进优化清单</li>
+</ul>
+<blockquote>
+<p>追问：为什么"启动阶段"要单独统计？—— 启动 IO 竞争激烈，同样 SQL 在启动期慢数倍；混在一起会掩盖"运行期真正慢的查询"——分段基线才有可比性。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现上传下载的弱网容错"><summary><span class="qn">Q15</span><span class="qt">怎么实现&quot;上传/下载的弱网容错&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>超时策略：读超时按"分片间隔"（单分片 5MB 弱网也要 60s+）</li>
+<li>分片重传：失败只重传该分片，指数退避</li>
+<li>检查点：每 N 个分片写一次状态</li>
+<li>用户策略：弱网提示"预计 x 分钟"，可切后台</li>
+<li>服务端配合：分片接口幂等（同分片重传不重复存储）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"读超时"要按分片语义理解？—— 读超时是"两次数据包之间的等待"；大文件整体慢但持续有数据不该超时——按"无数据间隔"判断才是弱网下的正确语义。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做httpdns--证书校验的联合排障"><summary><span class="qn">Q16</span><span class="qt">怎么做&quot;HTTPDNS + 证书校验&quot;的联合排障？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>症状：IP 直连后 TLS 握手失败/校验失败</li>
+<li>排查清单：<ol>
+<li>SNI 是否设置（OkHttp 自定义 Dns 方式天然保留域名；手动 IP URL 会丢 SNI）</li>
+<li>证书是否含该域名的 SAN（IP 直连时证书校验按"连接的域名"而非 IP）</li>
+<li>Pinning 是否按域名 pin（IP 变化不影响域名 pin；按证书 pin 会因 CDN 多证书失效）</li>
+<li>CDN 节点证书不一致（部分节点证书链不全）</li>
+</ol>
+</li>
+<li>工具：<code>openssl s_client -connect ip:443 -servername domain</code> 验证节点证书</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Pinning 要"按域名 pin 公钥"而不是"按证书"？—— CDN/多机房部署下同一域名可能用多张证书；公钥 pin + 备用 pin 才能覆盖证书轮换与多节点。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现数据同步的单元测试策略"><summary><span class="qn">Q17</span><span class="qt">怎么实现&quot;数据同步&quot;的单元测试策略？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D16</code> <code>L2</code></p>
+<ul>
+<li>用例矩阵：<ol>
+<li>正常路径：拉取→合并→推送→ACK</li>
+<li>断点续传：中途杀进程 → 重启续传（cursor 不丢）</li>
+<li>幂等：同 opId 重复推 → 不重复</li>
+<li>冲突：双端改同字段 → 策略生效（LWW/合并）</li>
+<li>乱序：模拟乱序到达 → 排序正确</li>
+<li>水位失效：cursor 过旧 → 触发全量重拉</li>
+</ol>
+</li>
+<li>工具：假服务端（MockWebServer 脚本化场景）+ 内存/临时库</li>
+<li>目标：同步 bug 的回归测试集（每次改动跑全量）</li>
+</ul>
+<blockquote>
+<p>追问：为什么同步系统"必须"有这套测试？—— 同步 bug 的特点是"偶发+难复现+造成数据丢失"；纯手工测试覆盖不了断点/乱序/并发组合，自动化是唯一可信保障。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做网络库的多环境切换devstagingprod"><summary><span class="qn">Q18</span><span class="qt">怎么做&quot;网络库&quot;的多环境切换（dev/staging/prod）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>配置源：编译期常量（BuildConfig/xcconfig）选默认环境；Debug 面板运行时切换（仅 debug 包）</li>
+<li>切换内容：域名、代理设置、证书白名单、日志级别、Mock 开关</li>
+<li>隔离要求：生产包编译产物中不含 staging 域名（strings 扫描验证）</li>
+<li>用户数据隔离：不同环境用不同数据库文件/缓存前缀（防数据串写）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"环境隔离"要连数据库文件一起换？—— 共用库时测试环境的脏数据会进入生产库（或反之），同步逻辑还会把测试数据推到生产接口——存储隔离与域名隔离同等重要。</p>
+</blockquote></div></details>
+<details class="q" id="怎么优化首屏接口多接口并行与合并"><summary><span class="qn">Q19</span><span class="qt">怎么优化&quot;首屏接口&quot;（多接口并行与合并）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>现状诊断：首屏 N 个接口串行/分散 → TTFB 与总耗时分解</li>
+<li>手段：<ol>
+<li>并行化（<code>async</code> 并发， barrier 汇聚）</li>
+<li>合并接口（服务端聚合 <code>home/all</code>）——网络往返从 N 次→1 次</li>
+<li>预连接与预解析（App 启动时对核心域名握手）</li>
+<li>首屏字段裁剪（响应体积↓）</li>
+</ol>
+</li>
+<li>度量：首屏完成时间 P90（不是单接口耗时）</li>
+<li>权衡：合并接口牺牲灵活性（服务端聚合变化快）→ 只对稳定结构合并</li>
+</ul>
+<blockquote>
+<p>追问：为什么"总耗时"要按"最慢接口"计算？—— 并行下首屏完成=最后一个接口完成；优化单个快接口无意义，目标是砍最慢的（长尾）——看指标要看"完成时间分布"不是"平均"。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现cookie-与原生请求的同步混合开发"><summary><span class="qn">Q20</span><span class="qt">怎么实现&quot;Cookie 与原生请求&quot;的同步（混合开发）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>需求：原生登录 → WebView 打开同一站点带登录态；WebView 登录 → 原生请求带 Cookie</li>
+<li>Android：<code>CookieManager.getInstance().getCookie(url)</code> → 塞进 OkHttp 的 CookieJar；原生 Set-Cookie → <code>cookieManager.setCookie()</code></li>
+<li>iOS：<code>WKHTTPCookieStore</code> ↔ HTTPCookieStorage 双向同步（<code>setCookie</code> 完成回调后再加载页面）</li>
+<li>时序坑：WebView 加载前必须完成 Cookie 写入（异步 API，要等回调）</li>
+<li>替代：统一 Token 方案（WebView 通过 URL 参数/JS 注入换取会话）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 iOS 的 Cookie 同步要"等回调"？—— <code>WKHTTPCookieStore.setCookie</code> 是异步的，立即 loadUrl 可能 Cookie 尚未生效（偶发未登录）；时序依赖必须显式编排。</p>
+</blockquote></div></details>
+<details class="q" id="怎么排查升级后启动变慢存储侧归因"><summary><span class="qn">Q21</span><span class="qt">怎么排查&quot;升级后启动变慢&quot;（存储侧归因）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L2</code></p>
+<ol>
+<li>分段计时：冷启动各阶段（库打开/迁移/首查询/缓存加载）</li>
+<li>对比版本 diff：新版本新增了哪些启动期查询/迁移</li>
+<li>常见根因：<ul>
+<li>新迁移在大表上全表扫描（启动阻塞）</li>
+<li>新增启动期查询未索引</li>
+<li>SP/大配置解析变重</li>
+</ul>
+</li>
+<li>修复：迁移分批/延迟（首屏后跑）、加索引、异步化</li>
+<li>验证：同机型前后对比 P90</li>
+</ol>
+<blockquote>
+<p>追问：为什么"迁移"最容易被忽略在启动路径上？—— 迁移只在升级用户第一次启动执行；开发自测是新装（无迁移），线上升级用户才踩——启动性能测试必须包含"升级路径"。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做弱网下的图片策略落地"><summary><span class="qn">Q22</span><span class="qt">怎么做&quot;弱网下的图片策略&quot;落地？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>检测：RTT/成功率滑动窗口分级（好/中/弱/断）</li>
+<li>策略映射：URL 加质量参数（<code>?q=60&amp;w=480</code>）、停用预加载、列表只加载可视项</li>
+<li>恢复升档：网络变好自动恢复（避免一直低清）</li>
+<li>服务端配合：图片服务支持动态裁切压缩</li>
+<li>验证：弱网下列表可用性（时间到首图）、流量节省统计</li>
+</ul>
+<blockquote>
+<p>追问：为什么"降档容易升档难"？—— 降档由失败驱动（明显），升档要主动探测（无失败信号）；需要周期性试探请求或网络事件触发，否则用户被钉在低清。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现接口响应体积的治理门禁"><summary><span class="qn">Q23</span><span class="qt">怎么实现&quot;接口响应体积&quot;的治理门禁？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>门禁：CI 阶段对核心接口跑"体积测试"（固定数据集）→ 与基线 diff → 超阈值标记</li>
+<li>手段：字段裁剪（响应 DTO 审查）、分页上限、gzip/br 校验（确认 Content-Encoding）</li>
+<li>长期：接口体积清单看板（Top20 大响应）</li>
+<li>联动：响应体积与"人均流量"指标挂钩（月报）</li>
+</ul>
+<blockquote>
+<p>追问：为什么门禁要用"固定数据集"？—— 真实数据体积随业务波动（热门内容多）；固定数据集让 diff 反映"结构变化"而不是"数据量变化"——度量的可比性优先。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做敏感数据的备份排除与验证"><summary><span class="qn">Q24</span><span class="qt">怎么做&quot;敏感数据&quot;的备份排除与验证？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>iOS：<code>isExcludedFromBackup = true</code>（文件级）；<code>ThisDeviceOnly</code>（Keychain）</li>
+<li>Android：<code>dataExtractionRules</code>（12+）与 <code>fullBackupContent</code> 白名单明确排除敏感路径</li>
+<li>验证：真实备份（iCloud/adb backup）→ 恢复到另一设备 → 检查敏感文件不存在、业务数据完整</li>
+<li>陷阱：备份排除"目录"vs"文件"语义差异；新加目录忘了排除（审计脚本扫备份清单）</li>
+</ul>
+<blockquote>
+<p>追问：为什么备份验证要"真实恢复"？—— 配置声明（XML/属性）可能没生效（路径拼写/时机）；只有真实备份-恢复流程能验证最终行为——安全配置也要端到端验证。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现网络请求的统一超时预算页面级"><summary><span class="qn">Q25</span><span class="qt">怎么实现&quot;网络请求的统一超时预算&quot;（页面级）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>需求：页面加载总时长预算（如 5s），超时部分请求降级（不无限等）</li>
+<li>实现：页面级 deadline → 各请求剩余时间传递（类似 gRPC deadline 传播）→ 剩余不足的请求直接走缓存/降级</li>
+<li>例：首屏预算 5s，A 接口用了 3s，B 接口只剩 2s → B 超时参数动态调小或直接读缓存</li>
+<li>度量：预算内完成率、降级触发率、页面可用率</li>
+</ul>
+<blockquote>
+<p>追问：为什么"全局固定超时"不如"页面预算"？—— 固定超时下多个慢请求同时到 10s，页面等满 10s；预算制把总时间作为一等公民，超时分配动态化——从"单请求视角"升级为"页面体验视角"。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做数据库表的在线重建大表结构变更"><summary><span class="qn">Q26</span><span class="qt">怎么做&quot;数据库表&quot;的在线重建（大表结构变更）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L2</code></p>
+<ul>
+<li>场景：改主键/分区——SQLite <code>ALTER</code> 能力有限</li>
+<li>流程（ Room/Core Data 高级迁移同理）：<ol>
+<li>建新表 <code>_new</code></li>
+<li><code>INSERT INTO _new SELECT ... FROM old</code>（分批：<code>WHERE id BETWEEN a AND b</code>）</li>
+<li>校验行数/抽样</li>
+<li>事务内：drop old → rename new → 重建索引</li>
+</ol>
+</li>
+<li>约束：全程一个事务太重 → "分批拷贝+最后原子切换"；中断恢复（记录批次进度）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"分批拷贝+最后切换"能容忍中断？—— 拷贝是幂等可续的（按 id 进度）；切换（drop+rename）是原子的；任何时刻中断都不破坏旧表数据——把不可逆操作压缩到最小窗口。</p>
+</blockquote></div></details>
+<details class="q" id="怎么实现网络库的灰度新引擎新策略"><summary><span class="qn">Q27</span><span class="qt">怎么实现&quot;网络库&quot;的灰度（新引擎/新策略）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>灰度对象：HTTPDNS 比例、QUIC 开关、新超时策略、新重试策略</li>
+<li>开关设计：远程下发（按用户/版本/机型）→ 运行时生效（不用等发版）</li>
+<li>观察指标：成功率、P90、崩溃（新引擎崩溃率）——与对照分组对比</li>
+<li>应急：一键全局关闭（回旧策略），15 分钟内生效</li>
+<li>复盘：灰度数据决定全量与否，决策留档</li>
+</ul>
+<blockquote>
+<p>追问：为什么网络策略灰度必须"远程可关"？—— 网络是全 App 依赖，新策略故障=全 App 不可用，等发版回滚要天级；远程开关把止损压缩到分钟级——高风险改动的开关是生命线。</p>
+</blockquote></div></details>
+<details class="q" id="怎么设计接口监控的告警规则避免告警疲劳"><summary><span class="qn">Q28</span><span class="qt">怎么设计&quot;接口监控&quot;的告警规则（避免告警疲劳）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L2</code></p>
+<ul>
+<li>分层告警：<ul>
+<li>P0：核心接口成功率 &lt; 90%（持续 5 分钟）→ 电话/值班</li>
+<li>P1：核心接口 P90 翻倍 / 错误率环比 +50% → 群通知</li>
+<li>P2：趋势劣化（连续 3 天缓慢上升）→ 周报</li>
+</ul>
+</li>
+<li>防疲劳：按"接口重要性"分级阈值、告警必须可行动（附错误分布与 diff 链接）、合并风暴（同原因多接口合并为一条）</li>
+<li>有效性复盘：每月统计"告警-行动"转化率，砍掉无效告警</li>
+</ul>
+<blockquote>
+<p>追问：为什么"告警-行动转化率"是关键指标？—— 告警疲劳的本质是无效告警占比高，导致真告警被忽略；转化率低的规则就是噪音，定期清理保持信号密度。</p>
+</blockquote></div></details>
+<details class="q" id="怎么处理用户投诉数据丢失的排查流程"><summary><span class="qn">Q29</span><span class="qt">怎么处理&quot;用户投诉数据丢失&quot;的排查流程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L2</code></p>
+<ol>
+<li>收集：账号、时间、操作序列、App 版本、设备</li>
+<li>服务端视角：该用户的数据是否服务端存在（同步是否到过服务端）</li>
+<li>客户端视角：本地库该数据是否存在（日志/遥测：同步状态、oplog）</li>
+<li>常见根因：<ul>
+<li>离线写入未同步成功 + 本地清理（缓存清理误删/低水位清理）</li>
+<li>迁移失败走了重建路径</li>
+<li>备份恢复把旧数据覆盖（降级场景）</li>
+</ul>
+</li>
+<li>修复与预防：数据保护策略（pending 数据不参与清理）、同步状态可观测</li>
+</ol>
+<blockquote>
+<p>追问：为什么"清理逻辑排除 pending 数据"是关键防线？—— 未同步数据只存在于本地，被清理=永久丢失；清理策略必须"先看同步状态再动手"——数据安全优先于空间回收。</p>
+</blockquote></div></details>
+<details class="q" id="怎么做存储与网络的季度健康度报告"><summary><span class="qn">Q30</span><span class="qt">怎么做&quot;存储与网络&quot;的季度健康度报告？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D11</code> <code>L2</code></p>
+<ul>
+<li>存储侧：库体积分布、慢查询 Top、迁移成功率、损坏率、清理触发率</li>
+<li>网络侧：成功率、P90（按运营商/地域）、HTTPDNS 命中、重试率、流量人均</li>
+<li>事故复盘汇总：本季度事故与改进闭环率</li>
+<li>行动项：下季度 Top3 治理目标（带量化目标）</li>
+<li>输出对象：技术委员会/管理层 + 团队内部明细</li>
+</ul>
+<blockquote>
+<p>追问：为什么报告要"行动项"收尾？—— 数据报告无行动=只记录不治理；行动项（量化目标）让下一季度报告可以对照验收——报告的价值在驱动下一轮改进循环。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="附录-a--30-题实战深化落地--排障--治理闭环"></a>附录 A · 30 题实战深化（落地 / 排障 / 治理闭环）</h2>
+<div class="md"><blockquote>
+<p><strong>与正文的关系</strong>：正文 30 题给出"做什么、关键点、追问"；本附录每题扩展为<strong>可落地的完整实战包</strong>——扩展代码/命令、真实报错、可量化判据、性能数字、踩坑清单、扩展场景。每条结论都带一条可观测证据。<br>
+<strong>覆盖分区</strong>：A.1 存储工程（Q01–Q10）、A.2 网络工程（Q11–Q20）、A.3 线上治理（Q21–Q30）。</p>
+</blockquote></div>
+<details class="q" id="a1-存储工程q01--q10"><summary><span class="qt">A.1 存储工程（Q01 – Q10）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--数据层-repository-落地深化">A-Q01 · 数据层 Repository 落地（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">interface FeedRepository {
+    fun observeFeed(): Flow&lt;List&lt;FeedItem&gt;&gt;       // 唯一读源，UI 只依赖此
+    suspend fun refresh(): Result&lt;Unit&gt;          // 网络→写库→Flow 自动发射
+    // 事务边界在 Repository：扣库存+写订单一个方法一个事务
+    @Transaction suspend fun checkout(order: Order, sku: String)
+}
+// 规则：UI 永远不碰 DataSource；Repository 决定读本地/网络/先本地后网络
+</code></pre>
+<p><strong>真实报错</strong>：<code>IllegalStateException: Cannot access database on the main thread</code>（Room 默认禁主线程）；UI 直接调 DAO 导致逻辑散落、缓存与网络双源不一致。</p>
+<p><strong>判据</strong>：全局搜索 UI 代码是否出现 <code>dao</code>/<code>api</code> 直接调用；Repository 方法数是否等于"业务操作数"（单表原子性 vs 业务原子性）。</p>
+<p><strong>性能数字</strong>：响应式 <code>Flow</code> 订阅即首拉 + 库变更自动发射，离线打开延迟 = 本地读（约 5~20ms）而非网络。</p>
+<p><strong>踩坑清单</strong>：① 事务边界放 DAO 而非 Repository（跨表一致性丢失）；② UI 直接订阅网络结果（离线无数据）；③ 多个 Repository 互相调用造成循环依赖；④ 写操作不在事务里（崩溃半成功）。</p>
+<p><strong>扩展场景</strong>：Repository 层统一"写后失效广播"（见 A-Q10），避免各 UI 自己清缓存。</p>
+<h4 id="a-q02--离线优先写入路径深化">A-Q02 · 离线优先写入路径（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 本地先写 pending + oplog，UI 立刻反映；后台 worker 推送
+@Transaction
+fun createNoteLocal(note: Note) {
+    noteDao.insert(note.copy(syncStatus = PENDING))
+    oplogDao.insert(Op(localId = note.id, type = CREATE, payload = note.toJson()))
+}
+// Worker：WorkManager（网络约束）+ 指数退避；App 杀掉从队列续传
+// UI：展示 PENDING/FAILED 徽标；失败可重试/删除
+</code></pre>
+<p><strong>真实报错</strong>：用户提交后立即离开，同步失败但 UI 显示"已保存" → 投诉/资损；worker 重复投递导致重复（服务端无幂等）。</p>
+<p><strong>判据</strong>：<code>syncStatus=PENDING</code> 的数据是否参与清理排除；oplog 与本地写是否同事务（杀进程不丢）；服务端是否按 <code>opId</code> 幂等。</p>
+<p><strong>性能数字</strong>：本地写 + 落库约 1~5ms；后台推送失败退避到 60s 上限；死信阈值建议 5~10 次。</p>
+<p><strong>踩坑清单</strong>：① pending 数据被"清缓存"误删；② oplog 放内存（进程死即丢）；③ 重试重新生成 opId（幂等失效）；④ UI 不展示同步状态（用户以为已保存）。</p>
+<p><strong>扩展场景</strong>：离线写入架构详见高级 A-Q18（并发域隔离）与综合实战拆解。</p>
+<h4 id="a-q03--token-无感刷新完整方案深化">A-Q03 · Token 无感刷新完整方案（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">class AuthManager {
+    private val mutex = Mutex()                       // 单飞刷新
+    private var refreshing: Deferred&lt;String&gt;? = null
+    suspend fun ensureToken(): String {
+        val t = token; if (!t.expired) return t.value
+        return mutex.withLock {
+            refreshing?.await() ?: run {
+                refreshing = CoroutineScope(IO).async { doRefresh() }.also {
+                    it.invokeOnCompletion { refreshing = null }
+                }
+                refreshing!!.await()
+            }
+        }
+    }
+    private suspend fun doRefresh(): String {
+        val r = refreshApi.refresh(refreshToken)       // 走独立通道，不进 AuthInterceptor
+        return r.accessToken.also { save(it) }
+    }
+}
+// 拦截器：401 → ensureToken() → 重放一次；刷新接口本身 401 → 登出
+</code></pre>
+<p><strong>真实报错</strong>：并发 401 各自刷新 → refresh token 轮换后互相失效（登录循环）；<code>StackOverflowError</code>/死循环（刷新请求被自己拦截）。</p>
+<p><strong>判据</strong>：并发 10 个 401 的单测断言 <code>doRefresh</code> 只调用一次；刷新请求 URL 不在拦截器处理列表里。</p>
+<p><strong>性能数字</strong>：单飞后 10 并发 401 只 1 次刷新（约 200ms），其余复用；无单飞则 10 次串行刷新 + 互相失效。</p>
+<p><strong>踩坑清单</strong>：① 刷新走拦截器导致递归；② 没单飞导致 refresh token 竞态；③ 刷新失败未广播登出（用户卡在 401）；④ 重放超过一次（可能重复副作用）。</p>
+<p><strong>扩展场景</strong>：多账号/多域名时按 <code>(account, domain)</code> 分锁，避免互相阻塞。</p>
+<h4 id="a-q04--请求缓存策略按接口声明深化">A-Q04 · 请求缓存策略（按接口声明）（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">@CacheStrategy(ttl = 60, staleWhileRevalidate = true)
+suspend fun feed(): FeedResp
+// 拦截器实现：读 key=URL 归一化 → 命中且未过期直接返回；过期但 SWR → 返旧+后台刷新
+// 写后失效：POST 成功后 publish(Invalidate(type=FEED)) → 清对应缓存
+</code></pre>
+<p><strong>真实报错</strong>：内存/磁盘缓存与 HTTP 缓存职责混淆（HTTP 由服务端控制，此层是客户端主动）；写后"更新缓存"导致并发顺序错乱的脏数据。</p>
+<p><strong>判据</strong>：缓存命中率按策略类型拆分；<code>staleWhileRevalidate</code> 下首次返回延迟 = 本地读（~1ms），后台刷新成功才更新。</p>
+<p><strong>性能数字</strong>：SWR 首次展示延迟从网络 300ms 降到本地 1ms；写后失效（vs 写后更新）彻底避免顺序竞争脏数据。</p>
+<p><strong>踩坑清单</strong>：① 缓存键没归一化（参数顺序不同算两键）；② 写后更新而非失效（旧值覆盖新值）；③ 缓存过期策略与数据陈旧容忍度不匹配；④ 隐私数据也缓存（合规风险）。</p>
+<p><strong>扩展场景</strong>：与 HTTP 缓存分工——HTTP 缓存处理纯静态资源（CDN），此层处理"接口级业务缓存"。</p>
+<h4 id="a-q05--分阶段耗时监控闭环深化">A-Q05 · 分阶段耗时监控闭环（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">class MetricsEventListener : EventListener() {
+    // dnsStart/End、secureConnectStart/End、responseHeadersStart/End、responseBodyEnd
+    // 采样 1% + 错误 100%；维度：域名/接口/网络类型/运营商；模板归一化
+}
+// iOS URLSessionTaskMetrics：一次拿 transactionMetrics（含复用连接）
+// 告警：某运营商 DNS P90 翻倍、某域名 TLS 失败率 &gt; 1%
+</code></pre>
+<p><strong>真实报错</strong>：只报总耗时无法区分责任方；path 未归一化导致埋点基数爆炸（存储成本）。</p>
+<p><strong>判据</strong>：分阶段后 <code>ttfb_p90</code> 高而 <code>dns/connect</code> 低 → 后端慢；错误请求 100% 上报不被采样稀释。</p>
+<p><strong>性能数字</strong>：分阶段埋点每请求多 ~0.5KB；归一化后模板数 &lt;1000；错误请求 100% 上报是其价值关键。</p>
+<p><strong>踩坑清单</strong>：① 只报总耗时；② path 含动态 id 未归一化；③ 错误请求也采样（丢掉最重要数据）；④ 只在失败时上报（成功样本缺失）。</p>
+<p><strong>扩展场景</strong>：metrics 关联 traceId，弱网/失败样本可下钻到单次全链路。</p>
+<h4 id="a-q06--多-ip-容灾-httpdns--ip-直连深化">A-Q06 · 多 IP 容灾 HTTPDNS + IP 直连（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">class HttpDns : Dns {
+    override fun lookup(hostname: String): List&lt;InetAddress&gt; {
+        httpDnsCache[hostname]?.takeIf { it.fresh }?.let { return it.ips }
+        return try { httpDns.getIp(hostname)?.let { listOf(InetAddress.getByName(it)) }
+                     ?: Dns.SYSTEM.lookup(hostname) }
+               catch (e: IOException) { Dns.SYSTEM.lookup(hostname) }   // 兜底 LocalDNS
+    }
+}
+// SNI 天然保留（URL 仍是域名，只替换解析结果）；IP 级失败计数摘除（连续 N 失败冷却 M 分钟）
+</code></pre>
+<p><strong>真实报错</strong>：<code>UnknownHostException</code>（DNS 劫持/污染）；IP 直连后 TLS <code>SSLHandshakeException</code>（SNI 丢失或证书 SAN 不匹配）。</p>
+<p><strong>判据</strong>：<code>openssl s_client -connect ip:443 -servername domain</code> 验证节点证书；对比 HTTPDNS 开启前后某运营商失败率。</p>
+<p><strong>性能数字</strong>：HTTPDNS 解析 ~20ms（LocalDNS 常 100~300ms 且易被劫持）；IP 直连省去一次 DNS 往返（约 1 RTT）。</p>
+<p><strong>踩坑清单</strong>：① 手动改 URL 为 IP（破坏 SNI/Cookie/日志语义）；② 失败不摘除（反复打同一坏 IP）；③ 没兜底 LocalDNS（HTTPDNS 服务挂了全失败）；④ 灰度没做（全量切换风险高）。</p>
+<p><strong>扩展场景</strong>：与按运营商/地域调度结合，失败 IP 进入冷却而非立即重试。</p>
+<h4 id="a-q07--数据库迁移灰度与回滚深化">A-Q07 · 数据库迁移灰度与回滚（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 迁移前备份：复制 db 到 backup 目录（保留 1 版）；开关控制新迁移是否执行（1% 灰度）
+if (featureFlag.enableNewMigration &amp;&amp; version == TARGET) runNewMigration()
+// 失败：catch → 恢复备份文件 → 标记降级模式（只读/下次重试）
+// 回滚现实：已迁移用户 DB 版本不可逆；唯一回滚是恢复备份文件
+</code></pre>
+<p><strong>真实报错</strong>：迁移在大表全表扫描导致升级用户启动阻塞（开发自测新装无迁移，漏测）；迁移异常崩溃。</p>
+<p><strong>判据</strong>：迁移耗时 P99、失败率、启动耗时增量按版本 diff；备份恢复路径在函数最前。</p>
+<p><strong>性能数字</strong>：破坏性迁移（建新表+回填）百万行约 5~15s，必须放后台或分批；非破坏性 <code>ALTER</code> 通常 &lt;1s。</p>
+<p><strong>踩坑清单</strong>：① 只测新装漏升级路径；② 捕获异常直接重建空库（优先恢复备份）；③ 没有"恢复备份"预案；④ 灰度开关忘关导致后续版本行为不一致。</p>
+<p><strong>扩展场景</strong>：破坏性变更做成两阶段（建新表 + 双写 + 回填 + 切读 + 删旧），CI 覆盖全版本链。</p>
+<h4 id="a-q08--大-offset-分页治理深化">A-Q08 · 大 OFFSET 分页治理（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 客户端：无限滚动改用游标
+suspend fun nextPage(cursor: Long?) = api.feed(before = cursor ?: Long.MAX_VALUE, limit = 20)
+// 服务端：ORDER BY id DESC LIMIT 20（索引边界推进），而非 LIMIT 20 OFFSET 100000
+// 过渡：旧版本继续 OFFSET（大 OFFSET 限流），新版本全游标
+</code></pre>
+<p><strong>真实报错</strong>：<code>LIMIT 20 OFFSET 100000</code> 服务端扫描并丢弃 10 万行 → 慢查询告警；客户端跳页模型与游标冲突。</p>
+<p><strong>判据</strong>：分页接口 P90 在游标化前后对比；<code>EXPLAIN</code> 看是否 <code>OFFSET</code> 大值；客户端是否还有"页码"概念。</p>
+<p><strong>性能数字</strong>：OFFSET 100000 约 80ms，等价 keyset 约 1ms（差 80 倍）；深翻页越深越慢是线性退化。</p>
+<p><strong>踩坑清单</strong>：① 只在服务端改而客户端仍用页码（慢根源在客户端跳页）；② 游标语义与排序不一致（漏数据/重复）；③ 过渡期旧版本被限流无提示；④ 没有"到达底部"的确切信号（游标耗尽 vs 网络失败混淆）。</p>
+<p><strong>扩展场景</strong>：双端联调时先确认排序索引覆盖游标字段，否则游标边界失效。</p>
+<h4 id="a-q09--fts5-本地搜索实战深化">A-Q09 · FTS5 本地搜索实战（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-sql">CREATE VIRTUAL TABLE msg_fts USING fts5(title, body, content='msg', content_rowid='id');
+CREATE TRIGGER msg_ai AFTER INSERT ON msg BEGIN
+  INSERT INTO msg_fts(rowid,title,body) VALUES(new.id,new.title,new.body); END;
+-- 中文：unicode61 + 外部 trigram，或预分词列（jieba 写入 norm 列）
+SELECT m.* FROM msg_fts f JOIN msg m ON m.id=f.rowid
+WHERE msg_fts MATCH ? ORDER BY bm25(msg_fts) LIMIT 50;
+</code></pre>
+<p><strong>真实报错</strong>：搜索 P99 高（未建索引直接 <code>LIKE '%x%'</code> 全表扫描）；中文分词不准（默认按空白切）；触发器未建导致索引与表不同步。</p>
+<p><strong>判据</strong>：搜索耗时 P90、召回抽测（关键词命中率）；<code>msg_fts</code> 行数 = <code>msg</code> 行数；触发器存在性。</p>
+<p><strong>性能数字</strong>：FTS5 <code>MATCH</code> 百万行 &lt;10ms；<code>LIKE '%kw%'</code> 同规模约 200ms+ 且无法用索引。</p>
+<p><strong>踩坑清单</strong>：① 用 <code>LIKE</code> 而非 FTS（性能与模糊度都差）；② 中文没配置分词（按字符空白，中文无空白）；③ 触发器漏建（索引与表漂移）；④ 首建索引阻塞主线程（应后台 + 进度）。</p>
+<p><strong>扩展场景</strong>：增量同步的新消息要触发 FTS 写入（同步落库与 FTS 同事务），否则搜索缺最新数据。</p>
+<h4 id="a-q10--跨页面缓存失效总线深化">A-Q10 · 跨页面缓存失效总线（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 失效广播：Repository 写入后 publish(Invalidate(type=FEED, id=x))
+// 订阅：内存缓存立即移除；磁盘缓存标记 stale；数据库由 upsert 覆盖（天然最新）
+// 页面级：回到前台按&quot;失效时间戳&quot;决定是否重拉
+sealed class Invalidate(val type: String, val id: String?)
+object InvalidateBus { fun publish(i: Invalidate) { subscribers.forEach { it.onInvalidate(i) } } }
+// 纪律：广播不携带数据（只通知&quot;脏了&quot;），数据统一从 Repository 读
+</code></pre>
+<p><strong>真实报错</strong>：多页面各自持有缓存副本，一处更新后其它页面展示旧数据；广播携带数据形成多数据源（时序竞争）。</p>
+<p><strong>判据</strong>：写操作后相关缓存是否在同一时刻失效；广播内容是否只有"类型+id"而无数据体。</p>
+<p><strong>性能数字</strong>：失效广播是 O(订阅数) 内存操作（~μs 级）；对比"轮询/定时刷新"省大量无效请求。</p>
+<p><strong>踩坑清单</strong>：① 失效广播携带数据（多源不一致）；② 只清内存不标磁盘 stale（读回旧值）；③ 页面回到前台不检查失效时间戳（展示陈旧）；④ 失效粒度太粗（一个改动清全部）。</p>
+<p><strong>扩展场景</strong>：与请求缓存策略（A-Q04）配合——失效是"主动"，SWR 是"被动陈旧兜底"。</p></div></details>
+<details class="q" id="a2-网络工程q11--q20"><summary><span class="qt">A.2 网络工程（Q11 – Q20）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q11--重试与熔断组合深化">A-Q11 · 重试与熔断组合（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 重试层（单请求）：只重试幂等 + 指数退避+抖动
+suspend fun &lt;T&gt; retry(idempotent: Boolean, block: suspend () -&gt; T): T {
+    var attempt = 0
+    while (true) {
+        try { return block() }
+        catch (e: IOException) {
+            if (!idempotent || attempt++ &gt;= 3) throw e
+            delay((500L shl attempt) + Random.nextLong(0, 300))
+        }
+    }
+}
+// 熔断层（接口级）：滑动窗口失败率&gt;50% 或连续&gt;5 → OPEN 30s → HALF_OPEN 试探
+class CircuitBreaker { /* state machine: CLOSED/OPEN/HALF_OPEN */ }
+// 核心接口（登录/支付）阈值更宽松；非核心更快熔断
+</code></pre>
+<p><strong>真实报错</strong>：无熔断时下游抖动拖垮全 App（线程池打满）；熔断误伤核心接口（用户无法登录）。</p>
+<p><strong>判据</strong>：熔断事件上报含接口名、持续时长、半开恢复成功率；重试次数按接口分布（不应 &gt;3）。</p>
+<p><strong>性能数字</strong>：熔断 30s 内拒绝请求几乎零成本；无熔断时下游故障会使调用方线程池 100% 占用。</p>
+<p><strong>踩坑清单</strong>：① 重试非幂等请求（重复下单）；② 全局统一熔断阈值（核心接口被误杀）；③ 熔断后无降级（直接失败而非读缓存）；④ 退避无抖动（恢复瞬间惊群）。</p>
+<p><strong>扩展场景</strong>：熔断与重试分工——重试吸收瞬时失败，熔断吸收持续故障；两者都按接口重要性分级。</p>
+<h4 id="a-q12--上传队列并发与取消深化">A-Q12 · 上传队列并发与取消（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 任务表持久化（App 被杀可续传）
+@Entity data class UploadTask(@PrimaryKey val id: String, val filePath: String,
+    val url: String, var status: Int, var uploadedBytes: Long, var chunksDone: Int)
+// 调度：并发 3，分片状态持久化；取消 = 标记 CANCELED + 中断在途分片
+// 生命周期：页面退出取消 UI 任务；&quot;必须完成&quot;（发帖）转后台 WorkManager
+class UploadScheduler { /* 按 chunksDone 精确续传 */ }
+</code></pre>
+<p><strong>真实报错</strong>：App 被杀后内存状态丢失 → 从头传；并发写同一文件损坏；取消后 UI 还显示进度。</p>
+<p><strong>判据</strong>：重启后任务表是否还有 <code>RUNNING</code> 任务（应恢复而非丢）；分片断点是否精确到 <code>chunksDone</code>。</p>
+<p><strong>性能数字</strong>：并发 3 在 100Mbps 下约 35MB/s；分片 5MB 让断点粒度可控；持久化分片表使其重启精确续传。</p>
+<p><strong>踩坑清单</strong>：① 分片状态只在内存（被杀全丢）；② 多分片并发写同一文件（要随机写）；③ 取消不中断在途分片（资源泄漏）；④ 大文件不在 WiFi 下传（流量投诉）。</p>
+<p><strong>扩展场景</strong>：与分片秒传（初级 A-Q22）结合——已存在哈希直接秒传，省去整段上传。</p>
+<h4 id="a-q13--多版本接口兼容性保障深化">A-Q13 · 多版本接口兼容性保障（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 契约测试：用&quot;最老支持版本&quot;的解析代码跑当前接口响应（CI 定期）
+@Test fun oldestClientParsesCurrentApi() {
+    val oldestModel = loadModel(&quot;v_min&quot;)         // 最老版本 DTO
+    val resp = server.enqueueCurrentResponse()
+    assertDoesNotThrow { oldestModel.fromJson(resp) }   // 破坏式变更会抛
+}
+// 服务端纪律：只加不改不删；客户端：解析防御（可空+默认）、忽略未知字段
+</code></pre>
+<p><strong>真实报错</strong>：服务端改字段类型/删字段 → 老版本客户端崩溃或丢数据；双方都以为对方兼容。</p>
+<p><strong>判据</strong>：解析失败率按客户端版本分组（某版本突增 = 服务端改坏）；契约测试失败即阻断发布。</p>
+<p><strong>性能数字</strong>：契约测试每周跑一次，能在"最老版本"解析器上提前发现 90%+ 的破坏式变更。</p>
+<p><strong>踩坑清单</strong>：① 只在最新版本解析器上测（发现不了老版本问题）；② 服务端改类型不评估影响最低版本；③ 解析不防御（强解必崩）；④ 监控无版本维度（问题发现晚）。</p>
+<p><strong>扩展场景</strong>：接口变更单强制关联"影响最低版本"，CI 把契约测试设为发布门禁。</p>
+<h4 id="a-q14--数据库读写性能观测深化">A-Q14 · 数据库读写性能观测（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// DAO 代理计时：每个方法包一层，SQL 模板归一化（? 占位）后上报
+class DaoProxy { fun &lt;T&gt; timed(tag: String, sql: String, block: () -&gt; T): T {
+    val t = now(); try { return block() } finally { report(sqlTemplate(sql), now()-t) }
+}}
+// 分段：启动阶段 vs 运行阶段分开；按表聚合；慢查询 100% 上报
+</code></pre>
+<p><strong>真实报错</strong>：版本发布后某 SQL P99 翻倍（新索引缺失/新查询）；启动期查询比运行期慢数倍（IO 竞争）。</p>
+<p><strong>判据</strong>：新版本某 SQL P99 翻倍、事务平均时长增长；启动期与运行期基线分开对比。</p>
+<p><strong>性能数字</strong>：启动期同样 SQL 比运行期慢 2~5 倍；慢查询 100% 上报是优化清单的来源。</p>
+<p><strong>踩坑清单</strong>：① 启动期与运行期混算（掩盖真慢查询）；② SQL 模板未归一化（高基数）；③ 只报平均不报 P99（长尾被掩盖）；④ 慢查询无调用方维度（定位慢在谁）。</p>
+<p><strong>扩展场景</strong>：发布后 7 天观察期，Top 慢 SQL 进优化清单；新加查询强制带索引评审。</p>
+<h4 id="a-q15--上传下载弱网容错深化">A-Q15 · 上传下载弱网容错（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 读超时按&quot;分片间隔&quot;：大文件持续有数据不该超时
+val client = OkHttpClient.Builder().readTimeout(60, SECONDS).build()  // 两次数据包间隔
+// 分片重传：失败只重传该分片 + 指数退避；每 N 分片写一次状态（检查点）
+// 用户策略：弱网提示&quot;预计 x 分钟&quot; + 可切后台（WorkManager）
+// 服务端：分片接口幂等（同分片重传不重复存储）
+</code></pre>
+<p><strong>真实报错</strong>：弱网下大文件因 <code>callTimeout</code>/<code>readTimeout</code> 总时长误杀；分片重传从头开始（偏移无效）。</p>
+<p><strong>判据</strong>：失败日志 <code>read</code> 超时的特征（固定 30s 必失败且文件越大越易触发）；分片断点精确到片。</p>
+<p><strong>性能数字</strong>：5MB 分片在 50kbps 下约 13s，读超时 60s 留足余量；断点续传避免重传已完成部分。</p>
+<p><strong>踩坑清单</strong>：① 用 <code>callTimeout</code> 套大文件（总时长误杀）；② 收到 200 仍追加（应用 206 续传语义）；③ 无检查点（重传全片）；④ 弱网无提示（用户以为卡死）。</p>
+<p><strong>扩展场景</strong>：弱网探测（RTT/成功率滑动窗口）驱动分片大小动态调整（弱网用小分片便于断点）。</p>
+<h4 id="a-q16--httpdns--证书校验联合排障深化">A-Q16 · HTTPDNS + 证书校验联合排障（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-bash"># 验证节点证书是否与域名匹配
+openssl s_client -connect &lt;ip&gt;:443 -servername &lt;domain&gt; 2&gt;/dev/null | openssl x509 -noout -text | grep -A1 'Subject Alternative Name'
+# OkHttp 自定义 Dns 天然保留 SNI；手动 IP URL 需显式 Host
+</code></pre>
+<p><strong>真实报错</strong>：IP 直连后 <code>SSLHandshakeException</code>（SNI 丢失/证书 SAN 不含该域名）；Pinning 因 CDN 多证书失效。</p>
+<p><strong>判据</strong>：<code>s_client</code> 显示节点证书的 SAN 含域名 → 否则校验失败；Pinning 按公钥而非证书（多节点多证书）。</p>
+<p><strong>性能数字</strong>：证书校验失败率按节点维度应 &lt;0.1%；SNI 正确时握手 ~1 RTT，错误时连接直接失败。</p>
+<p><strong>踩坑清单</strong>：① 手动改 URL 为 IP 丢 SNI；② 按证书 pin（CDN 多证书轮换即失效）；③ 节点证书链不全（部分节点）；④ 排查时只看域名证书不看节点。</p>
+<p><strong>扩展场景</strong>：Pinning 用 SPKI 公钥 + 备用 pin，按 DAU 版本覆盖率决定删旧 pin（高级 A-Q14）。</p>
+<h4 id="a-q17--数据同步单元测试策略深化">A-Q17 · 数据同步单元测试策略（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 用例矩阵（MockWebServer 脚本化）
+test(&quot;断点续传&quot;) { killProcess midway(); assert cursor preserved; resume().assertSynced() }
+test(&quot;幂等&quot;) { push(sameOpId twice()); assert server has 1 change }
+test(&quot;冲突&quot;) { editBoth(); assert conflictStrategy applied }
+test(&quot;乱序&quot;) { deliverOutOfOrder(); assert correctly sorted }
+test(&quot;水位失效&quot;) { staleCursor(); assert fullResync triggered }
+</code></pre>
+<p><strong>真实报错</strong>：同步 bug 偶发+难复现+造成数据丢失；手工测试覆盖不了断点/乱序/并发组合。</p>
+<p><strong>判据</strong>：回归测试集每次改动全跑；断点/乱序/冲突用例全绿；cursor 在杀进程后不丢。</p>
+<p><strong>性能数字</strong>：完整同步测试集运行 &lt;1min；覆盖 6 类场景；每次 PR 必跑。</p>
+<p><strong>踩坑清单</strong>：① 只测正常路径（漏断点/乱序/并发）；② 用真实服务端（不稳定、慢）；③ 没有持久化 cursor 断言（断点回归不可见）；④ 冲突用例只测 LWW 漏合并策略。</p>
+<p><strong>扩展场景</strong>：与端云对账（高级 A-Q16）配合，单测保逻辑、对账保长期一致性。</p>
+<h4 id="a-q18--多环境切换深化">A-Q18 · 多环境切换（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// Debug 面板运行时切换（仅 debug 包）：域名/代理/证书白名单/日志/Mock
+object Env { var current: EnvConfig = if (BuildConfig.DEBUG) DEBUG else PROD }
+// 隔离：生产编译产物 strings 扫描不含 staging 域名；不同环境用不同数据库文件/缓存前缀
+// 验证：./gradlew assembleRelease 后 strings 扫描 + 备份清单审计
+</code></pre>
+<p><strong>真实报错</strong>：测试数据串入生产库（共用库）→ 同步逻辑把测试数据推到生产接口；release 包残留 staging 域名（安全扫描失败）。</p>
+<p><strong>判据</strong>：release APK 字符串扫描无 staging 域名；不同环境数据库文件确实分离（路径前缀不同）。</p>
+<p><strong>性能数字</strong>：环境切换在 Debug 包是运行时即时（不重装）；生产包不含 staging 字符串（扫描为 0）。</p>
+<p><strong>踩坑清单</strong>：① 只切域名不切库（数据串写）；② release 残留 staging 配置（安全扫描）；③ 切换后已登录态未清（跨环境会话泄漏）；④ 测试环境无独立缓存（命中生产缓存）。</p>
+<p><strong>扩展场景</strong>：环境隔离要三层——域名、数据库文件、缓存前缀，缺一不可。</p>
+<h4 id="a-q19--首屏接口优化深化">A-Q19 · 首屏接口优化（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 并行化 + 合并 + 预连接
+val (a, b, c) = coroutineScope { listOf(
+    async { api.user() }, async { api.feed() }, async { api.config() }
+).awaitAll() }
+// 合并：服务端聚合 home/all（N 次→1 次）；预连接：启动对核心域名握手
+// 度量：首屏完成时间 P90（= 最慢接口完成时刻，不是平均）
+</code></pre>
+<p><strong>真实报错</strong>：首屏 N 个接口串行 → 总耗时 = 求和；优化单个快接口无意义（瓶颈在最慢）。</p>
+<p><strong>判据</strong>：首屏完成时间 P90（不是单接口）；并行度提升后瓶颈转移到最慢接口（长尾）。</p>
+<p><strong>性能数字</strong>：N 串行→并行，首屏从 N×300ms 降到 max(单接口)~350ms；合并接口再省 N-1 次握手。</p>
+<p><strong>踩坑清单</strong>：① 优化平均不优化最慢（长尾仍在）；② 合并接口牺牲灵活性（聚合变化快的服务端）；③ 预连接没做（每次冷握手 +1 RTT）；④ 首屏字段未裁剪（响应体积大）。</p>
+<p><strong>扩展场景</strong>：只对稳定结构合并，动态部分仍并行；预连接与 HTTPDNS 配合省 DNS 往返。</p>
+<h4 id="a-q20--cookie-与原生请求同步深化">A-Q20 · Cookie 与原生请求同步（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// Android：原生登录态 → WebView
+CookieManager.getInstance().setCookie(url, &quot;session=xxx&quot;)   // 同步到系统 CookieJar
+// WebView 登录 → 原生：loadUrl 后轮询 getCookie(url) 取回塞进 OkHttp CookieJar
+// iOS：WKHTTPCookieStore ↔ HTTPCookieStorage 双向，setCookie 是异步要等回调再 load
+</code></pre>
+<p><strong>真实报错</strong>：iOS 未等 <code>setCookie</code> 回调就 <code>loadUrl</code> → 偶发未登录；Android 漏同步导致 WebView 反复登录。</p>
+<p><strong>判据</strong>：WebView 加载前 Cookie 已写入（iOS 等回调）；原生请求带上的 Cookie 与登录态一致。</p>
+<p><strong>性能数字</strong>：Cookie 同步是异步，未等待导致的"未登录"偶发率可达 5%~10%（间歇性难查）。</p>
+<p><strong>踩坑清单</strong>：① iOS 不同步等回调（偶发失败）；② 只单向同步（WebView↔原生漏一边）；③ 跨域 Cookie 不共享（域名不匹配）；④ 退出登录只清一处（另一处残留）。</p>
+<p><strong>扩展场景</strong>：更彻底的方案是统一 Token——WebView 通过 JS 注入/URL 参数换取会话，避免双向 Cookie 同步的时序坑。</p></div></details>
+<details class="q" id="a3-线上治理与闭环q21--q30"><summary><span class="qt">A.3 线上治理与闭环（Q21 – Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q21--升级后启动变慢存储侧归因深化">A-Q21 · 升级后启动变慢（存储侧归因）（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 分段计时：冷启动各阶段（库打开/迁移/首查询/缓存加载），按版本 diff
+val t0 = now(); openDb(); val openMs = now()-t0
+val t1 = now(); runMigrations(); val migMs = now()-t1
+// 上报维度：阶段 × 版本 × 机型档位；升级用户与新装用户分开看
+</code></pre>
+<p><strong>真实报错</strong>：新迁移在大表全表扫描（启动阻塞）；新增启动期查询未索引；SP/大配置解析变重。</p>
+<p><strong>判据</strong>：升级用户与新装用户启动耗时 diff（新装无迁移，差异即迁移成本）；同机型前后对比 P90。</p>
+<p><strong>性能数字</strong>：破坏性迁移百万行 5~15s（必须后台/分批）；未索引启动查询 10 万行约 180ms vs 索引 0.3ms。</p>
+<p><strong>踩坑清单</strong>：① 开发自测新装无迁移，线上才踩（启动性能测试必须含升级路径）；② 迁移放 <code>onCreate</code> 主线程；③ 只优化新装不优化升级用户；④ 无分段计时无法归因到具体阶段。</p>
+<p><strong>扩展场景</strong>：迁移改为"首屏后延迟执行 + 分批 + 进度持久化"，把不可见成本移出关键路径。</p>
+<h4 id="a-q22--弱网图片策略落地深化">A-Q22 · 弱网图片策略落地（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 网络分级：RTT/成功率滑动窗口 → 好/中/弱/断
+fun imageUrl(origin: String, level: NetLevel, w: Int) = when (level) {
+    GOOD -&gt; &quot;$origin?w=$w&amp;fmt=webp&amp;q=80&quot;
+    WEAK -&gt; &quot;$origin?w=${w/2}&amp;fmt=webp&amp;q=50&quot;       // 降档
+    OFFLINE -&gt; localPlaceholder                     // 不请求
+}
+// 恢复升档：网络变好主动探测（否则被钉在低清）
+</code></pre>
+<p><strong>真实报错</strong>：弱网下仍请求原图 → 列表长时间空白；降档后不恢复（用户一直看低清）。</p>
+<p><strong>判据</strong>：弱网下列表"到首图"时间、流量节省统计；网络恢复后是否回到高清（升级信号）。</p>
+<p><strong>性能数字</strong>：原图 1.4MB → <code>w=480&amp;q=50</code> 约 60KB（省 95%）；弱网到首图从 10s+ 降到 1s 内。</p>
+<p><strong>踩坑清单</strong>：① 降档容易升档难（升档无失败信号驱动，需主动探测）；② 只降质量不降尺寸（解码成本仍高）；③ 缓存键不含档位（不同档位串味）；④ 断网还发请求（应直接用占位）。</p>
+<p><strong>扩展场景</strong>：服务端按 <code>w/fmt/q</code> 生成多档并进缓存键，客户端按网络档位与视图尺寸取最近档。</p>
+<h4 id="a-q23--接口响应体积门禁深化">A-Q23 · 接口响应体积门禁（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-bash"># CI 用固定数据集跑核心接口 → 与基线 diff 体积
+curl -s -H 'Accept-Encoding: br' &quot;$API/home&quot; -o resp.br
+SIZE=$(wc -c &lt; resp.br); BASE=$(cat baseline/home.size)
+[ &quot;$SIZE&quot; -gt $((BASE * 110 / 100)) ] &amp;&amp; echo &quot;响应体积超基线 10%&quot; &amp;&amp; exit 1
+</code></pre>
+<p><strong>真实报错</strong>：某版本响应字段暴增（没做 DTO 裁剪）；<code>Content-Encoding</code> 未生效（体积没降）。</p>
+<p><strong>判据</strong>：固定数据集下体积 diff 反映"结构变化"而非"数据量变化"；<code>Content-Encoding</code> 必须是 br/gzip。</p>
+<p><strong>性能数字</strong>：首页响应从 200KB 涨到 600KB，弱网加载慢 3 倍；字段裁剪通常省 30%~60%。</p>
+<p><strong>踩坑清单</strong>：① 用真实数据做基线（随业务波动不可比）；② 只测体积不测压缩后体积；③ 无 Top20 大响应看板（长期失控）；④ 门禁只卡不治理（无人跟）。</p>
+<p><strong>扩展场景</strong>：体积门禁与"人均流量"月报挂钩，形成"结构变更→体积变化→流量变化"的因果链。</p>
+<h4 id="a-q24--敏感数据备份排除与验证深化">A-Q24 · 敏感数据备份排除与验证（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-swift">// iOS：文件级排除 + Keychain ThisDeviceOnly
+var v = URLResourceValues(); v.isExcludedFromBackup = true; try url.setResourceValues(v)
+// Android：dataExtractionRules（12+）/ fullBackupContent 白名单
+</code></pre>
+<pre><code class="language-xml">&lt;data-extraction-rules&gt;&lt;cloud-backup&gt;
+  &lt;exclude domain=&quot;file&quot; path=&quot;secret/&quot;/&gt;&lt;exclude domain=&quot;database&quot; path=&quot;app.db&quot;/&gt;
+&lt;/cloud-backup&gt;&lt;/data-extraction-rules&gt;
+</code></pre>
+<p><strong>真实报错</strong>：配置声明了但未生效（路径拼写/时机）；新加目录忘了排除 → 敏感数据进备份。</p>
+<p><strong>判据</strong>：真实备份（iCloud/adb backup）→ 恢复到另一设备 → 敏感文件不存在且业务数据完整。</p>
+<p><strong>性能数字</strong>：备份体积应 &lt;50MB（不含缓存）；敏感文件恢复后 <code>grep</code> 不到明文。</p>
+<p><strong>踩坑清单</strong>：① 只声明不验证（XML 可能没生效）；② 排除"目录"vs"文件"语义差异（Android 路径末尾 <code>/</code>）；③ 新增目录漏排除（审计脚本扫清单）；④ Keychain 用非 ThisDeviceOnly（随备份迁移）。</p>
+<p><strong>扩展场景</strong>：把"备份-恢复"纳入发版前回归（尤其新增存储目录的版本）。</p>
+<h4 id="a-q25--页面级统一超时预算深化">A-Q25 · 页面级统一超时预算（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">data class Deadline(val at: Long) { fun remaining() = (at - now()).coerceAtLeast(0) }
+// 页面进入时创建 deadline=now+5s，向下传递；剩余不足的请求直接走缓存/降级
+suspend fun &lt;T&gt; withBudget(d: Deadline, block: suspend () -&gt; T): T? =
+    if (d.remaining() &lt;= 0) null else withTimeoutOrNull(d.remaining()) { block() }
+// 度量：预算内完成率、降级触发率、页面可用率
+</code></pre>
+<p><strong>真实报错</strong>：全局固定超时下多个慢请求同时到 10s，页面等满 10s；用户看到长时间空白。</p>
+<p><strong>判据</strong>：页面预算内完成率、降级触发率；超预算的请求是否被立即降级而非继续等。</p>
+<p><strong>性能数字</strong>：页面预算 5s 让最坏等待从 10s 降到 5s；剩余时间不足时读缓存（~1ms）替代网络。</p>
+<p><strong>踩坑清单</strong>：① 每个请求各自固定超时（总时长不可控）；② 预算不向下传递（后续请求仍等满）；③ 超预算直接失败而非降级（体验断崖）；④ 预算值硬编码（不同页面需求不同）。</p>
+<p><strong>扩展场景</strong>：类似 gRPC deadline 传播，预算随调用链递减，是"页面体验视角"替代"单请求视角"。</p>
+<h4 id="a-q26--大表在线重建深化">A-Q26 · 大表在线重建（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-sql">-- 分批拷贝 + 最后原子切换（SQLite ALTER 能力有限）
+CREATE TABLE msg_new(...);
+-- 分批：INSERT INTO msg_new SELECT * FROM msg WHERE id BETWEEN ? AND ?;  (1000/批)
+-- 校验：count 一致 + 抽样字段比对
+BEGIN; DROP TABLE msg; ALTER TABLE msg_new RENAME TO msg;
+CREATE INDEX idx_msg_conv_ts ON msg(conv_id, ts DESC); COMMIT;
+-- 进度持久化：记录已完成批次，中断可续
+</code></pre>
+<p><strong>真实报错</strong>：单事务全量拷贝百万行 → WAL 暴涨、锁表过久、OOM；中断后从头开始。</p>
+<p><strong>判据</strong>：批进度可续（表记录 batch 边界）；切换窗口（drop+rename）必须是原子且极短。</p>
+<p><strong>性能数字</strong>：百万行分批 1000 行/批约 5~15s（可中断）；单事务全量约 30s+ 且锁表。</p>
+<p><strong>踩坑清单</strong>：① 单事务全量大表（锁与 WAL 爆炸）；② 中断无进度（重头来）；③ 切换前未校验行数/抽样（数据丢失难发现）；④ 索引在切换后才建（应有窗口内建好）。</p>
+<p><strong>扩展场景</strong>：把不可逆操作（drop+rename）压缩到最小窗口，其余（拷贝/建索引）全部在旧表可用时完成。</p>
+<h4 id="a-q27--网络库灰度深化">A-Q27 · 网络库灰度（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-kotlin">// 远程下发开关（按用户/版本/机型），运行时生效
+data class NetFlags(val httpDnsRatio: Int, val quicEnabled: Boolean,
+                    val newTimeout: Boolean, val newRetry: Boolean)
+// 观察：成功率/P90/崩溃率，与对照分组对比；应急：一键全局关闭（15 分钟内生效）
+</code></pre>
+<p><strong>真实报错</strong>：新引擎故障 = 全 App 不可用；等发版回滚要天级（错过止损窗口）。</p>
+<p><strong>判据</strong>：灰度组与对照组指标 diff；开关下发到生效的 P95 时长（应 &lt;15min）。</p>
+<p><strong>性能数字</strong>：灰度 1%→10%→50%→100%，每档观察 24~48h；一键关闭止损分钟级。</p>
+<p><strong>踩坑清单</strong>：① 网络策略灰度无远程开关（只能发版）；② 开关与被治理对象同通道（故障同源）；③ 只看均值不看分版本/分机型；④ 灰度决策不留档（无法复盘）。</p>
+<p><strong>扩展场景</strong>：开关要有确定性默认行为（下发失败时回旧策略），避免"开关不可达"导致的新老混乱。</p>
+<h4 id="a-q28--接口监控告警规则深化">A-Q28 · 接口监控告警规则（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-yaml"># 分层：P0 成功率&lt;90%(5min) 电话；P1 P90翻倍/错误率+50% 群；P2 趋势劣化 周报
+alerts:
+  - name: core_api_fail_rate
+    expr: sum(rate(api_fail{core=&quot;1&quot;}[5m]))/sum(rate(api_total{core=&quot;1&quot;}[5m])) &gt; 0.10
+    for: 5m
+    severity: P0
+# 防疲劳：分级阈值、可行动（附错误分布+diff）、同原因合并
+</code></pre>
+<p><strong>真实报错</strong>：告警风暴（同原因多接口各报一条）；无效告警占比高 → 真告警被忽略（告警疲劳）。</p>
+<p><strong>判据</strong>："告警-行动"转化率（每月统计）；无效规则清理数；每条告警是否附错误分布与 diff 链接。</p>
+<p><strong>性能数字</strong>：P0 响应 &lt;5min；无效告警占比应 &lt;20%，否则规则集需精简。</p>
+<p><strong>踩坑清单</strong>：① 所有接口同一阈值（核心与非核心不分）；② 告警不可行动（只报"失败率升高"）；③ 不合并风暴（100 条同因告警）；④ 从不清理无效规则。</p>
+<p><strong>扩展场景</strong>：告警分级与页面预算/熔断联动——P0 告警触发时自动降级非核心功能。</p>
+<h4 id="a-q29--用户投诉数据丢失排查深化">A-Q29 · 用户投诉数据丢失排查（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-text">排查顺序：
+① 收集：账号/时间/操作序列/App 版本/设备
+② 服务端：该数据是否到过服务端（同步成功过）
+③ 客户端：本地是否还有（日志/遥测：同步状态、oplog 条数）
+④ 分类根因：离线未同步+本地清理 / 迁移失败走重建 / 备份恢复覆盖 / 冲突合并丢失
+⑤ 修复与预防：pending 不参与清理、同步状态可观测、迁移备份、对账
+</code></pre>
+<p><strong>真实报错</strong>：把"用户自己删了"误判为 bug；把"服务端没有 + 本地已清理"当单一原因（实际是清理排除漏了 pending）。</p>
+<p><strong>判据</strong>：oplog 是否仍有该 op、<code>syncStatus</code> 是否 PENDING、清理日志是否命中该数据、服务端变更日志是否有删除记录。</p>
+<p><strong>性能数字</strong>：有 oplog 与同步状态埋点时，单次投诉定位 &lt;30min；无埋点则靠猜（数天）。</p>
+<p><strong>踩坑清单</strong>：① 先归因客户端（未看服务端变更日志）；② 清理排除规则漏 pending；③ 迁移失败静默重建；④ 无操作序列日志（无法复盘）。</p>
+<p><strong>扩展场景</strong>：建立"数据保护"三层——pending 不清理、迁移前备份、定期对账，把"丢失"概率压到接近 0。</p>
+<h4 id="a-q30--季度健康度报告深化">A-Q30 · 季度健康度报告（深化）</h4>
+<p><strong>扩展代码</strong></p>
+<pre><code class="language-text">结构：
+① 基线：存储（体积分布/慢查询/迁移成功率/损坏率/清理触发）
+        网络（成功率/P90/HTTPDNS 命中/重试率/人均流量）
+② 事故复盘汇总 + 改进闭环率
+③ 行动项：下季度 Top3 治理目标（量化）
+④ 输出：技术委员会版（结论）+ 团队明细版（数据）
+</code></pre>
+<p><strong>真实报错</strong>：报告只有数据无行动（只记录不治理）；目标不可量化（无法验收）。</p>
+<p><strong>判据</strong>：上季度行动项的完成率；本季度 Top3 是否有量化目标与负责人。</p>
+<p><strong>性能数字</strong>：报告准备 &lt;1 天（数据来自既有看板）；改进闭环率应 &gt;70%。</p>
+<p><strong>踩坑清单</strong>：① 只堆数据无结论；② 目标无量化（"优化性能"不可验收）；③ 无上季度对照（看不出趋势）；④ 只给管理层不给团队明细（无法落地）。</p>
+<p><strong>扩展场景</strong>：报告与 D.1 指标字典对齐，形成"指标→告警→治理→复盘"的年度闭环。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="附录-b--20-道补充实战题体系落地与故障归因"></a>附录 B · 20 道补充实战题（体系落地与故障归因）</h2>
+<div class="md"><blockquote>
+<p>用法：每题给<strong>现象</strong>，反推「哪一层、根因、判据、修复」。限时 90 秒/题，答案含 1 条判据 + 1 条修复。</p>
+</blockquote></div>
+<details class="q" id="b-q01-repository-落地后-ui-里仍有直接网络请求"><summary><span class="qt">B-Q01. Repository 落地后 UI 里仍有直接网络请求？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>现象：全局搜索发现 UI/ViewModel 直接持有 <code>api</code>/<code>dao</code>。</li>
+<li>根因：老代码未迁移 + 无架构门禁；Repository 成了"可选项"。</li>
+<li>判据：静态扫描（Detekt/ktlint 自定义规则）UI 层禁止 import data source。</li>
+<li>修复：加架构测试（ArchUnit 类），CI 阻断；存量按模块分批迁移。</li>
+</ul></div></details>
+<details class="q" id="b-q02-离线队列重启后重复上传"><summary><span class="qt">B-Q02. 离线队列重启后重复上传？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>现象：App 重启后同一条笔记被上传两次。</li>
+<li>根因：oplog 在内存/重试时重新生成 opId，服务端幂等失效。</li>
+<li>判据：服务端按 opId 去重记录；客户端 oplog 表是否有稳定 opId。</li>
+<li>修复：opId 生成后持久化、重试复用；服务端 SETNX 幂等。</li>
+</ul></div></details>
+<details class="q" id="b-q03-401-刷新死循环"><summary><span class="qt">B-Q03. 401 刷新死循环？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>现象：登录态过期后无限刷新/请求风暴。</li>
+<li>根因：刷新请求走了同一个 AuthInterceptor（刷新接口 401 又触发刷新）。</li>
+<li>判据：日志里 refresh 调用次数随时间线性增长；刷新 URL 在拦截器白名单里缺失。</li>
+<li>修复：刷新走独立通道（不进拦截器）；刷新 401 → 直接登出。</li>
+</ul></div></details>
+<details class="q" id="b-q04-swr-缓存返回旧数据被投诉"><summary><span class="qt">B-Q04. SWR 缓存返回旧数据被投诉？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D2</code> <code>L2</code></p>
+<ul>
+<li>现象：用户看到"昨天的数据"，下拉刷新后才更新。</li>
+<li>根因：<code>staleWhileRevalidate</code> 无条件先返回旧值，且后台刷新失败未提示。</li>
+<li>判据：响应里 <code>fetchedAt</code> 陈旧度 &gt; 容忍阈值仍展示；刷新失败无"数据可能过期"标识。</li>
+<li>修复：陈旧度超阈值强制走网络（或阻塞刷新）；UI 展示"上次更新"。</li>
+</ul></div></details>
+<details class="q" id="b-q05-分阶段耗时发现某运营商-dns-很慢"><summary><span class="qt">B-Q05. 分阶段耗时发现某运营商 DNS 很慢？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L2</code></p>
+<ul>
+<li>现象：<code>dns_p90</code> 在某运营商 &gt;500ms，成功率高但慢。</li>
+<li>根因：LocalDNS 递归慢/被劫持；未接 HTTPDNS。</li>
+<li>判据：按运营商分组 <code>dns_p90</code> 排序；接入 HTTPDNS 后对比同一分组。</li>
+<li>修复：HTTPDNS 灰度；IP 级失败摘除；LocalDNS 仅兜底。</li>
+</ul></div></details>
+<details class="q" id="b-q06-httpdns-灰度后-tls-失败率上升"><summary><span class="qt">B-Q06. HTTPDNS 灰度后 TLS 失败率上升？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>现象：IP 直连后 <code>SSLHandshakeException</code> 增加。</li>
+<li>根因：手动改 URL 为 IP 丢 SNI，或证书 SAN 不含该域名/节点证书链不全。</li>
+<li>判据：<code>openssl s_client -connect ip:443 -servername domain</code> 看 SAN；失败按 IP 维度聚合。</li>
+<li>修复：自定义 <code>Dns</code> 接口（保留域名/SNI）；节点证书校验；坏 IP 摘除。</li>
+</ul></div></details>
+<details class="q" id="b-q07-迁移灰度失败率-05要不要继续放量"><summary><span class="qt">B-Q07. 迁移灰度失败率 0.5%，要不要继续放量？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L2</code></p>
+<ul>
+<li>现象：1% 灰度下迁移失败率 0.5%（约每 200 用户 1 个）。</li>
+<li>根因：可能集中在某机型/旧版本/大库用户（长尾）。</li>
+<li>判据：失败率按机型/库大小/版本分组；0.5% 对应绝对用户数是否可接受（含数据损失）。</li>
+<li>修复：先归因分组，修完再放量；恢复备份路径先验证可用。</li>
+</ul></div></details>
+<details class="q" id="b-q08-游标分页导致漏数据重复"><summary><span class="qt">B-Q08. 游标分页导致漏数据/重复？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>现象：无限滚动偶尔重复项或跳项。</li>
+<li>根因：游标字段非唯一（同 ts 多条）或排序方向与游标比较不一致。</li>
+<li>判据：<code>(ts, id)</code> 复合游标；检查 SQL 的 <code>WHERE id &lt; ?</code> 与 <code>ORDER BY id DESC</code> 一致。</li>
+<li>修复：用唯一且有序的复合游标；服务端保证排序稳定（含 tie-breaker）。</li>
+</ul></div></details>
+<details class="q" id="b-q09-fts5-中文搜索搜不到"><summary><span class="qt">B-Q09. FTS5 中文搜索搜不到？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>现象：搜"存储"无结果，搜英文正常。</li>
+<li>根因：默认 <code>unicode61</code> 按空白切词，中文无空白 → 整句成一个 token。</li>
+<li>判据：<code>SELECT * FROM msg_fts WHERE msg_fts MATCH '存储'</code> 空；<code>INSERT</code> 后 fts 表有数据。</li>
+<li>修复：用 trigram tokenizer 或预分词列（jieba）写入；同事务维护触发器。</li>
+</ul></div></details>
+<details class="q" id="b-q10-失效广播后页面仍显示旧数据"><summary><span class="qt">B-Q10. 失效广播后页面仍显示旧数据？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>现象：A 页改了数据，B 页仍展示旧值。</li>
+<li>根因：B 页缓存了数据副本且未订阅失效；或广播只清内存未标磁盘 stale。</li>
+<li>判据：广播订阅者列表是否含 B 页；磁盘缓存是否有 stale 标记。</li>
+<li>修复：所有缓存层订阅失效；回前台按失效时间戳重拉；广播不携带数据。</li>
+</ul></div></details>
+<details class="q" id="b-q11-熔断导致核心接口不可用"><summary><span class="qt">B-Q11. 熔断导致核心接口不可用？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>现象：下游抖动时登录/支付直接失败。</li>
+<li>根因：核心接口用了统一的激进熔断阈值。</li>
+<li>判据：熔断事件按接口统计；核心接口熔断时长与用户投诉量对照。</li>
+<li>修复：核心接口阈值更宽松（宁重试不熔断）；熔断期降级读缓存/默认值。</li>
+</ul></div></details>
+<details class="q" id="b-q12-上传队列并发写明同一文件损坏"><summary><span class="qt">B-Q12. 上传队列并发写明同一文件损坏？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>现象：大文件上传后服务端校验哈希失败。</li>
+<li>根因：多分片并发写同一临时文件（偏移错乱）或分片号重复。</li>
+<li>判据：分片状态表的分片序号唯一性；临时文件按 <code>partIndex</code> 独立命名。</li>
+<li>修复：每分片独立临时文件（或随机写偏移）；合并时按序拼接。</li>
+</ul></div></details>
+<details class="q" id="b-q13-契约测试通过但线上仍崩"><summary><span class="qt">B-Q13. 契约测试通过但线上仍崩？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>现象：CI 契约测试绿，线上老版本解析崩溃。</li>
+<li>根因：契约测试跑的是最新解析器而非"最老支持版本"；或覆盖接口不全。</li>
+<li>判据：契约测试是否用 <code>v_min</code> 模型；核心接口清单覆盖率。</li>
+<li>修复：CI 用最老版本解析器跑当前响应；覆盖所有核心接口。</li>
+</ul></div></details>
+<details class="q" id="b-q14-启动期慢查询拖慢首屏"><summary><span class="qt">B-Q14. 启动期慢查询拖慢首屏？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L2</code></p>
+<ul>
+<li>现象：冷启动 P90 从 800ms 涨到 3s。</li>
+<li>根因：新增启动期查询无索引 / 大表迁移在 <code>onCreate</code>。</li>
+<li>判据：分段计时定位到"首查询"或"迁移"阶段；同机型前后 diff。</li>
+<li>修复：加索引；迁移延迟到首屏后；启动只查必要字段。</li>
+</ul></div></details>
+<details class="q" id="b-q15-弱网大文件总失败"><summary><span class="qt">B-Q15. 弱网大文件总失败？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>现象：弱网下 50MB 文件每次都失败。</li>
+<li>根因：<code>callTimeout</code>/总时长超时误杀；读超时按总时长而非"数据间隔"。</li>
+<li>判据：失败日志 <code>read</code> 超时且固定时长；文件越大越易触发。</li>
+<li>修复：读超时按分片间隔；断点续传；<code>callTimeout=0</code> 或按体积动态。</li>
+</ul></div></details>
+<details class="q" id="b-q16-ip-直连成功但-webview-打不开"><summary><span class="qt">B-Q16. IP 直连成功但 WebView 打不开？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>现象：原生接口 IP 直连通，WebView 加载同域名失败。</li>
+<li>根因：WebView 走系统 DNS 与代理，不共享自定义 <code>Dns</code>；或证书/SameSite 问题。</li>
+<li>判据：WebView <code>onReceivedSslError</code> 回调；系统 DNS 解析结果对比 HTTPDNS。</li>
+<li>修复：WebView 不强行 IP 直连；用统一 HTTPDNS 或服务端就近调度。</li>
+</ul></div></details>
+<details class="q" id="b-q17-同步单测通过但线上乱序"><summary><span class="qt">B-Q17. 同步单测通过但线上乱序？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D16</code> <code>L2</code></p>
+<ul>
+<li>现象：测试全绿，线上偶发消息顺序错乱。</li>
+<li>根因：单测用固定顺序投递；线上乱序到达（多连接/重传）未按 seq 排序。</li>
+<li>判据：生产日志中消息 seq 是否非单调；客户端是否按 seq 排序后再渲染。</li>
+<li>修复：客户端以 seq 排序（不依赖到达顺序）；单测加乱序用例。</li>
+</ul></div></details>
+<details class="q" id="b-q18-环境切换后数据串写"><summary><span class="qt">B-Q18. 环境切换后数据串写？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>现象：切到 staging 后看到生产数据。</li>
+<li>根因：只切域名未切数据库文件/缓存前缀。</li>
+<li>判据：不同环境的 db 路径/缓存前缀是否不同；切换后是否清会话。</li>
+<li>修复：环境隔离三层（域名/库/缓存前缀）+ 切换时清登录态。</li>
+</ul></div></details>
+<details class="q" id="b-q19-首屏合并接口后还是慢"><summary><span class="qt">B-Q19. 首屏合并接口后还是慢？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>现象：N 接口合并成 1 个，首屏仍 2s+。</li>
+<li>根因：聚合接口内部串行查多个数据源（服务端串行），或聚合返回超大 payload。</li>
+<li>判据：聚合接口 TTFB 与内部依赖耗时；响应体积是否超基线。</li>
+<li>修复：服务端内部并行 + 字段裁剪；只合并稳定结构。</li>
+</ul></div></details>
+<details class="q" id="b-q20-cookie-同步偶发未登录"><summary><span class="qt">B-Q20. Cookie 同步偶发未登录？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>现象：WebView 打开偶尔显示未登录（重试又好了）。</li>
+<li>根因：iOS <code>setCookie</code> 异步未等回调就 <code>loadUrl</code>；或只单向同步。</li>
+<li>判据：加载前 Cookie 是否已存在（<code>getCookie</code> 断言）；失败率是否集中在首次加载。</li>
+<li>修复：等回调再加载；双向同步；退出登录清两处。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="附录-c--治理速查卡"></a>附录 C · 治理速查卡</h2>
+<details class="q" id="c1-关键参数与阈值"><summary><span class="qt">C.1 关键参数与阈值</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>建议值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>重试次数</td>
+<td>3 次，指数退避+抖动</td>
+<td>只对幂等；抖动防惊群</td>
+</tr>
+<tr>
+<td>熔断窗口</td>
+<td>30s 失败率 &gt;50% 或连续 &gt;5</td>
+<td>核心接口阈值放宽</td>
+</tr>
+<tr>
+<td>半开试探</td>
+<td>30s 后放行 1~5 个</td>
+<td>成功则闭合</td>
+</tr>
+<tr>
+<td>页面预算</td>
+<td>3~5s</td>
+<td>按页面体验定</td>
+</tr>
+<tr>
+<td>分片大小</td>
+<td>5MB（弱网可降）</td>
+<td>断点粒度 vs 请求数</td>
+</tr>
+<tr>
+<td>上传并发</td>
+<td>3</td>
+<td>带宽/服务端压力平衡</td>
+</tr>
+<tr>
+<td>缓存 TTL</td>
+<td>30s~5min（业务定）</td>
+<td>金额/库存不缓存</td>
+</tr>
+<tr>
+<td>弱网分档</td>
+<td>RTT 200/500/1000ms</td>
+<td>好/中/弱</td>
+</tr>
+<tr>
+<td>灰度比例</td>
+<td>1%→10%→50%→100%</td>
+<td>每档 24~48h</td>
+</tr>
+<tr>
+<td>告警 P0</td>
+<td>成功率 &lt;90% 持续 5min</td>
+<td>电话值班</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-落地检查清单"><summary><span class="qt">C.2 落地检查清单</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>[ ] Repository 是唯一数据入口，UI 不直接依赖 DataSource</li>
+<li>[ ] 离线写：本地写 + oplog 同事务，pending 排除清理</li>
+<li>[ ] 401 刷新：单飞 + 独立通道 + 重放一次</li>
+<li>[ ] 缓存：按接口声明策略，写后失效而非更新</li>
+<li>[ ] 分阶段耗时：DNS/TCP/TLS/TTFB 上报，错误 100%</li>
+<li>[ ] HTTPDNS：自定义 Dns 保 SNI，失败摘除，LocalDNS 兜底</li>
+<li>[ ] 迁移：备份 + 灰度 + 失败恢复 + 全版本链 CI</li>
+<li>[ ] 分页：游标（唯一有序复合键），大 OFFSET 限流</li>
+<li>[ ] 搜索：FTS5 + 中文分词 + 触发器同事务</li>
+<li>[ ] 失效：广播总线只通知不携带数据</li>
+<li>[ ] 熔断：按接口分级，核心接口宁重试不熔断</li>
+<li>[ ] 上传：分片状态持久化，取消中断在途</li>
+<li>[ ] 兼容：最老版本解析器契约测试</li>
+<li>[ ] 观测：DAO 计时 + 分阶段基线分开启动/运行</li>
+<li>[ ] 弱网：读超时按分片间隔，断点续传</li>
+<li>[ ] 环境：域名/库/缓存前缀三层隔离</li>
+<li>[ ] 首屏：并行 + 合并 + 预连接，看最慢接口</li>
+<li>[ ] 灰度：远程开关 + 一键关闭 + 决策留档</li>
+<li>[ ] 告警：分级 + 可行动 + 合并风暴 + 转化率复盘</li>
+</ul></div></details>
+<details class="q" id="c3-双端能力对照"><summary><span class="qt">C.3 双端能力对照</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>Android</th>
+<th>iOS</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>数据层</td>
+<td>Room + Flow</td>
+<td>Core Data + Combine</td>
+</tr>
+<tr>
+<td>后台任务</td>
+<td>WorkManager</td>
+<td>BGTaskScheduler</td>
+</tr>
+<tr>
+<td>分阶段耗时</td>
+<td>OkHttp EventListener</td>
+<td>URLSessionTaskMetrics</td>
+</tr>
+<tr>
+<td>自定义 DNS</td>
+<td>OkHttp <code>Dns</code></td>
+<td><code>URLSession</code> 不支持（需 NWConnection/自建）</td>
+</tr>
+<tr>
+<td>Cookie</td>
+<td>CookieManager</td>
+<td>WKHTTPCookieStore</td>
+</tr>
+<tr>
+<td>备份排除</td>
+<td>dataExtractionRules</td>
+<td>isExcludedFromBackup</td>
+</tr>
+<tr>
+<td>多环境</td>
+<td>BuildConfig + Debug 面板</td>
+<td>xcconfig + Debug 面板</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="附录-d--白板模板术语索引与二刷路径"></a>附录 D · 白板模板、术语索引与二刷路径</h2>
+<details class="q" id="d1-中级白板模板120-秒"><summary><span class="qt">D.1 中级白板模板（120 秒）</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 定性分层（15s）：存储工程 / 网络工程 / 线上治理
+② 画链路（25s）：UI → Repository → Local/Remote → 治理看板，标出事务/缓存/失效点
+③ 给判据（25s）：一条命令/指标/日志，说明&quot;凭什么这么判断&quot;
+④ 给方案（30s）：2~3 个动作按 ROI 排序，点明治本 vs 止血
+⑤ 给度量（15s）：修复前后对比指标 + 阈值
+⑥ 主动给边界（10s）：何时不成立（多进程/后台/弱网/版本覆盖）
+</code></pre></div></details>
+<details class="q" id="d2-术语索引30-条"><summary><span class="qt">D.2 术语索引（30 条）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>一句话</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Repository</td>
+<td>唯一数据入口，事务边界在此</td>
+</tr>
+<tr>
+<td>write-through</td>
+<td>本地写成功即更新本地，同步只传播</td>
+</tr>
+<tr>
+<td>oplog</td>
+<td>持久化离线写队列</td>
+</tr>
+<tr>
+<td>pending/synced/failed</td>
+<td>离线写状态机</td>
+</tr>
+<tr>
+<td>单飞刷新</td>
+<td>并发 401 只刷新一次</td>
+</tr>
+<tr>
+<td>SWR</td>
+<td>先返回旧值 + 后台刷新</td>
+</tr>
+<tr>
+<td>写后失效</td>
+<td>比写后更新更稳（无时序竞争）</td>
+</tr>
+<tr>
+<td>HTTPDNS</td>
+<td>绕过 LocalDNS，自定义 Dns 保 SNI</td>
+</tr>
+<tr>
+<td>失败摘除</td>
+<td>IP 连续失败进冷却</td>
+</tr>
+<tr>
+<td>迁移灰度</td>
+<td>1% 开关 + 备份 + 恢复</td>
+</tr>
+<tr>
+<td>游标分页</td>
+<td>唯一有序复合键推进</td>
+</tr>
+<tr>
+<td>FTS5</td>
+<td>全文索引虚拟表，<code>content=</code> 外部内容</td>
+</tr>
+<tr>
+<td>bm25</td>
+<td>FTS5 相关度排序</td>
+</tr>
+<tr>
+<td>失效总线</td>
+<td>只通知"脏了"，不携带数据</td>
+</tr>
+<tr>
+<td>重试幂等</td>
+<td>只重试幂等请求</td>
+</tr>
+<tr>
+<td>熔断三态</td>
+<td>CLOSED/OPEN/HALF_OPEN</td>
+</tr>
+<tr>
+<td>分片状态持久化</td>
+<td>断点续传基础</td>
+</tr>
+<tr>
+<td>契约测试</td>
+<td>最老版本解析器跑当前接口</td>
+</tr>
+<tr>
+<td>分阶段耗时</td>
+<td>DNS/TCP/TLS/TTFB</td>
+</tr>
+<tr>
+<td>页面预算</td>
+<td>deadline 向下传递</td>
+</tr>
+<tr>
+<td>分批拷贝+原子切换</td>
+<td>大表在线重建</td>
+</tr>
+<tr>
+<td>远程开关</td>
+<td>灰度止损命线</td>
+</tr>
+<tr>
+<td>告警转化率</td>
+<td>告警有效性的核心指标</td>
+</tr>
+<tr>
+<td>死信</td>
+<td>超次失败，不阻塞队列</td>
+</tr>
+<tr>
+<td>水位线</td>
+<td>增量同步位点</td>
+</tr>
+<tr>
+<td>对账</td>
+<td>计数/抽样/哈希三级</td>
+</tr>
+<tr>
+<td>DataSource</td>
+<td>本地/远端数据源</td>
+</tr>
+<tr>
+<td>三层隔离</td>
+<td>域名/库/缓存前缀</td>
+</tr>
+<tr>
+<td>健康度报告</td>
+<td>基线+闭环+行动项</td>
+</tr>
+<tr>
+<td>决策留档</td>
+<td>灰度决策可复盘</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d3-二刷路径与达标清单"><summary><span class="qt">D.3 二刷路径与达标清单</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>天</th>
+<th>范围</th>
+<th>动作</th>
+<th>达标判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>D1</td>
+<td>Q01-Q10 + A.1</td>
+<td>落 Repository/离线写/401/缓存</td>
+<td>手敲四段核心代码</td>
+</tr>
+<tr>
+<td>D2</td>
+<td>Q11-Q20 + A.2</td>
+<td>配重试熔断/上传队列/HTTPDNS</td>
+<td>六类故障能归因</td>
+</tr>
+<tr>
+<td>D3</td>
+<td>Q21-Q30 + A.3</td>
+<td>迁移灰度/预算/告警演练</td>
+<td>能报出阈值与判据</td>
+</tr>
+<tr>
+<td>D4</td>
+<td>B + C</td>
+<td>20 题限时自测 + 检查清单</td>
+<td>≥16/20</td>
+</tr>
+<tr>
+<td>D5</td>
+<td>D</td>
+<td>用 D.1 模板讲 5 道随机题</td>
+<td>120 秒不卡壳</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>[ ] 能默画 Repository 数据流与事务边界。</li>
+<li>[ ] 能说清 401 单飞、重试幂等、熔断分级的区别。</li>
+<li>[ ] 能报出 C.1 中至少 8 个参数阈值。</li>
+<li>[ ] 附录 B 的 20 题 ≥16/20，含判据 + 修复。</li>
+<li>[ ] 能用"备份-恢复"验证迁移灰度可用。</li>
+<li>[ ] 能给出"页面预算 vs 固定超时"的取舍。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>分区</th>
+<th>题号</th>
+<th>掌握度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>存储工程</td>
+<td>Q01-Q10</td>
+<td></td>
+</tr>
+<tr>
+<td>网络工程</td>
+<td>Q11-Q20</td>
+<td></td>
+</tr>
+<tr>
+<td>线上治理</td>
+<td>Q21-Q30</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s3-d16-f01.html">01_存储网络_初级</a> · <a href="s3-d16-f03.html">03_存储网络_高级</a> · <a href="s3-d16-f01-2.html">综合文件</a> · <a href="s1-d16-f02.html">基础题库</a> · <a href="s3-dx-f00.html">实战题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s3-d16-f01-2.html"><i>上一篇</i><b>存储网络 综合</b></a><a class="home" href="../s3/index.html">目录</a><a href="s3-d16-f03.html" class="nx"><i>下一篇</i><b>存储网络 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>
