@@ -1,0 +1,1877 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>计算机基础面试题库 · 源码 · L2 中级（2 ~ 5 年） · 源码题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s4/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">计算机基础 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s4-d06-f01.html">初级</a><a href="s4-d06-f01-2.html">综合</a><a href="s4-d06-f03.html">高级</a></div>
+<h1 class="pt">计算机基础面试题库 · 源码 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">源码题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 目标岗位：客户端中高级 / 基础架构<br>
+<strong>考察重点：</strong> 分配器内部、内核网络收发路径、TLS 库实现、并发原语源码、文件系统结构——能讲"代码怎么组织的"<br>
+<strong>配套：</strong> <a href="s4-d06-f01.html">L1 初级</a> ｜ <a href="s4-d06-f03.html">L3 高级</a> ｜ <a href="s1-d06-f02.html">基础题库 L2</a> ｜ <a href="s4-d06-f01-2.html">综合版</a></p>
+<p><strong>附录：</strong> A 30 题源码坐标 ｜ B 关键函数协作 ｜ C 五个代码库导览 ｜ D 自测评分 ｜ E 十个易错点 ｜ F 一页速记</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 13 节 / 72 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、内存分配器</span><i>7</i></a><a href="#s3"><span>二、内核网络路径</span><i>7</i></a><a href="#s4"><span>三、TLS 与加密库</span><i>6</i></a><a href="#s5"><span>四、并发与运行时源码</span><i>7</i></a><a href="#s6"><span>五、文件与存储</span><i>3</i></a><a href="#s7"><span>自查表</span></a><a href="#s8"><span>附录 A. 逐题源码坐标（30 题）</span><i>30</i></a><a href="#s9"><span>附录 B. 关键函数签名与协作关系</span><i>5</i></a><a href="#s10"><span>附录 C. 五个代码库的目录导览</span><i>5</i></a><a href="#s11"><span>附录 D. 自测与评分</span><i>2</i></a><a href="#s12"><span>附录 E. 十个易错点（源码层）</span></a><a href="#s13"><span>附录 F. 一页速记</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档判据：给出关键结构/函数名与协作关系（<code>sk_buff</code>、<code>ep_poll_callback</code>、<code>X509_verify_cert</code>、AQS 的 CLH 队列）</li>
+<li>与基础题库 L2 的分工：基础题库讲"epoll 的 LT/ET 行为"，本档讲"epitem 怎么挂入就绪链表"</li>
+<li>通过线：30 题答对 21 题（70%），至少 5 题能画出结构协作图</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一内存分配器"></a>一、内存分配器</h2>
+<details class="q" id="ptmalloc-的-arenabin-是怎么组织的"><summary><span class="qn">Q01</span><span class="qt">ptmalloc 的 arena/bin 是怎么组织的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>arena：分配区（主 arena 用 heap，非主 arena 用 mmap 出的 sub-heap）；每线程绑一个 arena，减少锁竞争（默认 arena 数 ≈ 8 × 核数）</li>
+<li>bin 分类：fastbin（≤128B 单链表，不合并）、small bin（&lt;512KB 双向链表，FIFO）、large bin（带 fd_nextsize 排序）、unsorted bin（刚释放的先放这里，malloc 时优先撞它）</li>
+<li>top chunk：arena 顶部的"原始大块"，不够用时 brk/mmap 扩展</li>
+<li>malloc 路径：tcache → fastbin → smallbin → unsorted 合并/分配 → largebin → top chunk 分裂</li>
+<li>free 路径：tcache → fastbin → 相邻空闲则合并（unlink）→ unsorted</li>
+</ol>
+<blockquote>
+<p>追问：为什么刚 free 的块先进 unsorted bin？—— 利用空间局部性：刚释放的内存大概率马上要用，下次 malloc 先查 unsorted 直接命中，跳过复杂路径。</p>
+</blockquote></div></details>
+<details class="q" id="tcmalloc-的-pageheapspan-设计"><summary><span class="qn">Q02</span><span class="qt">tcmalloc 的 PageHeap/Span 设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>三层：ThreadCache（每线程 free list）→ CentralCache（每 size class 一个，带锁）→ PageHeap（按页管理）</li>
+<li>Span：连续 N 个页的区段，带双向链表——PageHeap 按 span 大小分桶（红黑树索引）</li>
+<li>size class：小对象（≤256KB）约 80 档，分配 O(1)；对象挂自己的 Span 记录（页号反查）</li>
+<li>回收：ThreadCache 满 → 批量归还 CentralCache → Span 全空闲 → 归还 PageHeap → 可 munmap</li>
+<li>附属能力：heap profile（采样分配栈）、内存上限控制</li>
+</ol>
+<blockquote>
+<p>追问：为什么"页号反查对象大小"是 tcmalloc 的关键技巧？—— free 只有指针；tcmalloc 用页号查 radix 树得到所属 Span 与 size class，O(1) 完成反查——无需在对象前放头部（省内存且避免越界破坏元数据）。</p>
+</blockquote></div></details>
+<details class="q" id="jemalloc-的-size-class-与-arena-组织"><summary><span class="qn">Q03</span><span class="qt">jemalloc 的 size class 与 arena 组织？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>arena 数按 CPU 核数（默认 4 × 核）；每 arena 下分 bins（每 size class 一个）</li>
+<li>size class 分三段：small（3B~14KB，按间隔细分）、large（页级）、huge（独立映射）</li>
+<li>extent/run：内存区段管理，用红黑树组织空闲 extent，分配时按 best-fit 找</li>
+<li>tcache 与 ptmalloc/tcmalloc 同思想：每线程缓存 freed chunk，超额归还</li>
+<li>特点：碎片率控制好（最佳适配思想）、支持显式 arena 选择（<code>MALLOCX_ARENA</code>）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 jemalloc 在"多线程高分配频率"下比 ptmalloc 稳？—— ptmalloc 的 arena 锁争用随线程数上升明显；jemalloc 的 per-arena bins + tcache 把大多数操作留在无锁线程本地。</p>
+</blockquote></div></details>
+<details class="q" id="堆不够用时怎么扩top-chunk-的处理"><summary><span class="qn">Q04</span><span class="qt">堆不够用时怎么扩？top chunk 的处理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>小扩展：top chunk 不足 → <code>brk</code>/<code>sbrk</code> 上移堆顶（ptmalloc 主 arena）</li>
+<li>大扩展：直接 <code>mmap</code> 独立映射（阈值 MMAP_THRESHOLD，默认 128KB，动态自适应调整）</li>
+<li>top chunk 被拆分：请求 size 从 top 头部切一块，剩余继续做 top</li>
+<li>mmap 块 free 即 munmap 整体归还（无碎片积累）；brk 块只能等堆顶收缩才归还</li>
+<li>动态阈值：连续释放 mmap 块后阈值自动上调（避免反复 mmap/unmap 抖动）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 mmap 阈值要"动态调整"而不是固定？—— 固定阈值下，介于阈值边缘的反复分配会不断 mmap/unmap（每次缺页+清零）；动态上调让这类分配留在堆里复用。</p>
+</blockquote></div></details>
+<details class="q" id="伙伴系统的分裂与合并细节"><summary><span class="qn">Q05</span><span class="qt">伙伴系统的分裂与合并细节？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>分裂：请求 order-k 块，空闲链没有 → 取 order-k+1 块对半分裂（每级链表各挂一块）直到合适</li>
+<li>合并：释放 order-k 块时计算伙伴地址（地址 XOR 块大小），伙伴也空闲 → 双双出链，合并成 order-k+1 上挂</li>
+<li>最多合并到 MAX_ORDER（10/11），每级一个 free_area 链表（Linux <code>zone-&gt;free_area[]</code>）</li>
+<li>复杂度：分配/释放 O(log MAX_ORDER)</li>
+<li>内部碎片：请求落在 2 的幂档位，最多浪费近一半——所以大块给伙伴、小块给 slab</li>
+</ol>
+<blockquote>
+<p>追问：为什么"XOR 得伙伴地址"成立？—— 伙伴块只差最低的 order 位；<code>addr XOR (1 &lt;&lt; order)</code> 就是翻转该位得到邻居——位运算 O(1) 定位伙伴是整个设计的点睛之笔。</p>
+</blockquote></div></details>
+<details class="q" id="slub-的-per-cpu-结构为什么快"><summary><span class="qn">Q06</span><span class="qt">SLUB 的 per-cpu 结构为什么快？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>每 CPU 一个 active slab + freelist 指针：本 CPU 分配 = freelist 取下一个对象（一条指令级操作，无锁）</li>
+<li>freelist 直接内嵌在空闲对象里（free pointer 存对象头几个字节或独立数组）</li>
+<li>CPU 分配完本 slab → 取 per-cpu partial / node partial 的半满 slab 替换</li>
+<li>对象着色（cache coloring）：不同 slab 的对象起始地址错开，减少缓存行冲突</li>
+<li>对比 SLAB：SLUB 砍掉了复杂的队列结构，代码量减半、多核扩展性更好</li>
+</ol>
+<blockquote>
+<p>追问：为什么 per-cpu 缓存比 per-thread 更合适内核？—— 内核无法保证用户线程不迁移；per-cpu 数据绑定在当前 CPU（本地变量访问零锁），迁移线程自然换缓存，与硬件缓存局部性天然一致。</p>
+</blockquote></div></details>
+<details class="q" id="jvm-的写屏障与卡表是怎么实现的"><summary><span class="qn">Q07</span><span class="qt">JVM 的写屏障与卡表是怎么实现的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>卡表（Card Table）：老年代按 512B 卡页划分的字节数组；老年代引用新生代 → 对应卡片标脏（0）</li>
+<li>写屏障：编译器在所有引用赋值后插入的代码（如 <code>card_table[addr &gt;&gt; 9] = 0</code>）——一次移位一次写</li>
+<li>作用：Minor GC 只扫脏卡，不用遍历整个老年代找跨代引用</li>
+<li>G1 的演进：Remembered Set 更精细（per-region），配合 SATB/增量更新两套并发标记屏障</li>
+<li>成本：写屏障是常驻开销（每次引用赋值多几条指令），换来 GC 停顿大幅缩短</li>
+</ol>
+<blockquote>
+<p>追问：为什么写屏障放在"赋值之后"也要覆盖"赋值之前"的情况？—— 并发标记期间，引用从"指向存活对象"变为"指向新对象"，旧指向若不记录会被误回收；SATB 在删引用前快照，增量更新在新引用建立时记录——两套屏障防的是不同方向的漏标。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二内核网络路径"></a>二、内核网络路径</h2>
+<details class="q" id="网卡收包到-socket-的内核路径"><summary><span class="qn">Q08</span><span class="qt">网卡收包到 socket 的内核路径？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>硬中断：网卡 DMA 数据到 ring buffer → 触发 IRQ → 驱动仅做"记录 + 关中断"（NAPI：poll 模式）</li>
+<li>软中断（NET_RX_SOFTIRQ）：<code>net_rx_action</code> → 驱动 poll 函数批量收包 → 每包构造 <code>sk_buff</code> → <code>netif_receive_skb</code></li>
+<li>协议栈分发：<code>ip_rcv</code> → 路由查找 → <code>tcp_v4_rcv</code> → 查 socket（hash 表）→ 数据放入接收队列 → 唤醒等待进程</li>
+<li>多队列网卡：RSS 把流量散到多核的队列，软中断并行处理（避免单核瓶颈）</li>
+<li>观测：<code>/proc/net/softnet_stat</code> 的 dropped、<code>mpstat -P ALL</code> 看 %soft 分布</li>
+</ol>
+<blockquote>
+<p>追问：为什么中断只"记录"就返回？—— 高 PPS 下每包一个硬中断的上下文切换成本爆炸；NAPI 让内核"一次中断后批量轮询"，把中断成本摊到一批包上。</p>
+</blockquote></div></details>
+<details class="q" id="sk_buff-的结构设计"><summary><span class="qn">Q09</span><span class="qt">sk_buff 的结构设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>双指针窗口：head（缓冲区起点）/ data（当前读写位置）/ tail / end——协议栈逐层剥离/添加头部时只动 data 指针，不搬数据</li>
+<li>每层可用独立空间：预留 headroom 供协议头添加（skb_push）、tailroom 供尾部添加</li>
+<li>共享与克隆：<code>skb_clone</code> 共享数据区（只复制描述符）、frag list/paged data 支持零拷贝大包</li>
+<li>元数据：协议类型、传输层偏移、时间戳、路由缓存引用</li>
+<li>管理：kmemcache 分配、 <code>skb_release</code> 引用计数释放</li>
+</ol>
+<blockquote>
+<p>追问：为什么"headroom 预留"是收发路径的关键设计？—— 每层协议要往前面加头（以太网/IP/TCP），预先留空间让加头变成移动指针；没有它每层都要重新分配+拷贝，性能崩塌。</p>
+</blockquote></div></details>
+<details class="q" id="epoll_wait-的就绪链表是怎么维护的"><summary><span class="qn">Q10</span><span class="qt">epoll_wait 的就绪链表是怎么维护的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>注册回调：<code>epoll_ctl(ADD)</code> 时在 fd 的等待队列上挂 <code>ep_poll_callback</code></li>
+<li>就绪路径：fd 事件发生（如数据到达）→ 驱动调用 <code>wake_up</code> → <code>ep_poll_callback</code> → 把 epitem 挂入 eventpoll 的 rdllist → 唤醒 epoll_wait 的等待者</li>
+<li><code>epoll_wait</code>：rdllist 非空 → 取出事件（最多 maxevents）拷到用户态；空则挂起等待</li>
+<li>LT：事件处理完若条件仍满足，回调再次把 epitem 挂回 rdllist；ET：只在状态翻转时挂一次（epitem 的 EVEN/事件位标记）</li>
+<li>递归风险：epoll fd 也可以被别的 epoll 监听，内核做深度限制防循环</li>
+</ol>
+<blockquote>
+<p>追问：为什么 LT "重复通知"的实现是"再挂回 rdllist"？—— 事件消费后内核重新检查条件（如接收缓冲还有数据），条件仍满足就把 epitem 重新入链——所以应用没读完会一直收到通知；ET 则依赖状态变化，读完 EAGAIN 才不会永远沉默。</p>
+</blockquote></div></details>
+<details class="q" id="socket-缓冲区与-so_rcvbuf-的实现"><summary><span class="qn">Q11</span><span class="qt">socket 缓冲区与 SO_RCVBUF 的实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>sk-&gt;sk_rmem_alloc/sk_wmem_alloc</code> 记录已用字节；<code>sk_rcvbuf/sk_sndbuf</code> 是上限（系统默认 net.core.rmem_default）</li>
+<li>接收：数据到达入 <code>sk_receive_queue</code>；rmem_alloc 超限 → 丢弃新包（TCP 会借此做流量控制，UDP 直接丢）</li>
+<li>SO_RCVBUF 设置的是"翻倍后"的值（内核 ×2 补偿元数据开销），且受 rmem_max 限制</li>
+<li>自动调节：tcp_moderate_rcvbuf 开启时按 BDP 自动增长接收缓冲</li>
+<li>观测：<code>ss -tnm</code> 看 skmem 的分配明细（r/w 内存）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"UDP 接收缓冲满"直接丢包而 TCP 不会丢？—— TCP 有重传与窗口机制兜底；UDP 无状态，缓冲满只能丢——所以实时流媒体要自己设计"丢帧策略"而不是指望内核缓冲。</p>
+</blockquote></div></details>
+<details class="q" id="tcp-重传队列rtx怎么组织"><summary><span class="qn">Q12</span><span class="qt">TCP 重传队列（rtx）怎么组织？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>发送 skb 挂在 <code>sk_write_queue</code>/rtx 链表，每个 skb 记录 seq/end_seq、发送时间、重传次数</li>
+<li>收到 ACK（SACK 块）→ 标记已确认段 → 摘除完全确认的 skb</li>
+<li>RTO 定时器：链表头 skb 的发送时间 + RTO 到期 → 重传头部段；tcp_write_timeout 指数退避</li>
+<li>快速重传：3 个重复 ACK → 立即重传"丢失推断段"；RACK（time-based）用时间推断更准</li>
+<li>计数与状态：retransmits 计数、tcp_retransmit_skb 是观测重传的统一入口</li>
+</ol>
+<blockquote>
+<p>追问：为什么"SACK 能减少重传量"？—— 无 SACK 时重传从"第一个未确认"开始整段补发；SACK 明确告知已收区间，只重传真正的洞——弱网下流量差异可达数倍。</p>
+</blockquote></div></details>
+<details class="q" id="accept-队列与-syn-队列的实现"><summary><span class="qn">Q13</span><span class="qt">accept 队列与 SYN 队列的实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>SYN 队列（半连接）：收到 SYN 建 request_sock，回 SYN+ACK，等待最终 ACK</li>
+<li>accept 队列（全连接）：三次握手完成 → 从 SYN 队列移入 <code>icsk_accept_queue</code>；<code>accept()</code> 从这里取</li>
+<li>队列参数：<code>listen(backlog)</code> 实际受 <code>net.core.somaxconn</code> 封顶；<code>tcp_max_syn_backlog</code> 限半连接</li>
+<li>溢出行为：accept 队列满 → 丢弃最终 ACK（对端重传触发重入队）或直接 RST（tcp_abort_on_overflow=1）；SYN 队列满 → 丢 SYN（配合 SYN cookie）</li>
+<li>观测：<code>ss -lnt</code> 的 Recv-Q（当前 accept 队列长度）/Send-Q（backlog）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"accept 队列满"默认不回 RST 而是丢 ACK？—— 丢 ACK 后客户端重传，服务端有机会在下一次完成入队——短暂高峰下是"软失败"；直接 RST 会立刻报错给用户，属于硬拒绝。</p>
+</blockquote></div></details>
+<details class="q" id="sendfile-的内核实现路径"><summary><span class="qn">Q14</span><span class="qt">sendfile 的内核实现路径？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>sendfile(out_fd, in_fd, offset, count)</code>：文件页 → socket，全程内核态</li>
+<li>普通 sendfile：文件 page cache → 拷贝到 socket 关联缓冲 → 协议栈（仍有一次 CPU 拷贝）</li>
+<li>支持 SG-DMA 的网卡：<code>splice</code> 式零拷贝——页引用直接进 sk_buff 分片（skb_fill_page_desc），无 CPU 拷贝</li>
+<li>限制：out_fd 必须是 socket 类；TLS 场景需 kTLS（内核态加密）才能保持零拷贝</li>
+<li>收益量级：省掉"用户态缓冲 + 两次拷贝"，静态文件吞吐提升明显</li>
+</ol>
+<blockquote>
+<p>追问：为什么"HTTPS + sendfile"曾经退化？—— 应用层 TLS 要把数据读到用户态加密再写回——零拷贝被打破；kTLS 把加密下沉内核后才恢复，这就是 CDN 普及 kTLS 的原因。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三tls-与加密库"></a>三、TLS 与加密库</h2>
+<details class="q" id="openssl-握手状态机是怎么组织的"><summary><span class="qn">Q15</span><span class="qt">OpenSSL 握手状态机是怎么组织的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>核心结构：<code>SSL</code> 上下文（SSL_CTX 全局配置 + SSL 单连接状态）+ 状态机（statem：statem_srvr.c/statem_clnt.c）</li>
+<li>状态流转：<code>state_machine()</code> 驱动，每条消息一个 state（如 TLS_ST_SR_CLNT_HELLO）→ 读写回调 → 进入下一 state</li>
+<li>TLS 1.3 重构：握手消息与扩展处理分离（extensions.c 统一解析），server/client 共享扩展逻辑</li>
+<li>错误与重入：非阻塞 BIO 下返回 SSL_ERROR_WANT_READ/WRITE，应用再次调用继续——状态机记录进度</li>
+<li>观测：<code>SSL_state_string</code> / SSL_trace（需开启）看当前状态</li>
+</ol>
+<blockquote>
+<p>追问：为什么握手状态机要支持"重入"而不是一口气跑完？—— 非阻塞 socket 读写随时返回 EAGAIN；状态机保存"做到哪一步"才能下次从断点继续——异步框架（如 Node/OkHttp）复用同一个 SSL 对象的前提。</p>
+</blockquote></div></details>
+<details class="q" id="ecdhe-的共享密钥是怎么算出来并展开的"><summary><span class="qn">Q16</span><span class="qt">ECDHE 的共享密钥是怎么算出来并展开的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>双方交换各自的曲线公钥（X25519/P-256）；各自用自己的私钥 + 对方公钥计算共享点（椭圆曲线乘法）</li>
+<li>共享点经哈希得 premaster secret——线上不传输，中间人算不出（离散对数难题）</li>
+<li>HKDF 展开：<code>HKDF-Extract(salt, ikm)</code> 得 PRK → <code>HKDF-Expand(PRK, info, len)</code> 按用途派生多把密钥（client/server 各自的 traffic key、finished key、导出密钥）</li>
+<li>info 参数绑定了握手上下文（ transcript hash）——防篡改整个握手</li>
+<li>密钥分离：加密方向、MAC、IV 各自独立派生，不共用</li>
+</ol>
+<blockquote>
+<p>追问：为什么用 HKDF 而不是直接用共享密钥加密？—— 直接用：密钥分布不均匀、多用途共用易被关联攻击；HKDF 把不均匀的秘密"蒸馏"成均匀且用途隔离的密钥——KDF 是密码工程的标配。</p>
+</blockquote></div></details>
+<details class="q" id="x509_verify_cert-的证书链是怎么构建的"><summary><span class="qn">Q17</span><span class="qt">X509_verify_cert 的证书链是怎么构建的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>输入：叶子证书 + 服务器额外发的中间证书 + 本地信任库（untrusted 受信链）</li>
+<li>构建链：按 Issuer/Subject 匹配逐级向上找签发者（先查系统信任库，再查连接时附带的链）</li>
+<li>每级验证：签名（用父证书公钥验）、有效期、BasicConstraints（父必须是 CA）、KeyUsage</li>
+<li>到达自签根（在信任库中）为止；找不到父级 → X509_V_ERR_UNABLE_TO_GET_ISSUER</li>
+<li>出口：构建出的完整链 + 校验结果（<code>X509_STORE_CTX_get_error</code>）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"中间证书由服务端发"而不是全在客户端？—— 中间 CA 数量多且会轮换，客户端内置不现实；服务端在握手中把链补全——所以"服务端漏发中间证书"是常见线上故障。</p>
+</blockquote></div></details>
+<details class="q" id="session-ticket-的结构与恢复流程"><summary><span class="qn">Q18</span><span class="qt">Session Ticket 的结构与恢复流程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>NewSessionTicket 消息：服务端把会话状态（主密钥等）用 ticket 加密密钥加密后发给客户端</li>
+<li>客户端下次握手把 ticket 放回 ClientHello 的扩展（session_ticket）——服务端解密恢复会话状态，免公钥运算</li>
+<li>状态不存服务端（无状态恢复）——多机部署友好；对比 session ID 恢复（服务端要存缓存）</li>
+<li>安全：ticket 密钥需轮换（key_name + 多密钥解密支持）；过期时间限制</li>
+<li>TLS 1.3：ticket 还携带 PSK 参数，支持 0-RTT（有重放风险，只允许幂等请求）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 ticket 方案在 CDN 场景是必需的？—— session ID 要求"下次连接到同一台机器"（有状态）；CDN 后端随时换节点，无状态的 ticket 让任意节点都能恢复会话。</p>
+</blockquote></div></details>
+<details class="q" id="aead-加密的-nonce-是怎么构造的"><summary><span class="qn">Q19</span><span class="qt">AEAD 加密的 nonce 是怎么构造的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>TLS 1.2 GCM：显式 nonce（每记录 8B 随机数随记录发送）+ 隐式 IV（握手时约定 4B）拼接</li>
+<li>TLS 1.3：静态 write_iv（握手派生，5B）XOR 序列号（8B 大端）——更简单且保证唯一</li>
+<li>唯一性是命门：同一密钥下 nonce 重用 = 流密码密钥重用（GCM 下可直接恢复明文/伪造）</li>
+<li>序列号单调递增保证 nonce 永不重复；KeyUpdate 换钥重置计数</li>
+<li>实现细节：记录加密时 seq 参与计算但不在线路传输</li>
+</ol>
+<blockquote>
+<p>追问：为什么"nonce 重用"在 GCM 下是灾难？—— GCM 基于 CTR 模式，重用 nonce 意味着相同 keystream 两次异或——攻击者 XOR 两条密文即得两条明文的异或，配合已知结构可直接恢复内容。</p>
+</blockquote></div></details>
+<details class="q" id="boringssl-与-openssl-的差异要点"><summary><span class="qn">Q20</span><span class="qt">BoringSSL 与 OpenSSL 的差异要点？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>来源：Google 从 OpenSSL fork，服务 Chrome/Android；API 大幅裁剪（删掉大量废弃接口）</li>
+<li>安全取舍：默认禁用旧协议与弱算法、代码简化（攻击面缩小）、集成自动 fuzz（oss-fuzz 持续测试）</li>
+<li>平台集成：Android 平台 TLS 库（Conscrypt 底层）、Chromium 网络栈</li>
+<li>行为差异：错误码结构、扩展支持进度（QUIC 相关 API 更前沿）</li>
+<li>工程含义：跨平台 App 用系统库（Apple Secure Transport/Network.framework、Android Conscrypt/BoringSSL）自动获得平台安全更新</li>
+</ol>
+<blockquote>
+<p>追问：为什么移动端推荐"用系统 TLS 库"而不是打包自带的？—— 系统库随 OS 更新自动修补漏洞（CVE 响应快）、省包体；自带库要自己跟 CVE——除非有 Pinning/特殊协议需求才自带。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四并发与运行时源码"></a>四、并发与运行时源码</h2>
+<details class="q" id="futex-的-waitwake-路径"><summary><span class="qn">Q21</span><span class="qt">futex 的 wait/wake 路径？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>futex(uaddr, FUTEX_WAIT, expected, timeout)</code>：用户态先检查 *uaddr == expected（持锁态下判断），不等直接返回 EAGAIN</li>
+<li>WAIT 路径：把当前任务挂入内核按地址哈希的等待队列 → schedule() 让出 CPU</li>
+<li><code>FUTEX_WAKE(n)</code>：从同一地址的等待队列唤醒 n 个任务 → 重新竞争锁</li>
+<li>关键约束：检查与挂起之间必须持哈希桶锁（防"检查通过但对方刚好 WAKE 完"的丢失唤醒）</li>
+<li>pthread_mutex：用户态 CAS 成功 = 快路径零系统调用；失败才进 futex 慢路径</li>
+</ol>
+<blockquote>
+<p>追问：为什么"先检查再挂起"必须原子（持桶锁）？—— 若检查和挂起间锁被释放并 WAKE 了（当时没人等待），挂起者将永远睡眠——丢失唤醒是所有等待/通知机制的核心竞态。</p>
+</blockquote></div></details>
+<details class="q" id="pthread_mutex-的类型与内部实现"><summary><span class="qn">Q22</span><span class="qt">pthread_mutex 的类型与内部实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>类型：<code>PTHREAD_MUTEX_NORMAL</code>（不检死锁/重入）、<code>ERRORCHECK</code>（重入报错）、<code>RECURSIVE</code>（计数重入）、<code>DEFAULT</code></li>
+<li>内核结构：__lock（futex 字）+ owner（持有者 TID）+ spin/cnt 等字段</li>
+<li>加锁路径：CAS __lock（0→1 无竞争）→ 失败自旋几次 → futex_wait 睡眠</li>
+<li>解锁：__lock 递减 → 若有等待者 FUTEX_WAKE</li>
+<li>TID 记录 owner 使内核/工具能诊断：持锁线程死亡可检测（glibc robust mutex）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"持有者线程被杀"默认会死锁？—— __lock 永远停在锁定态，等待者全部睡死；robust mutex 把 owner 写进 futex 字，内核在持有者退出时自动清理并唤醒——解决"线程意外死亡"的锁泄漏。</p>
+</blockquote></div></details>
+<details class="q" id="aqs-的-clh-队列与-state-是怎么协作的"><summary><span class="qn">Q23</span><span class="qt">AQS 的 CLH 队列与 state 是怎么协作的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>AbstractQueuedSynchronizer</code>：<code>state</code>（volatile int，语义由子类定义——ReentrantLock 是重入计数、Semaphore 是许可数、CountDownLatch 是计数）</li>
+<li>队列：变体 CLH 双向队列——节点含 waitStatus、前后指针、线程引用；<code>addWaiter</code> CAS 入尾</li>
+<li>获取：tryAcquire 失败 → 入队 → <code>parkAndCheckInterrupt</code>（LockSupport.park 挂起）</li>
+<li>释放：tryRelease 成功 → <code>unparkSuccessor</code> 唤醒后继节点</li>
+<li>公平/非公平：公平版先查队列有没有前驱，非公平版直接 CAS 抢（吞吐高但可能插队）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 AQS "独占"与"共享"共用一套队列？—— 共享模式只多一个 <code>propagate</code> 传播逻辑（释放时级联唤醒）；队列、state、park/unpark 机制完全复用——一个骨架支撑整个 java.util.concurrent。</p>
+</blockquote></div></details>
+<details class="q" id="concurrenthashmap-的-put-源码路径"><summary><span class="qn">Q24</span><span class="qt">ConcurrentHashMap 的 put 源码路径？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Java 8：无分段锁，Node 数组 + 每桶首节点做锁（<code>synchronized(binHead)</code>）</li>
+<li>put 路径：CAS 初始化表（sizeCtl 控制）→ 桶空则 CAS 放入 → 桶非空则锁桶头 → 遍历/替换/追加 → 超阈值树化</li>
+<li>空桶 CAS 放入无锁；冲突才锁单桶——锁粒度从"段"降到"桶"</li>
+<li>size 统计：<code>baseCount</code> CAS 失败 → 迁移到 CounterCell[]（LongAdder 思想，分片计数）</li>
+<li>扩容：多线程协作迁移（transfer 分配Stride 区间），sizeCtl 高位记录迁移线程数</li>
+</ol>
+<blockquote>
+<p>追问：为什么 size 统计不用全局 volatile 计数？—— 高频增删时全局计数器是所有线程争抢的热点（缓存行乒乓）；LongAdder 式分片把写分散，读时汇总——写多读少场景的标准解法。</p>
+</blockquote></div></details>
+<details class="q" id="kotlin-协程的状态机与-continuation-在字节码里长什么样"><summary><span class="qn">Q25</span><span class="qt">Kotlin 协程的状态机与 Continuation 在字节码里长什么样？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>suspend 函数被编译器改写：多一个 Continuation 参数 + 返回 Object（挂起标记）——CPS 变换</li>
+<li>状态机：挂起点之间是 label；恢复时根据 label 跳到对应分支，局部变量存进生成的状态类字段（类似匿名类捕获）</li>
+<li>suspendCoroutineUninterceptedOrReturn：首次调用直接执行；挂起则返回 COROUTINE_SUSPENDED</li>
+<li>resumeWith(label+)：从挂起点之后继续，状态类字段恢复局部变量</li>
+<li>这就是"无栈协程"：不需要栈拷贝，状态在堆上的对象里</li>
+</ol>
+<blockquote>
+<p>追问：为什么挂起后"局部变量"还能保留？—— 编译器把跨挂起点存活的局部变量提升为状态对象的字段；恢复时从字段读回——代价是这些变量都在堆上（GC 管理）。</p>
+</blockquote></div></details>
+<details class="q" id="libdispatchgcd的队列与线程池结构"><summary><span class="qn">Q26</span><span class="qt">libdispatch（GCD）的队列与线程池结构？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>队列对象（dispatch_queue_t）：串行/并发队列本质是"条目链表 + 目标队列"——队列不绑定线程</li>
+<li>工作线程池：全局线程池按需创建线程（上限受 xpc/QoS 管理），worker 线程从各队列"领任务"</li>
+<li>调度：串行队列保证一次一个 block（队列有"正在执行"标记）；并发队列可多个 block 同时跑</li>
+<li>QoS：队列带优先级，线程池按 QoS 起线程、设置线程调度优先级</li>
+<li>主队列：绑定主线程 + RunLoop（特殊实现，不是线程池的一员）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"队列不等于线程"是理解 GCD 死锁的关键？—— <code>main.sync</code> 死锁不是因为"队列互锁"，而是 sync 把调用者线程（主线程）挂起等待的 block 又被指派回主线程执行——队列与线程解耦后，sync 的"等待+占用"组合才有死锁窗口。</p>
+</blockquote></div></details>
+<details class="q" id="os_unfair_lock-的实现与传统自旋锁差在哪"><summary><span class="qn">Q27</span><span class="qt">os_unfair_lock 的实现与传统自旋锁差在哪？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>内核结构：<code>os_unfair_lock_s</code> 只有 4 字节——os_unfair_lock_op 数据（含持有者 tid、计数、标志位）</li>
+<li>获取：CAS 抢 op → 失败走 <code>os_unfair_lock_lock_wait</code> → 系统调用睡眠（ULOCK_COMPARE_WAIT）</li>
+<li>解锁：CAS 放弃 + 有等待者则 ULOCK_WAKE 唤醒</li>
+<li>与 OSSpinLock 区别：不自旋（或极短自旋），睡眠时让出 CPU——避免优先级反转（低优先级持锁、高优先级自旋等死）</li>
+<li>名字里的 unfair：唤醒是随机的（不保证 FIFO），换取实现简单——高竞争下有"路人插队"问题</li>
+</ol>
+<blockquote>
+<p>追问：为什么 OSSpinLock 被 Apple 官方弃用？—— 自旋等待时线程不被降级，低优先级线程持锁后可能永远得不到调度（优先级反转无解，touchbar 事件曾触发此 bug）；unfair lock 用"睡眠 + 内核调度感知"根治。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五文件与存储"></a>五、文件与存储</h2>
+<details class="q" id="vfs-的-fileinodedentry-三大结构"><summary><span class="qn">Q28</span><span class="qt">VFS 的 file/inode/dentry 三大结构？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>struct file</code>：进程打开文件实例——fd 指向它，含 f_pos（偏移）、f_op（操作表）、权限标志；同一文件多次打开 = 多个 file</li>
+<li><code>struct inode</code>：文件元数据——大小、权限、时间、块指针、nlink 计数；所有打开实例共享</li>
+<li><code>struct dentry</code>：目录项——路径名组件与 inode 的映射，dcache 缓存加速路径解析</li>
+<li>协作：open 走 dentry 链找 inode → 建 file；read/write 操作 file（f_pos 推进）改 inode 数据</li>
+<li>fork 共享 file（共享偏移）；独立 open 独享 file（独立偏移）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"删除文件后写入它的进程不报错"？—— unlink 只删 dentry（目录项）并减 nlink；进程的 file 结构还指着 inode（引用计数未归零），读写照常——直到所有 file 关闭、nlink=0 才释放磁盘块。</p>
+</blockquote></div></details>
+<details class="q" id="ext4-的-extent-与-journal-提交"><summary><span class="qn">Q29</span><span class="qt">ext4 的 extent 与 journal 提交？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>extent（区段）：代替老式间接块——"文件偏移范围 → 物理块范围"的映射（连续块一条记录），大文件元数据大幅缩小</li>
+<li>B+ 树索引 extent（inode 内联 + 独立树）——范围查询高效</li>
+<li>journal（JBD2）：事务模式 <code>data=ordered</code>——先写数据，再写元数据日志，提交时刷日志；崩溃重放日志保证元数据一致</li>
+<li>delayed allocation：写只分配内存页，推迟到 flush 时才决定物理块位置——减少碎片</li>
+<li>观测：<code>dumpe2fs</code>、<code>debugfs</code> 看 extent 映射</li>
+</ol>
+<blockquote>
+<p>追问：为什么 ext4 默认用 ordered 而不是 journal 全数据？—— data=journal 要把所有数据先写日志（双写，性能差）；ordered 只保证"数据先于元数据落盘"——崩溃后文件内容是旧的但结构一致，是性能与安全的平衡点。</p>
+</blockquote></div></details>
+<details class="q" id="sqlite-的-b-tree-页结构与-wal-帧格式"><summary><span class="qn">Q30</span><span class="qt">SQLite 的 B-tree 页结构与 WAL 帧格式？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>数据库 = 按页组织（默认 4KB）；每页头含类型（表叶子/内部、索引叶子/内部）、空闲块链、cell 数</li>
+<li>表 B-tree：内部页存"key → 子页号"，叶子页存完整行记录（含 rowid）；页间用页号链接（不是指针）</li>
+<li>记录格式：header（各列类型串）+ 数据体——类型按 varint 编码，列可变长</li>
+<li>WAL：追加写帧（帧头：页号 + commit 标记 + salt + 校验和 + 页数据）——写新版本页到 WAL，checkpoint 才合回主库</li>
+<li>读路径：查 wal-index（哈希）看页的最新版本在 WAL 还是主库</li>
+</ol>
+<blockquote>
+<p>追问：为什么 WAL 帧要带 salt 与校验和？—— 崩溃可能留下写一半的帧；校验和不符即截断，salt 变化（每次重启）让旧 WAL 帧自动失效——两个机制共同保证"WAL 里的帧要么完整有效要么被忽略"。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q07</td>
+<td>内存分配器</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q08~Q14</td>
+<td>内核网络路径</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q16~Q20</td>
+<td>TLS 与加密库</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q21~Q27</td>
+<td>并发与运行时源码</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q28~Q30</td>
+<td>文件与存储</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-a-逐题源码坐标30-题"></a>附录 A. 逐题源码坐标（30 题）</h2>
+<div class="md"><blockquote>
+<p>L2 与 L1 的差别不在"知不知道结构"，而在"能不能说清结构之间怎么协作"。每条给三件事：<strong>主结构 → 协作对象 → 观测点</strong>。观测点是你证明自己读过的唯一凭据。</p>
+</blockquote></div>
+<details class="q" id="ptmalloc-的-arenabin对应-q01"><summary><span class="qn">A01</span><span class="qt">ptmalloc 的 arena/bin（对应 Q01）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主结构</td>
+<td><code>struct malloc_<wbr>state</code>（别名叫 <code>mstate</code>）：<code>mutex, flags, have_<wbr>fastchunks, bins[NBINS*2-<wbr>2], binmap[4], top, last_<wbr>remainder, next, next_<wbr>free, attached_<wbr>threads</code></td>
+</tr>
+<tr>
+<td>位置</td>
+<td>glibc <code>malloc/<wbr>malloc.<wbr>c</code>（<code>arena_<wbr>get()</code>、<code>_<wbr>int_<wbr>malloc()</code>、<code>_<wbr>int_<wbr>free()</code>）</td>
+</tr>
+<tr>
+<td>分类</td>
+<td><code>fastbins<wbr>Y[NFASTBINS=10]</code>（单链表、不合并）、<code>bins[]</code>（small/large/unsorted 共用，双向链表 + <code>fd_<wbr>nextsize</code>）</td>
+</tr>
+<tr>
+<td>arena 数</td>
+<td><code>narenas_<wbr>limit = NARENAS_<wbr>FROM_<wbr>NCORES(n)</code> = <code>8 × 核数</code>（64 位）</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>malloc_<wbr>stats()</code>、<code>mallinfo2()</code>、<code>MALLOC_<wbr>ARENA_<wbr>MAX</code> 环境变量</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="tcmalloc-的三层对应-q02"><summary><span class="qn">A02</span><span class="qt">tcmalloc 的三层（对应 Q02）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主结构</td>
+<td><code>Thread<wbr>Cache</code>（TLS）→ <code>Central<wbr>Free<wbr>List</code>（每 size class）→ <code>Page<wbr>Heap</code></td>
+</tr>
+<tr>
+<td>Span</td>
+<td><code>struct Span { start, length, objects, refcount, sizeclass, location }</code>；PageHeap 用 <code>Span<wbr>Set</code>（按页数分桶的链表集合）</td>
+</tr>
+<tr>
+<td>元数据</td>
+<td><code>Page<wbr>Map</code> / <code>Radix<wbr>Tree&lt;Span&gt;</code>：页号 → Span，O(1) 反查</td>
+</tr>
+<tr>
+<td>size class</td>
+<td><code>Size<wbr>Map</code>：≤ <code>k<wbr>Max<wbr>Size = 256<wbr>KB</code> 约 88 档；大于走 PageHeap 直接分配</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>Malloc<wbr>Extension:<wbr>:<wbr>Get<wbr>Numeric<wbr>Property("generic.<wbr>current_<wbr>allocated_<wbr>bytes")</code>、heap profile（<code>HEAPPROFILE</code>）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="jemalloc-的-arenaextent对应-q03"><summary><span class="qn">A03</span><span class="qt">jemalloc 的 arena/extent（对应 Q03）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主结构</td>
+<td><code>arena_<wbr>t</code>（含 <code>bins[]</code>、<code>extents</code>、<code>stats</code>）、<code>bin_<wbr>t</code>（<code>slab</code> 链表 + 位图）</td>
+</tr>
+<tr>
+<td>区段</td>
+<td><code>extent_<wbr>t</code>：地址 + 大小 + 状态；空闲 extent 用 <code>extent_<wbr>avail</code>（红黑树/配对堆）组织</td>
+</tr>
+<tr>
+<td>反查</td>
+<td><code>rtree</code>（radix tree）页号 → extent；<code>sz_<wbr>size2index()</code> 大小 → class</td>
+</tr>
+<tr>
+<td>线程缓存</td>
+<td><code>tcache_<wbr>t</code>（<code>ncached_<wbr>max</code>、<code>bins[]</code>、<code>gc_<wbr>epoch</code>），满后 <code>tcache_<wbr>gc</code> 归还</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>mallctl("stats.<wbr>allocated")</code>、<code>MALLOC_<wbr>CONF=stats_<wbr>print:<wbr>true</code>、<code>jeprof</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="堆扩展与-top-chunk对应-q04"><summary><span class="qn">A04</span><span class="qt">堆扩展与 top chunk（对应 Q04）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>路径</td>
+<td><code>_<wbr>int_<wbr>malloc()</code> 无合适 bin → <code>sysmalloc()</code>（<code>malloc/<wbr>malloc.<wbr>c</code>）→ <code>sbrk</code>/<code>MORECORE</code> 或 <code>mmap</code></td>
+</tr>
+<tr>
+<td>主结构</td>
+<td><code>av-<wbr>&gt;top</code>（top chunk）、<code>mp_<wbr>.<wbr>sbrk_<wbr>base</code>、<code>mp_<wbr>.<wbr>top_<wbr>pad</code></td>
+</tr>
+<tr>
+<td>阈值</td>
+<td><code>mp_<wbr>.<wbr>mmap_<wbr>threshold</code>（默认 128KB）、<code>mp_<wbr>.<wbr>trim_<wbr>threshold</code>（默认 128KB）</td>
+</tr>
+<tr>
+<td>动态调整</td>
+<td><code>free</code> mmap 块后 <code>mp_<wbr>.<wbr>mmap_<wbr>threshold</code> 上调，上限 <code>DEFAULT_<wbr>MMAP_<wbr>THRESHOLD_<wbr>MAX = 32<wbr>MB</code>（64 位）</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>/<wbr>proc/<wbr>&lt;pid&gt;/<wbr>maps</code> 看 <code>[heap]</code> 与匿名映射的消长；<code>mallinfo2().<wbr>hblkhd</code> 是 mmap 部分</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="伙伴系统对应-q05"><summary><span class="qn">A05</span><span class="qt">伙伴系统（对应 Q05）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主结构</td>
+<td><code>struct zone { struct free_<wbr>area free_<wbr>area[MAX_<wbr>ORDER]; }</code>；<code>struct free_<wbr>area { struct list_<wbr>head free_<wbr>list[MIGRATE_<wbr>TYPES]; unsigned long nr_<wbr>free; }</code></td>
+</tr>
+<tr>
+<td>常量</td>
+<td><code>MAX_<wbr>ORDER 11</code>（order 0~10，最大 4MB @4KB 页）</td>
+</tr>
+<tr>
+<td>函数</td>
+<td><code>_<wbr>_<wbr>rmqueue_<wbr>smallest()</code>（找块）、<code>expand()</code>（分裂）、<code>_<wbr>_<wbr>free_<wbr>one_<wbr>page()</code>（合并）、<code>page_<wbr>is_<wbr>buddy()</code></td>
+</tr>
+<tr>
+<td>伙伴计算</td>
+<td><code>buddy = page ^ (1 &lt;&lt; order)</code>（<code>_<wbr>_<wbr>page_<wbr>find_<wbr>buddy()</code> 用 PFN 异或）</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>/<wbr>proc/<wbr>buddyinfo</code>、<code>/<wbr>proc/<wbr>pagetypeinfo</code>、<code>/<wbr>proc/<wbr>zoneinfo</code> 的 <code>nr_<wbr>free_<wbr>pages</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="slub-per-cpu对应-q06"><summary><span class="qn">A06</span><span class="qt">SLUB per-cpu（对应 Q06）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主结构</td>
+<td><code>struct kmem_<wbr>cache { cpu_<wbr>slab, size, object_<wbr>size, offset, cpu_<wbr>partial, node[], .<wbr>.<wbr>. }</code>；<code>struct kmem_<wbr>cache_<wbr>cpu { freelist, tid, page, partial }</code></td>
+</tr>
+<tr>
+<td>per-cpu 路径</td>
+<td><code>slab_<wbr>alloc_<wbr>node()</code> 快路径：<code>c-<wbr>&gt;freelist</code> 直接摘取（<code>slab_<wbr>get_<wbr>obj()</code>）</td>
+</tr>
+<tr>
+<td>慢路径</td>
+<td><code>_<wbr>_<wbr>_<wbr>slab_<wbr>alloc()</code>：换 slab / 从 <code>node[]</code> 取 partial</td>
+</tr>
+<tr>
+<td>freelist 位置</td>
+<td><code>s-<wbr>&gt;offset</code>（缓存内偏移）或独立数组（<code>CONFIG_<wbr>SLAB_<wbr>FREELIST_<wbr>HARDENED</code> 时混淆）</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>/<wbr>proc/<wbr>slabinfo</code>、<code>slabinfo -<wbr>X</code>、<code>perf</code> 看 <code>_<wbr>_<wbr>slab_<wbr>alloc</code> 出现频率（高 = 缓存命中差）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="卡表与写屏障对应-q07"><summary><span class="qn">A07</span><span class="qt">卡表与写屏障（对应 Q07）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主结构</td>
+<td><code>G1<wbr>Card<wbr>Table { _<wbr>byte_<wbr>map, _<wbr>byte_<wbr>map_<wbr>base, _<wbr>covered }</code>；<code>Card<wbr>Table:<wbr>:<wbr>card_<wbr>shift() = 9</code>（512B/卡）</td>
+</tr>
+<tr>
+<td>屏障</td>
+<td><code>G1<wbr>Barrier<wbr>Set:<wbr>:<wbr>write_<wbr>ref_<wbr>field_<wbr>post()</code> → <code>g1_<wbr>write_<wbr>barrier_<wbr>post()</code> → 脏卡入 <code>Dirty<wbr>Card<wbr>Queue</code></td>
+</tr>
+<tr>
+<td>并发标记</td>
+<td>SATB：<code>satb_<wbr>mark_<wbr>queue</code>（前置屏障，删引用前记录旧值）；增量更新：新引用建立时记录</td>
+</tr>
+<tr>
+<td>常量</td>
+<td><code>Card<wbr>Table:<wbr>:<wbr>card_<wbr>size() = 512</code>、<code>G1<wbr>Conc<wbr>Refinement<wbr>Threads</code>（并发细化线程数）</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>-<wbr>Xlog:<wbr>gc+barrier=debug</code>、<code>jcmd &lt;pid&gt; GC.<wbr>class_<wbr>histogram</code>、<code>perf</code> 看 <code>G1<wbr>Barrier<wbr>Set</code> 相关符号</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="收包内核路径对应-q08"><summary><span class="qn">A08</span><span class="qt">收包内核路径（对应 Q08）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>硬中断</td>
+<td>网卡 DMA → ring（<code>struct netdev_<wbr>rx_<wbr>queue</code>）→ IRQ → <code>napi_<wbr>schedule()</code></td>
+</tr>
+<tr>
+<td>软中断</td>
+<td><code>NET_<wbr>RX_<wbr>SOFTIRQ</code> → <code>net_<wbr>rx_<wbr>action()</code>（预算 <code>netdev_<wbr>budget=300</code>、<code>netdev_<wbr>budget_<wbr>usecs=2000</code>）</td>
+</tr>
+<tr>
+<td>协议栈</td>
+<td><code>netif_<wbr>receive_<wbr>skb()</code> → <code>_<wbr>_<wbr>netif_<wbr>receive_<wbr>skb_<wbr>core()</code> → <code>ip_<wbr>rcv()</code> → <code>ip_<wbr>local_<wbr>deliver()</code> → <code>tcp_<wbr>v4_<wbr>rcv()</code></td>
+</tr>
+<tr>
+<td>交付</td>
+<td><code>tcp_<wbr>data_<wbr>queue()</code> → <code>sk_<wbr>data_<wbr>ready()</code> → <code>sock_<wbr>def_<wbr>readable()</code> → 唤醒 <code>epoll_<wbr>wait</code></td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>/<wbr>proc/<wbr>net/<wbr>softnet_<wbr>stat</code>（<code>dropped</code>/<code>time_<wbr>squeeze</code>）、<code>mpstat -<wbr>P ALL</code> 的 <code>%soft</code>、<code>cat /<wbr>proc/<wbr>interrupts</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="sk_buff-结构对应-q09"><summary><span class="qn">A09</span><span class="qt">sk_buff 结构（对应 Q09）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>四指针</td>
+<td><code>head</code>（缓冲起）、<code>data</code>（当前头）、<code>tail</code>（当前尾）、<code>end</code>（缓冲止）</td>
+</tr>
+<tr>
+<td>操作</td>
+<td><code>skb_<wbr>reserve()</code>（推 data/tail 留 headroom）、<code>skb_<wbr>push()</code>（加头）、<code>skb_<wbr>pull()</code>（剥头）、<code>skb_<wbr>put()</code>（加尾）</td>
+</tr>
+<tr>
+<td>共享</td>
+<td><code>skb_<wbr>clone()</code>（复制描述符，共享数据，<code>dataref+1</code>）、<code>skb_<wbr>copy()</code>（深拷贝）</td>
+</tr>
+<tr>
+<td>分页</td>
+<td><code>skb_<wbr>shared_<wbr>info</code>（在 <code>end</code> 处）：<code>nr_<wbr>frags</code>、<code>frags[MAX_<wbr>SKB_<wbr>FRAGS=17]</code>、<code>frag_<wbr>list</code></td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>skb-<wbr>&gt;len</code> 与 <code>skb-<wbr>&gt;data_<wbr>len</code> 的差 = 线性区长度；<code>dropwatch</code>/<code>kfree_<wbr>skb</code> 追踪丢包</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="epoll-就绪链表对应-q10"><summary><span class="qn">A10</span><span class="qt">epoll 就绪链表（对应 Q10）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主结构</td>
+<td><code>struct eventpoll { rb_<wbr>root_<wbr>cached rbr; list_<wbr>head rdllist; struct list_<wbr>head ovflist; wait_<wbr>queue_<wbr>head_<wbr>t wq; }</code></td>
+</tr>
+<tr>
+<td>项</td>
+<td><code>struct epitem { rb_<wbr>node rbn; list_<wbr>head rdllink; struct epoll_<wbr>filefd ffd; struct epoll_<wbr>event event; struct list_<wbr>head pwqlist; }</code></td>
+</tr>
+<tr>
+<td>回调</td>
+<td><code>ep_<wbr>poll_<wbr>callback()</code>：把 <code>epitem</code> 挂 <code>rdllist</code>（<code>list_<wbr>add_<wbr>tail</code>）并 <code>wake_<wbr>up(&amp;ep-<wbr>&gt;wq)</code></td>
+</tr>
+<tr>
+<td>取值</td>
+<td><code>ep_<wbr>poll()</code> → <code>ep_<wbr>send_<wbr>events()</code>：<code>ep_<wbr>scan_<wbr>ready_<wbr>list()</code> 遍历并回调 <code>ep_<wbr>item_<wbr>poll()</code></td>
+</tr>
+<tr>
+<td>LT/ET</td>
+<td>LT：<code>ep_<wbr>item_<wbr>poll()</code> 仍就绪则重新 <code>list_<wbr>add_<wbr>tail</code>；ET：仅状态翻转时回调（<code>EPOLLET</code>）</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>bpftrace -<wbr>e 'kprobe:<wbr>ep_<wbr>poll_<wbr>callback { @[pid]=count(); }'</code> 看唤醒频率</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="socket-缓冲对应-q11"><summary><span class="qn">A11</span><span class="qt">socket 缓冲（对应 Q11）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构</td>
+<td><code>struct sock { sk_<wbr>rmem_<wbr>alloc, sk_<wbr>wmem_<wbr>alloc, sk_<wbr>rcvbuf, sk_<wbr>sndbuf, sk_<wbr>receive_<wbr>queue, sk_<wbr>write_<wbr>queue, sk_<wbr>prot, sk_<wbr>wq }</code></td>
+</tr>
+<tr>
+<td>限额</td>
+<td><code>sk_<wbr>rcvbuf</code> 实际是设置值的 2 倍（<code>sock_<wbr>setsockopt</code> 里 <code>val *= 2</code> 补偿结构开销）</td>
+</tr>
+<tr>
+<td>上限</td>
+<td><code>net.<wbr>core.<wbr>rmem_<wbr>max</code> / <code>wmem_<wbr>max</code>；<code>SO_<wbr>RCVBUFFORCE</code> 需 <code>CAP_<wbr>NET_<wbr>ADMIN</code></td>
+</tr>
+<tr>
+<td>自动调优</td>
+<td><code>tcp_<wbr>moderate_<wbr>rcvbuf</code>（默认 1）：按 BDP 动态扩大</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>ss -<wbr>tnm</code> 的 <code>skmem:<wbr>(r,w,f,t)</code>；<code>/<wbr>proc/<wbr>net/<wbr>sockstat</code> 的 <code>TCP: inuse orphan tw alloc</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="重传队列对应-q12"><summary><span class="qn">A12</span><span class="qt">重传队列（对应 Q12）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>队列</td>
+<td><code>struct sock.<wbr>sk_<wbr>write_<wbr>queue</code>（待发）+ <code>struct tcp_<wbr>sock.<wbr>tcp_<wbr>rtx_<wbr>queue</code>（已发待确认）</td>
+</tr>
+<tr>
+<td>关键字段</td>
+<td><code>snd_<wbr>una</code>（最早未确认）、<code>snd_<wbr>nxt</code>（下一个要发）、<code>snd_<wbr>cwnd</code>、<code>snd_<wbr>ssthresh</code>、<code>srtt_<wbr>us</code>、<code>mdev_<wbr>us</code>、<code>rto</code>、<code>total_<wbr>retrans</code></td>
+</tr>
+<tr>
+<td>重传入口</td>
+<td><code>tcp_<wbr>retransmit_<wbr>skb()</code>（<code>net/<wbr>ipv4/<wbr>tcp_<wbr>output.<wbr>c</code>）；定时器 <code>tcp_<wbr>write_<wbr>timer()</code></td>
+</tr>
+<tr>
+<td>快速重传</td>
+<td><code>tcp_<wbr>fastretrans_<wbr>alert()</code>（<code>tcp_<wbr>input.<wbr>c</code>）→ <code>tcp_<wbr>xmit_<wbr>retransmit_<wbr>queue()</code></td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>ss -<wbr>ti</code> 的 <code>retrans</code>、<code>/<wbr>proc/<wbr>net/<wbr>snmp</code> 的 <code>Tcp: Retrans<wbr>Segs</code>、<code>netstat -<wbr>s \| grep retrans</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="accept-与-syn-队列对应-q13"><summary><span class="qn">A13</span><span class="qt">accept 与 SYN 队列（对应 Q13）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全连接队列</td>
+<td><code>struct request_<wbr>sock_<wbr>queue.<wbr>icsk_<wbr>accept_<wbr>queue</code>（<code>rskq_<wbr>accept_<wbr>head/<wbr>tail</code>）；<code>accept</code> → <code>inet_<wbr>csk_<wbr>accept()</code></td>
+</tr>
+<tr>
+<td>半连接</td>
+<td>4.10+ 合并进 ehash：<code>struct inet_<wbr>request_<wbr>sock</code>，状态 <code>TCP_<wbr>NEW_<wbr>SYN_<wbr>RECV</code></td>
+</tr>
+<tr>
+<td>参数</td>
+<td><code>listen(backlog)</code> 与 <code>net.<wbr>core.<wbr>somaxconn</code> 取小；<code>tcp_<wbr>max_<wbr>syn_<wbr>backlog</code></td>
+</tr>
+<tr>
+<td>溢出</td>
+<td><code>Listen<wbr>Overflows</code>/<code>Listen<wbr>Drops</code>（<code>/<wbr>proc/<wbr>net/<wbr>netstat</code> 的 <code>Tcp<wbr>Ext:</code>）</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>ss -<wbr>lnt</code> 的 <code>Recv-<wbr>Q</code>（当前排队）/<code>Send-<wbr>Q</code>（backlog）；<code>nstat -<wbr>az Tcp<wbr>Ext<wbr>Listen<wbr>Overflows</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="sendfilesplice对应-q14"><summary><span class="qn">A14</span><span class="qt">sendfile/splice（对应 Q14）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>入口</td>
+<td><code>do_<wbr>sendfile()</code>（<code>fs/<wbr>read_<wbr>write.<wbr>c</code>）→ <code>do_<wbr>splice_<wbr>direct()</code>；<code>ksys_<wbr>splice()</code></td>
+</tr>
+<tr>
+<td>结构</td>
+<td><code>struct splice_<wbr>desc</code>、<code>struct pipe_<wbr>inode_<wbr>info</code>、<code>struct partial_<wbr>page</code></td>
+</tr>
+<tr>
+<td>零拷贝</td>
+<td><code>splice_<wbr>to_<wbr>socket</code> / <code>tcp_<wbr>sendpage()</code> → <code>skb_<wbr>fill_<wbr>page_<wbr>desc()</code> 把页挂进 skb 分片</td>
+</tr>
+<tr>
+<td>kTLS</td>
+<td><code>tls_<wbr>sw_<wbr>sendmsg()</code> / <code>tls_<wbr>push_<wbr>record()</code>（<code>net/<wbr>tls/</code>）把加密下沉内核</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>perf top</code> 看 <code>copy_<wbr>user_<wbr>*</code> 是否消失；<code>bpftrace</code> 统计 <code>tcp_<wbr>sendpage</code> 次数</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="openssl-握手状态机对应-q15"><summary><span class="qn">A15</span><span class="qt">OpenSSL 握手状态机（对应 Q15）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主结构</td>
+<td><code>SSL</code>（含 <code>s3</code> → <code>SSL3_<wbr>STATE</code>、<code>statem</code> → <code>SSL_<wbr>STATE</code>、<code>rlayer</code>）、<code>SSL_<wbr>CTX</code>（<code>method</code>、<code>cert</code>、<code>session_<wbr>cache</code>）</td>
+</tr>
+<tr>
+<td>状态枚举</td>
+<td><code>ssl/<wbr>statem/<wbr>statem.<wbr>h</code>：<code>TLS_<wbr>ST_<wbr>BEFORE</code>、<code>TLS_<wbr>ST_<wbr>SR_<wbr>CLNT_<wbr>HELLO</code>、<code>TLS_<wbr>ST_<wbr>SW_<wbr>SRVR_<wbr>HELLO</code>…</td>
+</tr>
+<tr>
+<td>主循环</td>
+<td><code>ssl/<wbr>statem/<wbr>statem.<wbr>c:<wbr>state_<wbr>machine()</code> → 按 <code>s-<wbr>&gt;statem.<wbr>hand_<wbr>state</code> 分派</td>
+</tr>
+<tr>
+<td>客户端/服务端</td>
+<td><code>statem_<wbr>clnt.<wbr>c</code> / <code>statem_<wbr>srvr.<wbr>c</code> 各实现一侧的 <code>tls_<wbr>construct_<wbr>*</code>/<code>tls_<wbr>process_<wbr>*</code></td>
+</tr>
+<tr>
+<td>重入</td>
+<td><code>SSL_<wbr>do_<wbr>handshake()</code> 返回 <code>-<wbr>1</code> + <code>SSL_<wbr>get_<wbr>error() == SSL_<wbr>ERROR_<wbr>WANT_<wbr>READ/<wbr>WRITE</code></td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>SSL_<wbr>trace()</code>（<code>-<wbr>DSSL_<wbr>TRACE</code> 或 <code>SSL_<wbr>CTX_<wbr>set_<wbr>msg_<wbr>callback</code>）打印每条消息</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="ecdhe-与-hkdf对应-q16"><summary><span class="qn">A16</span><span class="qt">ECDHE 与 HKDF（对应 Q16）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>密钥交换</td>
+<td><code>ssl_<wbr>generate_<wbr>pkey()</code>、<code>EVP_<wbr>PKEY_<wbr>derive()</code>；X25519 在 <code>crypto/<wbr>ec/<wbr>curve25519.<wbr>c:<wbr>X25519()</code></td>
+</tr>
+<tr>
+<td>HKDF</td>
+<td><code>crypto/<wbr>kdf/<wbr>hkdf.<wbr>c:<wbr>HKDF()</code>；TLS 里封装为 <code>tls13_<wbr>hkdf_<wbr>expand()</code></td>
+</tr>
+<tr>
+<td>派生</td>
+<td><code>tls13_<wbr>generate_<wbr>secret()</code> → <code>tls13_<wbr>derive_<wbr>key()</code>（label "key"）、<code>tls13_<wbr>derive_<wbr>iv()</code>（"iv"）、<code>tls13_<wbr>derive_<wbr>finishedkey()</code>（"finished"）</td>
+</tr>
+<tr>
+<td>transcript</td>
+<td><code>ssl/<wbr>statem/<wbr>statem_<wbr>lib.<wbr>c:<wbr>tls_<wbr>handshake_<wbr>hash()</code>（<code>S3_<wbr>1</code> 的 transcript hash）</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>openssl s_<wbr>client -<wbr>trace</code> 看 <code>key_<wbr>share</code>/<code>server key exchange</code> 字节</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="证书链校验对应-q17"><summary><span class="qn">A17</span><span class="qt">证书链校验（对应 Q17）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>入口</td>
+<td><code>X509_<wbr>verify_<wbr>cert()</code>（<code>crypto/<wbr>x509/<wbr>x509_<wbr>vfy.<wbr>c</code>）→ <code>build_<wbr>chain()</code> → <code>check_<wbr>chain_<wbr>extensions()</code> → <code>internal_<wbr>verify()</code></td>
+</tr>
+<tr>
+<td>结构</td>
+<td><code>X509_<wbr>STORE_<wbr>CTX { ctx, cert, chain (STACK_<wbr>OF(X509)), num_<wbr>untrusted, error, error_<wbr>depth, param }</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td>子证书 <code>issuer</code> 需匹配父 <code>subject</code>；父需 <code>basic<wbr>Constraints CA:<wbr>TRUE</code>；签名用父公钥验</td>
+</tr>
+<tr>
+<td>错误码</td>
+<td><code>X509_<wbr>V_<wbr>ERR_<wbr>UNABLE_<wbr>TO_<wbr>GET_<wbr>ISSUER_<wbr>CERT_<wbr>LOCALLY (20)</code>、<code>CERT_<wbr>HAS_<wbr>EXPIRED (10)</code>、<code>HOSTNAME_<wbr>MISMATCH (62)</code></td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>openssl verify -<wbr>CAfile ca.<wbr>pem -<wbr>untrusted chain.<wbr>pem leaf.<wbr>pem</code>；<code>openssl s_<wbr>client -<wbr>showcerts</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="session-ticket对应-q18"><summary><span class="qn">A18</span><span class="qt">Session Ticket（对应 Q18）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构</td>
+<td><code>SSL_<wbr>SESSION</code>（<code>session_<wbr>id</code>、<code>master_<wbr>key</code>、<code>timeout</code>、<code>ticket</code>、<code>ext.<wbr>tick_<wbr>age_<wbr>add</code>）</td>
+</tr>
+<tr>
+<td>服务端</td>
+<td><code>tls_<wbr>construct_<wbr>new_<wbr>session_<wbr>ticket()</code> → <code>tls_<wbr>encrypt_<wbr>ticket()</code>（AES-256-CBC + HMAC，密钥来自 <code>ticket_<wbr>key_<wbr>cb</code>）</td>
+</tr>
+<tr>
+<td>客户端</td>
+<td><code>SSL_<wbr>SESSION_<wbr>set1_<wbr>ticket</code> / 下次 ClientHello 带 <code>pre_<wbr>shared_<wbr>key</code>（1.3）或 <code>session_<wbr>ticket</code>（1.2）</td>
+</tr>
+<tr>
+<td>参数</td>
+<td><code>SSL_<wbr>CTX_<wbr>set_<wbr>session_<wbr>cache_<wbr>mode(SSL_<wbr>SESS_<wbr>CACHE_<wbr>CLIENT/<wbr>SERVER)</code>、<code>SSL_<wbr>CTX_<wbr>set_<wbr>timeout()</code></td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>openssl s_<wbr>client -<wbr>sess_<wbr>out/<wbr>-<wbr>sess_<wbr>in</code>；<code>-<wbr>reconnect</code> 看是否复用</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="aead-nonce对应-q19"><summary><span class="qn">A19</span><span class="qt">AEAD nonce（对应 Q19）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1.2 GCM</td>
+<td>显式 8B nonce（记录头后随）+ 隐式 4B（<code>EVP_<wbr>CTRL_<wbr>AEAD_<wbr>SET_<wbr>IVLEN</code>）</td>
+</tr>
+<tr>
+<td>1.3</td>
+<td><code>nonce = iv XOR seq</code>（<code>tls13_<wbr>enc.<wbr>c:<wbr>tls13_<wbr>update_<wbr>key</code> 附近构造；<code>iv</code> 来自 <code>tls13_<wbr>derive_<wbr>iv</code>）</td>
+</tr>
+<tr>
+<td>结构</td>
+<td><code>SSL3_<wbr>RECORD</code>（<code>type, length, data, input</code>）、<code>SSL3_<wbr>BUFFER</code></td>
+</tr>
+<tr>
+<td>长度</td>
+<td>tag 16B（<code>EVP_<wbr>GCM_<wbr>TLS_<wbr>TAG_<wbr>LEN</code>）；seq 8B 参与但不上线</td>
+</tr>
+<tr>
+<td>观测</td>
+<td>用固定密钥 + 抓包数据可复算 nonce；<code>-<wbr>DOPENSSL_<wbr>TRACE</code> 打印密钥不要用在生产</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="boringssl-与-openssl对应-q20"><summary><span class="qn">A20</span><span class="qt">BoringSSL 与 OpenSSL（对应 Q20）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构差异</td>
+<td>BoringSSL 删除了大量废弃 API（<code>SSL_<wbr>CTX</code> 结构不透明）、错误用 <code>OPENSSL_<wbr>PUT_<wbr>ERROR</code> 统一</td>
+</tr>
+<tr>
+<td>Android</td>
+<td>Conscrypt（<code>platform/<wbr>external/<wbr>conscrypt</code>）底层用 BoringSSL；<code>Network<wbr>Security<wbr>Config</code> 的 pin 由 Conscrypt 校验</td>
+</tr>
+<tr>
+<td>Apple</td>
+<td>不用 OpenSSL，走 <code>Network.<wbr>framework</code>/Security（<code>Sec<wbr>Trust<wbr>Evaluate<wbr>With<wbr>Error</code>）</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>openssl version -<wbr>a</code>、<code>adb shell getprop ro.<wbr>build.<wbr>version.<wbr>security_<wbr>patch</code>（安全补丁级别）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="futex-waitwake对应-q21"><summary><span class="qn">A21</span><span class="qt">futex wait/wake（对应 Q21）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构</td>
+<td><code>struct futex_<wbr>hash_<wbr>bucket { spinlock_<wbr>t lock; struct plist_<wbr>head chain; }</code>、<code>struct futex_<wbr>q { plist_<wbr>node list; struct task_<wbr>struct *task; .<wbr>.<wbr>. }</code></td>
+</tr>
+<tr>
+<td>表</td>
+<td><code>futex_<wbr>queues[FUTEX_<wbr>HASHBUCKETS]</code>，按 <code>uaddr</code> 哈希（<code>hash_<wbr>futex()</code>）</td>
+</tr>
+<tr>
+<td>等待</td>
+<td><code>futex_<wbr>wait()</code> → <code>futex_<wbr>wait_<wbr>queue_<wbr>me()</code> → <code>schedule()</code>；超时 <code>schedule_<wbr>hrtimeout_<wbr>range()</code></td>
+</tr>
+<tr>
+<td>唤醒</td>
+<td><code>futex_<wbr>wake()</code> → <code>wake_<wbr>futex()</code>（遍历 <code>hb-<wbr>&gt;chain</code> 唤醒 n 个）</td>
+</tr>
+<tr>
+<td>丢失唤醒防护</td>
+<td>检查 <code>*uaddr</code> 与挂队列都在 <code>hb-<wbr>&gt;lock</code> 内完成</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>perf trace -<wbr>e futex</code>、<code>strace -<wbr>e futex -<wbr>f</code>、<code>bpftrace -<wbr>e 'tracepoint:<wbr>syscalls:<wbr>sys_<wbr>enter_<wbr>futex'</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="pthread_mutex对应-q22"><summary><span class="qn">A22</span><span class="qt">pthread_mutex（对应 Q22）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构</td>
+<td><code>struct _<wbr>_<wbr>pthread_<wbr>mutex_<wbr>s { int _<wbr>_<wbr>lock; unsigned int _<wbr>_<wbr>count; int _<wbr>_<wbr>owner; unsigned int _<wbr>_<wbr>nusers; int _<wbr>_<wbr>kind; .<wbr>.<wbr>. }</code></td>
+</tr>
+<tr>
+<td>快路径</td>
+<td><code>lll_<wbr>lock()</code> = <code>atomic_<wbr>compare_<wbr>and_<wbr>exchange_<wbr>bool_<wbr>acq(&amp;_<wbr>_<wbr>lock, 1, 0)</code> 成功即返回</td>
+</tr>
+<tr>
+<td>慢路径</td>
+<td><code>_<wbr>_<wbr>lll_<wbr>lock_<wbr>wait()</code> → <code>futex_<wbr>wait(FUTEX_<wbr>WAIT, 1)</code>；解锁 <code>futex_<wbr>wake</code></td>
+</tr>
+<tr>
+<td>kind</td>
+<td><code>PTHREAD_<wbr>MUTEX_<wbr>NORMAL/<wbr>ERRORCHECK/<wbr>RECURSIVE/<wbr>DEFAULT</code>（<code>_<wbr>_<wbr>kind</code> 字段）</td>
+</tr>
+<tr>
+<td>robust</td>
+<td><code>PTHREAD_<wbr>MUTEX_<wbr>ROBUST</code> 把 owner 写进 futex 字（<code>FUTEX_<wbr>WAITERS\|tid</code>），持有者退出时内核置 <code>FUTEX_<wbr>OWNER_<wbr>DIED</code></td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>pstack</code>/<code>gdb</code> 看 <code>_<wbr>_<wbr>lll_<wbr>lock_<wbr>wait</code>；<code>perf lock</code> 统计争用</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="aqs对应-q23"><summary><span class="qn">A23</span><span class="qt">AQS（对应 Q23）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构</td>
+<td><code>private volatile int state; private transient volatile Node head, tail;</code></td>
+</tr>
+<tr>
+<td>Node</td>
+<td><code>wait<wbr>Status, prev, next, thread, next<wbr>Waiter</code>（<code>SHARED</code>/<code>EXCLUSIVE</code> 标记）</td>
+</tr>
+<tr>
+<td>获取</td>
+<td><code>acquire()</code> → <code>try<wbr>Acquire()</code> 失败 → <code>add<wbr>Waiter()</code> → <code>acquire<wbr>Queued()</code> → <code>Lock<wbr>Support.<wbr>park()</code></td>
+</tr>
+<tr>
+<td>释放</td>
+<td><code>release()</code> → <code>try<wbr>Release()</code> → <code>unpark<wbr>Successor()</code></td>
+</tr>
+<tr>
+<td>状态值</td>
+<td><code>CANCELLED=1</code>、<code>SIGNAL=-<wbr>1</code>、<code>CONDITION=-<wbr>2</code>、<code>PROPAGATE=-<wbr>3</code></td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>jstack</code> 看 <code>parking to wait for &lt;0x.<wbr>.<wbr>.<wbr>&gt; (a java.<wbr>util.<wbr>concurrent.<wbr>locks.<wbr>Abstract<wbr>Queued<wbr>Synchronizer$Condition<wbr>Object)</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="concurrenthashmap对应-q24"><summary><span class="qn">A24</span><span class="qt">ConcurrentHashMap（对应 Q24）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构</td>
+<td><code>transient volatile Node&lt;K,V&gt;[] table;</code>、<code>size<wbr>Ctl</code>（初始化/扩容控制）、<code>transfer<wbr>Index</code>、<code>counter<wbr>Cells</code>、<code>base<wbr>Count</code></td>
+</tr>
+<tr>
+<td>put 路径</td>
+<td>表未初始化 → <code>init<wbr>Table()</code>（CAS <code>size<wbr>Ctl</code>）；桶空 → CAS 放入；桶非空 → <code>synchronized (f)</code></td>
+</tr>
+<tr>
+<td>扩容</td>
+<td><code>transfer()</code>：每线程领 <code>stride</code> 个桶迁移；<code>Forwarding<wbr>Node</code> 标记已迁移桶</td>
+</tr>
+<tr>
+<td>计数</td>
+<td><code>add<wbr>Count()</code>：<code>base<wbr>Count</code> CAS 失败 → <code>Counter<wbr>Cell[]</code> 分片（LongAdder 思想）</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>jcmd &lt;pid&gt; GC.<wbr>class_<wbr>histogram \| grep Concurrent<wbr>Hash<wbr>Map</code>；<code>jol</code> 看 <code>table</code> 长度</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="kotlin-协程状态机对应-q25"><summary><span class="qn">A25</span><span class="qt">Kotlin 协程状态机（对应 Q25）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>字节码形态</td>
+<td>suspend 函数编译出 <code>Continuation</code> 参数 + 返回 <code>Object</code>；函数体变成 <code>invoke<wbr>Suspend(Object)</code> 里的 <code>switch(label)</code></td>
+</tr>
+<tr>
+<td>类</td>
+<td>生成 <code>&lt;函数名&gt;$1 extends Continuation<wbr>Impl</code>（或 <code>Suspend<wbr>Lambda</code>），字段保存跨挂起点的局部变量</td>
+</tr>
+<tr>
+<td>挂起</td>
+<td><code>COROUTINE_<wbr>SUSPENDED</code>（<code>kotlin.<wbr>coroutines.<wbr>intrinsics</code>）作为返回值哨兵</td>
+</tr>
+<tr>
+<td>恢复</td>
+<td><code>Base<wbr>Continuation<wbr>Impl.<wbr>resume<wbr>With()</code> → 循环调 <code>invoke<wbr>Suspend</code> 直到非挂起</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>javap -<wbr>c -<wbr>p</code> 看 <code>label</code> 字段与 <code>tableswitch</code>；<code>kotlinx-<wbr>coroutines-<wbr>debug</code> 打印协程栈</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="libdispatch对应-q26"><summary><span class="qn">A26</span><span class="qt">libdispatch（对应 Q26）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>队列结构</td>
+<td><code>struct dispatch_<wbr>queue_<wbr>s { dq_<wbr>running, dq_<wbr>width, dq_<wbr>items_<wbr>head/<wbr>tail, dq_<wbr>serialnum, dq_<wbr>attr, dq_<wbr>state }</code></td>
+</tr>
+<tr>
+<td>串行 vs 并发</td>
+<td>串行 <code>dq_<wbr>width = 1</code>；并发 <code>dq_<wbr>width = DISPATCH_<wbr>QUEUE_<wbr>WIDTH_<wbr>MAX (0xfffe)</code></td>
+</tr>
+<tr>
+<td>线程池</td>
+<td><code>_<wbr>dispatch_<wbr>root_<wbr>queues[]</code>（按 QoS 分）；唤醒 <code>_<wbr>dispatch_<wbr>worker_<wbr>thread2()</code></td>
+</tr>
+<tr>
+<td>提交</td>
+<td><code>dispatch_<wbr>async</code> → <code>_<wbr>dispatch_<wbr>continuation_<wbr>alloc</code> → <code>_<wbr>dispatch_<wbr>queue_<wbr>push</code></td>
+</tr>
+<tr>
+<td>死锁</td>
+<td><code>dispatch_<wbr>sync</code> → <code>_<wbr>dispatch_<wbr>sync_<wbr>f()</code> → 若目标是当前队列的串行队列 → <code>_<wbr>dispatch_<wbr>sync_<wbr>f_<wbr>slow</code> 死等</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>dispatch_<wbr>debug()</code>、Instruments 的 Thread/Queue 视图、<code>os_<wbr>signpost</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="os_unfair_lock对应-q27"><summary><span class="qn">A27</span><span class="qt">os_unfair_lock（对应 Q27）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构</td>
+<td><code>typedef struct os_<wbr>unfair_<wbr>lock_<wbr>s { uint32_<wbr>t _<wbr>os_<wbr>unfair_<wbr>lock_<wbr>opaque; } os_<wbr>unfair_<wbr>lock;</code></td>
+</tr>
+<tr>
+<td>位定义</td>
+<td><code>OS_<wbr>UNFAIR_<wbr>LOCK_<wbr>DATA_<wbr>SEMAPHORE 0x1</code>、<code>INLINE_<wbr>SEMAPHORE 0x2</code>、<code>WAITERS 0x4</code>、<code>HAS_<wbr>FUTEX 0x8</code>、<code>OWNER_<wbr>MASK 0x<wbr>FFFFFFF0</code></td>
+</tr>
+<tr>
+<td>获取</td>
+<td>CAS 写 owner → 失败 <code>os_<wbr>unfair_<wbr>lock_<wbr>lock_<wbr>slow()</code> → <code>_<wbr>_<wbr>ulock_<wbr>wait(UL_<wbr>COMPARE_<wbr>AND_<wbr>WAIT, .<wbr>.<wbr>.<wbr>)</code></td>
+</tr>
+<tr>
+<td>解锁</td>
+<td>CAS 清 owner；有 waiter 则 <code>_<wbr>_<wbr>ulock_<wbr>wake(ULF_<wbr>WAKE_<wbr>ONE)</code></td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>sample</code> 里看 <code>_<wbr>_<wbr>ulock_<wbr>wait</code>；<code>thread_<wbr>info</code> 的 <code>THREAD_<wbr>WAIT_<wbr>INFO</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="vfs-三大结构对应-q28"><summary><span class="qn">A28</span><span class="qt">VFS 三大结构（对应 Q28）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>struct file</code></td>
+<td><code>f_<wbr>path</code>（dentry+mnt）、<code>f_<wbr>inode</code>、<code>f_<wbr>op</code>（<code>file_<wbr>operations</code>）、<code>f_<wbr>pos</code>、<code>f_<wbr>count</code>、<code>f_<wbr>flags</code>、<code>f_<wbr>mode</code>、<code>private_<wbr>data</code></td>
+</tr>
+<tr>
+<td><code>struct inode</code></td>
+<td><code>i_<wbr>ino</code>、<code>i_<wbr>mode</code>、<code>i_<wbr>size</code>、<code>i_<wbr>nlink</code>、<code>i_<wbr>blocks</code>、<code>i_<wbr>mapping</code>（address_space）、<code>i_<wbr>atime/<wbr>mtime/<wbr>ctime</code>、<code>i_<wbr>op</code>/<code>i_<wbr>fop</code></td>
+</tr>
+<tr>
+<td><code>struct dentry</code></td>
+<td><code>d_<wbr>name</code>（qstr）、<code>d_<wbr>inode</code>、<code>d_<wbr>parent</code>、<code>d_<wbr>subdirs</code>、<code>d_<wbr>op</code>、<code>d_<wbr>flags</code>（<code>DCACHE_<wbr>*</code>）</td>
+</tr>
+<tr>
+<td>生命周期</td>
+<td><code>iget/<wbr>iput</code>（inode 引用）、<code>dget/<wbr>dput</code>（dentry）、<code>fget/<wbr>fput</code>（file）；<code>nlink=0</code> 且无 file → 释放数据块</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>/<wbr>proc/<wbr>&lt;pid&gt;/<wbr>fdinfo/<wbr>&lt;fd&gt;</code> 看 <code>pos</code>；<code>lsof -<wbr>p</code>；<code>/<wbr>proc/<wbr>slabinfo</code> 的 <code>dentry</code>/<code>inode_<wbr>cache</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="ext4-extent-与-journal对应-q29"><summary><span class="qn">A29</span><span class="qt">ext4 extent 与 journal（对应 Q29）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>extent 头</td>
+<td><code>struct ext4_<wbr>extent_<wbr>header { _<wbr>_<wbr>le16 eh_<wbr>magic (0x<wbr>F30<wbr>A); _<wbr>_<wbr>le16 eh_<wbr>entries; _<wbr>_<wbr>le16 eh_<wbr>max; _<wbr>_<wbr>le16 eh_<wbr>depth; _<wbr>_<wbr>le32 eh_<wbr>generation; }</code></td>
+</tr>
+<tr>
+<td>extent 体</td>
+<td><code>struct ext4_<wbr>extent { _<wbr>_<wbr>le32 ee_<wbr>block; _<wbr>_<wbr>le16 ee_<wbr>len; _<wbr>_<wbr>le16 ee_<wbr>start_<wbr>hi; _<wbr>_<wbr>le32 ee_<wbr>start_<wbr>lo; }</code></td>
+</tr>
+<tr>
+<td>索引</td>
+<td><code>struct ext4_<wbr>extent_<wbr>idx { ei_<wbr>block, ei_<wbr>leaf_<wbr>lo, ei_<wbr>leaf_<wbr>hi }</code>（B+ 树中间节点）</td>
+</tr>
+<tr>
+<td>日志</td>
+<td>JBD2：<code>journal_<wbr>superblock_<wbr>t</code>（<code>s_<wbr>header.<wbr>h_<wbr>magic 0x<wbr>C03<wbr>B3998</code>）、<code>journal_<wbr>block_<wbr>tag_<wbr>t</code>、<code>JBD2_<wbr>COMMIT_<wbr>BLOCK=2</code></td>
+</tr>
+<tr>
+<td>提交</td>
+<td><code>jbd2_<wbr>journal_<wbr>commit_<wbr>transaction()</code>（<code>fs/<wbr>jbd2/<wbr>commit.<wbr>c</code>）；<code>data=ordered</code> 先写数据再提交元数据</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>debugfs -<wbr>R "stat &lt;inode&gt;" /<wbr>dev/<wbr>sd<wbr>X</code>、<code>filefrag -<wbr>v file</code>、<code>dumpe2fs -<wbr>h</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="sqlite-b-tree-与-wal对应-q30"><summary><span class="qn">A30</span><span class="qt">SQLite B-tree 与 WAL（对应 Q30）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>页头</td>
+<td>表叶子 <code>0x0<wbr>D</code>、表内部 <code>0x05</code>、索引叶子 <code>0x0<wbr>A</code>、索引内部 <code>0x02</code>；头含 <code>first freeblock / cell count / cell content start / fragmented bytes</code></td>
+</tr>
+<tr>
+<td>记录</td>
+<td>header（serial type varint）+ body；serial type 0=NULL、1~6=整型宽度、7=float、8=0、9=1、≥12 为 blob/text（长度 <code>(n-<wbr>12)/<wbr>2</code>）</td>
+</tr>
+<tr>
+<td>B-tree</td>
+<td>内部页存 <code>(key, child page)</code>；叶子存整行 + rowid；页间用页号引用</td>
+</tr>
+<tr>
+<td>WAL 头</td>
+<td>32B：magic <code>0x377f0682/<wbr>0x377f0683</code>、version 3007000、page size、checkpoint seq、salt-1/2、checksum-1/2</td>
+</tr>
+<tr>
+<td>WAL 帧</td>
+<td>24B 帧头（page number、db size（0=非提交）、salt-1/2、checksum-1/2）+ 页数据</td>
+</tr>
+<tr>
+<td>观测</td>
+<td><code>sqlite3 db "PRAGMA page_<wbr>size; PRAGMA journal_<wbr>mode;"</code>、<code>xxd -<wbr>l 32 db-<wbr>wal</code>；<code>sqlite3 db ".<wbr>dbinfo"</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-b-关键函数签名与协作关系"></a>附录 B. 关键函数签名与协作关系</h2>
+<div class="md"><blockquote>
+<p>面试里被问"这两个结构怎么配合"，本质是在问"谁调用谁、传什么、返回什么"。下表按"一次操作"的视角列出主链路。</p>
+</blockquote></div>
+<details class="q" id="b1-一次-mallocptmalloc"><summary><span class="qt">B1 一次 malloc（ptmalloc）</span><span class="chev"></span></summary><div class="qb md"><pre><code>malloc(n)
+ └─ __libc_malloc()
+     ├─ tcache_get()                    // 快路径：bucket 命中，无锁
+     └─ _int_malloc(av, n)
+         ├─ fastbin 命中 → 摘链
+         ├─ smallbin 命中 → unlink
+         ├─ unsorted bin 遍历 → 归类或直接切
+         ├─ largebin 命中（best-fit）
+         └─ sysmalloc()                 // 都不行：brk 或 mmap
+</code></pre></div></details>
+<details class="q" id="b2-一次-tcp-收包"><summary><span class="qt">B2 一次 TCP 收包</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>函数</th>
+<th>文件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>软中断入口</td>
+<td><code>net_<wbr>rx_<wbr>action()</code></td>
+<td><code>net/<wbr>core/<wbr>dev.<wbr>c</code></td>
+</tr>
+<tr>
+<td>交协议栈</td>
+<td><code>netif_<wbr>receive_<wbr>skb()</code></td>
+<td><code>net/<wbr>core/<wbr>dev.<wbr>c</code></td>
+</tr>
+<tr>
+<td>IP 层</td>
+<td><code>ip_<wbr>rcv()</code> / <code>ip_<wbr>local_<wbr>deliver()</code></td>
+<td><code>net/<wbr>ipv4/<wbr>ip_<wbr>input.<wbr>c</code></td>
+</tr>
+<tr>
+<td>TCP 层</td>
+<td><code>tcp_<wbr>v4_<wbr>rcv()</code> → <code>tcp_<wbr>rcv_<wbr>established()</code></td>
+<td><code>net/<wbr>ipv4/<wbr>tcp_<wbr>ipv4.<wbr>c</code> / <code>tcp_<wbr>input.<wbr>c</code></td>
+</tr>
+<tr>
+<td>入队</td>
+<td><code>tcp_<wbr>data_<wbr>queue()</code></td>
+<td><code>net/<wbr>ipv4/<wbr>tcp_<wbr>input.<wbr>c</code></td>
+</tr>
+<tr>
+<td>唤醒</td>
+<td><code>sk_<wbr>data_<wbr>ready()</code> → <code>sock_<wbr>def_<wbr>readable()</code></td>
+<td><code>net/<wbr>core/<wbr>sock.<wbr>c</code></td>
+</tr>
+<tr>
+<td>被唤醒</td>
+<td><code>ep_<wbr>poll_<wbr>callback()</code> → <code>ep_<wbr>send_<wbr>events()</code></td>
+<td><code>fs/<wbr>eventpoll.<wbr>c</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b3-一次-tls-握手openssl"><summary><span class="qt">B3 一次 TLS 握手（OpenSSL）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>客户端函数</th>
+<th>服务端函数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>建 ClientHello</td>
+<td><code>tls_<wbr>construct_<wbr>client_<wbr>hello()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>处理 ClientHello</td>
+<td>—</td>
+<td><code>tls_<wbr>process_<wbr>client_<wbr>hello()</code></td>
+</tr>
+<tr>
+<td>选套件/组</td>
+<td>—</td>
+<td><code>tls_<wbr>early_<wbr>post_<wbr>process_<wbr>client_<wbr>hello()</code></td>
+</tr>
+<tr>
+<td>密钥交换</td>
+<td><code>tls_<wbr>process_<wbr>ske_<wbr>*</code> / <code>tls_<wbr>process_<wbr>key_<wbr>exchange()</code></td>
+<td><code>tls_<wbr>construct_<wbr>server_<wbr>key_<wbr>exchange()</code>（1.2）/ <code>key_<wbr>share</code>（1.3）</td>
+</tr>
+<tr>
+<td>证书</td>
+<td><code>tls_<wbr>process_<wbr>server_<wbr>certificate()</code></td>
+<td><code>tls_<wbr>construct_<wbr>server_<wbr>certificate()</code></td>
+</tr>
+<tr>
+<td>校验</td>
+<td><code>ssl_<wbr>verify_<wbr>cert_<wbr>chain()</code> → <code>X509_<wbr>verify_<wbr>cert()</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>完成</td>
+<td><code>tls_<wbr>construct_<wbr>client_<wbr>finished()</code></td>
+<td><code>tls_<wbr>construct_<wbr>server_<wbr>finished()</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b4-一次-dispatch_async"><summary><span class="qt">B4 一次 dispatch_async</span><span class="chev"></span></summary><div class="qb md"><pre><code>dispatch_async(q, block)
+ └─ _dispatch_continuation_alloc_from_heap()   // 包装 block
+     └─ _dispatch_queue_push(q, dc)            // 入队（dq_items_tail）
+         └─ _dispatch_queue_wakeup(q)           // 唤醒
+             └─ _dispatch_root_queue_push()     // 交给全局池
+                 └─ _dispatch_worker_thread2()  // worker 取任务执行
+</code></pre></div></details>
+<details class="q" id="b5-一次-pthread_mutex_lock"><summary><span class="qt">B5 一次 pthread_mutex_lock</span><span class="chev"></span></summary><div class="qb md"><pre><code>pthread_mutex_lock(m)
+ └─ __pthread_mutex_lock()
+     ├─ lll_lock(m-&gt;__lock)            // CAS 0→1 快路径
+     └─ __lll_lock_wait(m-&gt;__lock, 1)  // 慢路径
+         └─ futex_wait(&amp;m-&gt;__lock, 1)  // 内核挂起
+</code></pre></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-c-五个代码库的目录导览"></a>附录 C. 五个代码库的目录导览</h2>
+<div class="md"><blockquote>
+<p>目标不是"读完"，而是"想查某个机制时能在 1 分钟内翻到文件"。</p>
+</blockquote></div>
+<details class="q" id="c1-linux-内核"><summary><span class="qt">C1 Linux 内核</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>目录</th>
+<th>内容</th>
+<th>客户端相关度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mm/</code></td>
+<td>页分配、slab、缺页、回收</td>
+<td>高（内存问题）</td>
+</tr>
+<tr>
+<td><code>net/<wbr>core/</code></td>
+<td>设备、NAPI、skb</td>
+<td>高（网络）</td>
+</tr>
+<tr>
+<td><code>net/<wbr>ipv4/</code></td>
+<td>TCP/IP 实现</td>
+<td>高</td>
+</tr>
+<tr>
+<td><code>fs/</code></td>
+<td>VFS、ext4、pipe、eventpoll</td>
+<td>高（IO/存储）</td>
+</tr>
+<tr>
+<td><code>kernel/</code></td>
+<td>调度、fork、信号、锁、futex</td>
+<td>中高</td>
+</tr>
+<tr>
+<td><code>arch/<wbr>arm64/</code></td>
+<td>入口、页表、屏障</td>
+<td>中（看汇编时）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-glibc"><summary><span class="qt">C2 glibc</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>目录</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>malloc/</code></td>
+<td>分配器（<code>malloc.<wbr>c</code> 一万行，看 <code>_<wbr>int_<wbr>malloc</code>/<code>_<wbr>int_<wbr>free</code>/<code>sysmalloc</code>）</td>
+</tr>
+<tr>
+<td><code>nptl/</code></td>
+<td>线程与锁（<code>pthread_<wbr>mutex_<wbr>lock.<wbr>c</code>、<code>pthread_<wbr>create.<wbr>c</code>）</td>
+</tr>
+<tr>
+<td><code>sysdeps/<wbr>unix/<wbr>sysv/<wbr>linux/</code></td>
+<td>系统调用封装、<code>clone</code>、<code>futex</code></td>
+</tr>
+<tr>
+<td><code>elf/</code></td>
+<td><code>dlopen</code>/<code>dl_<wbr>iterate_<wbr>phdr</code>、动态链接</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c3-openssl"><summary><span class="qt">C3 OpenSSL</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>目录</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ssl/<wbr>statem/</code></td>
+<td>握手状态机（<code>statem.<wbr>c</code> 是主循环）</td>
+</tr>
+<tr>
+<td><code>ssl/<wbr>record/</code></td>
+<td>记录层（加密、分片、重放窗口）</td>
+</tr>
+<tr>
+<td><code>ssl/<wbr>tls13_<wbr>enc.<wbr>c</code></td>
+<td>1.3 密钥派生</td>
+</tr>
+<tr>
+<td><code>crypto/<wbr>x509/</code></td>
+<td>证书解析与链校验（<code>x509_<wbr>vfy.<wbr>c</code>）</td>
+</tr>
+<tr>
+<td><code>crypto/<wbr>evp/</code></td>
+<td>算法抽象层（<code>EVP_<wbr>*</code>）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c4-objc4--libdispatch"><summary><span class="qt">C4 objc4 + libdispatch</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>目录</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>runtime/<wbr>objc-<wbr>object.<wbr>h</code></td>
+<td>isa、引用计数、weak</td>
+</tr>
+<tr>
+<td><code>runtime/<wbr>objc-<wbr>msg-<wbr>arm64.<wbr>s</code></td>
+<td>消息发送汇编（含 <code>Cache<wbr>Lookup</code> 宏）</td>
+</tr>
+<tr>
+<td><code>runtime/<wbr>objc-<wbr>runtime-<wbr>new.<wbr>mm</code></td>
+<td>类加载、方法缓存、<code>realize<wbr>Class</code></td>
+</tr>
+<tr>
+<td><code>libdispatch/<wbr>src/<wbr>queue.<wbr>c</code></td>
+<td>队列与线程池</td>
+</tr>
+<tr>
+<td><code>libdispatch/<wbr>src/<wbr>semaphore.<wbr>c</code></td>
+<td>信号量（基于 <code>os_<wbr>unfair_<wbr>lock</code> + <code>_<wbr>_<wbr>ulock_<wbr>wait</code>）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c5-art"><summary><span class="qt">C5 ART</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>目录</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>runtime/<wbr>gc/</code></td>
+<td>GC（<code>heap.<wbr>cc</code>、<code>collector/</code> 下各回收器）</td>
+</tr>
+<tr>
+<td><code>runtime/<wbr>oat_<wbr>file.<wbr>cc</code></td>
+<td>OAT/VDex 加载</td>
+</tr>
+<tr>
+<td><code>runtime/<wbr>interpreter/</code></td>
+<td>解释器</td>
+</tr>
+<tr>
+<td><code>compiler/<wbr>optimizing/</code></td>
+<td>JIT/AOT 优化（内联、去虚拟化）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="附录-d-自测与评分"></a>附录 D. 自测与评分</h2>
+<details class="q" id="d1-30-题能画出图清单"><summary><span class="qt">D1 30 题&quot;能画出图&quot;清单</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>组</th>
+<th>题号</th>
+<th>要求</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>分配器</td>
+<td>Q01~Q07</td>
+<td>能画出 arena/bin 与 fastbin→unsorted→top 的流转</td>
+</tr>
+<tr>
+<td>内核网络</td>
+<td>Q08~Q14</td>
+<td>能画出 网卡→软中断→协议栈→socket→epoll 的链路</td>
+</tr>
+<tr>
+<td>TLS</td>
+<td>Q15~Q20</td>
+<td>能画出状态机、密钥调度、链校验三条线</td>
+</tr>
+<tr>
+<td>并发</td>
+<td>Q21~Q27</td>
+<td>能画出 futex 等待队列、AQS 队列、libdispatch 队列</td>
+</tr>
+<tr>
+<td>存储</td>
+<td>Q28~Q30</td>
+<td>能画出 file/inode/dentry 协作与 WAL 帧结构</td>
+</tr>
+</tbody>
+</table></div>
+<p>评分：2 = 能画图并标函数名；1 = 只能口述流程；0 = 画不出。</p></div></details>
+<details class="q" id="d2-面试前-5-分钟"><summary><span class="qt">D2 面试前 5 分钟</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>三条链路：收包、握手、malloc</li>
+<li>三个结构：<code>sk_buff</code>、<code>SSL_STATE</code>、<code>kmem_cache_cpu</code></li>
+<li>三个常量：<code>MAX_ORDER=11</code>、<code>TCACHE_FILL_COUNT=7</code>、<code>SSL3_RT_MAX_PLAIN_LENGTH=16384</code></li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s12"><a class="anc" id="附录-e-十个易错点源码层"></a>附录 E. 十个易错点（源码层）</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>常见说法</th>
+<th>问题所在</th>
+<th>正确表述</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>"fastbin 会合并相邻空闲块"</td>
+<td>fastbin 故意不合并（延迟合并省时间）</td>
+<td>合并发生在 <code>_<wbr>int_<wbr>free</code> 的 non-fastbin 路径与 <code>malloc_<wbr>consolidate()</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td>"arena 越多越好"</td>
+<td>arena 多了空闲块不能跨 arena 复用</td>
+<td>碎片与 RSS 上升，要按线程数实测</td>
+</tr>
+<tr>
+<td>3</td>
+<td>"NAPI 就是把中断改成轮询"</td>
+<td>还有预算与 <code>time_<wbr>squeeze</code> 机制</td>
+<td>每轮有 <code>netdev_<wbr>budget</code> 上限，超了留到下轮并计 <code>time_<wbr>squeeze</code></td>
+</tr>
+<tr>
+<td>4</td>
+<td>"<code>SO_<wbr>RCVBUF</code> 设多少就是多少"</td>
+<td>内核会翻倍（结构开销补偿）并与 <code>rmem_<wbr>max</code> 取小</td>
+<td>实际生效值要 <code>getsockopt</code> 回读</td>
+</tr>
+<tr>
+<td>5</td>
+<td>"<code>tcp_<wbr>rtx_<wbr>queue</code> 在 <code>struct sock</code> 里"</td>
+<td>它是 <code>struct tcp_<wbr>sock</code> 的字段</td>
+<td><code>sk_<wbr>write_<wbr>queue</code> 才在 <code>struct sock</code></td>
+</tr>
+<tr>
+<td>6</td>
+<td>"SYN 队列和 accept 队列是两个队列"</td>
+<td>4.10+ 半连接在 ehash 里，不再单独排队列</td>
+<td><code>icsk_<wbr>accept_<wbr>queue</code> 只放已完成连接</td>
+</tr>
+<tr>
+<td>7</td>
+<td>"sendfile 完全零拷贝"</td>
+<td>普通 sendfile 仍有 1 次 CPU 拷贝</td>
+<td>只有 SG-DMA + <code>tcp_<wbr>sendpage</code> 路径才是 0 次</td>
+</tr>
+<tr>
+<td>8</td>
+<td>"TLS 1.3 的 nonce 是随机数"</td>
+<td>是 <code>iv XOR seq</code>，确定性构造</td>
+<td>随机会导致重用风险与同步问题</td>
+</tr>
+<tr>
+<td>9</td>
+<td>"AQS 的 Node 是 CLH 原版"</td>
+<td>是 CLH 变体（显式 prev/next + 状态位）</td>
+<td>原版 CLH 只有前驱指针与自旋</td>
+</tr>
+<tr>
+<td>10</td>
+<td>"ext4 的 extent 是一棵 B 树"</td>
+<td>是 B+ 树（数据都在叶子），且 inode 内联 4 个 extent</td>
+<td>深度 0 时直接内联，超过才建树</td>
+</tr>
+<tr>
+<td>11</td>
+<td>"<code>sk_<wbr>buff</code> 加头要搬数据"</td>
+<td>加头只是移动 <code>data</code> 指针</td>
+<td><code>skb_<wbr>push()</code> 前移，靠 headroom</td>
+</tr>
+<tr>
+<td>12</td>
+<td>"epoll 是轮询所有 fd"</td>
+<td>是回调驱动</td>
+<td>设备就绪时 <code>ep_<wbr>poll_<wbr>callback</code> 主动挂 <code>rdllist</code></td>
+</tr>
+<tr>
+<td>13</td>
+<td>"<code>futex</code> 就是互斥锁"</td>
+<td>futex 只是等待队列，锁逻辑在用户态</td>
+<td>快路径全在用户态 CAS，慢路径才进内核</td>
+</tr>
+<tr>
+<td>14</td>
+<td>"WAL 会立刻合并回主库"</td>
+<td>只有 checkpoint 时才合并</td>
+<td>平时读会查 wal-index 定位最新页</td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<section class="sec">
+<h2 id="s13"><a class="anc" id="附录-f-一页速记"></a>附录 F. 一页速记</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>主题</th>
+<th>一句话</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>分配器</td>
+<td>ptmalloc 靠 arena+bin，tcmalloc/jemalloc 靠线程缓存 + 页级反查</td>
+</tr>
+<tr>
+<td>收包</td>
+<td>硬中断只调度 NAPI，软中断批量收，回调唤醒 epoll</td>
+</tr>
+<tr>
+<td>发包</td>
+<td><code>tcp_<wbr>write_<wbr>xmit</code> 受 cwnd/窗口约束，重传由 RTO 与 SACK 驱动</td>
+</tr>
+<tr>
+<td>TLS 状态机</td>
+<td>一个 <code>state_<wbr>machine()</code> 循环 + 两侧 <code>tls_<wbr>construct/<wbr>process_<wbr>*</code></td>
+</tr>
+<tr>
+<td>密钥</td>
+<td>Extract 三次、Expand 按 label 派生，transcript 绑定全握手</td>
+</tr>
+<tr>
+<td>并发原语</td>
+<td>快路径用户态 CAS，慢路径 futex 睡眠，唤醒靠 <code>FUTEX_<wbr>WAKE</code></td>
+</tr>
+<tr>
+<td>协程</td>
+<td>编译器把挂起点变成 state machine + Continuation</td>
+</tr>
+<tr>
+<td>队列</td>
+<td>GCD 的队列只是链表，执行者是线程池；死锁源于 sync 占用同一线程</td>
+</tr>
+<tr>
+<td>存储</td>
+<td>file 是打开实例、inode 是文件本体、dentry 是路径缓存</td>
+</tr>
+<tr>
+<td>WAL</td>
+<td>追加帧 + 校验和 + salt，checkpoint 才回主库</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s4-d06-f01.html">L1 初级</a> ｜ <a href="s4-d06-f03.html">L3 高级</a> ｜ <a href="s4-d06-f01-2.html">综合版</a> ｜ <a href="s1-d06-f02.html">基础题库 L2</a></p></div>
+</section>
+<nav class="pager"><a href="s4-d06-f01-2.html"><i>上一篇</i><b>计算机基础 综合</b></a><a class="home" href="../s4/index.html">目录</a><a href="s4-d06-f03.html" class="nx"><i>下一篇</i><b>计算机基础 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

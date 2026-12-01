@@ -1,0 +1,2069 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>iOS 面试题库 · 源码 · L3 高级（5 年以上） · 源码题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s4/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">iOS 高级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s4-d01-f01.html">初级</a><a href="s4-d01-f02.html">中级</a></div>
+<h1 class="pt">iOS 面试题库 · 源码 · L3 高级（5 年以上）</h1>
+<div class="meta">源码题库 · 25 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 25 题 + 附录 20 题</strong> ｜ 目标岗位：iOS 架构 / 基础架构 / 编译器与运行时方向<br>
+<strong>考察重点：</strong> 元数据与对象布局、链接与加载的位级编码、并发原语实现、框架内部状态机、工具链原理<br>
+<strong>配套：</strong> <a href="s4-d01-f01.html">L1 初级</a> ｜ <a href="s4-d01-f02.html">L2 中级</a> ｜ <a href="s1-d01-f03.html">基础题库 iOS</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 12 节 / 62 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、Swift 运行时</span><i>5</i></a><a href="#s3"><span>二、链接与加载</span><i>4</i></a><a href="#s4"><span>三、并发原语</span><i>5</i></a><a href="#s5"><span>四、框架内部</span><i>5</i></a><a href="#s6"><span>五、工具与诊断</span><i>6</i></a><a href="#s7"><span>附录 A · 位级布局与内存图（对应 Q01~Q25）</span><i>5</i></a><a href="#s8"><span>附录 B · 补充源码题 20 道（换问法专项）</span><i>20</i></a><a href="#s9"><span>附录 C · 论证工具箱（命令 / 位运算 / 量级）</span><i>4</i></a><a href="#s10"><span>附录 D · 白板作答模板与二刷路径</span><i>5</i></a><a href="#s11"><span>附录 E · 源码索引与版本对照</span><i>3</i></a><a href="#s12"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档判据：<strong>能画内存布局</strong>，并说清"改一位会破坏什么"</li>
+<li>与基础题库的分工：基础题库讲"dyld 慢在哪、Swift 有几种派发"；本档讲 chained fixups 的位编码、<code>RefCounts</code> 的位域、<code>dispatch_once</code> 的状态机</li>
+<li>通过线：25 题答对 17 题（68%），Q03、Q06 必须能画出结构图</li>
+<li><strong>附录 A</strong> 逐题给出位宽/字节偏移与「破坏边界」；<strong>附录 B</strong> 20 道位级换问法；<strong>附录 C</strong> 二进制与位运算工具箱；<strong>附录 D</strong> 白板作答模板；<strong>附录 E</strong> 源码索引与版本分界</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一swift-运行时"></a>一、Swift 运行时</h2>
+<details class="q" id="witness-tablevtable存在容器在内存里怎么排"><summary><span class="qn">Q01</span><span class="qt">witness table、vtable、存在容器在内存里怎么排？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>ProtocolConformanceDescriptor</code>：<code>protocolDescriptor</code>、<code>typeDescriptor</code>、<code>witnessTableOffset</code>、<code>flags</code>（Direct/Indirect）</li>
+<li>witness table 是 <code>RelativeDirectPointer&lt;IMP&gt;</code> 数组，按 requirement 顺序排列；<code>associatedtype</code> 走 <code>AssociatedTypeDescriptor</code></li>
+<li>vtable 紧跟 <code>ClassMetadata</code>，偏移编译期确定；<code>final</code> 方法不进表</li>
+<li><code>ExistentialContainer</code> 5 word：3 word inline buffer + metadata + witnessTable</li>
+<li><code>some</code> 静态派发可内联；<code>any</code> 每次调用解引用 witness table</li>
+</ol>
+<blockquote>
+<p>追问：为什么条件遵从要运行时生成表？—— 表内容取决于泛型参数（<code>Array&lt;Element&gt;</code> 的 <code>P</code> 实现来自 <code>Element.P</code>），参数不同表不同，只能按需实例化并缓存。</p>
+</blockquote></div></details>
+<details class="q" id="typeof-与-mirror-是怎么找到元数据的"><summary><span class="qn">Q02</span><span class="qt">type(of:) 与 Mirror 是怎么找到元数据的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>Metadata</code> 头：<code>kind</code>（<code>Class=0x0</code>、<code>Struct=0x200</code>、<code>Enum=0x201</code>、<code>Existential=0x303</code>）+ <code>typeDescriptor</code></li>
+<li>class 读 <code>isa</code>（指向 <code>HeapMetadata</code>）；struct/enum 的类型元数据编译期已知</li>
+<li><code>swift_getTypeByMangledNameInContext</code> 按符号名查找；泛型走 <code>swift_getGenericMetadata</code> 缓存</li>
+<li><code>Mirror</code> 通过 <code>CustomReflectable</code> → <code>FieldDescriptor</code>（字段名/偏移/类型）</li>
+<li>resilient 类型的 size/stride 必须运行时读 <code>ValueWitnessTable</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>Mirror</code> 读不到 <code>lazy var</code> 的值？—— 底层是 optional 存储 + 初始化标志；未初始化时字段存在但为空。</p>
+</blockquote></div></details>
+<details class="q" id="swift-对象的内存布局是什么"><summary><span class="qn">Q03</span><span class="qt">Swift 对象的内存布局是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>D01</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>所有 class 实例以 <code>HeapObject</code> 开头：<code>Metadata *metadata</code> + <code>RefCounts refCounts</code>（2 word）</li>
+<li><code>swift_allocObject(metadata, size, align)</code> → <code>swift_slowAlloc</code>（malloc），size 由 <code>ValueWitnessTable</code> 给出</li>
+<li><code>RefCounts</code> 位域：强引用计数（低 32 位）、unowned 计数（中 16 位）、flags（isDeiniting/useSlowRC/isImmortal）</li>
+<li>强引用溢出或使用弱引用时切到 <code>SideTableRefCountBits</code>（堆上的 side table）</li>
+<li><code>metadata</code> 指向 <code>ClassMetadata</code>（含 vtable、superclass、descriptor）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Swift 类不能像 OC 那样直接改 <code>isa</code> 做 KVO？—— Swift 类的派发走 vtable/静态，<code>isa</code> 只用于反射与 OC 互操作；改 <code>isa</code> 不会改变方法派发。</p>
+</blockquote></div></details>
+<details class="q" id="swift_release-到-deinit-的流程"><summary><span class="qn">Q04</span><span class="qt">swift_release 到 deinit 的流程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>swift_release</code> 先走快路径（<code>RefCounts</code> 原子减 1）；到 0 且非 deiniting → <code>swift_deallocObject</code></li>
+<li>置 <code>isDeiniting</code> 标志，调 <code>deinit</code>（vtable 中的 <code>destroy</code>），释放字段（<code>destroy</code> witness）</li>
+<li>清理 side table（弱引用置 nil、unowned 标记），最后 <code>swift_slowDealloc</code></li>
+<li>有 <code>unowned</code> 时对象内存不会被立即复用（避免 unowned 访问野指针）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>unowned</code> 访问已释放对象会崩而不是返回 nil？—— 它不登记弱引用表，只保留指针；<code>unowned(safe)</code> 在 Debug 会断言，Release 是未定义行为。</p>
+</blockquote></div></details>
+<details class="q" id="static-let-与-lazy-的初始化是怎么保证只执行一次的"><summary><span class="qn">Q05</span><span class="qt">static let 与 lazy 的初始化是怎么保证只执行一次的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>static let</code> 编译成 <code>swift_once</code>（Darwin 上基于 <code>dispatch_once_f</code>）+ 全局变量</li>
+<li><code>swift_once</code> 有快速路径（已完成后只读一次标志），首次执行加锁</li>
+<li><code>lazy var</code> 用 <code>Optional</code> 存储 + 访问器判断（单线程语义，非线程安全）</li>
+<li>类的 <code>static let</code> 在首次访问时初始化（懒加载），且线程安全</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>lazy var</code> 在多线程下可能初始化两次？—— 它没有加锁，只判断 <code>nil</code>；并发访问会同时看到 nil 并各自初始化。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二链接与加载"></a>二、链接与加载</h2>
+<details class="q" id="dyld4-的-loader--closure--fixup-各做什么chained-fixups-的位怎么用"><summary><span class="qn">Q06</span><span class="qt">dyld4 的 Loader / Closure / Fixup 各做什么？chained fixups 的位怎么用？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D17</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>dyld4：<code>PrebuiltLoader</code>（共享缓存预构建）、<code>JustInTimeLoader</code>（现场解析）、<code>KernelLoader</code></li>
+<li><code>Closure</code>：预计算"加载哪些 image、什么顺序、符号怎么绑"，运行时直接遍历</li>
+<li>传统 fixup 是 opcode 流；chained fixups 把"下一条链的 offset + 类型"编码进指针本身</li>
+<li>bind 指针：<code>bind=1</code> + <code>ordinal</code>（符号表下标）+ <code>addend</code> + <code>next</code>；rebase 指针：<code>bind=0</code> + <code>target</code> + <code>next</code></li>
+<li>按 <code>next</code> 遍历，页可批量处理（<code>fixupPage</code>），省掉 opcode 解码</li>
+</ol>
+<blockquote>
+<p>追问：为什么 chained fixups 要求指针所在页可写？—— fixup 要就地改写指针；只读段需 <code>mprotect</code> 临时可写，代价高，链接器会把待修复指针放可写段。</p>
+</blockquote></div></details>
+<details class="q" id="objc_opt-在共享缓存里存了什么"><summary><span class="qn">Q07</span><span class="qt">objc_opt 在共享缓存里存了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D17</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>__DATA,__objc_opt_ro</code> 段存 <code>objc_opt_t</code>（version、selopt/clsopt/headeropt 的偏移）</li>
+<li><code>selopt</code>：selector 名 → <code>SEL</code> 的哈希表（省 <code>sel_registerName</code> 的字符串查找）</li>
+<li><code>clsopt</code>：类名 → 类对象的表（<code>objc_getClass</code> 快路径）</li>
+<li><code>headeropt</code>：预计算的 image 头信息（跳过 Mach-O 解析）</li>
+<li><code>isPreoptimized()</code> 为真时 runtime 跳过大量修复逻辑</li>
+</ol>
+<blockquote>
+<p>追问：为什么"删掉一些类"能加快启动？—— 类的数量直接决定 <code>_read_images</code> 与 opt 表的规模；这是"启动瘦身"的源码依据。</p>
+</blockquote></div></details>
+<details class="q" id="load-与-module-initializer-的执行顺序"><summary><span class="qn">Q08</span><span class="qt">+load 与 module initializer 的执行顺序？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D09</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>_dyld_objc_notify_register</code> 的 <code>load_images</code> 在 image 加载后调用 <code>+load</code></li>
+<li><code>+load</code> 顺序：先父类后子类、先类后分类（<code>prepare_load_methods</code>）</li>
+<li><code>__DATA,__mod_init_func</code>（C constructor / <code>__attribute__((constructor))</code>）在 <code>+load</code> 之后由 dyld <code>runInitializers</code> 调用</li>
+<li>Swift 的全局初始化也走类似机制（<code>swift_once</code> + 懒初始化）</li>
+<li>顺序由 image 加载顺序决定（依赖关系），不是文件顺序</li>
+</ol>
+<blockquote>
+<p>追问：为什么"在 <code>+load</code> 里注册路由"顺序不可控？—— 多个库的 <code>+load</code> 顺序取决于链接与加载顺序；需要显式优先级就用启动框架而不是 <code>+load</code>。</p>
+</blockquote></div></details>
+<details class="q" id="swift-的-contextdescriptor-里有什么"><summary><span class="qn">Q09</span><span class="qt">Swift 的 ContextDescriptor 里有什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>ContextDescriptor</code>：<code>flags</code>（kind、generic、unique） + <code>parent</code>（相对指针）</li>
+<li><code>TypeContextDescriptor</code>：<code>name</code>、<code>accessFunction</code>、<code>fields</code>（<code>FieldDescriptor</code>）、<code>metadataInitialization</code></li>
+<li><code>ClassDescriptor</code> 额外有 <code>superclassType</code>、<code>metadataNegativeSize</code>、<code>numImmediateMembers</code>、<code>vtableOverride</code></li>
+<li><code>FieldDescriptor</code> 存字段名（mangled）+ 记录大小，<code>Mirror</code> 与 <code>MemoryLayout</code> 依赖它</li>
+<li>mangled name 由 <code>swift-demangle</code> 解析（<code>$s</code> 前缀，模块/类型/泛型绑定）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"改结构体字段顺序"会破坏二进制兼容？—— <code>FieldDescriptor</code> 记录的是布局偏移；resilient 类型靠它运行时取值，顺序变了偏移全错。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三并发原语"></a>三、并发原语</h2>
+<details class="q" id="dispatch_once-是怎么保证只执行一次的"><summary><span class="qn">Q10</span><span class="qt">dispatch_once 是怎么保证&quot;只执行一次&quot;的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>dispatch_once_t</code> 是 <code>long</code>，0 表示未执行；<code>dispatch_once_gate_s</code> 含 <code>dgo_once</code> + <code>dgo_lock</code></li>
+<li>快速路径：一次原子读，已完成直接返回</li>
+<li>首次：<code>os_atomic_cmpxchg</code> 抢占为"执行中"，执行 block，然后 <code>_dispatch_once_gate_broadcast</code></li>
+<li>其他线程 <code>_dispatch_once_wait</code> → <code>__ulock_wait</code> 睡眠</li>
+<li>递归调用会死锁；执行者崩溃会让等待者永久阻塞</li>
+</ol>
+<blockquote>
+<p>追问：为什么快速路径可以无锁？—— "已完成"被编码为特殊值，读多写少；只有首次需要 CAS 与唤醒。</p>
+</blockquote></div></details>
+<details class="q" id="os_unfair_lock-的实现与优先级捐赠"><summary><span class="qn">Q11</span><span class="qt">os_unfair_lock 的实现与优先级捐赠？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>os_unfair_lock_s</code> 只有一个 <code>uint32_t</code>，存持有者线程 id</li>
+<li>加锁：CAS 0 → tid；失败走 <code>_os_unfair_lock_lock_slow</code> → <code>__ulock_wait</code>（内核 <code>UL_UNFAIR_LOCK</code>）</li>
+<li>内核记录 owner，高优先级线程等待时对 owner 做<strong>优先级捐赠</strong>，避免反转</li>
+<li>不可递归（重入即自己等自己）；<code>os_unfair_recursive_lock</code> 是另一套</li>
+<li>比 <code>pthread_mutex</code> 快（无 PSI、无系统调用快路径）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"持锁做 IO"会让整个 App 卡？—— 等待者被阻塞且优先级捐赠把 owner 提升，owner 却在等 IO，形成长时间占用。</p>
+</blockquote></div></details>
+<details class="q" id="pthread_mutex-的优先级继承怎么开"><summary><span class="qn">Q12</span><span class="qt">pthread_mutex 的优先级继承怎么开？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>pthread_mutexattr_setprotocol(&amp;attr, PTHREAD_PRIO_INHERIT)</code> 开启优先级继承</li>
+<li>默认 <code>PTHREAD_PRIO_NONE</code>（不继承），可能发生优先级反转</li>
+<li><code>PTHREAD_PRIO_PROTECT</code> 用优先级天花板（<code>setprioceiling</code>）</li>
+<li>iOS 上 <code>pthread_mutex</code> 的继承支持受调度策略限制</li>
+<li>与 <code>os_unfair_lock</code> 的区别：后者由内核统一处理 owner 记录</li>
+</ol>
+<blockquote>
+<p>追问：为什么实时性要求高的场景更倾向 <code>os_unfair_lock</code>？—— 它的捐赠是内核级、开销小；<code>pthread_mutex</code> 的继承需要额外配置且行为受策略影响。</p>
+</blockquote></div></details>
+<details class="q" id="dispatch_set_target_queue-的链式关系有什么影响"><summary><span class="qn">Q13</span><span class="qt">dispatch_set_target_queue 的链式关系有什么影响？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D3</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>target queue 决定"任务最终在哪执行"与 QoS 继承</li>
+<li>串行队列挂到串行 target → 实际串行化发生在 target 上（多个队列共享一个 target 会互相阻塞）</li>
+<li>并发队列挂到串行 target → 并发被降为串行</li>
+<li>形成环会死锁/崩溃（<code>dispatch_set_target_queue</code> 检测）</li>
+<li>常用于"把多个队列的 QoS 统一提升"</li>
+</ol>
+<blockquote>
+<p>追问：为什么"两个串行队列共用一个 target"会互相卡？—— 串行 target 一次只执行一个任务，两个队列的任务在同一条串行通道上排队。</p>
+</blockquote></div></details>
+<details class="q" id="nscondition-与-pthread_cond-的关系"><summary><span class="qn">Q14</span><span class="qt">NSCondition 与 pthread_cond 的关系？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D3</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>NSCondition</code> 封装 <code>pthread_mutex</code> + <code>pthread_cond</code></li>
+<li><code>wait</code> 原子地释放锁并睡眠；被 <code>signal</code>/<code>broadcast</code> 唤醒后重新加锁</li>
+<li>必须在循环里检查条件（防虚假唤醒）</li>
+<li><code>NSConditionLock</code> 额外带"条件值"，适合生产者-消费者</li>
+<li>与 <code>dispatch_semaphore</code> 的区别：条件变量需要外部谓词 + 锁</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>wait</code> 必须放在 <code>while (!condition)</code> 里？—— 唤醒不代表条件成立（可能被其他线程抢先或虚假唤醒）；必须重新检查。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四框架内部"></a>四、框架内部</h2>
+<details class="q" id="combine-的-subscription-状态机怎么实现"><summary><span class="qn">Q15</span><span class="qt">Combine 的 Subscription 状态机怎么实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>三协议：<code>Publisher</code>/<code>Subscriber</code>/<code>Subscription</code></li>
+<li><code>PassthroughSubject</code> 内部维护 <code>Conduit</code> 链表（每个订阅者一个），锁保护</li>
+<li><code>offer</code> 检查 <code>Demand</code>：<code>.none</code> 丢弃、<code>.unlimited</code> 全转、<code>.max(n)</code> 递减</li>
+<li><code>AnyCancellable</code> 持有 box，<code>deinit</code> 自动 <code>cancel</code></li>
+<li>背压由下游 <code>request(_:)</code> 驱动，上游不得超额发送</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>PassthroughSubject</code> 会丢值？—— 没有缓冲；订阅者 demand 为 0 时值直接丢弃，要缓冲需 <code>buffer</code> 操作符。</p>
+</blockquote></div></details>
+<details class="q" id="swiftui-的-viewgraph-与-attributegraph-是什么关系"><summary><span class="qn">Q16</span><span class="qt">SwiftUI 的 ViewGraph 与 AttributeGraph 是什么关系？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>AttributeGraph</code> 是通用依赖图（<code>AGGraph</code>/<code>AGAttribute</code>/<code>AGSubgraph</code>），管理值与依赖</li>
+<li><code>ViewGraph</code> 是 SwiftUI 的视图图：持有 <code>ViewRendererHost</code>、<code>AttributeGraph</code> 实例、视图身份表</li>
+<li><code>body</code> 求值创建 attribute；读取其他 attribute 自动登记依赖</li>
+<li>失效 → 标记 subgraph → 下一帧重算 → <code>ViewRendererHost</code> 把结果同步到渲染层</li>
+<li><code>@State</code> 等存储挂在 graph 的 attribute 上，按身份索引</li>
+</ol>
+<blockquote>
+<p>追问：为什么"在 <code>body</code> 里创建 <code>@StateObject</code>"会重复创建？—— <code>@StateObject</code> 的初始化闭包只在身份首次出现时执行；若身份每次变化（如放在 <code>ForEach</code> 里用下标），就会被反复创建。</p>
+</blockquote></div></details>
+<details class="q" id="catransaction-的状态机"><summary><span class="qn">Q17</span><span class="qt">CA::Transaction 的状态机？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>状态：<code>kTransactionInitial</code> → <code>kTransactionActive</code> → <code>kTransactionCommitting</code> → <code>kTransactionFlushing</code></li>
+<li>隐式事务在每个 RunLoop 迭代创建；<code>CATransaction.begin/commit</code> 可嵌套</li>
+<li>commit 时：布局（<code>layoutSublayers</code>）→ 显示（<code>display</code>）→ 编码渲染树（<code>CA::Render::Encoder</code>）</li>
+<li>通过 XPC 发给 <code>RenderServer</code>，由它合成</li>
+<li><code>setDisableActions</code> 关闭隐式动画（常用于 frame 赋值）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"在 <code>draw(_:)</code> 里改 frame"不生效？—— 已处于 commit 的显示阶段，属性变更要等下一次事务。</p>
+</blockquote></div></details>
+<details class="q" id="uikit-的事件源是怎么接到-runloop-的"><summary><span class="qn">Q18</span><span class="qt">UIKit 的事件源是怎么接到 RunLoop 的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>UIApplicationMain</code> 创建 <code>UIApplication</code> 并注册 <code>_UIApplicationHandleEventQueue</code>（基于 Mach port 的 Source1）</li>
+<li>内核把 IOHID 事件投递到端口，RunLoop 唤醒后由 <code>EventDispatcher</code> 分发</li>
+<li><code>UIApplication.sendEvent:</code> → <code>UIWindow.sendEvent:</code> → <code>hitTest</code> → 响应链</li>
+<li>触摸事件的合并与坐标转换在 <code>UIEvent</code>/<code>UITouch</code> 层完成</li>
+<li>主线程阻塞会直接表现为"事件不响应"</li>
+</ol>
+<blockquote>
+<p>追问：为什么"主线程卡住时连返回手势都失效"？—— 手势事件同样经这条 Source1 进入主线程；主线程不跑，事件队列堆积。</p>
+</blockquote></div></details>
+<details class="q" id="uiviewpropertyanimator-的底层状态是什么"><summary><span class="qn">Q19</span><span class="qt">UIViewPropertyAnimator 的底层状态是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D3</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>内部用 <code>UIViewAnimationState</code> 管理一组 <code>CAAnimation</code>（或 <code>CASpringAnimation</code>）</li>
+<li>状态：inactive → active → stopped/finished；<code>pauseAnimation</code> 把 <code>speed</code> 置 0</li>
+<li><code>fractionComplete</code> 直接改 <code>CAMediaTiming</code> 的 <code>timeOffset</code></li>
+<li>支持交互式中断、反向、连续弹簧</li>
+<li>与 <code>UIView.animate</code> 的区别：可暂停/续播/查询进度</li>
+</ol>
+<blockquote>
+<p>追问：为什么"暂停后改约束"会跳？—— 动画已把 layer 呈现值固定在某个中间态；改约束会触发新的布局，需要 <code>continueAnimation</code> 或重新配置。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五工具与诊断"></a>五、工具与诊断</h2>
+<details class="q" id="instruments-的采样是怎么实现的"><summary><span class="qn">Q20</span><span class="qt">Instruments 的采样是怎么实现的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D05</code> <code>D3</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Time Profiler 用 <code>sampler</code>（内核 <code>ktrace</code>/<code>kdebug</code>）按固定间隔（默认 1ms）中断并读取线程栈</li>
+<li>采样是统计性的：短函数可能采不到，长函数占比高</li>
+<li>符号化依赖 dSYM；未符号化显示地址</li>
+<li><code>Points of Interest</code> 读取 <code>os_signpost</code> 的区间</li>
+<li>与 <code>sample</code> 命令同源（都是栈采样）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"采样结果里函数耗时和实际不符"？—— 采样按命中次数估算，且内联/尾调用会改变栈形态；只适合看相对占比，不适合精确计时。</p>
+</blockquote></div></details>
+<details class="q" id="metrickit-的-payload-结构"><summary><span class="qn">Q21</span><span class="qt">MetricKit 的 payload 结构？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D5</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>MXMetricPayload</code>：启动、退出、内存、CPU、网络、电量、磁盘写入等指标</li>
+<li><code>MXDiagnosticPayload</code>：<code>MXCrashDiagnostic</code>、<code>MXHangDiagnostic</code>、<code>MXCPUExceptionDiagnostic</code>、<code>MXDiskWriteExceptionDiagnostic</code></li>
+<li>调用栈用 <code>MXCallStackTree</code>（分层树 + 二进制 UUID），需自己符号化</li>
+<li>每日回传（可延迟 24h），需用户未关闭"共享分析"</li>
+<li>适合趋势与大盘，不适合实时告警</li>
+</ol>
+<blockquote>
+<p>追问：为什么 MetricKit 的数字与自建 SDK 对不上？—— 统计口径不同（系统抽样、设备/日聚合、用户可关闭）；两者应互补而非互相校验。</p>
+</blockquote></div></details>
+<details class="q" id="xctest-是怎么发现并执行测试的"><summary><span class="qn">Q22</span><span class="qt">XCTest 是怎么发现并执行测试的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D16</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>运行时遍历所有 <code>XCTestCase</code> 子类，扫描 <code>test</code> 开头的方法生成 <code>XCTestSuite</code></li>
+<li><code>invokeTest</code> 顺序：<code>setUp</code> → <code>testXxx</code> → <code>tearDown</code>；<code>setUpWithError</code>/<code>tearDownWithError</code> 支持抛错</li>
+<li>异步：<code>XCTestExpectation</code> + <code>wait(for:timeout:)</code>；Swift 并发可直接 <code>async throws</code> 测试方法</li>
+<li><code>XCTestObservationCenter</code> 发测试开始/结束通知（报告与性能度量挂这里）</li>
+<li>断言失败会记录 <code>XCTIssue</code>，默认继续执行（<code>continueAfterFailure</code>）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"测试之间互相影响"？—— 共享了静态状态或单例；XCTest 在同一进程顺序执行，必须每个测试自建数据。</p>
+</blockquote></div></details>
+<details class="q" id="os_signpost-的底层是什么"><summary><span class="qn">Q23</span><span class="qt">os_signpost 的底层是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D05</code> <code>D3</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>基于 <code>kdebug</code>（<code>kdebug_trace</code>），把事件写入内核环形缓冲</li>
+<li><code>os_signpost_interval_begin/end</code> 成对记录区间；<code>os_signpost_event</code> 记点</li>
+<li>Instruments 的 <code>Points of Interest</code> 与 <code>os_log</code> 都从这里读</li>
+<li>开销低（纳秒级），可在热路径使用；但仍要避免高频（环形缓冲会覆盖）</li>
+<li>需要 <code>OSLog</code> 的 subsystem/category 分类</li>
+</ol>
+<blockquote>
+<p>追问：为什么"打点很多但 Instruments 看不到"？—— 未在 Instruments 里开启对应 instrument，或 signpost 名称/子系统过滤不对；也可能是环形缓冲被高频事件冲掉。</p>
+</blockquote></div></details>
+<details class="q" id="malloc-的-nano-zone-是什么"><summary><span class="qn">Q24</span><span class="qt">malloc 的 nano zone 是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>D05</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>iOS/macOS 的 <code>malloc</code> 有 <code>nano_zone</code>（≤256B 小对象）、<code>tiny</code>/<code>small</code>/<code>large</code> 等 zone</li>
+<li>nano 用 per-CPU magazine（16KB 页）分配，无锁快路径</li>
+<li>小对象不立即归还内核（magazine 缓存），RSS 不易下降</li>
+<li><code>malloc_zone_statistics</code> 可看各 zone 占用；<code>MallocStackLogging</code> 记录分配栈</li>
+<li>大对象走 <code>large</code> zone（<code>mmap</code>），释放即归还</li>
+</ol>
+<blockquote>
+<p>追问：为什么"释放了大量小对象，内存没降"？—— nano 的 magazine 仍持有空闲块，未归还页；<code>Dirty</code> 可能下降但 RSS 不变。</p>
+</blockquote></div></details>
+<details class="q" id="模块化二进制分发时swiftinterface-与-swiftmodule-的分工"><summary><span class="qn">Q25</span><span class="qt">模块化二进制分发时，swiftinterface 与 swiftmodule 的分工？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D01</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>.swiftmodule</code> 是编译器的二进制接口（含实现细节/内联体），跨编译器版本不兼容</li>
+<li><code>.swiftinterface</code> 是文本接口（<code>-enable-library-evolution</code> 时生成），不同编译器可重新类型检查</li>
+<li>分发时两者都要（interface 优先），保证 Module Stability</li>
+<li><code>@inlinable</code> 的函数体会写进 interface/module，成为 ABI 的一部分</li>
+<li><code>BUILD_LIBRARY_FOR_DISTRIBUTION=YES</code> 同时开启演进与 interface 生成</li>
+</ol>
+<blockquote>
+<p>追问：为什么"只给 <code>.swiftmodule</code>"的 xcframework 换 Xcode 就打不开？—— module 文件与编译器版本绑定；必须提供 <code>.swiftinterface</code> 让新编译器重新解析。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-a--位级布局与内存图对应-q01q25"></a>附录 A · 位级布局与内存图（对应 Q01~Q25）</h2>
+<div class="md"><blockquote>
+<p>本档判据是「能画内存布局，并说清改一位会破坏什么」。附录每题固定四段：<strong>描述符/结构 → 位图或状态机 → 验证 → 破坏边界</strong>。<br>
+画图时一律标注<strong>字节偏移</strong>与<strong>位宽</strong>，面试官追问"这个字段几位"时不能含糊。</p>
+</blockquote></div>
+<details class="q" id="a1-swift-运行时q01q05"><summary><span class="qt">A.1 Swift 运行时（Q01~Q05）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--witness-tablevtable-与存在容器的三段内存">A-Q01 · witness table、vtable 与存在容器的三段内存</h4>
+<p><strong>源码位置</strong>：<code>swift/include/swift/ABI/Metadata.h</code>（<code>ProtocolConformanceDescriptor</code>、<code>ClassDescriptor</code>、<code>ExistentialContainer</code>）、<code>swift/stdlib/public/runtime/ProtocolConformance.cpp</code></p>
+<p><strong>一致性描述符</strong>：</p>
+<pre><code class="language-cpp">struct ProtocolConformanceDescriptor {
+    RelativeDirectPointer&lt;ProtocolDescriptor&gt; Protocol;    // 4 字节相对偏移
+    RelativeDirectPointer&lt;const Metadata&gt;     TypeRef;     // 4
+    RelativeDirectPointer&lt;const WitnessTable&gt; WitnessTable; // 4，最低位标记 indirect
+    uint32_t Flags;                                        // 4：Retroactive / SynthesizedNonUnique / GlobalActor
+};
+</code></pre>
+<p><strong>witness table</strong> 是「按 requirement 顺序排列的 IMP 数组」：</p>
+<pre><code>witness table (每个协议一张)
+├─ [0] requirement#0 的 IMP（或关联类型的 conformance 描述符）
+├─ [1] requirement#1 的 IMP
+└─ ...
+</code></pre>
+<ul>
+<li><strong>直接一致性</strong>（非泛型、同模块）：<code>WitnessTable</code> 是相对偏移，表在编译期生成，放在 <code>__TEXT,__const</code>；</li>
+<li><strong>间接一致性</strong>（泛型、条件遵从、跨模块）：<code>WitnessTable</code> 指针的最低位标记 indirect，运行时由 <code>swift_getWitnessTable</code> 现算并缓存（key = 协议 + 类型 + 泛型参数）。</li>
+</ul>
+<p><strong>存在容器 5 word（40 字节）</strong>：</p>
+<pre><code>word0 ┐
+word1 ├─ inline buffer（3 word = 24 字节，小值直接内联）
+word2 ┘
+word3 ── metadata（类型的 Metadata 指针）
+word4 ── witness table（该类型对协议的实现表）
+</code></pre>
+<p>超过 24 字节或 address-only 的值，buffer 里放<strong>堆盒指针</strong>，metadata 的低位标记间接态。</p>
+<p><strong>vtable 的位置</strong>：紧跟在 <code>ClassMetadata</code> 之后，<code>ClassDescriptor</code> 里的 <code>VTableDescriptor</code> 给出 <code>vtableSize</code>（条目数）与 <code>vtableOffset</code>（相对类元数据的偏移）。<code>final</code> 方法不进表、<code>@objc</code> 方法同时进 OC 方法列表。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash"># 1) 看 witness table 符号
+nm -m YourApp | grep &quot;protocol conformance descriptor for&quot;
+# 2) 看存在容器大小
+(lldb) expr -l swift -- MemoryLayout&lt;any Equatable&gt;.size      # 40
+(lldb) expr -l swift -- MemoryLayout&lt;some Equatable&gt;.size     # 取决于具体类型
+# 3) 泛型实例化后的表地址
+(lldb) image lookup -r -n &quot;witness table for&quot;
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li>条件遵从的表内容依赖泛型参数，<strong>每实例化一次生成一张</strong>，改 requirement 顺序会让旧表的偏移全部错位（ABI 不兼容）。</li>
+<li><code>@objc</code> 协议走 OC 的 <code>protocol_t</code> + 消息派发，与 witness table 是两套机制，混用会拿到 nil 表。</li>
+<li>存在容器的 inline 阈值是 3 word，改动容器布局（如增加字段）会让所有 <code>any</code> 调用失效。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「一致性描述符是『协议指针 + 类型指针 + witnessTableOffset + flags』四个 4 字节字段；witness table 是按 requirement 顺序排的 IMP 数组，泛型/条件遵从的表要运行时生成并缓存。存在容器是 5 word：3 word 内联缓冲 + metadata + witness table，超过 24 字节就放堆盒。vtable 紧跟在 ClassMetadata 后面，偏移由 VTableDescriptor 给出。」</p>
+</blockquote>
+<h4 id="a-q02--metadata-的-kind-编码与-mirror-的字段描述符">A-Q02 · <code>Metadata</code> 的 <code>kind</code> 编码与 <code>Mirror</code> 的字段描述符</h4>
+<p><strong>源码位置</strong>：<code>swift/include/swift/ABI/MetadataKind.h</code>、<code>Metadata.h</code>（<code>ContextDescriptor</code>、<code>FieldDescriptor</code>）、<code>ReflectionMirror.swift</code></p>
+<pre><code class="language-cpp">enum class MetadataKind : uintptr_t {
+    Class = 0,              // 0x0
+    Struct = 0x200,         // 512
+    Enum = 0x201,
+    Optional = 0x202,
+    ForeignClass = 0x203,
+    Opaque = 0x300,
+    Tuple = 0x301,
+    Function = 0x302,
+    Existential = 0x303,
+    Metatype = 0x304,
+    ObjCClassWrapper = 0x305,
+    ExistentialMetatype = 0x306,
+    HeapLocalVariable = 0x400,
+    HeapGenericLocalVariable = 0x500,
+    ErrorObject = 0x501,
+    LastEnumerated = 0x7FF,
+};
+</code></pre>
+<p><strong><code>kind</code> 的低位还有 flag</strong>：<code>MetadataKindIsNonHeap = 0x200</code>、<code>MetadataKindIsRuntimePrivate = 0x100</code>、<code>MetadataKindIsNonType = 0x400</code>。所以判断"是不是结构体"要 <code>kind == 0x200</code>，不能用 <code>kind &amp; 0x200</code> 一刀切。</p>
+<p><strong><code>type(of:)</code> 的查找链</strong>：</p>
+<pre><code>type(of: value)
+  → 静态类型已知：直接取 Metadata（class 读 isa）
+  → 动态类型（any）：从存在容器的 word3 取 metadata
+  → _typeByName(&quot;Module.Type&quot;)：swift_getTypeByMangledNameInContext + 遍历已加载 image
+</code></pre>
+<p><strong><code>Mirror</code> 的三层</strong>：</p>
+<pre><code class="language-cpp">struct FieldDescriptor {
+    RelativeDirectPointer&lt;const char&gt; MangledTypeName;
+    RelativeDirectPointer&lt;const char&gt; Superclass;
+    uint16_t Kind;          // Struct / Class / Enum
+    uint16_t FieldRecordSize;
+    uint32_t NumFields;
+    // 后跟 FieldRecord[]：{ flags(Var/Indirect), MangledTypeName, FieldName }
+};
+</code></pre>
+<p><code>Mirror(reflecting:)</code> → <code>_getChildCount</code>/<code>_getChild</code> → 按 <code>FieldRecord</code> 的偏移与类型读值；<code>lazy var</code> 的存储是 <code>Optional</code>，未初始化时字段存在但值为 nil。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">(lldb) expr -l swift -- unsafeBitCast(type(of: 1), to: UInt.self)      # 0x200
+(lldb) expr -l swift -- unsafeBitCast(type(of: &quot;a&quot;), to: UInt.self)    # 0x200 附近（String 是 struct）
+(lldb) expr -l swift -- Mirror(reflecting: Foo()).children.count
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li>resilient 类型的 <code>size/stride</code> 必须运行时读 <code>ValueWitnessTable</code>，编译期内联会与库版本不一致。</li>
+<li><code>Mirror</code> 读不到 <code>private</code> 字段？能读到（反射基于描述符），但读不到未初始化的 <code>lazy</code>。</li>
+<li><code>_typeByName</code> 找不到未链接的类型（被 dead-strip 或未实例化的泛型）。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「Metadata 第一个 word 是 kind，Class 是 0，Struct 是 0x200，Enum 是 0x201，Optional 0x202，Existential 0x303；低位还有 non-heap/非类型 flag。<code>type(of:)</code> 对 class 读 isa、对 any 读存在容器的 metadata。<code>Mirror</code> 靠 <code>FieldDescriptor</code> 的 FieldRecord 拿字段名、偏移和类型，lazy 字段是 Optional 存储所以未初始化时是 nil。」</p>
+</blockquote>
+<h4 id="a-q03--swift-对象头-16-字节与-refcounts-的位图">A-Q03 · Swift 对象头 16 字节与 <code>RefCounts</code> 的位图</h4>
+<p><strong>源码位置</strong>：<code>swift/include/swift/Runtime/HeapObject.h</code>（<code>HeapObject</code>）、<code>swift/stdlib/public/SwiftShims/RefCount.h</code>（<code>RefCountBitsT</code>）</p>
+<pre><code class="language-cpp">struct HeapObject {
+    HeapMetadata *metadata;   // 8 字节：指向 ClassMetadata
+    RefCounts&lt;InlineRefCountBits&gt; refCounts;  // 8 字节
+};
+</code></pre>
+<p><strong><code>InlineRefCountBits</code> 的 64 位布局</strong>（<code>RefCount.h</code>）：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>位段</th>
+<th>名称</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>bit0~31</td>
+<td>Strong</td>
+<td>强引用计数（存的是 count，<code>0</code> 表示已进入 deinit）</td>
+</tr>
+<tr>
+<td>bit32~61</td>
+<td>Unowned</td>
+<td>unowned 计数（30 位）</td>
+</tr>
+<tr>
+<td>bit62</td>
+<td>IsDeiniting</td>
+<td>正在析构（<code>deinit</code> 已开始）</td>
+</tr>
+<tr>
+<td>bit63</td>
+<td>IsImmortal</td>
+<td>永不释放（单例/全局）</td>
+</tr>
+<tr>
+<td>bit31</td>
+<td>UseSlowRC</td>
+<td>强计数溢出标记，切到 SideTable</td>
+</tr>
+</tbody>
+</table></div>
+<p>对应掩码：<code>StrongMask = 0x00000000FFFFFFFF</code>、<code>UnownedMask = 0x3FFFFFFF00000000</code>、<code>IsDeiniting = 0x4000000000000000</code>、<code>IsImmortal = 0x8000000000000000</code>。</p>
+<p><strong><code>ClassMetadata</code> 的头（vtable 之前）</strong>：</p>
+<pre><code class="language-cpp">struct ClassMetadata : TargetHeapMetadata&lt;InProcess&gt; {
+    MetadataKind Kind;             // 0
+    ClassMetadata *Superclass;     // 8
+    void *Reserved;                // 16
+    uint32_t Flags;                // 24
+    uint32_t InstanceAddressPoint; // 28
+    uint32_t InstanceSize;         // 32
+    uint16_t InstanceAlignMask;    // 36
+    uint16_t Reserved2;            // 38
+    uint32_t ClassSize;            // 40
+    uint32_t ClassAddressPoint;    // 44
+    ClassDescriptor *Description;  // 48
+    void *IVarDestroyer;           // 56
+    // 之后就是 vtable
+};
+</code></pre>
+<p>所以 Swift 类的实例大小 = 16（HeapObject 头）+ 字段大小（对齐后），<code>class_getInstanceSize</code> 看到的就是这个值。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">(lldb) expr -l swift -- MemoryLayout&lt;Foo&gt;.size            # 16 + 字段
+(lldb) expr -l swift -- unsafeBitCast(Foo.self, to: UInt.self) &amp; 0x1FF   # kind
+(lldb) memory read -fx -s8 -c2 `(uintptr_t)foo`          # metadata + refCounts
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li><code>UseSlowRC</code> 置位后所有计数操作走 SideTable，<code>unsafeBitCast</code> 直接读低 32 位会读到错误值。</li>
+<li><code>IsImmortal</code> 的对象 <code>release</code> 是空操作，手工改这一位会导致永不释放（单例可用，普通对象是泄漏）。</li>
+<li>Swift 类的 <code>isa</code> 只用于反射与 OC 互操作，改它不会改变方法派发（vtable 派发），这是与 OC KVO 的根本差异。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「Swift 对象头是 16 字节：metadata 指针 + 64 位 RefCounts。RefCounts 低 32 位强引用、接着 30 位 unowned、bit62 是 IsDeiniting、bit63 是 IsImmortal，bit31 是 UseSlowRC 溢出标记。ClassMetadata 头 64 字节左右，之后紧跟 vtable，所以实例大小是 16 加字段对齐后的值。」</p>
+</blockquote>
+<h4 id="a-q04--swift_release-到-deinit-的四个阶段">A-Q04 · <code>swift_release</code> 到 <code>deinit</code> 的四个阶段</h4>
+<p><strong>源码位置</strong>：<code>swift/stdlib/public/runtime/HeapObject.cpp</code>（<code>swift_release</code>、<code>_swift_release_dealloc</code>）、<code>RefCount.cpp</code>（<code>RefCounts::release</code>）</p>
+<pre><code>swift_release(obj)
+  → RefCounts::release()                // 原子减 1，返回新 bits
+      ├─ 还有强引用 → 直接返回
+      └─ 强引用归零 → 置 IsDeiniting，进 _swift_release_dealloc
+  → _swift_release_dealloc(obj)
+      ① obj-&gt;metadata-&gt;destroy(obj)     // 调 deinit + 销毁字段（value witness）
+      ② 清理 SideTable（弱引用置 nil、unowned 记账）
+      ③ 若还有 unowned 引用 → 延迟释放内存（zombie）
+      ④ swift_slowDealloc(obj, size, align)  // 或 _swift_deallocUninitializedObject
+</code></pre>
+<p><strong>四个阶段的语义</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>关键动作</th>
+<th>改错的后果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>release</td>
+<td>原子减 + 置 <code>Is<wbr>Deiniting</code></td>
+<td>重复 release → 计数回绕，直接崩</td>
+</tr>
+<tr>
+<td>destroy</td>
+<td>调 <code>deinit</code>、销毁存储属性</td>
+<td>在 <code>deinit</code> 里访问已销毁字段</td>
+</tr>
+<tr>
+<td>清 SideTable</td>
+<td>weak 置 nil、unowned 计数</td>
+<td>weak 读到悬空对象</td>
+</tr>
+<tr>
+<td>释放</td>
+<td><code>swift_<wbr>slow<wbr>Dealloc</code></td>
+<td>有 unowned 时立即 free → unowned 野指针</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>为什么 unowned 会延迟释放</strong>：<code>unowned</code> 不登记 weak 表，只在 SideTable 里记 <code>unowned</code> 计数；若 <code>deinit</code> 时就 <code>free</code>，已有的 <code>unowned</code> 引用会变野指针。Swift 的做法是保留内存（标记为 deallocating），等所有 unowned 引用都释放后再真正 free。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-swift">class Foo {
+    deinit { print(&quot;deinit&quot;) }
+}
+var u: unowned Foo? = Foo()
+// 用 Instruments 的 Zombies 模板观察：对象在 deinit 后仍占内存一段时间
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li><code>unowned(unsafe)</code> 不记账，<code>deinit</code> 后立即 free —— 访问就是野指针（这是它比 <code>unowned</code> 快的原因）。</li>
+<li><code>deinit</code> 里再强引用 <code>self</code>（比如闭包捕获）会让计数回绕，运行时直接 <code>fatalError</code>。</li>
+<li><code>IsImmortal</code> 的对象（单例）永远不走这条路径，<code>deinit</code> 也不会调。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>swift_release</code> 先原子减一，归零就置 <code>IsDeiniting</code> 并进 <code>_swift_release_dealloc</code>：先 <code>metadata-&gt;destroy</code> 跑 deinit 和字段销毁，再清 SideTable 的 weak/unowned 记账，有 unowned 引用时延迟 free（避免野指针），最后 <code>swift_slowDealloc</code>。<code>unowned(unsafe)</code> 不记账，所以快但会野指针。」</p>
+</blockquote>
+<h4 id="a-q05--swift_once-与-lazy-的线程语义">A-Q05 · <code>swift_once</code> 与 <code>lazy</code> 的线程语义</h4>
+<p><strong>源码位置</strong>：<code>swift/stdlib/public/runtime/Once.cpp</code>（<code>swift_once</code>）、<code>swift/stdlib/public/runtime/Once.h</code>；SIL 层的 <code>global_addr</code>/<code>begin_access</code></p>
+<pre><code class="language-cpp">void swift_once(swift_once_t *predicate, void (*fn)(void *), void *context) {
+#if __APPLE__
+    dispatch_once_f(predicate, context, fn);   // 直接复用 libdispatch
+#else
+    std::call_once(*predicate, [=] { fn(context); });
+#endif
+}
+</code></pre>
+<p><strong><code>static let</code> 的生成代码</strong>（SIL 简化）：</p>
+<pre><code>global_addr @global : $T             // 全局变量（未初始化内存）
+function @globalinit : () -&gt; () {
+    alloc_global @global
+    %init = function_ref @makeValue
+    %v = apply %init()
+    store %v to %addr
+}
+// 访问点
+%addr = global_addr @global
+%token = integer_literal $Builtin.Word, 1
+apply @swift_once(%token, @globalinit, %addr)
+%value = load %addr
+</code></pre>
+<p><strong><code>lazy var</code> 的生成代码</strong>：</p>
+<pre><code>// 存储是 Optional&lt;T&gt;，初始 nil
+getter:
+  %opt = load storage
+  switch_enum %opt, case some: return payload
+                 case none:
+                     %v = apply initializer()
+                     store %v to storage
+                     return %v
+</code></pre>
+<p><strong>关键差异</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th><code>static let</code></th>
+<th><code>lazy var</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>同步原语</td>
+<td><code>swift_<wbr>once</code> → <code>dispatch_<wbr>once_<wbr>f</code></td>
+<td>无（只判 nil）</td>
+</tr>
+<tr>
+<td>线程安全</td>
+<td>是</td>
+<td><strong>否</strong></td>
+</tr>
+<tr>
+<td>初始化次数</td>
+<td>1</td>
+<td>并发下可能多次</td>
+</tr>
+<tr>
+<td>释放</td>
+<td>永不释放（全局）</td>
+<td>随实例释放</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-swift">// lazy 并发初始化：可能打印两次 &quot;init&quot;
+class Foo { lazy var v: Int = { print(&quot;init&quot;); return 1 }() }
+let f = Foo()
+DispatchQueue.concurrentPerform(iterations: 100) { _ in _ = f.v }
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li><code>lazy</code> 不是线程安全，多线程首次访问可能执行多次初始化（后写覆盖先写，值可能不一致）。</li>
+<li><code>static let</code> 在首次访问时才初始化（懒），但一旦初始化永不释放；大量全局单例会让启动后的内存峰值抬高。</li>
+<li><code>@MainActor</code> 的 <code>static let</code> 仍需 <code>swift_once</code>，隔离只保证访问串行，不改变初始化原语。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>static let</code> 编译成 <code>swift_once</code> + global_addr，Darwin 上就是 <code>dispatch_once_f</code>，所以只初始化一次且线程安全；<code>lazy var</code> 只是 Optional 存储 + getter 里判 nil，没有锁，并发首次访问可能初始化多次。前者永不释放，后者随实例走。」</p>
+</blockquote></div></details>
+<details class="q" id="a2-链接与加载q06q09"><summary><span class="qt">A.2 链接与加载（Q06~Q09）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q06--chained-fixups-的位编码与-dyld4-的-closure">A-Q06 · chained fixups 的位编码与 dyld4 的 Closure</h4>
+<p><strong>源码位置</strong>：dyld 的 <code>common/ChainedFixups.h</code>（<code>dyld_chained_fixups_header</code>、<code>ChainedFixupPointerOnDisk</code>）、<code>dyld4::Closure</code></p>
+<p><strong>文件结构</strong>：</p>
+<pre><code class="language-cpp">struct dyld_chained_fixups_header {
+    uint32_t fixups_version;      // 0
+    uint32_t starts_offset;       // 到 dyld_chained_starts_in_image
+    uint32_t imports_offset;      // 到 imports 表（符号名 + lib ordinal）
+    uint32_t symbols_offset;      // 符号名池
+    uint32_t imports_count;
+    uint32_t imports_format;      // DYLD_CHAINED_IMPORT / IMPORT_ADDEND / IMPORT_64
+    uint32_t symbols_format;
+};
+</code></pre>
+<p><strong>指针位编码</strong>（<code>ChainedFixupPointerOnDisk</code>）：</p>
+<pre><code>arm64（非 arm64e）  布局自低到高：target:36 | high8:8 | reserved:7 | next:12 | bind:1
+  bit63     : bind（1 = 需要绑符号，0 = rebase）
+  bit62~51  : next（下一条链的相对偏移，单位 4 字节）
+  bit50~44  : reserved（7 位）
+  bit43~36  : high8（目标地址高 8 位）
+  bit35~0   : target（低 36 位）
+
+arm64e（认证指针）
+  bit63     : auth（1 = 带 PAC）
+  bit62     : bind
+  bit61~51  : next
+  bit50~49  : key（2 位 PAC key：IA / IB / DA / DB）
+  bit48     : addrDiv
+  bit47~32  : diversity（16 位）
+  bit31~0   : target（32 位，低位）
+</code></pre>
+<p><strong><code>next</code> 的单位是 4 字节</strong>，<code>next == 0</code> 表示链结束；<code>DYLD_CHAINED_PTR_START_NONE = 0xFFFF</code>、<code>DYLD_CHAINED_PTR_START_MULTI = 0x8000</code> 是 <code>starts_in_segment</code> 的特殊值。</p>
+<p><strong>dyld4 的三个角色</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>角色</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Prebuilt<wbr>Loader</code></td>
+<td>共享缓存里预构建的加载计划（省掉现场解析 Mach-O）</td>
+</tr>
+<tr>
+<td><code>Just<wbr>In<wbr>Time<wbr>Loader</code></td>
+<td>没有预构建时现场解析（首次启动、第三方 dylib）</td>
+</tr>
+<tr>
+<td><code>Closure</code></td>
+<td>预计算的"加载哪些 image、什么顺序、符号怎么绑"的图</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>Closure</code> 的价值：把"依赖图遍历 + 符号解析"从启动时移到构建时（<code>dyld_info</code> 可导出 closure），启动只做遍历。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">dyld_info -fixups YourApp | head -30           # 看 chained fixups 的 import/location
+dyld_info -dependents YourApp                  # 看依赖顺序
+xcrun dyld_info -closure YourApp               # 看预计算的 closure（如可用）
+otool -l YourApp | grep -A4 &quot;LC_DYLD_CHAINED_FIXUPS&quot;
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li>修复指针必须可写：<code>__DATA_CONST</code> 在 fixup 后被 <code>mprotect</code> 成只读，所以链接器把待修复指针放可写段；手工 patch 到只读段会崩。</li>
+<li><code>next</code> 单位是 4 字节，手算链地址时写成 8 字节会跳错位置（读到无关数据当指针）。</li>
+<li>arm64e 的认证指针被 PAC 签名后，直接改 target 会让签名失效（<code>ptrauth</code> 校验失败）。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「chained fixups 把『下一条链的偏移 + 类型』编进指针本身：arm64 是 target 36 位 + high8 8 位 + next 12 位 + bind 1 位，arm64e 还多 auth/key/diversity。dyld 按 next 逐条跳着修，不用解码 opcode 流。dyld4 的 Closure 是构建期算好的加载计划，PrebuiltLoader 直接复用，JustInTimeLoader 才现场解析。」</p>
+</blockquote>
+<h4 id="a-q07--objc_opt-的四张表">A-Q07 · <code>objc_opt</code> 的四张表</h4>
+<p><strong>源码位置</strong>：<code>objc4/runtime/objc-opt.h</code>（<code>objc_opt_t</code>、<code>objc_selopt_t</code>、<code>objc_clsopt_t</code>、<code>objc_headeropt_ro_t</code>）、<code>objc-runtime-new.mm</code>（<code>isPreoptimized</code>）</p>
+<pre><code class="language-cpp">struct objc_opt_t {
+    uint32_t version;
+    uint32_t selopt_offset;      // → objc_selopt_t
+    uint32_t headeropt_offset;   // → objc_headeropt_ro_t
+    uint32_t clsopt_offset;      // → objc_clsopt_t
+};
+
+struct objc_selopt_t {
+    uint32_t count;
+    uint32_t entsize;            // 每条 entry 的字节数
+    // 之后是按 hash 排布的 (name offset, sel offset) 条目
+};
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>表</th>
+<th>内容</th>
+<th>加速什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>selopt</code></td>
+<td>selector 名 → <code>SEL</code></td>
+<td><code>sel_<wbr>register<wbr>Name</code> 跳过字符串哈希</td>
+</tr>
+<tr>
+<td><code>clsopt</code></td>
+<td>类名 → <code>Class</code></td>
+<td><code>objc_<wbr>get<wbr>Class</code> 快路径</td>
+</tr>
+<tr>
+<td><code>headeropt</code></td>
+<td>image 头信息（<code>mhdr_<wbr>offset</code>/<code>info_<wbr>offset</code>）</td>
+<td>跳过 Mach-O 解析</td>
+</tr>
+<tr>
+<td>（新）<code>objc_<wbr>opt:<wbr>:<wbr>Version16</code></td>
+<td>增加 <code>Swift</code>/<code>Protocol</code> 相关表</td>
+<td>Swift 类与协议的预优化</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>isPreoptimized()</code> 为真时，<code>_read_images</code> 会跳过大量修复逻辑（sel 已注册、类已 realize、header 已缓存），这是共享缓存启动快的核心。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash"># 从共享缓存里导出 objc_opt 段
+dyld_shared_cache_util -extract /tmp/sc /System/Library/Frameworks/Foundation.framework/Foundation
+otool -s __DATA __objc_opt_ro /tmp/sc/Foundation
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li><code>objc_opt</code> 的条目索引是 <strong>hash 值</strong>，不是顺序下标；查表用 <code>hash &amp; (count-1)</code> + 线性探测。</li>
+<li>手工改 <code>selopt</code>（比如注入 sel）会让 hash 链断裂，后续所有查找失效。</li>
+<li><code>headeropt</code> 里的 offset 是相对共享缓存基址的，进程内使用要加 <code>slide</code>。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>objc_opt</code> 在共享缓存里，四张表：selopt 是 selector 名到 SEL、clsopt 是类名到 Class、headeropt 是 image 头信息，还有版本相关的扩展表。<code>isPreoptimized()</code> 为真时 <code>_read_images</code> 跳过 sel 注册和类 realize，所以系统框架加载几乎零成本。查表是按 hash 取模 + 探测，不是顺序索引。」</p>
+</blockquote>
+<h4 id="a-q08--load-与-module-initializer-的顺序证明">A-Q08 · <code>+load</code> 与 module initializer 的顺序证明</h4>
+<p><strong>源码位置</strong>：dyld 的 <code>dyld4::Loader::runInitializers</code>、<code>objc4/runtime/objc-loadmethod.mm</code></p>
+<pre><code>dyld 加载 image（递归依赖）
+  → 每个 image 的 fixup 完成
+  → libobjc 的 map_images（_read_images）
+  → libobjc 的 load_images（+load）
+  → 该 image 的 __mod_init_func（constructor）
+  → 依赖它的 image 才能继续
+</code></pre>
+<p><strong>跨 image 的顺序规则</strong>：被依赖者先完成自己的 <code>+load</code> 与 constructor，依赖者才开始。这条规则由 dyld 的拓扑排序保证，不是"按链接顺序"。</p>
+<p><strong>三个"顺序不可控"的典型</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>为什么不可控</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>多个第三方 SDK 的 <code>+load</code></td>
+<td>依赖图相同层级时顺序由链接顺序决定</td>
+</tr>
+<tr>
+<td>分类的 <code>+load</code></td>
+<td>与主类同 image，排在主类之后，但与其他分类的相对顺序不保证</td>
+</tr>
+<tr>
+<td>Swift 全局变量</td>
+<td>不走 <code>_<wbr>_<wbr>mod_<wbr>init_<wbr>func</code>，是 <code>swift_<wbr>once</code> 懒初始化，与 <code>+load</code> 无固定关系</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash"># 用环境变量打印 +load 顺序
+OBJC_PRINT_LOAD_METHODS=YES ./YourApp 2&gt;&amp;1 | grep &quot;Loading&quot;
+# 用 dyld 的环境变量看 image 初始化
+DYLD_PRINT_INITIALIZERS=1 ./YourApp 2&gt;&amp;1 | head -40
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li><code>+load</code> 里访问其他 SDK 的全局对象可能拿到未初始化值（对方 <code>+load</code> 还没跑）。</li>
+<li><code>__attribute__((constructor))</code> 在同一 image 内晚于 <code>+load</code>，但跨 image 仍是拓扑序，不能假设"constructor 一定晚于所有 +load"。</li>
+<li>动态库 <code>dlclose</code> 不会撤销 constructor 的副作用（没有对应析构），重复 <code>dlopen</code> 会重复执行。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「同 image 内 <code>+load</code> 早于 constructor，跨 image 由 dyld 的依赖拓扑序决定：被依赖者先跑完 <code>+load</code> 和 constructor。所以多个 SDK 之间的 <code>+load</code> 顺序不可控，靠 <code>+load</code> 做跨库初始化是坑；Swift 全局变量是 <code>swift_once</code> 懒初始化，跟这条链没有固定关系。」</p>
+</blockquote>
+<h4 id="a-q09--contextdescriptor-的-flags-与字段描述符">A-Q09 · <code>ContextDescriptor</code> 的 flags 与字段描述符</h4>
+<p><strong>源码位置</strong>：<code>swift/include/swift/ABI/Metadata.h</code>（<code>ContextDescriptorFlags</code>、<code>TypeContextDescriptor</code>、<code>ClassDescriptor</code>、<code>FieldDescriptor</code>）</p>
+<pre><code class="language-cpp">class ContextDescriptorFlags {
+    uint32_t Value;
+    // bit0~4   : Kind（Module/Extension/Anonymous/Protocol/Class/Struct/Enum）
+    // bit5     : IsGeneric
+    // bit6     : IsUnique
+    // bit7~15  : Version
+    // bit16~31 : KindSpecificFlags（Class 用：IsResilient/SuperclassRef/MetadataInitKind）
+};
+
+struct TypeContextDescriptor : ContextDescriptor {
+    RelativeDirectPointer&lt;const char&gt; Name;        // mangled 名
+    RelativeDirectPointer&lt;AccessFunction&gt; Access;  // 元数据访问函数
+    RelativeDirectPointer&lt;FieldDescriptor&gt; Fields;
+    // Class 追加：SuperclassType、MetadataNegativeSize、MetadataPositiveSize、
+    //            NumImmediateMembers、NumFields、ObjCResilientClassStub、VTableDescriptor
+};
+</code></pre>
+<p><strong><code>FieldDescriptor</code> 的 <code>FieldRecord</code></strong>：</p>
+<pre><code class="language-cpp">struct FieldRecord {
+    uint32_t Flags;                              // bit0 Var、bit1 Indirect（address-only）
+    RelativeDirectPointer&lt;const char&gt; MangledTypeName;
+    RelativeDirectPointer&lt;const char&gt; FieldName; // 反射用的真实字段名
+};
+</code></pre>
+<p><code>Indirect</code> 标记表示该字段是 address-only（超过 3 word 或需要间接访问），<code>Mirror</code> 读它时要按间接规则取值。</p>
+<p><strong><code>KindSpecificFlags</code> 里最常考的两个</strong>：<code>IsResilient</code>（库演进模式，size 只能运行时读）、<code>MetadataInitKind</code>（None/Singleton/Unique/Generic/Inherited）。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash"># 看类型的 mangled 名与字段
+nm -m YourApp | grep &quot;type metadata for&quot;
+(lldb) image lookup -r -n &quot;field descriptor&quot;
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li>改结构体字段顺序会改变 <code>FieldRecord</code> 的偏移，resilient 类型靠它运行时取值，顺序变了全错。</li>
+<li><code>IsResilient</code> 为真的类型不能在客户端内联 <code>MemoryLayout.size</code>，必须走 <code>ValueWitnessTable</code>。</li>
+<li><code>Name</code> 是 mangled（<code>$s4Demo3FooV</code>），<code>swift-demangle</code> 才能还原可读名；直接当类名用会找不到。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「ContextDescriptor 的 flags 低 5 位是 kind，bit5 是泛型、bit6 是 unique、中间是版本、高 16 位是 kind-specific；Class 的 kind-specific 里有 IsResilient 和 MetadataInitKind。TypeContextDescriptor 带 Name/Access/Fields 三个相对指针，FieldDescriptor 里每条 FieldRecord 有 flags、mangled 类型名和字段名，Mirror 就靠它。」</p>
+</blockquote></div></details>
+<details class="q" id="a3-并发原语q10q14"><summary><span class="qt">A.3 并发原语（Q10~Q14）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q10--dispatch_once-的三态与-__ulock_wait">A-Q10 · <code>dispatch_once</code> 的三态与 <code>__ulock_wait</code></h4>
+<p><strong>源码位置</strong>：libdispatch 的 <code>src/once.c</code>（<code>dispatch_once_f</code>、<code>_dispatch_once_gate_tryenter</code>、<code>_dispatch_once_gate_broadcast</code>）</p>
+<pre><code class="language-c">typedef struct dispatch_once_gate_s {
+    union {
+        dispatch_once_t dgo_once;   // long
+        dispatch_lock  dgo_lock;
+    };
+    uintptr_t dgo_pred;
+} dispatch_once_gate_s;
+</code></pre>
+<p><strong>三态迁移</strong>：</p>
+<pre><code>0（未执行）
+  → CAS 成 &quot;加锁中&quot;（owner 线程）
+      → 执行 block
+          → 置 DLOCK_ONCE_DONE（特殊值 ~0）
+              → _dispatch_once_gate_broadcast 唤醒所有等待者
+</code></pre>
+<p><strong>快路径</strong>：一次原子读 <code>dgo_once == DLOCK_ONCE_DONE</code> 就直接返回，无锁、无系统调用。这也是"<code>dispatch_once</code> 几乎零开销"的原因。</p>
+<p><strong>慢路径</strong>：其他线程发现不是 DONE，<code>_dispatch_once_wait</code> → <code>__ulock_wait(UL_COMPARE_AND_WAIT, &amp;dgo_once, ...)</code> 睡眠，被 broadcast 唤醒后重查。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">(lldb) br set -n _dispatch_once_gate_tryenter
+(lldb) br set -n _dispatch_once_wait
+# 多线程首次调用时：一个线程进 tryenter，其余进 wait
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li><code>dispatch_once_t</code> 必须是<strong>静态/全局</strong>存储（栈上的 token 每次都是 0，等于每次都执行）。</li>
+<li>递归调用（block 里再 <code>dispatch_once</code> 同一个 token）会死锁：执行者等自己。</li>
+<li>执行 block 的线程崩溃会让 <code>dgo_once</code> 卡在"加锁中"，其他线程永久阻塞（没有超时）。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>dispatch_once_t</code> 是 long，0 表示未执行，CAS 抢到后进 block，完成后置成 DONE 特殊值并 broadcast。快路径只读一次原子量判断 DONE，所以几乎零开销；慢路径 <code>__ulock_wait</code> 睡眠，等 broadcast。递归调用会死锁，token 必须静态存储。」</p>
+</blockquote>
+<h4 id="a-q11--os_unfair_lock-的-owner-记录与优先级捐赠">A-Q11 · <code>os_unfair_lock</code> 的 owner 记录与优先级捐赠</h4>
+<p><strong>源码位置</strong>：<code>libplatform</code> 的 <code>os/lock.h</code>、xnu 的 <code>osfmk/kern/locks.c</code>（<code>ulock_wait</code>/<code>ulock_wake</code> 的 unfair lock 分支）</p>
+<pre><code class="language-c">typedef struct os_unfair_lock_s {
+    uint32_t _os_unfair_lock_opaque;   // 持有者线程 id（0 表示未锁）
+} os_unfair_lock;
+</code></pre>
+<p><strong>加锁三步</strong>：</p>
+<pre><code class="language-c">os_unfair_lock_lock(lock):
+  ① os_atomic_cmpxchg(&amp;lock-&gt;_os_unfair_lock_opaque, 0, tid)   // 快路径：CAS 0 → tid
+  ② 失败 → _os_unfair_lock_lock_slow()
+  ③ slow 里 __ulock_wait(UL_UNFAIR_LOCK, &amp;lock, tid, 0)         // 内核睡眠
+</code></pre>
+<p><strong>内核侧做的事</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>owner 记录</td>
+<td>内核记录锁的持有者线程，等待者排队</td>
+</tr>
+<tr>
+<td>优先级捐赠</td>
+<td>高优先级线程等待时，临时提升 owner 的优先级，避免反转</td>
+</tr>
+<tr>
+<td>唤醒</td>
+<td><code>os_<wbr>unfair_<wbr>lock_<wbr>unlock</code> → <code>_<wbr>_<wbr>ulock_<wbr>wake</code>，内核挑一个等待者</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>与 <code>pthread_mutex</code> 的对比</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th><code>os_<wbr>unfair_<wbr>lock</code></th>
+<th><code>pthread_<wbr>mutex</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>大小</td>
+<td>4 字节</td>
+<td>64 字节（<code>_<wbr>_<wbr>psynch_<wbr>mutex</code>）</td>
+</tr>
+<tr>
+<td>快路径</td>
+<td>一次 CAS</td>
+<td>一次 CAS + 可能的 PSI</td>
+</tr>
+<tr>
+<td>继承</td>
+<td>内核自动捐赠</td>
+<td>需 <code>PTHREAD_<wbr>PRIO_<wbr>INHERIT</code> 显式配置</td>
+</tr>
+<tr>
+<td>递归</td>
+<td>不支持（自等死锁）</td>
+<td>可用 <code>PTHREAD_<wbr>MUTEX_<wbr>RECURSIVE</code></td>
+</tr>
+<tr>
+<td>可共享</td>
+<td>否（线程内）</td>
+<td>可 <code>PTHREAD_<wbr>PROCESS_<wbr>SHARED</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li>不是递归锁：同线程重复加锁 = 自己等自己，直接死锁（Debug 会断言）。</li>
+<li>不能跨进程共享（owner 是 tid）。</li>
+<li>持锁做 IO 会把捐赠的优先级"浪费"在等待 IO 上，反而拖慢高优先级线程。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>os_unfair_lock</code> 就一个 32 位字段存 owner 线程 id，快路径是 CAS 0→tid，失败进 <code>__ulock_wait</code>。内核记录 owner 并做优先级捐赠，所以比 <code>pthread_mutex</code> 省掉 PSI 和用户态结构，但不可递归、不能跨进程。」</p>
+</blockquote>
+<h4 id="a-q12--pthread_mutex-的优先级继承配置">A-Q12 · <code>pthread_mutex</code> 的优先级继承配置</h4>
+<p><strong>源码位置</strong>：<code>libpthread</code> 的 <code>pthread_mutexattr_setprotocol</code>、xnu 的 <code>__psynch_mutexwait</code></p>
+<pre><code class="language-c">pthread_mutexattr_t attr;
+pthread_mutexattr_init(&amp;attr);
+pthread_mutexattr_setprotocol(&amp;attr, PTHREAD_PRIO_INHERIT);   // 默认 PTHREAD_PRIO_NONE
+pthread_mutex_init(&amp;mutex, &amp;attr);
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>协议</th>
+<th>语义</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PTHREAD_<wbr>PRIO_<wbr>NONE</code></td>
+<td>不继承，可能优先级反转</td>
+<td>最轻</td>
+</tr>
+<tr>
+<td><code>PTHREAD_<wbr>PRIO_<wbr>INHERIT</code></td>
+<td>等待者把 owner 提升到自己优先级</td>
+<td>每次等待要记录链</td>
+</tr>
+<tr>
+<td><code>PTHREAD_<wbr>PRIO_<wbr>PROTECT</code></td>
+<td>持锁即提升到 ceiling 优先级</td>
+<td>配置 ceiling，可能过度提升</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>iOS 上的现实</strong>：<code>pthread_mutex</code> 底层是 <code>__psynch_mutexwait</code>，继承由内核的 turnstile 机制支撑；但 <code>PTHREAD_PRIO_PROTECT</code> 在 Darwin 上支持有限，实时性要求高的场景一般直接用 <code>os_unfair_lock</code>。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-c">// 用 Instruments 的 Thread 视图观察：高优先级线程等待时的 owner 优先级变化
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li>继承只在"等待发生"时生效，不等待就无提升。</li>
+<li>递归锁 + 继承可能导致"提升链"过长，最后一次释放才恢复。</li>
+<li>属性必须在 <code>pthread_mutex_init</code> 前设置，init 后修改无效。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>pthread_mutex</code> 默认 <code>PTHREAD_PRIO_NONE</code>，要继承得在 init 前设 <code>PTHREAD_PRIO_INHERIT</code>，底层由 <code>__psynch_mutexwait</code> 和内核 turnstile 支撑；<code>PTHREAD_PRIO_PROTECT</code> 是优先级天花板，Darwin 上支持有限。所以 iOS 上更常用 <code>os_unfair_lock</code>，它的捐赠是内核默认行为、不用配。」</p>
+</blockquote>
+<h4 id="a-q13--dispatch_set_target_queue-的链式影响">A-Q13 · <code>dispatch_set_target_queue</code> 的链式影响</h4>
+<p><strong>源码位置</strong>：libdispatch 的 <code>src/queue.c</code>（<code>dispatch_set_target_queue</code>、<code>_dispatch_lane_set_target_queue</code>）</p>
+<pre><code>q1（串行） → target → q2（串行） → target → 全局队列（并发）
+</code></pre>
+<p>四条影响：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>影响</th>
+<th>机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>QoS 继承</td>
+<td>任务的 QoS 从 target 链上取"最高"的那个</td>
+</tr>
+<tr>
+<td>串行化位置</td>
+<td>多个队列挂同一串行 target，实际串行点在 target 上（互相阻塞）</td>
+</tr>
+<tr>
+<td>并发降级</td>
+<td>并发队列挂到串行 target，并发度被压成 1</td>
+</tr>
+<tr>
+<td>宽度传播</td>
+<td>target 的 <code>dq_<wbr>width</code> 会限制源队列的并发</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>环检测</strong>：<code>dispatch_set_target_queue</code> 会遍历 target 链，发现回到自己就 <code>DISPATCH_CLIENT_CRASH("dispatch_set_target_queue called with a cycle")</code>。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-objc">dispatch_queue_t serial = dispatch_queue_create(&quot;s&quot;, DISPATCH_QUEUE_SERIAL);
+dispatch_queue_t q1 = dispatch_queue_create(&quot;q1&quot;, DISPATCH_QUEUE_CONCURRENT);
+dispatch_queue_t q2 = dispatch_queue_create(&quot;q2&quot;, DISPATCH_QUEUE_CONCURRENT);
+dispatch_set_target_queue(q1, serial);
+dispatch_set_target_queue(q2, serial);
+// q1 与 q2 的任务在 serial 上互相排队，实际串行
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li>设置 target 后，队列原有的"并发"语义被 target 覆盖，容易在事后加 target 时把并发改成串行。</li>
+<li>target 队列不能是"当前队列自己"或形成环（运行时检测并崩）。</li>
+<li>修改 target 不会迁移已经入队的任务（它们在旧 target 上执行完）。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「target queue 决定任务最终在哪执行、QoS 怎么继承、并发宽度多少。多个串行队列挂同一个串行 target，串行点就在 target 上，彼此会阻塞；并发队列挂串行 target 会被降成串行。形成环运行时会直接崩，所以设置前要理清链。」</p>
+</blockquote>
+<h4 id="a-q14--nscondition-的条件检查与虚假唤醒">A-Q14 · <code>NSCondition</code> 的条件检查与虚假唤醒</h4>
+<p><strong>源码位置</strong>：Foundation 的 <code>NSCondition.m</code>（封装 <code>pthread_mutex_t</code> + <code>pthread_cond_t</code>）、<code>NSConditionLock.m</code>（额外带 <code>_value</code>）</p>
+<pre><code class="language-objc">@implementation NSCondition {
+    pthread_mutex_t _mutex;
+    pthread_cond_t  _cond;
+}
+- (void)wait {
+    pthread_cond_wait(&amp;_cond, &amp;_mutex);   // 原子地释放锁 + 睡眠，返回前重新加锁
+}
+- (void)signal    { pthread_cond_signal(&amp;_cond); }
+- (void)broadcast { pthread_cond_broadcast(&amp;_cond); }
+@end
+</code></pre>
+<p><strong>为什么必须 <code>while</code> 而不是 <code>if</code></strong>：</p>
+<pre><code>线程 A: while (!ready) [cond wait];   // 被唤醒后必须重查
+线程 B: ready = YES; [cond signal];
+线程 C: （虚假唤醒/被其他 signal 唤醒）→ A 醒来但 ready 仍为假
+</code></pre>
+<p><code>pthread_cond_wait</code> 的返回值不保证条件成立，只保证"可能成立了"。</p>
+<p><strong><code>NSConditionLock</code> 的额外语义</strong>：带一个整型 <code>condition</code>，<code>lockWhenCondition:</code> 只有在值匹配时才返回；适合生产者-消费者（如 <code>condition = 有数据</code>）。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-objc">// 去掉 while 改成 if，在多生产者场景下会偶发&quot;醒早了&quot;
+while (!self.hasData) { [self.condition wait]; }
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li><code>signal</code> 只唤醒一个等待者，如果有多个消费者但只 <code>signal</code> 一次，其余会睡死（用 <code>broadcast</code>）。</li>
+<li><code>wait</code> 必须在持锁状态下调用，否则行为未定义。</li>
+<li><code>NSCondition</code> 的锁不可递归；<code>NSConditionLock</code> 的条件值变化与锁是两次独立操作，不是原子的。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>NSCondition</code> 就是 <code>pthread_mutex</code> + <code>pthread_cond</code>，<code>wait</code> 原子地放锁并睡眠、醒来前重新加锁。唤醒不代表条件成立（可能虚假唤醒或被别的 signal 叫醒），所以必须 <code>while (!condition) wait</code>。<code>NSConditionLock</code> 多一个条件值，适合生产者-消费者。」</p>
+</blockquote></div></details>
+<details class="q" id="a4-框架内部q15q19"><summary><span class="qt">A.4 框架内部（Q15~Q19）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q15--combine-的-conduit-链表与-demand-状态机">A-Q15 · Combine 的 <code>Conduit</code> 链表与 Demand 状态机</h4>
+<p><strong>源码位置</strong>：Combine 是闭源框架（符号可见），核心类型：<code>Combine.PassthroughSubject</code>、<code>Combine.SubjectSubscriber</code>、<code>Combine.AnyCancellable</code>、<code>Combine.Subscribers.Demand</code></p>
+<pre><code class="language-swift">public enum Subscribers {
+    public struct Demand {
+        // .unlimited / .max(Int) / .none
+        // 内部是一个 Int，.unlimited 用 Int.max 表示
+    }
+}
+</code></pre>
+<p><strong>每个订阅者一条 Conduit</strong>：</p>
+<pre><code>PassthroughSubject
+ ├─ _lock
+ ├─ _upstreams: [ConduitBase]     // 每个订阅者一项
+ └─ Conduit&lt;S, Downstream&gt;
+      ├─ downstream: Downstream
+      ├─ demand: Demand          // 下游已请求的量
+      └─ offer(_ input:)         // 上游来值时：demand &gt; 0 才转发，否则丢弃
+</code></pre>
+<p><strong>Demand 的扣减</strong>：</p>
+<pre><code class="language-swift">func offer(_ input: Input) {
+    guard demand &gt; .none else { return }   // 没有需求 → 直接丢弃（PassthroughSubject 无缓冲）
+    demand -= 1
+    let newDemand = downstream.receive(input)   // 下游可以&quot;追加&quot;需求
+    demand += newDemand
+}
+</code></pre>
+<p><strong>三条铁律</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>铁律</th>
+<th>违反后果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>上游发送量不得超过下游 demand</td>
+<td>违反协议，下游可能崩或丢值</td>
+</tr>
+<tr>
+<td><code>receive(subscription:<wbr>)</code> 必须先于任何值</td>
+<td>订阅者没拿到 Subscription 就无法 request</td>
+</tr>
+<tr>
+<td><code>cancel</code> 后上游必须停止发送</td>
+<td>资源泄漏、野回调</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong><code>AnyCancellable</code> 的生命周期</strong>：持有一个 <code>AnyCancellableBox</code>，<code>deinit</code> 时调 <code>cancel()</code>；所以"订阅被释放就自动取消"是 ARC 保证的，不需要手动 <code>store(in:)</code> 之外的操作。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-swift">let subject = PassthroughSubject&lt;Int, Never&gt;()
+let c = subject.sink { print($0) }          // sink 立即 request .unlimited
+subject.send(1)                             // 打印 1
+// 若换成自定义 Subscriber 只 request .max(1)，第二次 send 会被丢弃
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li><code>PassthroughSubject</code> <strong>无缓冲</strong>，demand 为 0 时值直接丢；要缓冲用 <code>.buffer(size:prefetch:whenFull:)</code>。</li>
+<li><code>CurrentValueSubject</code> 有"当前值"，新订阅者会立刻收到一次，但 demand 为 0 时也只存不送。</li>
+<li><code>@Published</code> 的 <code>objectWillChange</code> 在 <code>willSet</code> 时发，值本身在 <code>didSet</code> 后可用 —— 顺序搞反会读到旧值。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「Combine 里每个订阅者在 Subject 内部对应一条 Conduit，Conduit 记着 downstream 和 demand。上游 <code>offer</code> 时先看 demand，大于 0 才转发并减 1，下游 <code>receive</code> 返回的 Demand 再加回去；<code>PassthroughSubject</code> 没有缓冲，demand 为 0 就直接丢。<code>AnyCancellable</code> 靠 deinit 自动 cancel。」</p>
+</blockquote>
+<h4 id="a-q16--swiftui-的-viewgraph-与-attributegraph">A-Q16 · SwiftUI 的 <code>ViewGraph</code> 与 <code>AttributeGraph</code></h4>
+<p><strong>源码位置</strong>：<code>SwiftUI</code> 私有框架（<code>AGGraph</code> 系列符号：<code>AGGraphCreate</code>、<code>AGGraphSetValue</code>、<code>AGAttribute</code>、<code>AGSubgraphRef</code>）、<code>SwiftUI.ViewGraph</code></p>
+<pre><code>SwiftUI.App / WindowGroup
+ └─ ViewGraph（每个 hosting 层一个）
+     ├─ AttributeGraph（AGGraphRef）：值 + 依赖边
+     ├─ ViewRendererHost：把图的结果同步到渲染层（CGRect/DisplayList）
+     └─ 身份表（Identity）：View 的结构位置 → attribute
+</code></pre>
+<p><strong>body 求值过程</strong>：</p>
+<pre><code>① ViewGraph 为某个 View 的 body 建一个 attribute
+② 求值时设置 AttributeGraph 的&quot;当前求值上下文&quot;
+③ body 里读 @State/@Environment → 实际是读其他 attribute → 自动登记依赖边
+④ body 返回新的 View 值 → 写入 attribute → 标记下游 dirty
+⑤ 下一帧 ViewRendererHost 把 dirty 的 attribute 重算，产出 DisplayList
+</code></pre>
+<p><strong><code>@State</code> 的存储</strong>：挂在 graph 的 attribute 上（按 View 的身份索引），不是存在 View 结构体里。所以 View 结构体每次重建，<code>@State</code> 的值仍能保持。</p>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>在 <code>body</code> 里创建 <code>@StateObject</code> 的初始化闭包只在该身份首次出现时执行；身份变化（<code>ForEach</code> 用下标当 id）会重复创建。</li>
+<li>读取未登记的 attribute（比如在 <code>body</code> 外读 <code>@Environment</code>）不会建立依赖，值变了不刷新。</li>
+<li><code>AttributeGraph</code> 的环检测会直接崩（<code>AGGraph</code> 检测 cycle），所以别在 body 里递归修改自身依赖的状态。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「SwiftUI 的 <code>ViewGraph</code> 包着一个 <code>AttributeGraph</code>：每个 View 的 body 是一个 attribute，body 里读 <code>@State</code>/<code>@Environment</code> 就是在读其他 attribute 并自动登记依赖；值变化标记下游 dirty，下一帧 <code>ViewRendererHost</code> 重算并产出 DisplayList。<code>@State</code> 存在图里按身份索引，所以 View 结构体重建也不丢。」</p>
+</blockquote>
+<h4 id="a-q17--catransaction-的四个状态与提交顺序">A-Q17 · <code>CA::Transaction</code> 的四个状态与提交顺序</h4>
+<p><strong>源码位置</strong>：QuartzCore 的 <code>CA::Transaction</code>（<code>begin</code>、<code>commit</code>、<code>flush</code>）、<code>CALayer.mm</code></p>
+<pre><code>kTransactionInitial → kTransactionActive → kTransactionCommitting → kTransactionFlushing
+        ↑                    │                     │                      │
+        └── begin ───────────┘                     │                      │
+                                                   └── 编码完成 ──────────┘
+</code></pre>
+<p><strong>提交顺序（commit 内部）</strong>：</p>
+<pre><code>① layout：对所有需要布局的 layer 调 layoutSublayers（触发 view 的 layoutSubviews）
+② display：对 dirty 的 layer 调 display / drawInContext（触发 drawRect:）
+③ 编码：CA::Render::Encoder 把 layer 树写成二进制（属性、动画、纹理引用）
+④ 提交：通过 XPC 发给渲染服务器
+</code></pre>
+<p><strong>隐式事务的创建点</strong>：主线程 RunLoop 注册了一个 <code>kCFRunLoopBeforeWaiting | kCFRunLoopExit</code> 的 observer（order 约 2000000），回调里 <code>CA::Transaction::commit()</code>。所以"一次 RunLoop 一轮提交一次"。</p>
+<p><strong>嵌套</strong>：<code>[CATransaction begin]</code> 会压栈，<code>commit</code> 出栈；只有最外层 commit 才真正提交。<code>setDisableActions:YES</code> 关闭隐式动画（frame 赋值不产生动画）。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">CA_DEBUG_TRANSACTIONS=1 ./YourApp 2&gt;&amp;1 | grep -i commit
+# 输出每次 commit 的 layer 数与耗时
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>在 <code>draw(_:)</code> 里改 frame 不会生效：已处于 display 阶段，属性变更要等下一次事务。</li>
+<li>后台线程改 layer 属性不会立刻提交，要等主线程 RunLoop 的 observer（或手动 <code>CATransaction.flush()</code>）。</li>
+<li><code>CATransaction.flush()</code> 会强制提交当前事务，在动画开始前调用可避免"第一帧跳变"。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「事务四个状态：Initial → Active → Committing → Flushing。commit 里依次做 layout（layoutSublayers）、display（drawInContext）、用 <code>CA::Render::Encoder</code> 编码 layer 树、XPC 发给渲染服务器。隐式事务是主线程 RunLoop 的 BeforeWaiting observer 触发的，所以一轮 RunLoop 提交一次。」</p>
+</blockquote>
+<h4 id="a-q18--uikit-事件源的-mach-port-接入点">A-Q18 · UIKit 事件源的 Mach port 接入点</h4>
+<p><strong>源码位置</strong>：UIKit 的 <code>UIApplication.m</code>（<code>-_run</code>、<code>-_handleEventQueue</code>）、<code>GSEventRunModal</code>、IOHIDEventSystem</p>
+<pre><code>UIApplicationMain
+  → [UIApplication _run]
+      → GSEventRunModal(...)              // 进入主事件循环
+          → CFRunLoopRunInMode(...)
+</code></pre>
+<p><strong>事件路径</strong>：</p>
+<pre><code>IOHIDEvent（触摸/按键）
+  → 内核 IOHIDFamily → backboardd
+      → 通过 Mach port 投递给 App
+          → _UIApplicationHandleEventQueue（Source1）
+              → [UIApplication sendEvent:]
+                  → [UIWindow sendEvent:]
+                      → 手势识别器（先）
+                      → hitTest:withEvent: → 响应链
+</code></pre>
+<p><strong>为什么手势先于 view</strong>：<code>UIWindow sendEvent:</code> 先把 touch 送给 <code>UIGestureRecognizer</code> 的 <code>touchesBegan:</code>，识别成功后再 <code>cancelTouches</code> 给 view；这是"手势优先"的实现点。</p>
+<p><strong>主线程阻塞的表现</strong>：事件在 Mach port 队列里堆积，UI 不响应、返回手势失效 —— 因为整条链都在主线程。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash"># 1) 看事件源
+(lldb) image lookup -n _UIApplicationHandleEventQueue
+# 2) 主线程卡住时 events 堆积
+#    在按钮回调 sleep 5s，连续点击，恢复后事件一次性涌入
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li><code>hitTest:</code> 返回 nil 的视图不参与响应链，但父视图仍可能命中。</li>
+<li><code>isUserInteractionEnabled = NO</code> 会让整棵子树跳过 hitTest（包括手势）。</li>
+<li>离屏/被遮挡的 window（<code>windowLevel</code> 低）收不到事件，事件只发给最上层可交互 window。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>UIApplicationMain</code> 进 <code>GSEventRunModal</code>，IOHID 事件经 backboardd 通过 Mach port 投递到 App 的 <code>_UIApplicationHandleEventQueue</code>（Source1），再 <code>sendEvent:</code> → <code>UIWindow sendEvent:</code>，先给手势识别器、再 <code>hitTest</code> 找响应者。整条链在主线程，所以主线程卡住连返回手势都失效。」</p>
+</blockquote>
+<h4 id="a-q19--uiviewpropertyanimator-的-speedtimeoffset-语义">A-Q19 · <code>UIViewPropertyAnimator</code> 的 <code>speed</code>/<code>timeOffset</code> 语义</h4>
+<p><strong>源码位置</strong>：UIKit 的 <code>UIViewPropertyAnimator.m</code>、<code>UIViewAnimationState</code>（私有）、QuartzCore 的 <code>CAMediaTiming</code></p>
+<pre><code class="language-objc">UIViewPropertyAnimator *anim = [[UIViewPropertyAnimator alloc] initWithDuration:1 dampingRatio:0.8 animations:^{
+    view.center = CGPointMake(200, 200);
+}];
+[anim startAnimation];
+anim.paused = YES;              // 内部把 layer.speed 置 0
+anim.fractionComplete = 0.5;    // 内部改 layer.timeOffset = duration * 0.5
+</code></pre>
+<p><strong><code>CAMediaTiming</code> 的四个字段</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>begin<wbr>Time</code></td>
+<td>动画开始的绝对时间（<code>CACurrent<wbr>Media<wbr>Time()</code>）</td>
+</tr>
+<tr>
+<td><code>duration</code></td>
+<td>一轮时长</td>
+</tr>
+<tr>
+<td><code>speed</code></td>
+<td>播放速率，0 = 暂停，负 = 倒放</td>
+</tr>
+<tr>
+<td><code>time<wbr>Offset</code></td>
+<td>从动画时间轴的哪个点开始（<code>fraction<wbr>Complete</code> 就是它 / duration）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>暂停/续播的数学</strong>：</p>
+<pre><code>暂停：speed = 0，timeOffset 保持当前值（layer 的呈现值冻结在中间态）
+续播：beginTime = CACurrentMediaTime() - timeOffset / speed，speed 恢复
+</code></pre>
+<p><strong>与 <code>UIView.animate</code> 的差异</strong>：<code>UIView.animate</code> 是一次性提交，无法暂停/查询进度；<code>UIViewPropertyAnimator</code> 持有 <code>UIViewAnimationState</code>，可以 <code>pauseAnimation</code>、<code>continueAnimation</code>、<code>finishAnimation(at:)</code>、中途改 <code>duration</code>/<code>fractionComplete</code>。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-objc">// 暂停后读 layer 的呈现值
+CALayer *presentation = (CALayer *)[view.layer presentationLayer];
+NSLog(@&quot;%@&quot;, NSStringFromCGRect(presentation.frame));
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li>暂停后改约束/改 frame 会触发新布局，呈现值与模型值不一致，续播会跳变。</li>
+<li><code>fractionComplete</code> 只在 <code>paused == YES</code> 时有意义，运行中设置会被覆盖。</li>
+<li><code>UIViewPropertyAnimator</code> 的 <code>animations</code> 里改约束要在 <code>layoutIfNeeded</code> 之后，否则动画的是旧布局。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>UIViewPropertyAnimator</code> 底层是 <code>UIViewAnimationState</code> 管理一组 <code>CAAnimation</code>，暂停就是把 <code>speed</code> 置 0，<code>fractionComplete</code> 直接映射到 <code>timeOffset / duration</code>，续播时重算 <code>beginTime</code>。所以暂停后改约束会打乱呈现值，必须 <code>continueAnimation</code> 或重新配置。」</p>
+</blockquote></div></details>
+<details class="q" id="a5-工具链与分发q20q25"><summary><span class="qt">A.5 工具链与分发（Q20~Q25）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q20--instruments-采样的内核路径">A-Q20 · Instruments 采样的内核路径</h4>
+<p><strong>源码位置</strong>：XNU 的 <code>kdebug</code>（<code>kdebug_trace</code>、<code>kernel_debug</code>）、Instruments 的 <code>Core Profile</code> instrument</p>
+<pre><code>Time Profiler
+  → 以固定间隔（默认 1ms）触发采样
+      → thread_suspend 目标线程
+          → 从 PC/SP 回溯栈帧（frame pointer 或 compact unwind）
+              → 记录 (线程, 栈, 样本数)
+                  → 结束后按符号聚合
+</code></pre>
+<p><strong>统计性质</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>性质</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>采样而非插桩</td>
+<td>短函数可能一次都采不到（&lt;1ms）</td>
+</tr>
+<tr>
+<td>按命中次数估算</td>
+<td>占比准确，绝对耗时不准</td>
+</tr>
+<tr>
+<td>内联/尾调用会改变栈</td>
+<td>看到的帧可能少一层</td>
+</tr>
+<tr>
+<td>需要 dSYM</td>
+<td>否则只显示地址</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong><code>ktrace</code>/<code>kdebug</code> 的分工</strong>：<code>kdebug</code> 是内核的环形缓冲，记录 <code>DBG_FUNC_START/END</code> 事件；Time Profiler 的采样是另一套（<code>SAMPLER</code>），<code>Points of Interest</code> 才读 kdebug。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash"># 命令行采样（与 Instruments 同源）
+sample YourApp 5 -file /tmp/sample.txt
+# 看符号化是否完整
+grep -c &quot;??? &quot; /tmp/sample.txt
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li>采样期间线程被挂起，会轻微影响被测性能（尤其高频采样）。</li>
+<li>未符号化的地址段无法归因，Release 包必须保留 dSYM。</li>
+<li>Swift 的 <code>@inlinable</code>/泛型特化会让栈帧与源码行号对不上，看汇编更可靠。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「Time Profiler 是统计采样：每 1ms 挂起线程、从 PC/SP 回溯栈，记录命中次数，最后按符号聚合。所以它给的是相对占比，短函数可能采不到；符号化靠 dSYM，没 dSYM 只能看地址。命令行 <code>sample</code> 是同源的。」</p>
+</blockquote>
+<h4 id="a-q21--metrickit-的-payload-与回传机制">A-Q21 · <code>MetricKit</code> 的 payload 与回传机制</h4>
+<p><strong>源码位置</strong>：<code>MetricKit</code> 框架（<code>MXMetricManager</code>、<code>MXMetricPayload</code>、<code>MXDiagnosticPayload</code>、<code>MXCallStackTree</code>）</p>
+<pre><code class="language-objc">@interface MXMetricManager : NSObject
++ (instancetype)sharedManager;
+- (void)addSubscriber:(id&lt;MXMetricManagerSubscriber&gt;)subscriber;
+@end
+
+@protocol MXMetricManagerSubscriber
+- (void)didReceiveMetricPayloads:(NSArray&lt;MXMetricPayload *&gt; *)payloads;
+- (void)didReceiveDiagnosticPayloads:(NSArray&lt;MXDiagnosticPayload *&gt; *)payloads;
+@end
+</code></pre>
+<p><strong>两类 payload</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>MXMetric<wbr>Payload</code></td>
+<td>启动（<code>histogrammed<wbr>Application<wbr>Resume<wbr>Time</code>）、挂起、内存、CPU、磁盘写入、网络、电量</td>
+</tr>
+<tr>
+<td><code>MXDiagnostic<wbr>Payload</code></td>
+<td><code>MXCrash<wbr>Diagnostic</code>、<code>MXHang<wbr>Diagnostic</code>、<code>MXCPUException<wbr>Diagnostic</code>、<code>MXDisk<wbr>Write<wbr>Exception<wbr>Diagnostic</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong><code>MXCallStackTree</code> 的结构</strong>：</p>
+<pre><code class="language-json">{
+  &quot;callStackPerThread&quot;: true,
+  &quot;callStacks&quot;: [{
+      &quot;threadAttributed&quot;: true,
+      &quot;callStackRootFrames&quot;: [{
+          &quot;binaryUUID&quot;: &quot;…&quot;,
+          &quot;offsetIntoBinaryTextSegment&quot;: 12345,
+          &quot;sampleCount&quot;: 10,
+          &quot;subFrames&quot;: [ ... ]
+      }]
+  }]
+}
+</code></pre>
+<p>它是<strong>树</strong>不是数组，需要自己按 <code>binaryUUID</code> + <code>offset</code> 符号化（Apple 不提供符号化服务）。</p>
+<p><strong>回传规则</strong>：每日最多一次、可延迟 24 小时、需要用户未关闭"共享 iPhone 分析"、只在 App 运行/后台时投递。</p>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li>数字与自建 SDK 对不上是常态（系统抽样、设备/日聚合、用户可关闭）。</li>
+<li>只覆盖最近 24 小时左右，不适合历史回溯。</li>
+<li>崩溃诊断的栈需要 App 的 dSYM；系统框架的 UUID 要单独准备。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「MetricKit 有 metric 和 diagnostic 两类 payload，前者是启动/内存/CPU 等指标，后者是崩溃/挂起/磁盘写入异常。调用栈是 <code>MXCallStackTree</code> 的树形 JSON，靠 binaryUUID + offset 自己符号化。每天最多回传一次、可延迟 24 小时，用户关了共享分析就没有，所以只能做趋势不能做实时告警。」</p>
+</blockquote>
+<h4 id="a-q22--xctest-的用例发现与执行">A-Q22 · <code>XCTest</code> 的用例发现与执行</h4>
+<p><strong>源码位置</strong>：<code>XCTest</code> 框架（<code>XCTestSuite</code>、<code>XCTestCase.testInvocations</code>、<code>XCTestObservationCenter</code>）</p>
+<pre><code>xctest 进程启动
+  → 遍历所有 XCTestCase 子类（objc_getClassList）
+      → 对每个类调 +testInvocations
+          → 扫描 test 开头、无参数、返回 void 的实例方法
+              → 生成 XCTestSuite
+                  → 逐个 invokeTest
+</code></pre>
+<p><strong><code>invokeTest</code> 的顺序</strong>：</p>
+<pre><code>setUpWithError: → testXxx → tearDownWithError:
+（旧的 setUp/tearDown 也支持，但推荐用 throwing 版本）
+</code></pre>
+<p><strong>异步测试</strong>：</p>
+<pre><code class="language-objc">XCTestExpectation *e = [self expectationWithDescription:@&quot;net&quot;];
+[api request:^(id r) { [e fulfill]; }];
+[self waitForExpectations:@[e] timeout:5];     // 阻塞当前测试线程
+</code></pre>
+<p>Swift 并发下可直接 <code>func testFoo() async throws</code>，XCTest 会在后台线程跑协程并等待完成。</p>
+<p><strong>观察者</strong>：<code>XCTestObservationCenter</code> 发 <code>testCaseWillStart</code>/<code>testCaseDidFinish</code>，性能度量（<code>measureBlock:</code>）与报告生成都挂在这里。</p>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li>同一进程顺序执行，共享静态状态/单例会导致"测试互相影响"。</li>
+<li><code>continueAfterFailure</code> 默认 YES，断言失败后仍继续跑（会看到"一崩崩一片"）。</li>
+<li>并行测试（<code>-parallel-testing-enabled YES</code>）下每个 worker 一个进程，单例不共享但端口/文件会冲突。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「XCTest 启动时遍历所有 XCTestCase 子类，<code>+testInvocations</code> 扫 <code>test</code> 开头、无参、返回 void 的实例方法，生成 suite 后逐个 <code>invokeTest</code>，顺序是 setUp → test → tearDown。异步用 expectation 或 async test 方法，观察中心负责报告和性能度量。用例共享静态状态是互相影响的头号原因。」</p>
+</blockquote>
+<h4 id="a-q23--os_signpost-与-kdebug-的关系">A-Q23 · <code>os_signpost</code> 与 <code>kdebug</code> 的关系</h4>
+<p><strong>源码位置</strong>：<code>os/log.h</code>（<code>os_signpost_interval_begin/end</code>）、XNU 的 <code>kdebug_trace</code>（<code>DBG_FUNC_START/END</code>）</p>
+<pre><code class="language-objc">os_log_t log = os_log_create(&quot;com.example.app&quot;, &quot;network&quot;);
+os_signpost_id_t sid = os_signpost_id_generate(log);
+os_signpost_interval_begin(log, sid, &quot;request&quot;, &quot;url=%{public}@&quot;, url);
+// ... 工作 ...
+os_signpost_interval_end(log, sid, &quot;request&quot;);
+</code></pre>
+<p><strong>底层</strong>：</p>
+<pre><code>os_signpost_* → os_log 的 signpost 通道 → kdebug_trace(DBG_FUNC_START/END, ...)
+  → 写入内核的环形缓冲（kdebug buffer）
+      → Instruments 的 Points of Interest / os_log instrument 读取
+</code></pre>
+<p><strong><code>os_signpost_id_t</code></strong>：64 位，<code>os_signpost_id_generate</code> 生成"进程内唯一 + 子系统编号"的值；<code>os_signpost_id_make_with_pointer</code> 可以用指针做 id（零分配）。</p>
+<p><strong>开销</strong>：单次 ~几十纳秒（无格式化时），可在热路径用；但高频事件会冲掉环形缓冲，导致 Instruments 里"丢事件"。</p>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li>未在 Instruments 里开启对应 instrument（Points of Interest / os_log），看不到任何东西。</li>
+<li>字符串格式化（<code>%{public}@</code>）有额外开销，热路径用 <code>os_signpost_event</code> 不带参数。</li>
+<li>kdebug 缓冲是全局的、容量有限，高频打点会互相覆盖。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「signpost 走 <code>os_log</code> 的 signpost 通道，最终是 <code>kdebug_trace</code> 写内核环形缓冲，Instruments 的 Points of Interest 从那里读。<code>os_signpost_id_generate</code> 生成进程内唯一 id，begin/end 成对记区间。开销几十纳秒可以放热路径，但高频会把环形缓冲冲掉。」</p>
+</blockquote>
+<h4 id="a-q24--malloc-的-nano-zone-与-rss-不降">A-Q24 · <code>malloc</code> 的 nano zone 与 RSS 不降</h4>
+<p><strong>源码位置</strong>：libmalloc 的 <code>nano_malloc.c</code>（<code>NANO_MAX_SIZE = 256</code>、<code>NANO_MAG_SIZE</code>）、<code>magazine_malloc.c</code></p>
+<pre><code>size ≤ 256B      → nano zone（per-CPU magazine，16KB 一块）
+256B ~ 15KB?     → tiny/small zone（按 size class 的 free list）
+大块              → large zone（mmap，释放即 munmap）
+</code></pre>
+<p><strong>nano 的结构</strong>：</p>
+<pre><code class="language-c">struct nano_blk_addr { uint16_t nano_blk_offset; ... };
+// 每个 CPU 一个 magazine：
+//   mag-&gt;mag_next_free[] 段位图（bitmap）
+//   分配 = 找 bit 0 → 置 1 → 返回对应 slot
+//   释放 = 清 bit → 立即&quot;可复用&quot;
+</code></pre>
+<p><strong>为什么 RSS 不降</strong>：释放只是把位图置 0，页仍属该 magazine；只有整块 magazine 空闲到阈值才归还内核（<code>madvise(MADV_FREE_REUSABLE)</code>）。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash"># 1) 看 zone 统计
+malloc_zone_print / vmmap YourApp | grep -i &quot;nano&quot;
+# 2) Instruments Allocations 的 &quot;All Heap&quot; 与 &quot;Dirty&quot; 差异就是 magazine 缓存
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li><code>malloc_size</code> 返回的是 size class 的块大小（16 的倍数），不是请求的字节数。</li>
+<li><code>MallocStackLogging</code> 会记录每次分配的栈，开销大，别在性能测试时开。</li>
+<li>nano 的 magazine 是 per-CPU 的，线程在 CPU 间迁移会让缓存"半空"，表现为 RSS 更高。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「≤256 字节走 nano zone，每个 CPU 一个 16KB magazine，用位图分配，释放只是清 bit 不还页，所以 RSS 不降。中小块走 tiny/small 的 size class free list，大块 mmap 释放即归还。<code>malloc_size</code> 返回的是 size class 大小，不是请求大小。」</p>
+</blockquote>
+<h4 id="a-q25--swiftinterface-与-swiftmodule-的-abi-边界">A-Q25 · <code>swiftinterface</code> 与 <code>swiftmodule</code> 的 ABI 边界</h4>
+<p><strong>源码位置</strong>：Swift 编译器的 <code>-emit-module-interface</code>、<code>-enable-library-evolution</code>、<code>SerializedModule</code> 格式</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>产物</th>
+<th>内容</th>
+<th>兼容性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.<wbr>swiftmodule</code></td>
+<td>序列化的 AST + 实现细节（含 <code>@inlinable</code> 函数体）</td>
+<td><strong>与编译器版本绑定</strong></td>
+</tr>
+<tr>
+<td><code>.<wbr>swiftinterface</code></td>
+<td>文本接口（声明 + <code>@inlinable</code> 体）</td>
+<td>可被新编译器重新类型检查</td>
+</tr>
+<tr>
+<td><code>.<wbr>swiftdoc</code></td>
+<td>文档注释</td>
+<td>辅助</td>
+</tr>
+<tr>
+<td><code>.<wbr>abi.<wbr>json</code></td>
+<td>ABI 描述（类型布局）</td>
+<td>工具链调试用</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Module Stability 的两个前提</strong>：</p>
+<pre><code>① -enable-library-evolution     // resilient 布局：public struct 的字段可增删
+② -emit-module-interface        // 生成 .swiftinterface
+</code></pre>
+<p><code>BUILD_LIBRARY_FOR_DISTRIBUTION=YES</code> 同时打开两者，并把 <code>.swiftinterface</code> 放进 framework 的 <code>Modules/</code> 目录。</p>
+<p><strong><code>@inlinable</code> 的 ABI 风险</strong>：函数体会写进 interface/module，成为 ABI 的一部分；改了实现但不改 interface，客户端仍可能用旧的内联副本 —— 所以 <code>@inlinable</code> 的语义变化要当成 ABI 变化处理。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash"># 1) 看 framework 里有没有 interface
+ls MyKit.framework/Modules/MyKit.swiftmodule/
+# MyKit.swiftinterface / MyKit.abi.json / MyKit.swiftdoc
+# 2) 只给 swiftmodule 时换 Xcode 会报
+# &quot;module compiled with Swift 5.x cannot be imported by the Swift 5.y compiler&quot;
+</code></pre>
+<p><strong>破坏边界</strong>：</p>
+<ul>
+<li><code>@frozen</code> 的结构体字段一旦发布不能改（ABI 固定），<code>@inlinable</code> 的实现也冻结。</li>
+<li>没有 <code>library-evolution</code> 的 <code>public struct</code>，加字段会破坏客户端（size 编译期写死）。</li>
+<li><code>.swiftinterface</code> 里不能有私有实现细节，<code>internal</code> 类型会以 <code>@_implementationOnly</code> 或 opaque 形式出现。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>.swiftmodule</code> 是二进制 AST，编译器版本一变就可能读不了；<code>.swiftinterface</code> 是文本声明，新编译器能重新类型检查，所以分发 xcframework 必须带它。<code>BUILD_LIBRARY_FOR_DISTRIBUTION=YES</code> 同时开 library-evolution 和 interface 生成。<code>@inlinable</code> 的函数体会进 interface，所以它的实现也是 ABI。」</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-b--补充源码题-20-道换问法专项"></a>附录 B · 补充源码题 20 道（换问法专项）</h2>
+<div class="md"><blockquote>
+<p>高级档的补充题全部围绕"位、缓存、顺序"——面试官最爱在这里追一句。</p>
+</blockquote></div>
+<details class="q" id="b-q01-arm64e-的-pac-key-有几种分别保护什么"><summary><span class="qt">B-Q01. arm64e 的 PAC key 有几种？分别保护什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：四种 key：<code>IA</code>（指令地址，函数指针）、<code>IB</code>（指令地址，返回地址/跳转表）、<code>DA</code>（数据地址，可写数据指针）、<code>DB</code>（数据地址，可写但更严格）。编译器按"指针用途"选 key，签错 key 校验必失败。<br>
+<strong>源码</strong>：<code>ptrauth.h</code> 的 <code>ptrauth_key</code> 枚举；dyld 的 <code>ChainedFixupPointerOnDisk::arm64e</code> 里 <code>key:2</code>。<br>
+<strong>边界</strong>：同一地址用不同 key 签出来的 PAC 不同，手工重签必须知道原 key。</p></div></details>
+<details class="q" id="b-q02-chained-fixups-的-next-为什么以-4-字节为单位"><summary><span class="qt">B-Q02. chained fixups 的 next 为什么以 4 字节为单位？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：指针本身 8 字节对齐，链上相邻 fixup 的位置差至少 4 字节（32 位对齐足够表达常见布局），用 4 字节为单位可以多表达一倍范围（12 位 → 48KB 跨度）。<br>
+<strong>源码</strong>：<code>ChainedFixups.h</code> 的 <code>next</code> 字段注释（"in 4-byte units"）。<br>
+<strong>边界</strong>：手算下一条地址时必须 <code>ptr + next * 4</code>，写成 <code>* 8</code> 会跳过目标。</p></div></details>
+<details class="q" id="b-q03-swift_getgenericmetadata-的缓存-key-是什么"><summary><span class="qt">B-Q03. swift_getGenericMetadata 的缓存 key 是什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：由「元数据访问函数（metadata accessor）+ 泛型参数元数据数组」组成；runtime 用 <code>GenericCache</code>（哈希表）按这个 key 查，未命中才调 accessor 现场构造并插入。<br>
+<strong>源码</strong>：<code>swift/stdlib/public/runtime/Metadata.cpp</code> 的 <code>GenericCache::find</code>。<br>
+<strong>边界</strong>：泛型参数不同就是不同的 key，所以 <code>Array&lt;Int&gt;</code> 与 <code>Array&lt;String&gt;</code> 各有一份 metadata。</p></div></details>
+<details class="q" id="b-q04-valuewitnesstable-里有哪些函数"><summary><span class="qt">B-Q04. ValueWitnessTable 里有哪些函数？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>initializeBufferWithCopyOfBuffer</code>、<code>destroy</code>、<code>initializeWithCopy</code>、<code>assignWithCopy</code>、<code>initializeWithTake</code>、<code>assignWithTake</code>、<code>getEnumTagSinglePayload</code>、<code>storeEnumTagSinglePayload</code>、<code>size</code>、<code>stride</code>、<code>flags</code>、<code>getEnumTag</code>、<code>destructiveProjectEnumData</code>、<code>destructiveInjectEnumTag</code> 等（数量随版本变化）。<br>
+<strong>源码</strong>：<code>swift/include/swift/ABI/ValueWitness.def</code>。<br>
+<strong>边界</strong>：resilient 类型的 size/stride 只能从这里读，编译期内联会与库版本不一致。</p></div></details>
+<details class="q" id="b-q05-为什么-resilient-类型不能内联-memorylayoutsize"><summary><span class="qt">B-Q05. 为什么 resilient 类型不能内联 MemoryLayout.size？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：resilient（<code>-enable-library-evolution</code>）允许库在新版本增删字段，size 在客户端编译期未知；只能运行时读 <code>ValueWitnessTable</code> 的 <code>size</code>/<code>stride</code>。<br>
+<strong>源码</strong>：<code>Metadata.h</code> 的 <code>TypeContextDescriptorFlags::IsResilient</code>。<br>
+<strong>边界</strong>：<code>@frozen</code> 的结构体是例外（布局冻结，可内联）。</p></div></details>
+<details class="q" id="b-q06-refcounts-的-useslowrc-什么时候置位"><summary><span class="qt">B-Q06. RefCounts 的 UseSlowRC 什么时候置位？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：强引用计数接近溢出（低 32 位快满）时置位，之后所有计数操作都走 SideTable 的 <code>SideTableRefCountBits</code>，inline 只留标记。<br>
+<strong>源码</strong>：<code>RefCount.h</code> 的 <code>RefCountBitsT::incrementStrongExtraRefCount</code>。<br>
+<strong>边界</strong>：置位后直接读低 32 位得到的不是真实计数，调试要看 side table。</p></div></details>
+<details class="q" id="b-q07-unowned-的-sidetable-里存什么"><summary><span class="qt">B-Q07. unowned 的 SideTable 里存什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：存 unowned 引用计数（不是引用地址列表）。对象 dealloc 时若 unowned 计数 &gt; 0 则延迟释放内存，等计数归零再 free，避免 unowned 访问野指针。<br>
+<strong>源码</strong>：<code>RefCount.h</code> 的 <code>UnownedBits</code>（bit32~61）。<br>
+<strong>边界</strong>：<code>unowned(unsafe)</code> 不记账，所以没有延迟释放，访问即野指针。</p></div></details>
+<details class="q" id="b-q08-dispatch_once-的递归死锁发生在哪一步"><summary><span class="qt">B-Q08. dispatch_once 的递归死锁发生在哪一步？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：block 内再次 <code>dispatch_once</code> 同一个 token 时，外层已把 <code>dgo_once</code> 置为"加锁中"，内层 CAS 失败 → <code>_dispatch_once_wait</code> 等自己释放 → 永久阻塞。<br>
+<strong>源码</strong>：<code>src/once.c</code> 的 <code>_dispatch_once_gate_tryenter</code> 与 <code>_dispatch_once_wait</code>。<br>
+<strong>边界</strong>：不同 token 的嵌套没问题；只有同一 token 自递归会死。</p></div></details>
+<details class="q" id="b-q09-32-位下-os_unfair_lock-的-owner-怎么放得下"><summary><span class="qt">B-Q09. 32 位下 os_unfair_lock 的 owner 怎么放得下？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：32 位平台用 <code>os_unfair_lock_s</code> 的 32 位存 owner 的 <code>mach thread port</code> 名（或压缩后的 tid），配合内核的 wait 队列；不是完整 64 位指针。<br>
+<strong>源码</strong>：xnu 的 <code>osfmk/kern/locks.c</code> 中 <code>ulock</code> 的 owner 编码。<br>
+<strong>边界</strong>：owner 字段是"标识"不是"可直接解引用的指针"，用户态不能拿它当 tid 用。</p></div></details>
+<details class="q" id="b-q10-qos-是怎么沿-target-queue-链传播的"><summary><span class="qt">B-Q10. QoS 是怎么沿 target queue 链传播的？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：提交任务时记下提交者 QoS；若队列有 target，取"提交者 QoS 与 target QoS 中更高者"作为执行 QoS；链式 target 逐级取高，所以后台队列挂到用户交互 target 会被"提"上去。<br>
+<strong>源码</strong>：<code>src/queue.c</code> 的 <code>_dispatch_queue_inherit</code>、<code>dq_priority</code>。<br>
+<strong>边界</strong>：这种"只升不降"会让后台任务抢占前台 CPU，需要显式 <code>dispatch_async</code> 到低 QoS 队列隔离。</p></div></details>
+<details class="q" id="b-q11-catransaction-的-runloop-observer-为什么用很大的-order"><summary><span class="qt">B-Q11. CA::Transaction 的 RunLoop observer 为什么用很大的 order？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：要保证在所有业务 observer（布局、动画驱动）之后执行，才能把这一轮所有 layer 变更一次性提交；order 越大越晚，所以用接近 <code>LONG_MAX</code> 的值。<br>
+<strong>源码</strong>：<code>CALayer.mm</code> 的 <code>CA::Transaction::ensureObserver</code>（<code>CFRunLoopObserverCreate(..., order, ...)</code>）。<br>
+<strong>边界</strong>：业务 observer 如果 order 更大，会跑到 commit 之后，改 layer 就要等下一帧。</p></div></details>
+<details class="q" id="b-q12-attributegraph-怎么检测环"><summary><span class="qt">B-Q12. AttributeGraph 怎么检测环？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：求值时维护"正在更新"的 attribute 栈/标记，若某次求值依赖到自己（节点已在栈上）就判定 cycle，<code>AGGraph</code> 直接 <code>fatalError</code>。<br>
+<strong>源码</strong>：<code>AttributeGraph</code> 私有框架的 <code>AGGraphUpdate</code>；SwiftUI 崩溃栈里的 <code>AG::Graph::update</code>。<br>
+<strong>边界</strong>：环不一定在编译期发现（依赖是运行时建立的），只在真正求值时爆。</p></div></details>
+<details class="q" id="b-q13-combine-的-demand-溢出怎么处理"><summary><span class="qt">B-Q13. Combine 的 Demand 溢出怎么处理？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>Demand</code> 内部是 <code>Int</code>，<code>.unlimited</code> 用 <code>Int.max</code> 表示；<code>demand + newDemand</code> 若溢出会 <code>trap</code>（Swift 的溢出检查），所以自定义 Subscriber 累加需求时要先判 <code>unlimited</code>。<br>
+<strong>源码</strong>：Combine 的 <code>Subscribers.Demand</code> 实现（符号可见）。<br>
+<strong>边界</strong>：反复 <code>request(.max(1))</code> 不会溢出，但把返回值累加到接近 <code>Int.max</code> 会崩。</p></div></details>
+<details class="q" id="b-q14-mxcallstacktree-的栈怎么符号化"><summary><span class="qt">B-Q14. MXCallStackTree 的栈怎么符号化？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：按 <code>binaryUUID</code> 找到对应 dSYM/binary，把 <code>offsetIntoBinaryTextSegment</code> 加上 <code>__TEXT</code> 的 vmaddr 得到符号地址，再 <code>atos -o &lt;binary&gt; -arch arm64 -l &lt;loadAddress&gt; &lt;address&gt;</code>。<br>
+<strong>源码</strong>：MetricKit 的 <code>MXCallStackFrame</code> 字段定义。<br>
+<strong>边界</strong>：系统框架的 UUID 不在你自己的 dSYM 里，需要从设备或 IPSW 取；offset 是"段内偏移"不是文件偏移。</p></div></details>
+<details class="q" id="b-q15-kdebug-环形缓冲溢出后会怎样"><summary><span class="qt">B-Q15. kdebug 环形缓冲溢出后会怎样？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：新事件覆盖最老的，Instruments 里表现为"事件缺失/时间跳变"；<code>kdebug</code> 有 <code>kdebug_enable</code> 与缓冲大小限制，无法扩容。<br>
+<strong>源码</strong>：XNU 的 <code>kdebug.c</code>（<code>kernel_debug</code> 的 ring buffer 写入）。<br>
+<strong>边界</strong>：高频 signpost 会挤掉关键事件，热路径应做采样或分级。</p></div></details>
+<details class="q" id="b-q16-nano-zone-的位图分配怎么找到空闲-slot"><summary><span class="qt">B-Q16. nano zone 的位图分配怎么找到空闲 slot？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：每个 magazine 有按 band 分组的位图（<code>nano_band_t</code> 的 <code>free_count</code> + bitmap），分配时从当前 band 找第一个 0 位，置 1 返回；band 满了切下一个。<br>
+<strong>源码</strong>：<code>nano_malloc.c</code> 的 <code>nano_allocate</code>、<code>nano_band_t</code>。<br>
+<strong>边界</strong>：位图操作不是完全无锁（跨 magazine 需要锁），高并发下仍会有竞争。</p></div></details>
+<details class="q" id="b-q17-inlinable-为什么是-abi-承诺"><summary><span class="qt">B-Q17. @inlinable 为什么是 ABI 承诺？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：函数体被写进 <code>.swiftinterface</code>/<code>.swiftmodule</code>，客户端编译时内联的是<strong>发布时的实现</strong>；如果实现语义变了但没重编客户端，客户端仍跑旧逻辑。<br>
+<strong>源码</strong>：Swift 的 <code>SerializedModule</code> 格式与 <code>-enable-library-evolution</code> 文档。<br>
+<strong>边界</strong>：<code>@usableFromInline</code> 的内部符号也会进 interface，改名就是 ABI 破坏。</p></div></details>
+<details class="q" id="b-q18-dyld-的-closure-在什么时机生成"><summary><span class="qt">B-Q18. dyld 的 Closure 在什么时机生成？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：构建期（<code>ld</code> + <code>dyld_info</code>）可以把加载闭包预计算进二进制；运行时 <code>dyld4</code> 优先用 <code>PrebuiltLoader</code>，没有预构建才用 <code>JustInTimeLoader</code> 现场解析。<br>
+<strong>源码</strong>：dyld4 的 <code>Closure.cpp</code>（<code>Closure::Builder</code>）。<br>
+<strong>边界</strong>：第三方 dylib 首次加载通常没有预构建，会走 JIT 解析，启动更慢。</p></div></details>
+<details class="q" id="b-q19-objc_opt-的-selopt-冲突怎么处理"><summary><span class="qt">B-Q19. objc_opt 的 selopt 冲突怎么处理？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：开放寻址（线性探测）：<code>index = hash &amp; (count-1)</code>，冲突就往后找，直到找到匹配的 name 或空位；表在共享缓存里是只读的，不会有删除标记。<br>
+<strong>源码</strong>：<code>objc-opt.h</code> 的 <code>objc_selopt_t::get</code>。<br>
+<strong>边界</strong>：表大小是构建时定的，冲突率高会拉长查找；名字哈希算法与 <code>sel_registerName</code> 必须一致。</p></div></details>
+<details class="q" id="b-q20-metadatakind-为什么从-0x200-开始而不是-1"><summary><span class="qt">B-Q20. MetadataKind 为什么从 0x200 开始而不是 1？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：低位留给 flag：<code>0x100</code> 表示 runtime-private、<code>0x200</code> 表示 non-heap、<code>0x400</code> 表示 non-type。类型元数据统一带 <code>0x200</code> 位，所以 Struct 从 <code>0x200</code> 起，Class 是特例用 0。<br>
+<strong>源码</strong>：<code>MetadataKind.h</code> 的 <code>MetadataKindIsNonHeap</code> 等常量。<br>
+<strong>边界</strong>：判断 kind 要用"去掉 flag 后比较"，直接 <code>kind &amp; 0x200</code> 会把 Optional/Enum 一起算进去。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-c--论证工具箱命令--位运算--量级"></a>附录 C · 论证工具箱（命令 / 位运算 / 量级）</h2>
+<details class="q" id="c1-二进制与链接"><summary><span class="qt">C.1 二进制与链接</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash">dyld_info -fixups YourApp | head -40        # chained fixups 的 import 与 location
+dyld_info -dependents YourApp               # 依赖顺序（拓扑序）
+otool -l YourApp | grep -A5 LC_DYLD_CHAINED_FIXUPS
+otool -s __DATA __objc_opt_ro YourApp       # objc_opt 段
+nm -m YourApp | grep &quot;type metadata for&quot;    # Swift 类型元数据符号
+swift-demangle '$s4Demo3FooV'               # mangled → 可读
+</code></pre></div></details>
+<details class="q" id="c2-位运算练习白板常考"><summary><span class="qt">C.2 位运算练习（白板常考）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>目标</th>
+<th>表达式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>取 isa 的类指针（arm64）</td>
+<td><code>isa &amp; 0x0000000ffffffff8</code></td>
+</tr>
+<tr>
+<td>判断 nonpointer</td>
+<td><code>isa &amp; 1</code></td>
+</tr>
+<tr>
+<td>取 <code>class_<wbr>rw_<wbr>t</code></td>
+<td><code>bits &amp; ~7<wbr>UL</code></td>
+</tr>
+<tr>
+<td>取 cache buckets</td>
+<td><code>mask_<wbr>and_<wbr>buckets &amp; 0x0000ffffffffffff</code></td>
+</tr>
+<tr>
+<td>取 cache mask</td>
+<td><code>(mask_<wbr>and_<wbr>buckets &gt;&gt; 48) &amp; 0xffff</code></td>
+</tr>
+<tr>
+<td>chained fixup 是否 bind</td>
+<td><code>ptr &gt;&gt; 63</code>（arm64）</td>
+</tr>
+<tr>
+<td>chained fixup 的 next</td>
+<td><code>(ptr &gt;&gt; 51) &amp; 0xfff</code>（arm64）</td>
+</tr>
+<tr>
+<td>Swift 强引用计数</td>
+<td><code>bits &amp; 0x<wbr>FFFFFFFF</code></td>
+</tr>
+<tr>
+<td>Swift 是否 deiniting</td>
+<td><code>bits &amp; 0x4000000000000000</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c3-量级表面试报数字用"><summary><span class="qt">C.3 量级表（面试报数字用）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>操作</th>
+<th>量级</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>objc_<wbr>msg<wbr>Send</code> 命中缓存</td>
+<td>1~5 ns</td>
+</tr>
+<tr>
+<td><code>objc_<wbr>msg<wbr>Send</code> 未命中</td>
+<td>100~300 ns</td>
+</tr>
+<tr>
+<td>Swift 虚表调用</td>
+<td>1~3 ns</td>
+</tr>
+<tr>
+<td>witness table 调用</td>
+<td>3~10 ns</td>
+</tr>
+<tr>
+<td><code>swift_<wbr>once</code> 已完成快路径</td>
+<td>&lt;1 ns</td>
+</tr>
+<tr>
+<td><code>dispatch_<wbr>once</code> 已完成快路径</td>
+<td>~1 ns</td>
+</tr>
+<tr>
+<td><code>os_<wbr>unfair_<wbr>lock</code> 无竞争加解锁</td>
+<td>10~20 ns</td>
+</tr>
+<tr>
+<td><code>dispatch_<wbr>async</code> 入队</td>
+<td>20~50 ns</td>
+</tr>
+<tr>
+<td>一次 Mach 消息往返</td>
+<td>1~5 μs</td>
+</tr>
+<tr>
+<td>dyld 共享缓存命中加载</td>
+<td>数十 μs</td>
+</tr>
+<tr>
+<td>首次 JIT 解析一个 dylib</td>
+<td>数百 μs ~ ms</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c4-四步论证模板"><summary><span class="qt">C.4 四步论证模板</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li><strong>静态</strong>：<code>otool</code>/<code>nm</code> 证明结构存在（给段名/符号）。</li>
+<li><strong>运行时</strong>：lldb 读寄存器/内存，证明走的是这条路径。</li>
+<li><strong>反例</strong>：改一位/换一个条件，证明该条件必要。</li>
+<li><strong>量化</strong>：给 ns/μs/ms 与测量方式。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-d--白板作答模板与二刷路径"></a>附录 D · 白板作答模板与二刷路径</h2>
+<details class="q" id="d1-位布局题模板90-秒"><summary><span class="qt">D.1 位布局题模板（90 秒）</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 画框：从 0 到 63，标出每个位段的名字与宽度
+② 标出掩码：读哪个字段用哪个 &amp; 运算
+③ 说用途：这个字段解决什么问题（省空间/免 rebase/校验）
+④ 说破坏：改这一位会发生什么
+</code></pre></div></details>
+<details class="q" id="d2-结构体题模板60-秒"><summary><span class="qt">D.2 结构体题模板（60 秒）</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 对象头大小 + 字段顺序（报字节偏移）
+② 哪部分是编译期只读、哪部分是运行期可写
+③ 一次典型操作（realize / retain / 提交）走哪几个字段
+④ 一条失效边界
+</code></pre></div></details>
+<details class="q" id="d3-三轮复习"><summary><span class="qt">D.3 三轮复习</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>轮次</th>
+<th>目标</th>
+<th>自检</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>一轮</td>
+<td>25 题每题能画一张图</td>
+<td>白板画 Swift 对象头、chained fixup 位图、存在容器</td>
+</tr>
+<tr>
+<td>二轮</td>
+<td>能说"改一位会怎样"</td>
+<td>对着附录 A 的「破坏边界」逐条口述</td>
+</tr>
+<tr>
+<td>三轮</td>
+<td>能报量级与命令</td>
+<td>说出 5 个 <code>otool</code>/<code>dyld_<wbr>info</code> 用法 + 3 个 ns 数字</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d4-五组必背图"><summary><span class="qt">D.4 五组必背图</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>组</th>
+<th>必背</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q05</td>
+<td>存在容器 5 word、RefCounts 位图、ClassMetadata 头</td>
+</tr>
+<tr>
+<td>Q06~Q09</td>
+<td>chained fixup 位段、objc_opt 四表、FieldDescriptor</td>
+</tr>
+<tr>
+<td>Q10~Q14</td>
+<td>dispatch_once 三态、unfair lock owner、target 链</td>
+</tr>
+<tr>
+<td>Q15~Q19</td>
+<td>Conduit/demand、ViewGraph 依赖、事务四阶段</td>
+</tr>
+<tr>
+<td>Q20~Q25</td>
+<td>采样路径、MetricKit 树、nano magazine、interface/module</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d5-常见答崩与补救"><summary><span class="qt">D.5 常见&quot;答崩&quot;与补救</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>补救</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>位宽记错</td>
+<td>「以 ABI 头文件为准，我这里说的是 arm64 的布局」并给出量级</td>
+</tr>
+<tr>
+<td>版本差异</td>
+<td>「objc4-8xx 之后改成 X，之前是 Y」——给出分界比死记一个值安全</td>
+</tr>
+<tr>
+<td>完全不会</td>
+<td>「这块我只到知道有这个结构，具体字段位宽回去查 <code>Metadata.<wbr>h</code>」</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="附录-e--源码索引与版本对照"></a>附录 E · 源码索引与版本对照</h2>
+<details class="q" id="e1-文件--考点"><summary><span class="qt">E.1 文件 → 考点</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>文件</th>
+<th>考点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>swift/<wbr>include/<wbr>swift/<wbr>ABI/<wbr>Metadata.<wbr>h</code></td>
+<td>Q01、Q02、Q09（描述符、MetadataKind、FieldDescriptor）</td>
+</tr>
+<tr>
+<td><code>swift/<wbr>include/<wbr>swift/<wbr>ABI/<wbr>Value<wbr>Witness.<wbr>def</code></td>
+<td>B-Q04（witness 函数表）</td>
+</tr>
+<tr>
+<td><code>swift/<wbr>stdlib/<wbr>public/<wbr>Swift<wbr>Shims/<wbr>Ref<wbr>Count.<wbr>h</code></td>
+<td>Q03、B-Q06、B-Q07</td>
+</tr>
+<tr>
+<td><code>swift/<wbr>stdlib/<wbr>public/<wbr>runtime/<wbr>Heap<wbr>Object.<wbr>cpp</code></td>
+<td>Q04、Q05</td>
+</tr>
+<tr>
+<td><code>swift/<wbr>stdlib/<wbr>public/<wbr>runtime/<wbr>Metadata.<wbr>cpp</code></td>
+<td>Q02、B-Q03</td>
+</tr>
+<tr>
+<td><code>swift/<wbr>stdlib/<wbr>public/<wbr>runtime/<wbr>Protocol<wbr>Conformance.<wbr>cpp</code></td>
+<td>Q01</td>
+</tr>
+<tr>
+<td><code>dyld/<wbr>common/<wbr>Chained<wbr>Fixups.<wbr>h</code></td>
+<td>Q06、B-Q02</td>
+</tr>
+<tr>
+<td><code>dyld/<wbr>dyld4/<wbr>Closure.<wbr>cpp</code></td>
+<td>Q06、B-Q18</td>
+</tr>
+<tr>
+<td><code>objc4/<wbr>runtime/<wbr>objc-<wbr>opt.<wbr>h</code></td>
+<td>Q07、B-Q19</td>
+</tr>
+<tr>
+<td><code>objc4/<wbr>runtime/<wbr>objc-<wbr>loadmethod.<wbr>mm</code></td>
+<td>Q08</td>
+</tr>
+<tr>
+<td><code>libdispatch/<wbr>src/<wbr>once.<wbr>c</code></td>
+<td>Q10、B-Q08</td>
+</tr>
+<tr>
+<td><code>libdispatch/<wbr>src/<wbr>queue.<wbr>c</code></td>
+<td>Q13、B-Q10</td>
+</tr>
+<tr>
+<td><code>xnu/<wbr>osfmk/<wbr>kern/<wbr>locks.<wbr>c</code></td>
+<td>Q11、B-Q09</td>
+</tr>
+<tr>
+<td><code>libplatform/<wbr>os/<wbr>lock.<wbr>h</code></td>
+<td>Q11</td>
+</tr>
+<tr>
+<td><code>Quartz<wbr>Core/<wbr>CALayer.<wbr>mm</code></td>
+<td>Q17、B-Q11</td>
+</tr>
+<tr>
+<td><code>UIKit/<wbr>UIApplication.<wbr>m</code></td>
+<td>Q18</td>
+</tr>
+<tr>
+<td><code>libmalloc/<wbr>nano_<wbr>malloc.<wbr>c</code></td>
+<td>Q24、B-Q16</td>
+</tr>
+<tr>
+<td><code>XNU/<wbr>kdebug.<wbr>c</code></td>
+<td>Q20、Q23、B-Q15</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e2-版本分界回答哪个版本改的时用"><summary><span class="qt">E.2 版本分界（回答&quot;哪个版本改的&quot;时用）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>变更</th>
+<th>分界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>chained fixups 取代 opcode fixups</td>
+<td>iOS 13 / macOS 10.15 起普遍</td>
+</tr>
+<tr>
+<td>dyld4 + Closure</td>
+<td>iOS 15 / macOS 12</td>
+</tr>
+<tr>
+<td>Swift <code>Ref<wbr>Counts</code> 稳定位布局</td>
+<td>Swift 5.x ABI 稳定后</td>
+</tr>
+<tr>
+<td>tagged pointer 混淆</td>
+<td>iOS 14</td>
+</tr>
+<tr>
+<td><code>objc_<wbr>opt</code> v16（含 Swift 相关表）</td>
+<td>iOS 15 前后</td>
+</tr>
+<tr>
+<td><code>.<wbr>swiftinterface</code> 成为分发必需</td>
+<td>Xcode 12 起 xcframework 默认要求</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e3-一句话总结面试收尾用"><summary><span class="qt">E.3 一句话总结（面试收尾用）</span><span class="chev"></span></summary><div class="qb md"><blockquote>
+<p>「高级档的差别不在『知道多少名词』，而在<strong>能给出位宽、偏移、顺序和失效条件</strong>——所有结论都要能落到一个结构体字段或一条汇编指令上。」</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s12"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q05</td>
+<td>Swift 运行时与对象布局</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q06~Q09</td>
+<td>链接、加载、描述符</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q10~Q14</td>
+<td>并发原语</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q15~Q19</td>
+<td>框架内部状态机</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q20~Q25</td>
+<td>工具链与分发</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>A-Q01~A-Q25</td>
+<td>位级布局与内存图（含破坏边界）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>B-Q01~B-Q20</td>
+<td>位级换问法补充题</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>C.1~C.4</td>
+<td>二进制/位运算/量级工具箱</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>D.1~D.5</td>
+<td>白板作答模板与二刷路径</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>E.1~E.3</td>
+<td>源码索引与版本分界</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s4-d01-f01.html">L1 初级</a> ｜ <a href="s4-d01-f02.html">L2 中级</a> ｜ <a href="s1-d01-f03.html">基础题库 iOS</a> ｜ <a href="../s4/index.html">源码题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s4-d01-f02.html"><i>上一篇</i><b>iOS 中级</b></a><a class="home" href="../s4/index.html">目录</a><a href="s4-d02-f01.html" class="nx"><i>下一篇</i><b>Android 初级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1119 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>源码题库 · 测试与质量保障 · L2 中级（2 ~ 5 年） · 源码题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s4/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">测试 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s4-d09-f01.html">测试_初级</a><a href="s4-d09-f03.html">测试_高级</a></div>
+<h1 class="pt">源码题库 · 测试与质量保障 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">源码题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 目标岗位：客户端中高级 / 测试开发 / 效能工程<br>
+<strong>考察重点：</strong> 字节码增强与替身生成、运行时隔离与调度、UI 自动化到无障碍的映射、覆盖率与判定算法的实现细节<br>
+<strong>配套：</strong> <a href="s4-d09-f01.html">L1 初级</a> ｜ <a href="s4-d09-f03.html">L3 高级</a> ｜ <a href="s1-d09-f02.html">基础题库 09</a> ｜ <a href="../s4/index.html">本套总纲</a><br>
+<strong>附录：</strong> A 逐题源码链路（30 题） ｜ B 补充源码题（20 题） ｜ C 反编译与验证实验工具箱 ｜ D 版本分界与符号索引</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 11 节 / 62 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、字节码与替身（Q01~Q06）</span><i>6</i></a><a href="#s3"><span>二、运行时与隔离（Q07~Q12）</span><i>6</i></a><a href="#s4"><span>三、UI 与自动化（Q13~Q18）</span><i>6</i></a><a href="#s5"><span>四、覆盖率与判定（Q19~Q24）</span><i>6</i></a><a href="#s6"><span>五、工具链与报告（Q25~Q30）</span><i>6</i></a><a href="#s7"><span>附录 A · 逐题源码链路（对应 Q01~Q30）</span><i>5</i></a><a href="#s8"><span>附录 B · 补充源码题 20 道</span><i>20</i></a><a href="#s9"><span>附录 C · 反编译与验证实验工具箱</span><i>4</i></a><a href="#s10"><span>附录 D · 版本分界与符号索引</span><i>3</i></a><a href="#s11"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档判据：<strong>能说清"框架为了做到这件事，改了哪一层"</strong>——字节码、类加载器、线程/Zone、无障碍树、插桩点</li>
+<li>与初级的区别：初级问"在哪个方法里"，本档问"为什么必须在这一层做、换一层行不行、代价是什么"</li>
+<li>与机制题库的区别：机制题库讲"机制的保证边界"，本档讲"机制的<strong>实现载体</strong>与失效的具体代码原因"</li>
+<li>通过线：30 题答对 21 题（70%），Q01、Q07、Q13、Q19、Q22 必须能画出执行链并指出关键类</li>
+<li>闭源部分（XCTest/XCUITest）统一标注"闭源推断"，并给出<strong>行为验证实验</strong>替代源码引用</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一字节码与替身q01q06"></a>一、字节码与替身（Q01~Q06）</h2>
+<details class="q" id="mockito-是怎么生成一个-mock-类的"><summary><span class="qn">Q01</span><span class="qt">Mockito 是怎么生成一个 mock 类的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>MockMaker</code> 是扩展点，默认 <code>SubclassBytecodeGenerator</code> 用 ByteBuddy 在运行期生成子类</li>
+<li>生成的子类覆写所有非 final、非 private、非 static 方法，统一转发到 <code>MockMethodInterceptor</code></li>
+<li>构造函数用 <code>ObjenesisStd</code> 绕过（不调用真实构造），避免副作用</li>
+<li><code>MockHandler</code> 链决定行为：stub 命中 → 返回预设值；未命中 → <code>ReturnsEmptyValues</code> 默认值</li>
+<li>限制：final 类/方法、private、static 无法被子类化路径覆盖</li>
+</ol>
+<blockquote>
+<p>追问：为什么不调用真实构造函数？—— 构造函数可能有网络/IO 副作用，且参数难以构造；<code>Objenesis</code> 直接分配内存。</p>
+</blockquote></div></details>
+<details class="q" id="inline-mock-maker-为什么能-mock-final"><summary><span class="qn">Q02</span><span class="qt">inline mock maker 为什么能 mock final？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>注册 Java Agent 拿到 <code>Instrumentation</code>，在类加载/重转换时用 <code>ClassFileTransformer</code> 改写字节码</li>
+<li>把目标方法体替换为"先问 mock 控制器，再决定返回"</li>
+<li><code>Instrumentation.retransformClasses</code> 支持运行期对已加载类重定义（受限于不可增删字段/方法）</li>
+<li>代价：需要 agent（Android 上要 <code>-javaagent</code> 或 Gradle plugin 注入），调试更难，栈里会出现合成帧</li>
+<li>Android 上还受 <code>hidden API</code> 与 <code>ART</code> 限制，部分场景只能用 <code>mockk</code> 的 inline</li>
+</ol>
+<blockquote>
+<p>追问：为什么 inline 模式"看起来什么都能 mock"却有风险？—— 它改的是真实类，未清理的 stub 会污染同进程其他用例。</p>
+</blockquote></div></details>
+<details class="q" id="mockk-的-mockkstatic--mockkobject-实现差异"><summary><span class="qn">Q03</span><span class="qt">MockK 的 mockkStatic / mockkObject 实现差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>mockkStatic</code> 通过 inline + agent 改写静态方法入口，使其查表返回</li>
+<li><code>mockkObject</code> 把单例对象的方法替换为可拦截版本（object 是单例，方法即静态）</li>
+<li><code>every { }</code> 用 <code>reified</code> 捕获 lambda 并记录调用（类似 <code>when</code>，会真实调用一次）</li>
+<li><code>verify { }</code> 走 <code>MockKVerification</code>，按 <code>MockKMatcherScope</code> 匹配参数</li>
+<li><code>unmockkAll()</code> 必须清理，否则静态改动会跨用例残留</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Kotlin 的 <code>object</code> 单例特别需要这个能力？—— 业务里大量 <code>object Utils</code>，构造注入改造成本高，只能改字节码。</p>
+</blockquote></div></details>
+<details class="q" id="when-的匹配栈matcherstack是怎么工作的"><summary><span class="qn">Q04</span><span class="qt">when(...) 的匹配栈（MatcherStack）是怎么工作的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>ArgumentMatcher</code> 存储在用 <code>ThreadLocal</code> 维护的 <code>MatcherStack</code> 里（<code>ArgumentMatchers</code>）</li>
+<li><code>any()</code>/<code>eq()</code> 调用时把 matcher 压栈，mock 方法被调用时按顺序取出并清空</li>
+<li>混用"裸值 + matcher"会导致栈错位 → <code>InvalidUseOfMatchersException</code>（提示"2 matchers, 3 arguments"）</li>
+<li>这也是 matcher 不能跨线程/跨方法复用的原因</li>
+<li>源码位置：<code>org.mockito.internal.matchers.MatchersBinder</code>、<code>ArgumentMatchers#reportMatcher</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>ThreadLocal</code> 会导致"异步里用 any() 失效"？—— 栈在调用线程上，异步线程取不到，参数被当作裸值处理。</p>
+</blockquote></div></details>
+<details class="q" id="调用记录与-inorder-的序列号机制"><summary><span class="qn">Q05</span><span class="qt">调用记录与 InOrder 的序列号机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>每次 mock 调用生成 <code>Invocation</code>（含 <code>sequenceNumber</code>，由 <code>SequencedInvocation</code> 递增）</li>
+<li><code>InvocationContainerImpl</code> 保存所有调用；<code>verify</code> 时按 matcher 过滤并比较 <code>times</code></li>
+<li><code>InOrder</code> 维护"上次验证到的序号"，后续验证必须大于它</li>
+<li><code>verifyNoMoreInteractions</code> 检查"未验证的调用"是否为空</li>
+<li>坑：<code>spy</code> 的真实调用也会入栈，导致"多了一次"</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>InOrder</code> 在并行测试里不可靠？—— 全局序号在多线程下交错，顺序语义不再成立。</p>
+</blockquote></div></details>
+<details class="q" id="ios-侧没有动态代理替身怎么实现"><summary><span class="qn">Q06</span><span class="qt">iOS 侧没有动态代理，替身怎么实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>协议 + 手写替身是主路径（编译期确定，无运行时代价）</li>
+<li><code>OCMock</code> 用 runtime：<code>class_createInstance</code>、<code>method_setImplementation</code>、<code>objc_msgForward</code> 转发</li>
+<li><code>OCMock</code> 只能处理 NSObject 子类与 <code>@objc</code> 协议；纯 Swift 类（非 NSObject）无法拦截</li>
+<li>Swift 的 <code>final</code>、<code>struct</code>、<code>enum</code> 完全静态派发，无法 mock，只能抽协议</li>
+<li>结论：iOS 的"可测性"更依赖设计（协议注入），而不是工具</li>
+</ol>
+<blockquote>
+<p>追问：为什么纯 Swift 类型在 Release 下更难 mock？—— 静态派发 + 全模块优化可能内联，连方法交换都无从下手。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二运行时与隔离q07q12"></a>二、运行时与隔离（Q07~Q12）</h2>
+<details class="q" id="junit-5-的扩展链是怎么串起来的"><summary><span class="qn">Q07</span><span class="qt">JUnit 5 的扩展链是怎么串起来的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>ExtensionRegistry</code> 按 <code>@ExtendWith</code>/<code>@RegisterExtension</code>/<code>ServiceLoader</code> 收集扩展</li>
+<li><code>Node.execute</code> 前后调用 <code>BeforeEachCallback</code>/<code>AfterEachCallback</code>，异常经 <code>TestExecutionExceptionHandler</code></li>
+<li><code>InvocationInterceptor</code> 可包裹测试方法调用（适合超时、重试、切换线程）</li>
+<li><code>ParameterResolver</code> 在调用前解析参数，找不到提供者直接失败</li>
+<li>顺序：<code>@Order</code> 与注册顺序共同决定；父子上下文（<code>@Nested</code>）叠加</li>
+</ol>
+<blockquote>
+<p>追问：为什么"用 Extension 做重试"比"在用例里 try/catch"好？—— 能覆盖所有用例、可统一记录次数，且不侵入测试代码。</p>
+</blockquote></div></details>
+<details class="q" id="gradle-是怎么把测试跑进独立-jvm-的"><summary><span class="qn">Q08</span><span class="qt">Gradle 是怎么把测试跑进独立 JVM 的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>Test</code> 任务生成 <code>GradleWorkerMain</code> 启动脚本，通过 <code>workerMain</code> 反射加载测试类</li>
+<li><code>forkEvery = N</code> 每 N 个类重启 worker（<code>Test.forkEvery</code>），<code>maxParallelForks</code> 控制进程数</li>
+<li>测试类路径、系统属性、JVM 参数通过序列化配置传给 worker</li>
+<li>结果通过 <code>TestListener</code> 事件流回传主进程，再生成 XML/HTML</li>
+<li>代价：每个 fork 都要重新加载类与初始化静态状态（数百毫秒到数秒）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"forkEvery=1"能解决大部分污染问题但很少人用？—— 时长会翻数倍，团队无法接受；折中是"按可疑类隔离"。</p>
+</blockquote></div></details>
+<details class="q" id="robolectric-怎么在-jvm-上跑-android-代码"><summary><span class="qn">Q09</span><span class="qt">Robolectric 怎么在 JVM 上跑 Android 代码？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>用 <code>Sandbox</code> 为每个 SDK 版本构建独立 <code>ClassLoader</code>，加载对应的 <code>android-all</code> jar</li>
+<li><code>InstrumentationConfiguration</code> 决定哪些类要被改写（如 <code>Shadow</code> 替换）</li>
+<li><code>ShadowXxx</code> 用 <code>@Implements</code> 注解替换系统类实现（如 <code>ShadowLooper</code> 控制主线程消息）</li>
+<li><code>@Config(sdk = ...)</code> 切换 Sandbox；不同 SDK 不能共享同一 ClassLoader</li>
+<li>限制：真实渲染、硬件、部分 native 行为无法模拟</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Robolectric 的"主线程"是可控的？—— <code>ShadowLooper</code> 把消息队列变成可手动 <code>idle()</code> 的队列。</p>
+</blockquote></div></details>
+<details class="q" id="xctest-的测试宿主是怎么被启动的"><summary><span class="qn">Q10</span><span class="qt">XCTest 的测试宿主是怎么被启动的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>xcodebuild test</code> 构建测试 bundle（<code>.xctest</code>）与应用宿主，注入 <code>XCTest.framework</code></li>
+<li>启动宿主 App，<code>XCTestObservationCenter</code> 在 <code>main</code> 之前完成注册（<code>+load</code> 阶段）</li>
+<li><code>XCTestSuite.default</code> 扫描 bundle 中的 <code>XCTestCase</code> 子类与 <code>test</code> 前缀方法</li>
+<li>UI 测试则启动独立的 <code>XCTRunner</code> 进程，通过 <code>XCTestManager</code> 与目标 App 通信</li>
+<li>闭源：具体加载顺序无法读源码，可用 <code>XCTestObservation</code> 打日志验证</li>
+</ol>
+<p><strong>行为验证</strong></p>
+<pre><code class="language-swift">final class OrderObserver: NSObject, XCTestObservation {
+    func testBundleWillStart(_ b: Bundle) { print(&quot;bundle start&quot;) }
+    func testCaseWillStart(_ c: XCTestCase) { print(&quot;case&quot;, c.name) }
+}
+XCTestObservationCenter.shared.addTestObserver(OrderObserver())
+</code></pre>
+<blockquote>
+<p>追问：为什么"测试宿主崩溃"会让后续用例都不执行？—— 进程没了，runner 无法继续调度；报告里通常只剩一条 crash。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-的-fakeasync-是怎么让时间瞬间流逝的"><summary><span class="qn">Q11</span><span class="qt">Flutter 的 FakeAsync 是怎么让时间&quot;瞬间流逝&quot;的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>AutomatedTestWidgetsFlutterBinding</code> 在测试 zone 里运行，用 <code>FakeAsync</code> 替换 <code>Timer</code>/<code>Future.delayed</code>/<code>scheduleMicrotask</code></li>
+<li><code>tester.pump(duration)</code> 推进虚拟时钟并触发一帧</li>
+<li>真实 <code>await Future.delayed</code> 不会真等，而是被 <code>FakeAsync</code> 接管，需要 <code>pump</code> 才会推进</li>
+<li><code>runAsync</code> 用于必须跑真实异步（如文件 IO）的场景</li>
+<li>坑：真实 HTTP 请求在 <code>FakeAsync</code> 下拿不到响应，需 Mock</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>pumpAndSettle</code> 遇到无限动画会超时？—— 每帧都调度新帧，虚拟时钟持续推进直到超时阈值。</p>
+</blockquote></div></details>
+<details class="q" id="compose-测试的时钟与-idling-是怎么控制的"><summary><span class="qn">Q12</span><span class="qt">Compose 测试的时钟与 idling 是怎么控制的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>ComposeTestRule</code> 内部用 <code>TestMonotonicFrameClock</code> 驱动重组，配合 <code>MainTestClock</code> 控制虚拟时间</li>
+<li><code>waitForIdle()</code> 等待组合/布局/绘制稳定（<code>ComposeIdlingResource</code>）</li>
+<li><code>mainClock.autoAdvance = false</code> 可手动 <code>advanceTimeBy</code>，用于测试动画中间态</li>
+<li>网络/协程任务需 <code>IdlingResource</code> 或 <code>runOnIdle</code> 配合，否则等待不生效</li>
+<li>语义树由 <code>SemanticsOwner</code> 维护，测试查询走 <code>SemanticsNodeInteraction</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么 Compose 测试比 View 体系更"确定"？—— 重组是纯函数式的，时钟与 idling 可控，不依赖真实 vsync。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三ui-与自动化q13q18"></a>三、UI 与自动化（Q13~Q18）</h2>
+<details class="q" id="xcuitest-的-appbuttonsid-是怎么找到元素的"><summary><span class="qn">Q13</span><span class="qt">XCUITest 的 app.buttons[&quot;id&quot;] 是怎么找到元素的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>查询被编码为 <code>XCUIElementQuery</code>，通过 <code>XCTestManager</code> 发给目标 App 的 <code>XCAXClient_iOS</code></li>
+<li>目标侧遍历无障碍树（<code>AXUIElement</code>/UIAccessibility），按 <code>identifier</code>/<code>label</code>/<code>type</code> 匹配</li>
+<li>结果返回快照（snapshot），后续 <code>tap()</code> 再按快照里的坐标/引用执行</li>
+<li>快照会过期（页面变化），因此"找到"到"点击"之间可能失效 → <code>isHittable</code> 检查</li>
+<li>闭源：<code>XCAXClient_iOS</code> 无源码，可用 <code>app.debugDescription</code> 看查询实际拿到的树</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>waitForExistence</code> 比 <code>sleep</code> 可靠？—— 它轮询无障碍树直到条件成立，而不是赌固定时长。</p>
+</blockquote></div></details>
+<details class="q" id="espresso-怎么保证主线程空闲才操作"><summary><span class="qn">Q14</span><span class="qt">Espresso 怎么保证&quot;主线程空闲&quot;才操作？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>UiControllerImpl.loopMainThreadUntilIdle</code> 循环执行主线程队列直到空闲</li>
+<li><code>IdlingResourceRegistry</code> 汇总所有注册的 <code>IdlingResource.isIdleNow()</code>，任一忙就等待</li>
+<li><code>ViewInteraction.perform</code> 先等 idle，再在主线程执行 <code>ViewAction</code></li>
+<li><code>IdlingPolicy</code> 控制超时（默认 26s）与 <code>AppNotIdleException</code> 的日志</li>
+<li>网络请求不占用主线程，因此必须显式注册 idling（或用 <code>IdlingThreadPoolExecutor</code>）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"注册了但没注销"会让测试挂住？—— registry 一直认为有资源忙，永久等待直到策略超时。</p>
+</blockquote></div></details>
+<details class="q" id="compose-的语义树是怎么合并的"><summary><span class="qn">Q15</span><span class="qt">Compose 的语义树是怎么合并的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>每个 <code>Modifier.semantics</code> 生成 <code>SemanticsConfiguration</code>，由 <code>SemanticsOwner</code> 组装成 <code>SemanticsNode</code> 树</li>
+<li><code>mergeDescendants = true</code> 会把子节点语义合并到父节点（按钮内文字合并为可点击节点）</li>
+<li><code>clearAndSetSemantics</code> 可清空默认语义（用于自绘控件）</li>
+<li>测试查询默认用合并树；<code>useUnmergedTree = true</code> 可访问原始节点</li>
+<li>与无障碍服务的对接在 <code>AndroidComposeViewAccessibilityDelegateCompat</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么"自绘图表"在 Compose 里也需要显式语义？—— 绘制指令不产生语义节点，读屏与测试都看不到。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-的-finder-与-semanticshandle-是怎么工作的"><summary><span class="qn">Q16</span><span class="qt">Flutter 的 Finder 与 SemanticsHandle 是怎么工作的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>find.byType/byKey/bySemantics</code> 遍历 Element 树（不是 RenderObject 树）</li>
+<li><code>bySemanticsLabel</code> 需要先 <code>tester.ensureSemantics()</code> 拿到 <code>SemanticsHandle</code>，否则语义树未构建</li>
+<li>Finder 是"惰性查询"，每次 <code>evaluate()</code> 重新遍历，所以不会因重建失效</li>
+<li><code>tester.tap(finder)</code> 会做命中测试（<code>hitTestOnBinding</code>），被遮挡会失败</li>
+<li>坑：<code>find.text</code> 匹配 <code>Text</code> widget 的数据，不匹配 <code>RichText</code> 的 span</li>
+</ol>
+<blockquote>
+<p>追问：为什么"找到了但点不中"？—— Finder 只证明 Element 存在，命中测试还要通过 RenderObject 的 hitTest。</p>
+</blockquote></div></details>
+<details class="q" id="快照库-snapshotting-的策略strategy是怎么组合的"><summary><span class="qn">Q17</span><span class="qt">快照库 Snapshotting 的策略（strategy）是怎么组合的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>assertSnapshot(of:as:)</code> 的 <code>as</code> 是 <code>Snapshotting</code> 策略（image/text/dump/recursiveDescription）</li>
+<li>image 策略可叠加 <code>precision</code>、<code>perceptualPrecision</code>、<code>traits</code>（暗色/大字）</li>
+<li>策略是值类型，可组合（<code>.image(precision: 0.98, perceptualPrecision: 0.95)</code>）</li>
+<li>录制与比对由 <code>SnapshotTesting</code> 的 <code>record</code> 模式切换，基准目录按测试文件定位</li>
+<li>失败时生成 <code>_failed</code> 与差异描述，便于定位</li>
+</ol>
+<blockquote>
+<p>追问：为什么"感知精度"和"像素精度"要同时设？—— 像素精度抓细微偏移，感知精度容忍压缩/抗锯齿噪声。</p>
+</blockquote></div></details>
+<details class="q" id="xctestplan-是怎么组织多套配置的"><summary><span class="qn">Q18</span><span class="qt">XCTestPlan 是怎么组织多套配置的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>.xctestplan</code> 是 JSON，描述 tests/targets、<code>configurations</code>（环境变量、启动参数、语言/地区）</li>
+<li><code>xcodebuild test -testPlan UnitFast</code> 选择配置；同一套代码可跑不同环境</li>
+<li>支持 <code>skippedTests</code>、<code>selectedTests</code>、<code>parallelizable</code>、<code>testExecutionOrdering</code></li>
+<li>与 scheme 分离：plan 可以跨 scheme 复用</li>
+<li>CI 中按 plan 分层（UnitFast/Full/NightlyUI）就是靠它实现</li>
+</ol>
+<blockquote>
+<p>追问：为什么用 plan 而不是多个 scheme？—— scheme 是构建配置，plan 是执行配置；分层的核心是"同一产物、不同执行集"。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四覆盖率与判定q19q24"></a>四、覆盖率与判定（Q19~Q24）</h2>
+<details class="q" id="jacoco-的-probe-放在哪里"><summary><span class="qn">Q19</span><span class="qt">JaCoCo 的 probe 放在哪里？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>ProbeArrayStrategy</code> 有三种：<code>LocalProbeArrayStrategy</code>（局部变量）、<code>FieldProbeArrayStrategy</code>（类字段，用于需要跨方法共享/无局部变量空间时）、<code>NoneProbeArrayStrategy</code></li>
+<li>无 <code>ClassProbesAdapter</code> 时按方法插入 <code>$jacocoInit()</code>，在方法入口与每个跳转边插入 <code>probe[i] = true</code></li>
+<li>probe 数组由 <code>$jacocoData</code> 字段持有，<code>ClassId</code>（CRC64）标记版本</li>
+<li>分支覆盖需要为每个 <code>if</code>/<code>switch</code> 的每条边插 probe</li>
+<li>插入位置受字节码栈帧影响，<code>COMPUTE_FRAMES</code> 会重算栈映射</li>
+</ol>
+<blockquote>
+<p>追问：为什么"类改了但没重跑"覆盖率会显示 0？—— <code>ClassId</code> 不匹配，旧执行数据无法关联到新字节码。</p>
+</blockquote></div></details>
+<details class="q" id="jacoco-怎么把-probe-还原成行覆盖分支覆盖"><summary><span class="qn">Q20</span><span class="qt">JaCoCo 怎么把 probe 还原成&quot;行覆盖/分支覆盖&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>Analyzer</code> 读 class 的 <code>IClassCoverage</code>（含每条指令的行号与 probe 索引）</li>
+<li>执行数据 <code>ExecutionDataReader</code> 读 <code>.exec</code>，按 <code>ClassId</code> 关联</li>
+<li>行覆盖 = 该行所有指令的 probe 至少一个为 true；全 true 为 fully covered，部分为 partially</li>
+<li>分支覆盖 = 该行所有分支边中已执行的比例（<code>getBranchCounter</code>）</li>
+<li>报告器（HTML/XML/CSV）只是渲染这棵模型树</li>
+</ol>
+<blockquote>
+<p>追问：为什么"部分覆盖的行"最有价值？—— 它精确指出"哪个分支没测"，比整文件百分比更能指导补测。</p>
+</blockquote></div></details>
+<details class="q" id="llvm-的覆盖率数据是怎么合并的"><summary><span class="qn">Q21</span><span class="qt">LLVM 的覆盖率数据是怎么合并的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>-fprofile-instr-generate</code> 在函数入口与分支插入计数器（<code>__llvm_profile_counters</code>）</li>
+<li>运行时写 <code>default.profraw</code>（含计数器与映射的哈希）</li>
+<li><code>llvm-profdata merge</code> 合并多次运行的 raw，按函数名/哈希聚合</li>
+<li><code>llvm-cov show/report</code> 用 <code>-fcoverage-mapping</code> 生成的行表把计数映射回源码</li>
+<li>坑：不同构建（优化等级/编译单元）产生的映射不一致，合并会失败或错位</li>
+</ol>
+<blockquote>
+<p>追问：为什么"多次运行的覆盖率"必须 merge 而不是简单相加？—— 计数需要按函数聚合，简单相加会让映射错位。</p>
+</blockquote></div></details>
+<details class="q" id="变异测试的算子是怎么定义与执行的"><summary><span class="qn">Q22</span><span class="qt">变异测试的算子是怎么定义与执行的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>PIT 的 <code>MutationEngine</code> 遍历 <code>Mutator</code> 列表（<code>ConditionalsBoundaryMutator</code>、<code>NegateConditionalsMutator</code>、<code>MathMutator</code>、<code>ReturnValuesMutator</code>、<code>VoidMethodCallMutator</code>）</li>
+<li>每个 <code>Mutant</code> 用 ASM 改一处字节码，生成新类加载执行</li>
+<li>判定：测试失败 → killed；全过 → survived；超时 → timed out</li>
+<li>成本 = 变异体数 × 测试套件时长，因此只对核心类开启</li>
+<li>指标：mutation score = killed /（total − equivalent）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"等价变异体"要排除？—— 它改变了代码但行为等价，测试不可能杀死，计入会低估得分。</p>
+</blockquote></div></details>
+<details class="q" id="属性测试的生成与收缩shrink怎么做"><summary><span class="qn">Q23</span><span class="qt">属性测试的生成与收缩（shrink）怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>Arbitrary</code>/<code>Generator</code> 按类型生成随机值（含边界：0、最大值、空、Unicode）</li>
+<li>属性失败后，<code>shrink</code> 用"更小的候选"递归尝试，直到最小反例</li>
+<li>QuickCheck 的 shrink 树是惰性的，按结构逐层缩减；Hypothesis 用 <code>example database</code> 记录历史反例</li>
+<li>随机种子要记录，否则无法复现（<code>--seed</code>）</li>
+<li>难点：写"好属性"比写例子难（可逆、幂等、不变量、结合律）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"收缩"是属性测试的核心价值？—— 随机输入往往很大，收缩到最小反例才能看清触发条件。</p>
+</blockquote></div></details>
+<details class="q" id="golden-比对的实现与-ci-稳定性"><summary><span class="qn">Q24</span><span class="qt">Golden 比对的实现与 CI 稳定性？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>GoldenFileComparator.compare</code> 读基准字节与当前字节比对，返回 bool + 失败消息</li>
+<li><code>LocalFileComparator</code> 以测试文件 URI 为基准定位 <code>goldens/</code></li>
+<li>失败时输出 <code>%diff</code> 与"如何更新"的提示</li>
+<li>CI 稳定性靠：固定镜像/runtime/字体/locale、关动画、固定 devicePixelRatio</li>
+<li>跨平台（macOS/Linux）字体渲染不同，Flutter CI 常用 <code>--platform chrome</code> 或固定 Linux 镜像</li>
+</ol>
+<blockquote>
+<p>追问：为什么"同代码不同机器"会 golden 失败？—— 字体栅格化与抗锯齿依赖系统库版本，不是确定性的。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五工具链与报告q25q30"></a>五、工具链与报告（Q25~Q30）</h2>
+<details class="q" id="junit-xml-是谁生成的"><summary><span class="qn">Q25</span><span class="qt">JUnit XML 是谁生成的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>测试框架本身只发事件；XML 由监听器/构建工具生成（Gradle <code>JUnitXmlReportRenderer</code>、Surefire <code>StatelessXmlReporter</code>）</li>
+<li>结构：<code>&lt;testsuites&gt;</code> → <code>&lt;testsuite&gt;</code> → <code>&lt;testcase&gt;</code> + <code>&lt;failure&gt;/&lt;error&gt;/&lt;skipped&gt;</code></li>
+<li><code>time</code> 来自事件时间差；<code>system-out</code>/<code>system-err</code> 附日志</li>
+<li>特殊字符需 CDATA 或转义，否则解析失败</li>
+<li>CI 平台按 <code>classname + name</code> 唯一识别用例（重名会被合并）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"同一个用例在不同分片重名"会导致统计错乱？—— 平台按键合并，覆盖了其中一条。</p>
+</blockquote></div></details>
+<details class="q" id="xcresult-里有什么怎么取"><summary><span class="qn">Q26</span><span class="qt">.xcresult 里有什么，怎么取？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>二进制 bundle，含 actions（构建/测试）、<code>TestSummary</code>、附件（截图/日志）、覆盖率（<code>.xccovarchive</code>）</li>
+<li><code>xcrun xcresulttool get --path r.xcresult --format json</code> 取结构化数据；新版有 <code>--legacy</code> 差异</li>
+<li>覆盖率用 <code>xccov view --report r.xcresult</code> / <code>--archive</code> 查看</li>
+<li>附件通过 <code>xcresulttool export --type file --id &lt;ref&gt;</code> 导出</li>
+<li>结构随 Xcode 版本变化，解析脚本要做版本兼容</li>
+</ol>
+<blockquote>
+<p>追问：为什么"报告里没有失败截图"？—— 截图作为 <code>XCTAttachment</code> 需设 <code>lifetime = .keepAlways</code>，默认只在失败时保留且需测试计划开启。</p>
+</blockquote></div></details>
+<details class="q" id="测试影响分析tia的依赖图怎么建"><summary><span class="qn">Q27</span><span class="qt">测试影响分析（TIA）的依赖图怎么建？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>静态：解析 import/类引用（字节码常量池、SourceKit、Kotlin 编译器 API）</li>
+<li>动态：运行时记录"测试 → 覆盖的类/方法"映射（覆盖率数据天然可用）</li>
+<li>变更集：<code>git diff</code> 得到改动文件 → 映射到类 → 反查测试集</li>
+<li>安全性：只做"缩小"不做"保证"，需定期跑全量兜底（漏选会掩盖缺陷）</li>
+<li>工具：Bazel <code>--test_tag_filters</code>、Gradle <code>--tests</code>、Ekstazi、pytest-testmon</li>
+</ol>
+<blockquote>
+<p>追问：为什么动态映射更可靠？—— 反射、依赖注入、动态派发让静态调用图不完整。</p>
+</blockquote></div></details>
+<details class="q" id="分片调度算法为什么用-lpt"><summary><span class="qn">Q28</span><span class="qt">分片调度算法为什么用 LPT？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>LPT（Longest Processing Time first）：按时长降序，依次放入当前最空的桶</li>
+<li>理论上界：<code>4/3 - 1/(3m)</code> 倍最优，比按数量分好得多</li>
+<li>依赖"上次耗时"数据，新用例用同类均值兜底，每轮回写</li>
+<li>资源约束：设备数、端口、构建产物复用都会让理论加速比打折</li>
+<li>度量：<code>max/mean</code> 越接近 1 越均衡</li>
+</ol>
+<blockquote>
+<p>追问：为什么"按文件分片"经常出现长尾？—— 文件内用例数量与耗时都不均，UI 类文件可能几十秒、纯逻辑几毫秒。</p>
+</blockquote></div></details>
+<details class="q" id="模糊测试的覆盖率反馈是怎么驱动的"><summary><span class="qn">Q29</span><span class="qt">模糊测试的覆盖率反馈是怎么驱动的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>libFuzzer：<code>LLVMFuzzerTestOneInput</code> 为入口，编译时插 <code>-fsanitize-coverage=trace-pc-guard</code></li>
+<li>运行时维护"已覆盖的边"集合，新输入带来新边 → 加入语料库并变异</li>
+<li>AFL：<code>forkserver</code> + 共享内存位图记录边覆盖，按"新覆盖"筛选</li>
+<li>与单元测试的区别：输入是字节流，判定是"崩溃/超时/断言失败"</li>
+<li>工程化：语料库版本化、<code>-max_total_time</code>、崩溃去重（按栈哈希）</li>
+</ol>
+<blockquote>
+<p>追问：为什么模糊测试对解析器特别有效？—— 输入空间巨大、边界条件多，人手构造无法穷举。</p>
+</blockquote></div></details>
+<details class="q" id="符号化工具链的组成"><summary><span class="qn">Q30</span><span class="qt">符号化工具链的组成？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>采集：<code>NSExceptionHandler</code>/<code>signal handler</code>/<code>MetricKit</code>；Android <code>Debug.startMethodTracing</code> 无关，崩溃用 <code>Thread.setDefaultUncaughtExceptionHandler</code> + native tombstone</li>
+<li>传输：崩溃 SDK 上报（含 <code>LC_UUID</code>/构建号/架构）</li>
+<li>符号化服务：按 UUID 找 dSYM/mapping，调 <code>atos</code>/<code>llvm-symbolizer</code>/<code>retrace</code></li>
+<li>存储：符号表按版本归档，缺失即永久无法符号化</li>
+<li>展示：按指纹聚合、按版本/机型下钻</li>
+</ol>
+<blockquote>
+<p>追问：为什么"符号化服务"要自己做而不是本地做？—— 线上崩溃量大、符号表在服务端、需要批量与缓存。</p>
+</blockquote>
+<h1 id="附录--源码链路验证实验与索引">附录 · 源码链路、验证实验与索引</h1>
+<blockquote>
+<p><strong>本附录的定位</strong>：把正文的"结论"展开成"调用链 + 关键类 + 可验证实验"。<br>
+<strong>统一四段</strong>：<code>调用链 → 关键实现 → 失效点 → 验证实验</code>；闭源部分给行为验证。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-a--逐题源码链路对应-q01q30"></a>附录 A · 逐题源码链路（对应 Q01~Q30）</h2>
+<details class="q" id="a1-字节码与替身q01q06"><summary><span class="qt">A.1 字节码与替身（Q01~Q06）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--mockito-子类生成链路">A-Q01 · Mockito 子类生成链路</h4>
+<pre><code>Mockito.mock(Foo.class)
+  → MockitoCore.mock → MockSettings
+  → ByteBuddyMockMaker.createMock
+  → SubclassBytecodeGenerator.mockClass
+    → byteBuddy.subclass(Foo, ConstructorStrategy.Default.NO_CONSTRUCTORS)
+    → .method(not(isFinal()).and(not(isPrivate())))
+      .intercept(MethodDelegation.to(MockMethodInterceptor.class))
+  → new ByteBuddy().make().load(classLoader, ClassLoadingStrategy.Default.WRAPPER)
+  → ObjenesisStd.newInstance(mockClass)
+</code></pre>
+<p><strong>失效点</strong>：final 类/方法被子类化路径跳过（除非 inline）；<code>private</code> 方法不可覆写；构造注入的 <code>this</code> 引用在 mock 里为 null。</p>
+<p><strong>验证实验</strong>：<code>mock(Foo.class).getClass().getName()</code> 观察 <code>Foo$MockitoMock$xxxx</code>；<code>mock(FinalFoo.class)</code> 观察异常文案。</p>
+<blockquote>
+<p>追问：为什么 mock 对象的 <code>equals/hashCode</code> 也被拦截？—— 它们也是可覆写方法；Mockito 默认对 <code>equals</code> 做 identity 语义以保证可用作 Map key。</p>
+</blockquote>
+<h4 id="a-q02--inline-mock-maker-的-agent-链路">A-Q02 · inline mock maker 的 agent 链路</h4>
+<pre><code>MockitoInlineMockMaker
+  → InlineDelegateByteBuddyMockMaker
+  → mockito-inline 内置 agent（ByteBuddyAgent.install）
+  → Instrumentation.retransformClasses(target)
+  → ClassFileTransformer 把方法体改为：
+       if (MockMethodAdvice.isMocked()) return dispatcher.handle(...);
+       else 原逻辑
+</code></pre>
+<p><strong>失效点</strong>：Android 上 <code>Instrumentation</code> 不可用（需 <code>mockito-android</code> 的 dexmaker 方案）；重转换不能增删方法；JIT 内联后可能失效。</p>
+<p><strong>验证实验</strong>：mock 一个 <code>final</code> 方法并 <code>verify</code>，成功即 inline 生效；再 <code>mockito-inline</code> 移除依赖，观察编译/运行失败。</p>
+<blockquote>
+<p>追问：为什么"inline 模式下 spy 更自然"？—— 它不需要复制实例状态，直接在原对象上改方法行为。</p>
+</blockquote>
+<h4 id="a-q03--mockk-的-inline-与-reified">A-Q03 · MockK 的 inline 与 reified</h4>
+<pre><code class="language-kotlin">inline fun &lt;reified T : Any&gt; mockk(...): T
+// every { } 是 inline lambda，捕获调用并记录到 MockKMatcherScope
+// mockkStatic 走 JvmMockFactory.mockStatic → agent 改写静态方法入口
+</code></pre>
+<p><strong>失效点</strong>：<code>mockkStatic</code> 后忘记 <code>unmockkAll</code> 会污染；协程挂起函数需 <code>coEvery</code>（内部基于 <code>Continuation</code> 拦截）。</p>
+<p><strong>验证实验</strong>：<code>mockkStatic(Instant::class)</code> 后 <code>every { Instant.now() } returns fixed</code>，观察业务时间被固定；不 unmock 再跑另一用例，观察污染。</p>
+<blockquote>
+<p>追问：为什么 <code>coEvery</code> 需要单独 API？—— 挂起函数编译后是状态机 + <code>Continuation</code>，普通拦截点拿不到挂起点。</p>
+</blockquote>
+<h4 id="a-q04--matcherstack-与-invaliduseofmatchersexception">A-Q04 · MatcherStack 与 <code>InvalidUseOfMatchersException</code></h4>
+<pre><code>ArgumentMatchers.any() → reportMatcher(matcher) → ThreadLocal&lt;MatcherStack&gt;.push
+mock.foo(a, b) → MatchersBinder.bindMatchers(stack, args)
+  if (stack 非空且数量 != args.length) throw InvalidUseOfMatchersException
+  stack.clear()
+</code></pre>
+<p><strong>失效点</strong>：异步线程调用时栈为空 → 参数当裸值；嵌套调用会提前清空。</p>
+<p><strong>验证实验</strong>：<code>when(mock.foo(any(), "x")).thenReturn(1)</code> 触发异常，观察提示的 matcher/参数数量。</p>
+<blockquote>
+<p>追问：为什么错误提示会打印"3 matchers, 2 arguments"？—— 上一组 matcher 未被消费，残留到本次。</p>
+</blockquote>
+<h4 id="a-q05--invocation-与序列号">A-Q05 · Invocation 与序列号</h4>
+<pre><code>mock.foo() → MockHandlerImpl.handle
+  → InvocationContainerImpl.addInvocation(new Invocation(..., sequenceNumber++))
+verify(mock, times(2)).foo()
+  → RegisteredInvocations 过滤 → 比较 size → 失败则抛出带实际序列的消息
+</code></pre>
+<p><strong>失效点</strong>：<code>spy</code> 的真实调用也入栈；<code>reset(mock)</code> 会清空但代码里很少调用。</p>
+<p><strong>验证实验</strong>：<code>verify(mock, times(2))</code> 故意只调一次，观察失败信息里的 "Wanted 2 but was 1" 与实际调用列表。</p>
+<blockquote>
+<p>追问：为什么 <code>verifyZeroInteractions</code> 之后不能再 <code>verify</code>？—— 前者要求"无未验证调用"，顺序错了会误报。</p>
+</blockquote>
+<h4 id="a-q06--ocmock-的-runtime-拦截">A-Q06 · OCMock 的 runtime 拦截</h4>
+<pre><code>OCMockObject → 创建 NSProxy 子类
+  → 对每个被 mock 的 selector 生成 trampoline（NSInvocation 转发）
+  → forwardInvocation: 查预设返回值
+  → 验证时比较 invocation 记录
+</code></pre>
+<p><strong>失效点</strong>：纯 Swift 类不走 <code>objc_msgSend</code>；<code>final</code>/<code>struct</code> 无 runtime 入口；<code>@objc</code> 协议才可拦截。</p>
+<p><strong>验证实验</strong>：对 <code>NSObject</code> 子类 mock 成功；对纯 Swift <code>final class</code> 用 OCMock 失败（编译或运行期）。</p>
+<blockquote>
+<p>追问：为什么"抽协议"是 Swift 可测性的第一原则？—— 它把"运行期替换"变成"编译期注入"，不依赖 runtime 能力。</p>
+</blockquote></div></details>
+<details class="q" id="a2-运行时与隔离q07q12"><summary><span class="qt">A.2 运行时与隔离（Q07~Q12）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q07--junit-5-扩展调用链">A-Q07 · JUnit 5 扩展调用链</h4>
+<pre><code>EngineExecutionOrchestrator.execute
+  → HierarchicalTestEngine.execute → Node.execute
+    → BeforeEachCallback.beforeEach（注册顺序）
+    → InvocationInterceptor.interceptTestMethod(chain)
+      → ParameterResolver.resolveParameter
+      → 反射调用测试方法
+    → AfterEachCallback
+  → TestExecutionExceptionHandler（失败时）
+</code></pre>
+<p><strong>失效点</strong>：扩展抛异常会中断链；<code>@Order</code> 冲突时顺序不确定；父子上下文叠加导致重复执行。</p>
+<p><strong>验证实验</strong>：自定义 <code>InvocationInterceptor</code> 打印前后，观察与 <code>@BeforeEach</code> 的相对顺序。</p>
+<blockquote>
+<p>追问：为什么"重试扩展"要放在 <code>InvocationInterceptor</code> 而不是 <code>BeforeEach</code>？—— 只有它能包裹"方法调用本身"并可多次调用。</p>
+</blockquote>
+<h4 id="a-q08--gradle-worker-进程链路">A-Q08 · Gradle Worker 进程链路</h4>
+<pre><code>Test task → WorkerExecutor / forkOptions
+  → 启动 GradleWorkerMain（独立 JVM）
+  → 反序列化 ApplicationClassLoader + 测试类列表
+  → 逐类反射加载并执行（受 forkEvery 控制）
+  → 事件通过 socket/序列化回传 → TestListener → XML/HTML
+</code></pre>
+<p><strong>失效点</strong>：<code>forkEvery</code> 太大导致静态状态残留；<code>maxParallelForks</code> 超过 CPU 反而变慢；类加载器复用导致 <code>static</code> 共享。</p>
+<p><strong>验证实验</strong>：设置 <code>forkEvery = 1</code> 与默认值各跑一次，对比时长与"静态计数器用例"的通过率。</p>
+<blockquote>
+<p>追问：为什么"并行 fork"会让日志交错？—— 多进程写同一 stdout，需按进程前缀或分文件收集。</p>
+</blockquote>
+<h4 id="a-q09--robolectric-sandbox">A-Q09 · Robolectric Sandbox</h4>
+<pre><code>RobolectricTestRunner → SandboxManager
+  → 按 @Config(sdk) 选 android-all jar
+  → SandboxClassLoader（每 SDK 一个）
+  → InstrumentationConfiguration 决定类改写
+  → ShadowLooper/ShadowSystemClock 接管主线程与时间
+</code></pre>
+<p><strong>失效点</strong>：不同 SDK 共享静态状态会失败；未注册的 Shadow 走真实实现（可能崩溃）。</p>
+<p><strong>验证实验</strong>：<code>ShadowSystemClock.advanceBy</code> 推进时间，观察 <code>System.currentTimeMillis()</code> 变化；切两个 SDK 跑同一用例观察 ClassLoader 不同。</p>
+<blockquote>
+<p>追问：为什么 Robolectric 不能完全替代真机？—— 渲染、GPU、native 库、厂商 ROM 行为都无法模拟。</p>
+</blockquote>
+<h4 id="a-q10--xctest-宿主启动闭源推断">A-Q10 · XCTest 宿主启动（闭源推断）</h4>
+<pre><code>xcodebuild test
+  → 构建 App + .xctest bundle
+  → 启动宿主 App，注入 XCTest.framework
+  → +load 阶段注册 XCTestObservationCenter
+  → XCTestSuite.default 扫描并执行
+  → 结果写 .xcresult
+</code></pre>
+<p><strong>验证实验</strong>：在 <code>testBundleWillStart</code> 打日志并抛出异常，观察是否阻止用例执行；再在 <code>+load</code> 打日志观察早于 <code>main</code>。</p>
+<blockquote>
+<p>追问：为什么"在 +load 里做重操作"会影响启动测试？—— 它在 <code>main</code> 之前执行，直接拖长 pre-main 阶段。</p>
+</blockquote>
+<h4 id="a-q11--fakeasync-与测试-zone">A-Q11 · FakeAsync 与测试 Zone</h4>
+<pre><code class="language-dart">AutomatedTestWidgetsFlutterBinding.runTest(body, ...)
+  → FakeAsync().run((fakeAsync) {
+      _clock = fakeAsync.getClock(...);
+      body(tester);            // 测试体在此 zone 内
+    });
+tester.pump(duration) → fakeAsync.elapse(duration) → handleBeginFrame/handleDrawFrame
+</code></pre>
+<p><strong>失效点</strong>：真实 IO 在 fake zone 里不推进；未 <code>pump</code> 的 <code>Future.delayed</code> 永远不完成。</p>
+<p><strong>验证实验</strong>：<code>await Future.delayed(Duration(seconds: 5))</code> 不 pump，观察测试是否卡住；加 <code>pump(5s)</code> 后通过。</p>
+<blockquote>
+<p>追问：为什么 <code>runAsync</code> 能跑真实异步？—— 它临时退出 fake zone，使用真实时钟与事件循环。</p>
+</blockquote>
+<h4 id="a-q12--compose-测试时钟">A-Q12 · Compose 测试时钟</h4>
+<pre><code>createComposeRule() → AndroidComposeTestRule
+  → TestMonotonicFrameClock（虚拟帧）
+  → MainTestClock（autoAdvance=true 时自动推进）
+  → waitForIdle → ComposeIdlingResource.isIdleNow
+  → SemanticsOwner 提供语义树查询
+</code></pre>
+<p><strong>失效点</strong>：<code>autoAdvance=false</code> 时忘记 <code>advanceTimeBy</code> 会一直等待；协程未在测试调度器上运行会挂起。</p>
+<p><strong>验证实验</strong>：关闭 autoAdvance，观察动画不动；<code>advanceTimeBy(500)</code> 后观察进度更新。</p>
+<blockquote>
+<p>追问：为什么 Compose 测试能断言"动画中间帧"？—— 时钟可控，可精确停在某个虚拟时间点。</p>
+</blockquote></div></details>
+<details class="q" id="a3-ui-与自动化q13q18"><summary><span class="qt">A.3 UI 与自动化（Q13~Q18）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q13--xcuitest-的元素查询">A-Q13 · XCUITest 的元素查询</h4>
+<pre><code>app.buttons[&quot;login_submit&quot;]
+  → XCUIElementQuery（惰性）
+  → XCTestManager → 目标 App 的 XCAXClient_iOS
+  → 遍历 AX 树（UIAccessibilityElement）
+  → 返回 XCElementSnapshot
+app.buttons[&quot;x&quot;].tap() → 用快照定位坐标 → 合成事件
+</code></pre>
+<p><strong>失效点</strong>：快照过期（页面已变）→ <code>Failed to find</code>/点错；<code>isHittable=false</code> 时点击无效；合并无障碍元素导致查询不到子元素。</p>
+<p><strong>验证实验</strong>：<code>print(app.debugDescription)</code> 查看实际树；把 <code>accessibilityIdentifier</code> 去掉后观察查询失败。</p>
+<blockquote>
+<p>追问：为什么"元素存在但点不中"常由动画/遮挡引起？—— 快照里有 frame，但被覆盖层或转场遮住，命中测试落到别处。</p>
+</blockquote>
+<h4 id="a-q14--espresso-主线程空闲循环">A-Q14 · Espresso 主线程空闲循环</h4>
+<pre><code>ViewInteraction.perform(action)
+  → UiControllerImpl.loopMainThreadUntilIdle
+    → while (!idlingRegistry.isIdleNow()) { loopMainThreadForAtLeast(...) }
+  → runOnMainThread(action.perform)
+  → IdlingPolicy 超时 → AppNotIdleException（含资源列表）
+</code></pre>
+<p><strong>失效点</strong>：注册的 idling 永不 idle → 超时；未注册的异步任务导致操作过早执行。</p>
+<p><strong>验证实验</strong>：注册一个 <code>CountingIdlingResource</code> 并 <code>increment()</code> 不 <code>decrement()</code>，观察 26s 后超时与异常信息。</p>
+<blockquote>
+<p>追问：为什么异常信息会列出"busy resources"？—— 用于直接定位是哪个 idling 卡住。</p>
+</blockquote>
+<h4 id="a-q15--compose-语义树合并">A-Q15 · Compose 语义树合并</h4>
+<pre><code>Modifier.semantics { contentDescription = &quot;...&quot; }
+  → SemanticsConfiguration
+  → SemanticsOwner → SemanticsNode（树）
+  → mergeDescendants=true 时合并子节点配置
+  → AndroidComposeViewAccessibilityDelegateCompat 暴露给无障碍服务
+</code></pre>
+<p><strong>失效点</strong>：自绘内容无语义节点；<code>mergeDescendants</code> 让子节点在合并树里不可见（需 <code>useUnmergedTree</code>）。</p>
+<p><strong>验证实验</strong>：给父容器加 <code>mergeDescendants = true</code>，用 <code>onNodeWithText(..., useUnmergedTree = true)</code> 才能找到子文本。</p>
+<blockquote>
+<p>追问：为什么合并语义会提升读屏体验？—— 避免把按钮内的图标+文字读成三个独立元素。</p>
+</blockquote>
+<h4 id="a-q16--flutter-finder-与命中测试">A-Q16 · Flutter Finder 与命中测试</h4>
+<pre><code class="language-dart">find.byType(Text).evaluate()      // 遍历 Element 树
+tester.ensureSemantics()          // 开语义树，bySemanticsLabel 才可用
+tester.tap(finder)
+  → getCenter(finder)
+  → binding.hitTestOnBinding(center)
+  → 若无命中目标 → warnIfMissed
+</code></pre>
+<p><strong>失效点</strong>：<code>find.text</code> 不匹配 <code>RichText</code>；被 <code>IgnorePointer</code>/<code>AbsorbPointer</code> 遮挡会点不到；<code>Offstage</code> 默认不参与。</p>
+<p><strong>验证实验</strong>：给按钮外包一层 <code>IgnorePointer</code>，观察 <code>tester.tap</code> 打印的命中警告。</p>
+<blockquote>
+<p>追问：为什么"finder 能找到但 tap 无效"在日志里是警告而非失败？—— 框架只警告，若目标未响应，断言才会失败。</p>
+</blockquote>
+<h4 id="a-q17--snapshotting-策略组合">A-Q17 · Snapshotting 策略组合</h4>
+<pre><code class="language-swift">assertSnapshot(
+  of: view,
+  as: .image(precision: 0.98, perceptualPrecision: 0.95, traits: .init(userInterfaceStyle: .dark)),
+  named: &quot;dark&quot;
+)
+// 内部：Snapshotting&lt;Value, Format&gt;.image → 渲染 → 与基准比较
+</code></pre>
+<p><strong>失效点</strong>：未固定 traits（暗色/大字）导致基准不匹配；异步图片未加载时截图得到占位图。</p>
+<p><strong>验证实验</strong>：同一视图分别用 <code>precision: 1.0</code> 与 <code>0.98</code> 跑，观察前者因抗锯齿失败、后者通过。</p>
+<blockquote>
+<p>追问：为什么"基准按 traits 分目录"是必需的？—— 同一视图在暗色/大字下渲染完全不同，共用基准必然失败。</p>
+</blockquote>
+<h4 id="a-q18--xctestplan-结构">A-Q18 · XCTestPlan 结构</h4>
+<pre><code class="language-json">{
+  &quot;configurations&quot;: [
+    { &quot;id&quot;: &quot;fast&quot;, &quot;name&quot;: &quot;UnitFast&quot;,
+      &quot;options&quot;: { &quot;targetForVariableExpansion&quot;: &quot;App&quot; } }
+  ],
+  &quot;testTargets&quot;: [
+    { &quot;target&quot;: { &quot;name&quot;: &quot;AppTests&quot; },
+      &quot;selectedTests&quot;: [&quot;LoginTests/test_login_success&quot;] }
+  ]
+}
+</code></pre>
+<p><strong>失效点</strong>：<code>selectedTests</code> 写错名字会静默跑 0 条；plan 与 scheme 不匹配会构建失败。</p>
+<p><strong>验证实验</strong>：把 <code>selectedTests</code> 改成一个不存在的方法名，观察报告里用例数为 0（而不是报错）。</p>
+<blockquote>
+<p>追问：为什么"0 条用例"是最危险的报告？—— CI 显示成功，实际什么都没验证。</p>
+</blockquote></div></details>
+<details class="q" id="a4-覆盖率与判定q19q24"><summary><span class="qt">A.4 覆盖率与判定（Q19~Q24）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q19--jacoco-probe-插入">A-Q19 · JaCoCo probe 插入</h4>
+<pre><code>ClassProbesAdapter.visitMethod
+  → MethodProbesAdapter.visitInsn/visitJumpInsn
+  → 在边/指令前插入：
+       GETFIELD $jacocoData:[Z
+       ICONST_1; BASTORE（或 IINC）
+  → ClassProbesAdapter.visitEnd 生成 $jacocoInit() 与 $jacocoData
+</code></pre>
+<p><strong>失效点</strong>：<code>COMPUTE_FRAMES</code> 重算栈帧可能改变行号映射；接口默认方法、lambda 的插桩位置特殊。</p>
+<p><strong>验证实验</strong>：<code>javap -p -c</code> 观察 <code>$jacocoInit</code> 与 <code>$jacocoData</code>；对比插桩前后的行号表。</p>
+<blockquote>
+<p>追问：为什么 lambda 的覆盖率常显示异常？—— 编译为 <code>invokedynamic</code>/合成方法，probe 落在合成方法里，行号映射易错位。</p>
+</blockquote>
+<h4 id="a-q20--行分支覆盖的还原">A-Q20 · 行/分支覆盖的还原</h4>
+<pre><code>Analyzer.analyzeClass(bytes, executionData)
+  → ClassCoverageImpl（含 MethodCoverage、LineCoverage、BranchCoverage）
+  → Instruction 的 line 属性决定归属行
+  → 行 fully/partly/not covered 由该行所有指令的 probe 决定
+</code></pre>
+<p><strong>失效点</strong>：一行里有多个分支时，"partly covered" 才是真相；源码格式化（一行多语句）会影响可读性。</p>
+<p><strong>验证实验</strong>：写 <code>if (a &amp;&amp; b)</code> 只让 <code>a=false</code>，观察该行显示 partly covered 且分支计数 1/2。</p>
+<blockquote>
+<p>追问：为什么"分支覆盖"比"行覆盖"更接近测试有效性？—— 同一行可能被走到但关键分支从未进入。</p>
+</blockquote>
+<h4 id="a-q21--llvm-profile-合并">A-Q21 · LLVM profile 合并</h4>
+<pre><code class="language-bash">clang -fprofile-instr-generate -fcoverage-mapping main.c -o main
+./main                                   # default.profraw
+llvm-profdata merge -sparse default.profraw -o main.profdata
+llvm-cov report ./main -instr-profile=main.profdata
+</code></pre>
+<p><strong>失效点</strong>：不同编译单元/优化等级的映射哈希不同，merge 报错；多次运行需 <code>-sparse</code> 去重。</p>
+<p><strong>验证实验</strong>：改一行源码但不重编，观察 <code>llvm-cov</code> 报映射不匹配或行号偏移。</p>
+<blockquote>
+<p>追问：为什么 CI 里要把 <code>.profraw</code> 收集齐再 merge？—— 单次运行只覆盖部分用例，分片各自产生 raw。</p>
+</blockquote>
+<h4 id="a-q22--pit-变异执行">A-Q22 · PIT 变异执行</h4>
+<pre><code>MutationCoverage（主控）
+  → 解析 class → Mutater 生成 Mutant（ASM 改一处）
+  → 每个 Mutant：新 ClassLoader 加载 → 跑相关测试
+  → 结果：KILLED / SURVIVED / TIMED_OUT / NON_VIABLE
+  → MutationScoreIndicator 汇总
+</code></pre>
+<p><strong>失效点</strong>：等价变异体无法被杀死；测试超时被判 TIMED_OUT（不计入 killed）；大项目耗时爆炸。</p>
+<p><strong>验证实验</strong>：对一个 <code>return a &gt; b</code> 改成 <code>&gt;=</code>（边界变异），观察现有测试是否变红；不变红说明边界未覆盖。</p>
+<blockquote>
+<p>追问：为什么"变异得分低"不能直接等同于"测试差"？—— 可能被测类是胶水代码，本身缺少可判定的行为。</p>
+</blockquote>
+<h4 id="a-q23--属性测试收缩">A-Q23 · 属性测试收缩</h4>
+<pre><code>forAll(gen) { x =&gt; property(x) }
+  → 随机采样 N 次
+  → 失败 → shrink(x)：
+       candidates = smaller(x)      // 结构化缩减
+       for c in candidates: if (!property(c)) x = c; repeat
+  → 输出最小反例 + 随机种子
+</code></pre>
+<p><strong>失效点</strong>：生成器不覆盖边界（只生成中间值）；shrink 不终止（非良基结构）；未记录种子无法复现。</p>
+<p><strong>验证实验</strong>：属性写 <code>reverse(reverse(xs)) == xs</code>，故意在空列表上报错，观察 shrink 是否收缩到 <code>[]</code>。</p>
+<blockquote>
+<p>追问：为什么"属性测试+例子测试"要并存？—— 属性覆盖广，例子可读且能锁定已知回归。</p>
+</blockquote>
+<h4 id="a-q24--golden-比对与失败输出">A-Q24 · Golden 比对与失败输出</h4>
+<pre><code class="language-dart">class LocalFileComparator extends GoldenFileComparator {
+  Future&lt;bool&gt; compare(Uint8List bytes, Uri golden) async {
+    final File file = getGoldenFile(golden);
+    if (!file.existsSync()) { testFailure('Golden $golden does not exist...'); }
+    return file.readAsBytesSync().equals(bytes);
+  }
+  Future&lt;void&gt; update(Uri golden, Uint8List bytes) async { ... }
+}
+</code></pre>
+<p><strong>失效点</strong>：不同平台字体/抗锯齿不同；<code>devicePixelRatio</code> 未固定；动画未停。</p>
+<p><strong>验证实验</strong>：在 CI 与本地各跑一次同一 golden 用例，观察是否一致；不一致则说明环境未固定。</p>
+<blockquote>
+<p>追问：为什么"更新基准"要作为独立 PR 提交？—— 便于 review diff 图并追溯"为什么变"。</p>
+</blockquote></div></details>
+<details class="q" id="a5-工具链与报告q25q30"><summary><span class="qt">A.5 工具链与报告（Q25~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q25--junit-xml-生成">A-Q25 · JUnit XML 生成</h4>
+<pre><code>Gradle: TestListener → JUnitXmlReportRenderer → build/test-results/test/TEST-*.xml
+Surefire: StatelessXmlReporter → target/surefire-reports/*.xml
+结构：&lt;testsuite tests failures errors skipped time&gt; + &lt;testcase&gt; + &lt;failure|error|skipped&gt;
+</code></pre>
+<p><strong>失效点</strong>：<code>classname</code> 重复导致平台合并；<code>CDATA</code> 未处理导致 XML 非法；<code>time</code> 单位不一致（秒 vs 毫秒）。</p>
+<p><strong>验证实验</strong>：构造两个同名用例（不同类但同 <code>name</code>），观察平台是否只显示一条。</p>
+<blockquote>
+<p>追问：为什么"XML 非法"会让整批报告丢失？—— 解析器直接抛错，平台拿不到任何用例。</p>
+</blockquote>
+<h4 id="a-q26--xcresult-解析">A-Q26 · xcresult 解析</h4>
+<pre><code class="language-bash">xcrun xcresulttool get --path r.xcresult --format json &gt; r.json
+jq '.actions._values[0].actionResult.testsRef' r.json
+xcrun xcresulttool get --path r.xcresult --format json --id &lt;testsRef&gt;
+xcrun xccov view --report r.xcresult
+</code></pre>
+<p><strong>失效点</strong>：Xcode 版本升级后字段变化（<code>_values</code> vs <code>values</code>）；大 bundle 解析慢（数百 MB）。</p>
+<p><strong>验证实验</strong>：对比 Xcode 14 与 15 生成的 <code>xcresult</code> JSON 结构，观察字段差异。</p>
+<blockquote>
+<p>追问：为什么"解析脚本"要做版本兼容与降级？—— 否则工具链一升级，整个 CI 报告就空了。</p>
+</blockquote>
+<h4 id="a-q27--tia-依赖图">A-Q27 · TIA 依赖图</h4>
+<pre><code>变更集：git diff --name-only base...head
+  → 文件 → 类（命名约定/索引）
+  → 反向依赖：动态覆盖映射（test → covered classes）
+  → 选中测试集 = ∪ {t | covered(t) ∩ changed ≠ ∅}
+兜底：每 N 轮跑全量；核心链路由 tag 强制包含
+</code></pre>
+<p><strong>失效点</strong>：反射/DI 导致的隐式依赖未记录；资源文件（图片/文案）变更未映射到测试。</p>
+<p><strong>验证实验</strong>：只改一个工具类，观察 TIA 选中的测试集是否包含所有调用方；漏掉的即为依赖图缺失。</p>
+<blockquote>
+<p>追问：为什么 TIA 必须"保守"？—— 漏选会静默漏测，比多跑更危险。</p>
+</blockquote>
+<h4 id="a-q28--lpt-分片">A-Q28 · LPT 分片</h4>
+<pre><code class="language-python">for name, sec in sorted(cases.items(), key=lambda kv: -kv[1]):
+    i = loads.index(min(loads))
+    buckets[i].append(name); loads[i] += sec
+</code></pre>
+<p><strong>失效点</strong>：耗时数据过期（UI 改版/机器变化）；新用例无历史；单条超长用例决定下界。</p>
+<p><strong>验证实验</strong>：打印各桶负载，观察 <code>max/mean</code>；若 &gt;1.2，说明有超长用例或数据过期。</p>
+<blockquote>
+<p>追问：为什么"分片数"不是越多越好？—— 资源竞争与调度开销会吃掉收益，存在拐点。</p>
+</blockquote>
+<h4 id="a-q29--模糊测试覆盖反馈">A-Q29 · 模糊测试覆盖反馈</h4>
+<pre><code>LLVMFuzzerTestOneInput(data)
+  → 执行目标
+  → __sanitizer_cov_trace_pc_guard 记录边
+  → libFuzzer 维护 Corpus（新覆盖入队）
+  → 变异（bitflip/arith/insert/delete/crossover）
+</code></pre>
+<p><strong>失效点</strong>：语料库质量差导致覆盖率长期不涨；无字典（magic number）难以突破解析分支。</p>
+<p><strong>验证实验</strong>：给一个解析器加 <code>-dict=</code> 关键字字典，观察覆盖增长曲线是否变陡。</p>
+<blockquote>
+<p>追问：为什么"崩溃去重"要按栈哈希？—— 同一 bug 的不同输入会产生大量重复报告。</p>
+</blockquote>
+<h4 id="a-q30--符号化链路">A-Q30 · 符号化链路</h4>
+<pre><code>崩溃 → 采集 UUID/arch/地址 → 上报
+  → 服务端按 UUID 匹配 dSYM/mapping
+  → atos -arch arm64 -o App -l &lt;loadAddr&gt; &lt;addr&gt;
+  → 还原文件/行号（DWARF .debug_line）
+  → 按指纹聚合展示
+</code></pre>
+<p><strong>失效点</strong>：UUID 不匹配（重新构建）、dSYM 被清理、ASLR 基址未去、内联导致行号不准。</p>
+<p><strong>验证实验</strong>：<code>dwarfdump --uuid</code> 与崩溃日志 UUID 对比；故意用旧 dSYM 符号化，观察得到错误函数名。</p>
+<blockquote>
+<p>追问：为什么"符号表要按构建号归档且不可重建"？—— 同样的源码重编会生成不同 UUID，符号表无法互换。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-b--补充源码题-20-道"></a>附录 B · 补充源码题 20 道</h2>
+<details class="q" id="b-q01-mockitoannotationsopenmocks-与-mockitojunitrunner-区别"><summary><span class="qt">B-Q01. MockitoAnnotations.openMocks 与 MockitoJUnitRunner 区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① 都是扫描 <code>@Mock/@Spy/@Captor</code> 并注入；② Runner 由 JUnit 生命周期管理，能自动检测未使用 stub；③ <code>openMocks</code> 返回 <code>AutoCloseable</code>，需手动 <code>close()</code>；④ JUnit 5 用 <code>MockitoExtension</code>（<code>ParameterResolver</code> + <code>TestInstancePostProcessor</code>）。</p>
+<blockquote>
+<p>追问：为什么 JUnit 5 下必须用 Extension？—— Runner 模型在 Jupiter 中不存在。</p>
+</blockquote></div></details>
+<details class="q" id="b-q02-injectmocks-的注入顺序"><summary><span class="qt">B-Q02. @InjectMocks 的注入顺序？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① 先构造器注入（选参数最多的构造器）；② 再 setter/字段注入；③ 同类型多个候选按字段名匹配，匹配不上为 null；④ 注入失败不报错，容易得到 NPE。</p>
+<blockquote>
+<p>追问：为什么 <code>@InjectMocks</code> 常被建议少用？—— 它隐含"实现结构"，重构即失效，且失败静默。</p>
+</blockquote></div></details>
+<details class="q" id="b-q03-answer-与-thenanswer-的执行时机"><summary><span class="qt">B-Q03. Answer 与 thenAnswer 的执行时机？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① <code>thenAnswer</code> 在每次调用时执行，可拿到 <code>InvocationOnMock</code>；② 适合"按参数返回"或"有状态返回"；③ 与 <code>thenReturn</code> 混用会按"最后一次匹配"生效（后定义的 stub 覆盖）；④ 耗时逻辑放 answer 里会拖慢测试。</p>
+<blockquote>
+<p>追问：为什么"用 answer 做真实计算"不好？—— 测试里出现业务逻辑，两边都可能错，且难覆盖。</p>
+</blockquote></div></details>
+<details class="q" id="b-q04-mockitoreset-为什么被不推荐"><summary><span class="qt">B-Q04. Mockito.reset 为什么被不推荐？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① 它清空 stub 与调用记录，等于"用例中途重建"；② 通常说明 <code>setUp</code> 没做好隔离；③ 在 <code>@After</code> 里 reset 是"补救"而非"设计"；④ 替代：每用例新建 mock 实例。</p>
+<blockquote>
+<p>追问：为什么"新建实例"更安全？—— 不依赖清理顺序，天然隔离。</p>
+</blockquote></div></details>
+<details class="q" id="b-q05-bytebuddy-的-classloadingstrategy-有哪几种"><summary><span class="qt">B-Q05. ByteBuddy 的 ClassLoadingStrategy 有哪几种？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① <code>WRAPPER</code>（新 ClassLoader 包裹，Android 兼容）；② <code>INJECTION</code>（反射注入到现有 ClassLoader）；③ <code>CHILD_FIRST</code>；④ Android 上常用 <code>WRAPPER</code> 规避 <code>ClassLoader</code> 限制。</p>
+<blockquote>
+<p>追问：为什么 Android 上注入到系统 ClassLoader 会失败？—— 受 <code>PathClassLoader</code> 与 hidden API 限制。</p>
+</blockquote></div></details>
+<details class="q" id="b-q06-xctestexpectation-的-fulfill-为什么多调会崩"><summary><span class="qt">B-Q06. XCTestExpectation 的 fulfill 为什么多调会崩？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① <code>fulfill</code> 使 <code>expectedFulfillmentCount</code> 递减；② 超过总数抛 "API violation - multiple calls made to -[XCTestExpectation fulfill]"；③ 并发回调里需加锁或汇总到一个 expectation；④ <code>assertForOverFulfill = false</code> 可关闭检查。</p>
+<blockquote>
+<p>追问：为什么"关闭检查"是坏主意？—— 掩盖了"回调被执行多次"这个真实缺陷。</p>
+</blockquote></div></details>
+<details class="q" id="b-q07-waitfortimeout-与-xctwaiter-的差异"><summary><span class="qt">B-Q07. wait(for:timeout:) 与 XCTWaiter 的差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① <code>wait(for:timeout:)</code> 是 <code>XCTWaiter</code> 的便捷封装；② <code>XCTWaiter</code> 可指定 <code>delegate</code> 与 <code>inverted</code> expectation；③ <code>inverted</code> 用于断言"某事件不发生”；④ 都在当前线程阻塞运行 RunLoop。</p>
+<blockquote>
+<p>追问：为什么"用 inverted 断言不回调"容易误判？—— 超时前未发生不代表永不发生，只是观察窗口内没有。</p>
+</blockquote></div></details>
+<details class="q" id="b-q08-dispatchqueue-上的测试为什么要用-xctestexpectation"><summary><span class="qt">B-Q08. DispatchQueue 上的测试为什么要用 XCTestExpectation？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① 异步任务在测试方法返回后才完成；② <code>expectation</code> 让测试等待完成信号；③ 不能用 <code>sleep</code> 代替（慢且不稳）；④ 回调线程不是主线程时，断言要切回或使用线程安全容器。</p>
+<blockquote>
+<p>追问：为什么"在回调里直接断言"可能不生效？—— 若测试已结束，断言记录不到当前用例上。</p>
+</blockquote></div></details>
+<details class="q" id="b-q09-espresso-的-viewaction-与-viewassertion-差异"><summary><span class="qt">B-Q09. Espresso 的 ViewAction 与 ViewAssertion 差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① <code>ViewAction</code> 执行操作（点击/输入），在 <code>perform</code> 中用；② <code>ViewAssertion</code> 校验状态（<code>matches</code>/<code>doesNotExist</code>），在 <code>check</code> 中用；③ 两者都在主线程执行；④ 自定义 action 需返回 <code>Constraint</code> 描述目标 View。</p>
+<blockquote>
+<p>追问：为什么自定义 action 要写 <code>getConstraints</code>？—— 框架据此校验目标 View 类型与可见性，提前给出清晰错误。</p>
+</blockquote></div></details>
+<details class="q" id="b-q10-uiautomator-与-espresso-的进程差异"><summary><span class="qt">B-Q10. UiAutomator 与 Espresso 的进程差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① Espresso 与被测应用同进程（instrumentation 注入）；② UiAutomator 通过 <code>AccessibilityService</code>/shell 跨进程操作；③ 跨 App 或系统弹窗只能用 UiAutomator；④ 跨进程操作更慢且更脆。</p>
+<blockquote>
+<p>追问：为什么"系统权限弹窗"Espresso 处理不了？—— 弹窗属于另一个进程（PermissionController）。</p>
+</blockquote></div></details>
+<details class="q" id="b-q11-compose-onnodewithtag-需要什么前置"><summary><span class="qt">B-Q11. Compose onNodeWithTag 需要什么前置？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① <code>Modifier.testTag("x")</code>；② 测试环境需 <code>useUnmergedTree</code> 视情况；③ tag 在同一树中应唯一；④ 生产代码保留 tag 是常见做法（无副作用）。</p>
+<blockquote>
+<p>追问：为什么 tag 优于文案？—— 不随本地化与文案变更失效。</p>
+</blockquote></div></details>
+<details class="q" id="b-q12-flutter-pumpwidget-做了什么"><summary><span class="qt">B-Q12. Flutter pumpWidget 做了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① 调 <code>attachRootWidget</code> 建立 Element 树；② 触发 <code>build/layout/paint</code>；③ 在 <code>FakeAsync</code> 中执行并 <code>pump</code> 一帧；④ 返回 <code>WidgetTester</code> 供后续操作。</p>
+<blockquote>
+<p>追问：为什么 <code>pumpWidget</code> 后还要 <code>pump</code>？—— 首帧只完成初始构建，异步状态更新需要后续帧。</p>
+</blockquote></div></details>
+<details class="q" id="b-q13-matchesgoldenfile-的路径解析规则"><summary><span class="qt">B-Q13. matchesGoldenFile 的路径解析规则？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① 相对当前测试文件所在目录；② 目录默认为 <code>goldens/</code>；③ 可用 <code>Uri.parse</code> 指定绝对/相对路径；④ CI 与本地路径一致才可比。</p>
+<blockquote>
+<p>追问：为什么"路径拼错"会导致每次都要重新录制？—— 找不到基准 → 报"不存在" → 误以为需要更新。</p>
+</blockquote></div></details>
+<details class="q" id="b-q14-flutter-test---coverage-的插桩点在哪"><summary><span class="qt">B-Q14. flutter test --coverage 的插桩点在哪？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① Dart VM 的 <code>--coverage</code> 使用 <code>SourceReport</code>；② 收集每个脚本的 <code>HitTest</code>；③ 输出 lcov <code>SF/DA/LF/LH</code> 记录；④ 只覆盖 Dart 代码，不覆盖原生插件。</p>
+<blockquote>
+<p>追问：为什么"覆盖率高但插件问题多"？—— 原生代码不在统计范围。</p>
+</blockquote></div></details>
+<details class="q" id="b-q15-xcov-与-xccov-的区别"><summary><span class="qt">B-Q15. xcov 与 xccov 的区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① <code>xccov</code> 是 Xcode 自带（Xcode 9.3+），读 <code>.xcresult</code>/<code>.xccovarchive</code>；② <code>xcov</code>（第三方 Ruby gem）解析 <code>xccov</code> 输出并生成 HTML；③ <code>xccov</code> 只支持较新的结果格式；④ CI 常用 <code>xccov view --report --json</code> 做门禁。</p>
+<blockquote>
+<p>追问：为什么"报告能出但门禁不生效"？—— 门禁读的是 JSON 字段名，版本升级后变了。</p>
+</blockquote></div></details>
+<details class="q" id="b-q16-retrace-为什么行号会不准"><summary><span class="qt">B-Q16. retrace 为什么行号会不准？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① R8 的内联/优化改变行号映射；② 需保留 <code>SourceFile</code>/<code>LineNumberTable</code>；③ 每个构建号对应一份 mapping；④ 部分栈帧被合并，只能定位到方法级。</p>
+<blockquote>
+<p>追问：为什么"关掉混淆行号就准了"？—— 没有优化与重命名，栈帧就是原始信息。</p>
+</blockquote></div></details>
+<details class="q" id="b-q17-atos-的--l-参数是什么"><summary><span class="qt">B-Q17. atos 的 -l 参数是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① <code>-l</code> 指定二进制加载基址（load address），用于去 ASLR；② 崩溃日志里 <code>Binary Images</code> 段有基址；③ 不给 <code>-l</code> 会用默认基址，导致符号错位；④ 架构需与 <code>-arch</code> 一致。</p>
+<blockquote>
+<p>追问：为什么"符号化全是问号"？—— 基址或 UUID 不匹配，地址落在无 DWARF 区间。</p>
+</blockquote></div></details>
+<details class="q" id="b-q18-classfiletransformer-能改什么不能改什么"><summary><span class="qt">B-Q18. ClassFileTransformer 能改什么、不能改什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① 可改方法体、注解、常量池；② 不能增删字段/方法（重定义限制）；③ 不能改类名/父类；④ Android 上受 <code>ART</code> 限制，需 <code>dexmaker</code>/<code>ASM</code> 在 dex 层处理。</p>
+<blockquote>
+<p>追问：为什么"想加字段做埋点"在重转换里做不了？—— JVM 重定义不允许改变类结构。</p>
+</blockquote></div></details>
+<details class="q" id="b-q19-覆盖率数据为什么要按-classid-关联"><summary><span class="qt">B-Q19. 覆盖率数据为什么要按 ClassId 关联？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① <code>ClassId</code> = 类名 + CRC64（class 文件内容）；② <code>.exec</code> 里按 id 存储；③ 改代码后 id 变，旧数据失效；④ 避免"把 A 版本的执行数据算到 B 版本"。</p>
+<blockquote>
+<p>追问：为什么 CI 上"只跑部分用例"会让覆盖率看起来下降？—— 未执行类的 id 存在但计数为 0。</p>
+</blockquote></div></details>
+<details class="q" id="b-q20-测试选择与测试优先级差异"><summary><span class="qt">B-Q20. 「测试选择」与「测试优先级」差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code> <strong>参考要点</strong>：① 选择（selection）决定"跑哪些"，优先级（prioritization）决定"先跑哪些"；② 选择有漏测风险，优先级不减少总量但更早反馈；③ 二者都依赖依赖图/历史失败数据；④ CI 常用"优先级 + 超时截断"。</p>
+<blockquote>
+<p>追问：为什么"只做优先级不做选择"更安全？—— 全量仍会跑，只是顺序更合理。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-c--反编译与验证实验工具箱"></a>附录 C · 反编译与验证实验工具箱</h2>
+<details class="q" id="c1-字节码与插桩"><summary><span class="qt">C.1 字节码与插桩</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># 查看插桩结果
+javap -p -c app/build/tmp/kotlin-classes/debug/com/example/Login.class | grep -A5 jacocoInit
+# 对比插桩前后
+unzip -p app-debug.apk classes.dex &gt; /dev/null   # 需 dex2jar/jadx 才能看 dex
+
+# ASM/ByteBuddy 调试
+java -javaagent:byte-buddy-agent.jar -jar app.jar   # 观察生成类
+</code></pre></div></details>
+<details class="q" id="c2-覆盖率与变异"><summary><span class="qt">C.2 覆盖率与变异</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># JaCoCo XML 里的 partially covered 行
+python3 - &lt;&lt;'PY'
+import xml.etree.ElementTree as ET
+t = ET.parse('jacoco.xml')
+for pkg in t.getroot():
+    for sf in pkg.findall('sourcefile'):
+        for line in sf.findall('line'):
+            if line.get('mi') != '0' and line.get('ci') != '0':
+                print(sf.get('name'), line.get('nr'), line.get('mb'), line.get('cb'))
+PY
+
+# PIT
+./gradlew pitest --targetClasses='com.example.core.*' --mutationThreshold=60
+</code></pre></div></details>
+<details class="q" id="c3-ui-与无障碍"><summary><span class="qt">C.3 UI 与无障碍</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># iOS：看无障碍树
+xcrun simctl spawn booted log stream --predicate 'subsystem == &quot;com.apple.Accessibility&quot;'
+# Android：看语义/无障碍节点
+adb shell settings put secure enabled_accessibility_services &lt;service&gt;
+adb shell dumpsys accessibility
+</code></pre></div></details>
+<details class="q" id="c4-三个验证实验建议动手"><summary><span class="qt">C.4 三个验证实验（建议动手）</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li><strong>probe 可见</strong>：跑一个 JaCoCo 单测后 <code>javap</code> 观察 <code>$jacocoData</code>/<code>$jacocoInit</code>；</li>
+<li><strong>Mock 类名</strong>：<code>mock(Foo.class).getClass().getName()</code> 与 <code>mockk&lt;Foo&gt;()</code> 对比；</li>
+<li><strong>Golden 环境</strong>：同一用例在本地与 CI 各跑一次，比较字节是否一致，定位差异来源。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-d--版本分界与符号索引"></a>附录 D · 版本分界与符号索引</h2>
+<details class="q" id="d1-版本差异"><summary><span class="qt">D.1 版本差异</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项目</th>
+<th>版本</th>
+<th>变化</th>
+<th>影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mockito</td>
+<td>2.x</td>
+<td>引入 inline mock maker（可选）</td>
+<td>final 可 mock</td>
+</tr>
+<tr>
+<td>Mockito</td>
+<td>5.x</td>
+<td>默认 inline</td>
+<td>调试与 Android 兼容需注意</td>
+</tr>
+<tr>
+<td>JUnit</td>
+<td>5.10</td>
+<td>并行/<code>@Suite</code> 增强</td>
+<td>分片与聚合更灵活</td>
+</tr>
+<tr>
+<td>JaCoCo</td>
+<td>0.8.11+</td>
+<td>支持新字节码版本</td>
+<td>旧版本无法插桩 JDK 21 类</td>
+</tr>
+<tr>
+<td>AGP</td>
+<td>8.x</td>
+<td>测试 DSL/覆盖率配置变化</td>
+<td>旧脚本需迁移</td>
+</tr>
+<tr>
+<td>Xcode</td>
+<td>15</td>
+<td><code>xcresulttool</code> 子命令与结构变化</td>
+<td>解析脚本需兼容</td>
+</tr>
+<tr>
+<td>Flutter</td>
+<td>3.16</td>
+<td><code>integration_<wbr>test</code> 稳定</td>
+<td>推荐替代 <code>flutter_<wbr>driver</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-符号索引"><summary><span class="qt">D.2 符号索引</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>符号</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mock 生成</td>
+<td><code>Subclass<wbr>Bytecode<wbr>Generator</code>、<code>Byte<wbr>Buddy<wbr>Mock<wbr>Maker</code>、<code>Objenesis<wbr>Std</code></td>
+</tr>
+<tr>
+<td>Inline</td>
+<td><code>Inline<wbr>Delegate<wbr>Byte<wbr>Buddy<wbr>Mock<wbr>Maker</code>、<code>Instrumentation.<wbr>retransform<wbr>Classes</code></td>
+</tr>
+<tr>
+<td>匹配器</td>
+<td><code>Argument<wbr>Matchers</code>、<code>Matchers<wbr>Binder</code>、<code>Matcher<wbr>Stack</code></td>
+</tr>
+<tr>
+<td>调用记录</td>
+<td><code>Invocation<wbr>Container<wbr>Impl</code>、<code>Registered<wbr>Invocations</code>、<code>Sequenced<wbr>Invocation</code></td>
+</tr>
+<tr>
+<td>JUnit 5 扩展</td>
+<td><code>Extension<wbr>Registry</code>、<code>Invocation<wbr>Interceptor</code>、<code>Parameter<wbr>Resolver</code></td>
+</tr>
+<tr>
+<td>进程隔离</td>
+<td><code>Gradle<wbr>Worker<wbr>Main</code>、<code>Test.<wbr>fork<wbr>Every</code>、<code>Sandbox<wbr>Class<wbr>Loader</code></td>
+</tr>
+<tr>
+<td>Flutter 时钟</td>
+<td><code>Automated<wbr>Test<wbr>Widgets<wbr>Flutter<wbr>Binding</code>、<code>Fake<wbr>Async</code>、<code>pump</code></td>
+</tr>
+<tr>
+<td>Compose</td>
+<td><code>Semantics<wbr>Owner</code>、<code>Main<wbr>Test<wbr>Clock</code>、<code>Compose<wbr>Idling<wbr>Resource</code></td>
+</tr>
+<tr>
+<td>覆盖率</td>
+<td><code>Class<wbr>Probes<wbr>Adapter</code>、<code>Probe<wbr>Array<wbr>Strategy</code>、<code>Analyzer</code>、<code>llvm-<wbr>cov</code></td>
+</tr>
+<tr>
+<td>变异</td>
+<td><code>Mutation<wbr>Engine</code>、<code>Conditionals<wbr>Boundary<wbr>Mutator</code>、<code>Mutation<wbr>Score<wbr>Indicator</code></td>
+</tr>
+<tr>
+<td>属性测试</td>
+<td><code>Arbitrary</code>、<code>shrink</code>、<code>example database</code></td>
+</tr>
+<tr>
+<td>报告</td>
+<td><code>JUnit<wbr>Xml<wbr>Report<wbr>Renderer</code>、<code>xcresulttool</code>、<code>xccov</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d3-二刷路径"><summary><span class="qt">D.3 二刷路径</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>遮住正文，只看题干，说出"关键类 + 一句话原理"；</li>
+<li>附录 A 挑 <code>A-Q01</code>（Mock 生成）、<code>A-Q07</code>（扩展链）、<code>A-Q13</code>（元素查询）、<code>A-Q19</code>（probe）、<code>A-Q22</code>（变异）手画链路；</li>
+<li>附录 B 20 题限时 25 分钟；</li>
+<li>做 C.4 三个实验，确保"能在字节码/日志里看到机制"；</li>
+<li>达标后进入 <a href="s4-d09-f03.html">L3 高级</a>，看统计与算法层。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q06</td>
+<td>字节码与替身</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q07~Q12</td>
+<td>运行时与隔离</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q13~Q18</td>
+<td>UI 与自动化</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q19~Q24</td>
+<td>覆盖率与判定</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q25~Q30</td>
+<td>工具链与报告</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A</td>
+<td>逐题源码链路 A-Q01~A-Q30</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B</td>
+<td>补充源码题 B-Q01~B-Q20</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C</td>
+<td>反编译与验证实验工具箱</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 D</td>
+<td>版本分界与符号索引</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>下一步：</strong> 达标后进入 <a href="s4-d09-f03.html">L3 高级</a>。</p></div>
+</section>
+<nav class="pager"><a href="s4-d09-f01.html"><i>上一篇</i><b>测试 初级</b></a><a class="home" href="../s4/index.html">目录</a><a href="s4-d09-f03.html" class="nx"><i>下一篇</i><b>测试 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

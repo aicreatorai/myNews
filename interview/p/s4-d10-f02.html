@@ -1,0 +1,2105 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>源码题库 · 构建与发布工程 · L2 中级（2 ~ 5 年） · 源码题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s4/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">构建 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s4-d10-f01.html">构建_初级</a><a href="s4-d10-f03.html">构建_高级</a></div>
+<h1 class="pt">源码题库 · 构建与发布工程 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">源码题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p>30 题 ｜ 维度 <code>D17</code> ｜ 目标：能对源码/字节层说清 AGP、R8、签名、CocoaPods 的内部流程<br>
+通过线：21/30</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 17 节 / 61 题</summary><nav><a href="#s1"><span>目录</span><i>30</i></a><a href="#s2"><span>自查表</span></a><a href="#s3"><span>逐题深度扩展（Q01–Q30）</span><i>30</i></a><a href="#s4"><span>附录 A · 高频追问汇总与速记</span></a><a href="#s5"><span>附录 B · 作答模板（结构化答题骨架）</span></a><a href="#s6"><span>附录 C · 工具箱（命令与观测速查）</span></a><a href="#s7"><span>附录 D · 综合实战（一次&quot;构建突然变慢&quot;的排查）</span></a><a href="#s8"><span>附录 E · 反向追问（当面试官让你&quot;反过来考我&quot;）</span></a><a href="#s9"><span>附录 F · 度量卡（构建治理的可量化指标汇总）</span></a><a href="#s10"><span>附录 G · 误区（常见错误认知）</span></a><a href="#s11"><span>附录 H · 打卡（自测清单）</span></a><a href="#s12"><span>附录 I · 联动与术语</span></a><a href="#s13"><span>附录 J · 优化清单（构建提速 Checklist）</span></a><a href="#s14"><span>附录 K · 实战模拟（模拟面试问答）</span></a><a href="#s15"><span>附录 L · 案例拆解（三个真实场景）</span></a><a href="#s16"><span>附录 M · 延伸协同（进阶阅读方向）</span></a><a href="#s17"><span>附录 N · 索引（关键词 → 题号）</span><i>1</i></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="目录"></a>目录</h2>
+<div class="md"><ul>
+<li>一、Gradle/AGP 内部（Q01-Q08）</li>
+<li>二、字节码与 R8（Q09-Q15）</li>
+<li>三、签名字节级（Q16-Q21）</li>
+<li>四、iOS 构建内部（Q22-Q26）</li>
+<li>五、Dart 与依赖元数据（Q27-Q30）</li>
+<li>自查表</li>
+<li>逐题深度扩展（Q01-Q30，六维框架）</li>
+<li>附录 A~N（速记 / 作答模板 / 工具箱 / 综合实战 / 反向追问 / 度量卡 / 误区 / 打卡 / 联动术语 / 优化清单 / 实战模拟 / 案例拆解 / 延伸协同 / 索引）</li>
+</ul></div>
+<details class="q" id="gradle-projectevaluate-的内部流程是什么"><summary><span class="qn">Q01</span><span class="qt">Gradle Project.evaluate() 的内部流程是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D03</code> <code>L2</code></p>
+<ul>
+<li>步骤：脚本编译（Groovy/Kotlin DSL → class）→ apply 插件（注册 Extension）→ 执行脚本体 → <code>afterEvaluate</code> 回调链 → 状态转 <code>Evaluated</code></li>
+<li>关键点：AGP 的 <code>android {}</code> Extension 在 apply 时创建，但 Variant/Task 在 <code>afterEvaluate</code> 中生成——这就是"配置期读 android DSL 值要 afterEvaluate"的根因</li>
+<li>源码锚点：<code>ProjectInternal.evaluate</code>、<code>DefaultPluginManager.apply</code></li>
+</ul>
+<blockquote>
+<p>追问：为什么插件修改 Task 必须在 <code>afterEvaluate</code> 里？—— Task 是 evaluate 完成后由 AGP 创建的；configure 之前 Task 图还不存在，改不到——这是"配置期时序"最经典的坑。</p>
+</blockquote></div></details>
+<details class="q" id="taskcontainerregister-惰性-api-的实现原理"><summary><span class="qn">Q02</span><span class="qt">TaskContainer.register 惰性 API 的实现原理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li><code>register</code> 返回 <code>TaskProvider</code>，仅注册"创建指令"（Action 列表），不实例化</li>
+<li>实例化时机：任务被加入执行图（或显式 <code>get()</code>）；配置缓存依赖此惰性模型（缓存的是 Provider 图）</li>
+<li>源码锚点：<code>DefaultTaskContainer.register</code> → <code>TaskProviderImpl</code> → 惰性 <code>create</code></li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>tasks.create</code> 与配置缓存天然不兼容？—— create 立即实例化 Task 并执行其配置 Action，实例中可能捕获不可序列化的 Project 引用；惰性模型把"配置"推迟到执行前，才可能把配置结果整体缓存。</p>
+</blockquote></div></details>
+<details class="q" id="agp-variantmanager-如何从-buildtypesflavors-生成变体"><summary><span class="qn">Q03</span><span class="qt">AGP VariantManager 如何从 buildTypes×flavors 生成变体？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>流程：读取 <code>productFlavors</code> 与 <code>buildTypes</code> → 计算维度笛卡尔积 → 为每个组合建 <code>VariantDslInfo</code> → 创建源集（sourceSets）→ 生成任务链</li>
+<li>源码锚点：<code>VariantManager.createVariants</code>、<code>VariantDslInfo</code>、<code>ProductFlavorCombo</code></li>
+<li>产物：每个 Variant 一个 <code>InternalArtifactType</code> 的产物管道与独立任务集</li>
+</ul>
+<blockquote>
+<p>追问：为什么变体数会"平方级"拖慢配置阶段？—— 配置阶段为<strong>每个</strong>变体注册完整任务链（哪怕只构建 release）；2×3×4=24 个变体的任务注册在每次 build/sync 都发生，成本与变体总数线性相关。</p>
+</blockquote></div></details>
+<details class="q" id="agp-taskmanager-注册任务的顺序与依赖是如何编排的"><summary><span class="qn">Q04</span><span class="qt">AGP TaskManager 注册任务的顺序与依赖是如何编排的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>顺序：编译器任务（javac/kotlinc）→ dex/字节码 → 资源（merge/compile/link）→ manifest 合并 → 打包 → 签名</li>
+<li>编排方式：任务间通过 <code>Artifact</code>（产物管道）连接，而非直接 <code>dependsOn</code></li>
+<li>源码锚点：<code>TaskManager.createTasks</code>、<code>ApplicationTaskManager</code></li>
+</ul>
+<blockquote>
+<p>追问：Artifact 管道比 <code>dependsOn</code> 好在哪？—— Artifact 是"产物导向"：任务声明消费/产出某类 Artifact，AGP 自动接线并可在中间插入 Transform；dependsOn 是"任务导向"，耦合任务名，扩展性差。</p>
+</blockquote></div></details>
+<details class="q" id="agp-旧-transform-api-为什么被-artifact-api-取代"><summary><span class="qn">Q05</span><span class="qt">AGP 旧 Transform API 为什么被 Artifact API 取代？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>Transform：拦截某类型全部产物（如所有 class）→ 全量输入全量输出 → 任何变更全量重跑、无法增量</li>
+<li>Artifact API：<code>artifacts.use(provider).toTransform(ArtifactType)</code>，挂在具体任务边界，任务级增量+缓存</li>
+<li>源码锚点：<code>Artifacts</code>/<code>ScopedArtifacts</code>、<code>InAndOutFileOperationRequest</code></li>
+</ul>
+<blockquote>
+<p>追问：为什么埋点插件是 Transform 模式下的"增量杀手"？—— 字节码插桩天然是"合并处理"语义（要扫全部 class），Transform 的全量输入使每次提交都全量重跑；迁移到按 jar 分片的 Scoped Artifact 才能恢复增量。</p>
+</blockquote></div></details>
+<details class="q" id="kotlin-编译器前端firk2与后端ir的分工"><summary><span class="qn">Q06</span><span class="qt">Kotlin 编译器前端（FIR/K2）与后端（IR）的分工？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D03</code> <code>L2</code></p>
+<ul>
+<li>前端（FIR，K2）：解析、类型推断、诊断——只关心"语义对不对"</li>
+<li>后端（IR）：把 FIR 转成统一中间表示（IR）→ 各平台后端（JVM/JS/Native）从 IR 生成代码</li>
+<li>意义：一次语义检查，多平台代码生成；编译插件（KSP 之外）主要挂在 IR 阶段</li>
+</ul>
+<blockquote>
+<p>追问：为什么 K2 让"跨平台编译插件"变得可行？—— 旧 FE1.0 前端与 JVM 后端耦合紧，插件难跨平台复用；K2 的 FIR→IR 双层标准化让同一插件可服务 JVM/JS/Native 三端。</p>
+</blockquote></div></details>
+<details class="q" id="ksp-与-kapt-的实现级差异是什么"><summary><span class="qn">Q07</span><span class="qt">KSP 与 KAPT 的实现级差异是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>KAPT：把 Kotlin 生成 Java stub → 走 javac 注解处理（RoundEnvironment）→ 双重编译开销</li>
+<li>KSP：直接读 Kotlin 编译器前端符号（KS 符号 API），多轮 resolver，无 stub、无 javac</li>
+<li>产物都进 <code>build/generated/</code>，但 KSP 快 2 倍以上且类型更准确</li>
+</ul>
+<blockquote>
+<p>追问：为什么 KAPT 的 stub 方案能"兼容"却很慢？—— 兼容靠把 Kotlin 代码降级为等价 Java（丢类型细节）再喂给 javac；生成 stub 本身是全量编译成本，且泛型/协程等高级特性在 stub 中失真——兼容的代价是性能与精度。</p>
+</blockquote></div></details>
+<details class="q" id="aapt2-link-阶段如何分配资源-id-与生成-arsc"><summary><span class="qn">Q08</span><span class="qt">AAPT2 link 阶段如何分配资源 ID 与生成 arsc？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>输入：所有 <code>.flat</code> → 合并资源表 → 按 package/type 顺序分配 ID（<code>0x7f</code> 打头：<code>0x7f | type_id(8bit) | entry_id(16bit)</code>）</li>
+<li>产出：<code>resources.arsc</code>（索引表）+ 编译后的二进制 XML + <code>R.java</code></li>
+<li>冲突处理：同名同类型资源冲突即失败；<code>--stable-ids</code> 固定 ID 映射（热更新场景必需）</li>
+</ul>
+<blockquote>
+<p>追问：为什么资源热更新要求"稳定 ID"？—— 新增/删除资源会改变后续 entry 的 ID 分配；旧代码里编译期固化的 ID 在新 arsc 中可能指向别的资源（错位引用），stable-ids 文件锁定 ID→资源映射保证兼容。</p>
+</blockquote></div></details>
+<details class="q" id="d8-的-ircfir--dexir转换流程是什么"><summary><span class="qn">Q09</span><span class="qt">D8 的 IR（CfIR → DexIR）转换流程是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>流程：<code>.class</code> 字节码 → 解析为 CfIR（CfInstruction 图）→ LIR 化（低级中间表示）→ DexWriter 生成 dex 字节</li>
+<li>desugar 在 IR 层完成（lambda/desugared library 重写），与 dex 输出共用同一 IR</li>
+<li>源码锚点：<code>com.android.tools.r8.ir</code>（IRCode、LIR）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 D8/R8 要自建 IR 而不是直接翻译字节码？—— 优化（内联/死代码/水平合并）需要分析调用图与数据流，原始字节码是栈机模型难以分析；SSA 式寄存器 IR 是编译器做优化的标准形态。</p>
+</blockquote></div></details>
+<details class="q" id="r8-enqueuer-的可达性分析算法是什么"><summary><span class="qn">Q10</span><span class="qt">R8 Enqueuer 的可达性分析算法是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>算法：从 roots（Manifest 组件、keep 规则、注解处理器入口）出发，BFS 遍历"可达成员"：方法体引用的类/字段/方法依次入队</li>
+<li>反射建模：<code>-keep</code> 规则 + <code>ProguardConfiguration</code> 摄取的字符串常量反射（有限支持 <code>Class.forName("x.y.Z")</code> 常量折叠）</li>
+<li>产出：可达成员集合 → shrink 阶段删除其余</li>
+</ul>
+<blockquote>
+<p>追问：为什么 R8 对"拼接字符串的反射"无能为力？—— <code>Class.forName("x." + var)</code> 的目标在编译期不可知；可达性分析只能处理编译期可确定的引用，动态字符串需运行时覆盖方案（profile 指引或运行期 keep 注解）。</p>
+</blockquote></div></details>
+<details class="q" id="proguard-规则的解析与匹配语义"><summary><span class="qn">Q11</span><span class="qt">ProGuard 规则的解析与匹配语义？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D03</code> <code>L2</code></p>
+<ul>
+<li>规则结构：<code>-keep [,modifier] class_specification { members }</code></li>
+<li>类名匹配：<code>**</code>（多段包）、<code>*</code>（单段）、<code>?</code>（单字符）；成员签名用 JVM 描述符（<code>void &lt;init&gt;(...)</code>）</li>
+<li>修饰符：<code>allowobfuscation</code>、<code>allowshrinking</code>、<code>includedescriptorclasses</code></li>
+<li>源码锚点：<code>ProguardConfigurationParser</code>、<code>DexItemFactory</code></li>
+</ul>
+<blockquote>
+<p>追问：为什么 keep 序列化 Bean 时要加 <code>includedescriptorclasses</code>？—— 序列化可能引用字段的类型（泛型擦除后的签名），只保字段名而类型类被改名会 break 反序列化的类型查找；descriptorclasses 把签名涉及的类一并保留。</p>
+</blockquote></div></details>
+<details class="q" id="resourcesarsc-的字符串池编码机制"><summary><span class="qn">Q12</span><span class="qt">resources.arsc 的字符串池编码机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>全局字符串池 + 类型键字符串池；UTF-8 / UTF-16 由 flag（<code>UTF8_FLAG</code>）决定</li>
+<li>结构：chunk 头（type+headerSize+size）→ 字符串数量 → 偏移数组 → 字符串数据（长度前缀式）</li>
+<li>共享与去重：同字符串只存一份，索引引用</li>
+</ul>
+<blockquote>
+<p>追问：为什么 AAPT2 倾向 UTF-8 而旧 aapt 用 UTF-16？—— 应用资源多为 ASCII/UTF-8 内容，UTF-8 编码体积小一半；运行期 <code>Resources</code> 支持两种解码，体积与解码速度的权衡选了体积。</p>
+</blockquote></div></details>
+<details class="q" id="resourcesarsc-的-restable-四层结构怎么定位一个资源"><summary><span class="qn">Q13</span><span class="qt">resources.arsc 的 ResTable 四层结构怎么定位一个资源？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>层级：<code>ResTable</code>（全局）→ <code>ResTable_package</code>（包 ID）→ <code>ResTable_typeSpec/ResTable_type</code>（每种配置一份 Type chunk）→ <code>ResTable_entry</code>（偏移数组 + 条目）</li>
+<li>定位算法：<code>packageId → typeId → entryId</code> 三段索引，<code>entry</code> 在对应配置 Type chunk 的偏移数组中 O(1) 查找</li>
+<li>配置匹配：同一 entryId 的多个 Type chunk（不同 config）由 <code>ResTable_config</code> 打分择优</li>
+</ul>
+<blockquote>
+<p>追问：为什么资源查找能 O(1) 而不是遍历？—— ID 三段即是"表-类型-条目"的数组下标；arsc 本质是为 ID 设计的紧凑哈希/数组索引，这解释了为什么资源 ID 是稀疏 int 而不是字符串。</p>
+</blockquote></div></details>
+<details class="q" id="apk-signing-block-的完整字节布局"><summary><span class="qn">Q14</span><span class="qt">APK Signing Block 的完整字节布局？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<pre><code>[uint64 block_size]
+[pairs]:
+  uint64 pair_size | uint32 id | payload
+  0x7109871a = v2 签名（digests/certs/additional attrs）
+  0xf05368c0 = v3（proof-of-rotation）
+  0x3ba06f8c = v3.1（SDK 版本范围轮换）
+  自定义 id   = Walle 渠道等
+[uint64 block_size]（重复）
+[magic &quot;APK Sig Block 42&quot;]
+</code></pre>
+<ul>
+<li>位置：ZIP 内容之后、Central Directory 之前；EOCD 中 CD 偏移在打块后被前移修正</li>
+</ul>
+<blockquote>
+<p>追问：为什么块首尾都写 block_size 且 magic 放在尾部？—— 校验器从文件尾反向定位（EOCD→CD→块尾→向前按 size 跳到块头），尾部信息先被读到；双写 size 提供 O(1) 双向跳跃与完整性自检。</p>
+</blockquote></div></details>
+<details class="q" id="v2-签名的分块摘要算法细节"><summary><span class="qn">Q15</span><span class="qt">v2 签名的分块摘要算法细节？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>分区：内容区、Central Directory、EOCD 三区独立处理</li>
+<li>块摘要：<code>ch = SHA256(0xa5 || len32_le(chunk) || chunk)</code>，chunk ≤ 1MB</li>
+<li>区摘要：<code>top = SHA256(0x5a || count32_le || concat(chunks))</code></li>
+<li>签名数据结构：<code>signer: { signed data(digests+certs+attrs), signatures(alg+sig), public key }</code></li>
+</ul>
+<blockquote>
+<p>追问：0xa5/0x5a 前缀字节防的是什么？—— 无前缀时不同分块策略可能产生相同摘要拼接（歧义输入）；固定前缀把"chunk 摘要"与"区摘要"的输入空间隔离，属于长度扩展/歧义攻击的标准防御。</p>
+</blockquote></div></details>
+<details class="q" id="v3-的-proof-of-rotationlineage结构"><summary><span class="qn">Q16</span><span class="qt">v3 的 proof-of-rotation（lineage）结构？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>lineage：签名链表，每节点 = 旧证书签名对新证书的授权 + 有效 SDK 范围 + flags（如"允许旧证书签名仍有效"）</li>
+<li>校验：系统沿链验证每一跳的签名 → 最终信任最新公钥；旧包（旧钥签名）在链存在时仍可升级安装</li>
+<li>生成：<code>apksigner rotate --out-cert new.pem ...</code></li>
+</ul>
+<blockquote>
+<p>追问：lineage 中"允许旧证书继续有效"的 flag 有什么用途？—— 平滑过渡：老设备/老渠道还有旧钥签的包需要能被识别为合法；flag 控制信任的时效窗口，是密钥轮换的灰度开关。</p>
+</blockquote></div></details>
+<details class="q" id="codesign-的-codedirectory-特殊槽special-slots机制"><summary><span class="qn">Q17</span><span class="qt">codesign 的 CodeDirectory 特殊槽（special slots）机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>槽位（负数索引）：<code>-1</code> Info.plist 哈希、<code>-2</code> Requirements、<code>-3</code> 资源目录、<code>-4</code> Top-level 专用、<code>-7</code> entitlements</li>
+<li>代码槽：正文按页（4KB）哈希，从 slot 0 开始</li>
+<li>结构：<code>CodeDirectory{version, hashType, identifierOffset, nSpecialSlots, nCodeSlots, hashes[]}</code></li>
+</ul>
+<blockquote>
+<p>追问：为什么 entitlements 要放进签名目录而不是独立文件？—— 独立文件可被替换；进入 CodeDirectory 后 entitlements 哈希参与签名校验，改能力必须重新签名——"能力与签名绑定"是 iOS 权限模型的基石。</p>
+</blockquote></div></details>
+<details class="q" id="ios-requirements签名需求表达式的语法与用途"><summary><span class="qn">Q18</span><span class="qt">iOS Requirements（签名需求表达式）的语法与用途？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>表达式：<code>designated =&gt; identifier "com.x.app" and anchor apple generic and certificate leaf[subject.OU] = "TEAMID"</code></li>
+<li>存储：Requirements blob，哈希存于 CodeDirectory slot -2</li>
+<li>用途：声明"谁可运行此代码"（身份+签名链约束）；App Store 包的 designated requirement 由 Apple 收紧</li>
+</ul>
+<blockquote>
+<p>追问：为什么企业 App 与 App Store 包的 requirement 不同？—— App Store 包要求"必须经 Apple 渠道分发"（anchor apple generic 到 App Store 证书），企业包要求特定 Team ID；requirement 是分发渠道的机器可验声明。</p>
+</blockquote></div></details>
+<details class="q" id="cocoapods-resolvermolinillo的求解算法"><summary><span class="qn">Q19</span><span class="qt">CocoaPods Resolver（Molinillo）的求解算法？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>Molinillo：通用依赖求解器（VersionResolver），维护"可能性图"（PossibilitySet）+ 回溯栈</li>
+<li>冲突时：生成 Unsat 状态 → 回溯到最近的可选版本分支 → 换版本重试；全路径耗尽则报"找不到兼容版本"</li>
+<li>对比：Cargo/PubGrub 用区间传播（更快），Molinillo 是通用回溯（够用但大图慢）</li>
+</ul>
+<blockquote>
+<p>追问：为什么大工程 <code>pod install</code> 解析会到分钟级？—— 回溯算法在最坏情况指数级；Pod 多、约束深时大量无效分支重试——固定高频冲突版本（缩小候选集）是最有效的提速手段。</p>
+</blockquote></div></details>
+<details class="q" id="cocoapods-podinstaller-的工程生成步骤"><summary><span class="qn">Q20</span><span class="qt">CocoaPods Pod::Installer 的工程生成步骤？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>步骤：resolve → download（缓存）→ create sandbox（Pods/）→ 生成 <code>Pods.xcodeproj</code>（每 Pod 一个 target）→ 写 xcconfig → 更新用户工程（workspace + script phases）</li>
+<li>script phases：<code>Check Pods Manifest.lock</code>（lock diff 拦截）、<code>Embed Pods Frameworks</code>、<code>Copy Pods Resources</code></li>
+<li>源码锚点：<code>Pod::Installer.install!</code></li>
+</ul>
+<blockquote>
+<p>追问：为什么 Manifest.lock 检查能防止"忘了 pod install"？—— 它对比 Podfile.lock 与 Pods 目录里的本地副本，不一致时构建失败并提示；把"环境漂移"变成构建期硬错误而非运行期玄学。</p>
+</blockquote></div></details>
+<details class="q" id="spm-packageresolved-v1v2v3-的差异"><summary><span class="qn">Q21</span><span class="qt">SPM Package.resolved v1/v2/v3 的差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>v1（Xcode 11）：数组式 <code>{package, state{version/revision}}</code></li>
+<li>v2（Xcode 13）：<code>pins</code> 结构 + <code>identity</code> 命名规范化，支持二进制 target 的 checksum</li>
+<li>v3（Xcode 15+）：引入 <code>originHash</code>（仓库内容哈希），检测分支/依赖漂移</li>
+<li>位置：工程级 <code>xcshareddata/swiftpm/Package.resolved</code>（团队共享）</li>
+</ul>
+<blockquote>
+<p>追问：originHash 解决什么问题？—— 同一分支名的远程仓库内容可能变化（force push），仅靠 URL+分支无法保证复现；内容哈希让"分支指向的内容变了"可被检测，是供应链完整性的一环。</p>
+</blockquote></div></details>
+<details class="q" id="xcodebuild-参数如何传递到底层-clangswiftc"><summary><span class="qn">Q22</span><span class="qt">xcodebuild 参数如何传递到底层 clang/swiftc？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>链路：<code>xcodebuild</code> 读 project（Build Settings 合并 xcconfig）→ 生成构建描述 → 新构建系统（llbuild）调度任务 → 每个 compile 任务派生 <code>swiftc</code>/<code>clang</code> 子进程并带上 <code>-I/-D/-fmodules</code> 等参数</li>
+<li>检查：<code>xcodebuild -showBuildSettings</code>（最终值）、<code>xcodebuild ... | xcrun log</code> 或 <code>-verbose</code> 看 gcc 预处理器展开</li>
+</ul>
+<blockquote>
+<p>追问：为什么"<code>-showBuildSettings</code> 显示正确但编译行为不对"？—— showBuildSettings 显示 target 级求值结果，实际编译可能被 build rule/自定义 script phase 覆盖；设置层面的"显示值"与"执行值"可能有落差，要看具体任务的实际命令行。</p>
+</blockquote></div></details>
+<details class="q" id="xcode-新构建系统llbuild与旧系统的差异"><summary><span class="qn">Q23</span><span class="qt">Xcode 新构建系统（llbuild）与旧系统的差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>新系统：声明式任务图（llvm llbuild 引擎），细粒度依赖 + 并行 + 增量；旧系统顺序执行、依赖粒度粗</li>
+<li>增量机制：任务输入输出指纹（文件哈希），Clean Builds Folder 与增量并存</li>
+<li>行为差异：新系统对"同一文件被多个 target 输出"会报错（旧系统静默），这是老工程升级常见报错来源</li>
+</ul>
+<blockquote>
+<p>追问：为什么新系统"报错更多"反而是进步？—— 旧系统对配置冲突静默容忍（结果不确定），新系统把冲突显式化（fail fast）；错误前置比错误传播更可控。</p>
+</blockquote></div></details>
+<details class="q" id="swift-与-objc-混编的桥接产物机制"><summary><span class="qn">Q24</span><span class="qt">Swift 与 ObjC 混编的桥接产物机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>ObjC→Swift：Bridging Header（<code>-import-objc-header</code>）生成统一接口</li>
+<li>Swift→ObjC：<code>-emit-objc-header</code> 生成 <code>Product-Swift.h</code>（暴露 <code>@objc/@objcMembers</code> 的符号）</li>
+<li>增量陷阱：改 Swift 公开接口 → Swif.h 重生成 → 所有引用它的 ObjC 文件重编（Swift 头是"虚拟头文件"）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"改一个 Swift 方法签名"会导致 ObjC 大面积重编？—— Product-Swift.h 是所有 ObjC 文件可见的聚合头，其内容变化即全部失效；控制办法是收紧 <code>@objc</code> 暴露面（少暴露 = 头文件小 = 失效面小）。</p>
+</blockquote></div></details>
+<details class="q" id="swift-模块swiftmodule与-clang-modulepcm的区别"><summary><span class="qn">Q25</span><span class="qt">Swift 模块（.swiftmodule）与 clang module（PCM）的区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li><code>.swiftmodule</code>：Swift 编译产物（序列化的类型/接口 + 优化信息），<strong>编译器版本强绑定</strong></li>
+<li>clang PCM：预编译头模块（二进制化的 <code>#include</code> 展开），modulemap 描述</li>
+<li>两者都是"接口缓存"，目标都是避免重复解析；差异是 Swift module 含更多实现优化细节（跨模块内联）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 .swiftmodule 不能跨编译器版本使用？—— 序列化格式与编译器内部数据结构绑定，无稳定 ABI；这导致"升级 Xcode 必须全量重编"的固有权衡。</p>
+</blockquote></div></details>
+<details class="q" id="linkmap-文件的结构与体积归因方法"><summary><span class="qn">Q26</span><span class="qt">LinkMap 文件的结构与体积归因方法？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<pre><code># Path: App
+# Object files: [0] linker ... [123] libX.a(X.o)
+# Sections: 0x100003710 __TEXT __text
+# Symbols:
+# Address  Size  File  Name
+0x100003710 0x34 [123] +[XClass method]
+</code></pre>
+<ul>
+<li>三段：Object files（编号→目标文件）、Sections（各段起始）、Symbols（地址/大小/所属文件）</li>
+<li>归因：按 File 编号聚合 Size → 每个库/模块的体积贡献排行</li>
+</ul>
+<blockquote>
+<p>追问：为什么 LinkMap 归因比"看 framework 文件大小"更准？—— framework 大小是归档大小（未 strip/未 dead_strip 前）；LinkMap 记录"真正进入最终二进制"的符号与大小，反映实际贡献而非归档体积。</p>
+</blockquote></div></details>
+<details class="q" id="dart-aot-快照libappso的内部-section-划分"><summary><span class="qn">Q27</span><span class="qt">Dart AOT 快照（libapp.so）的内部 section 划分？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>两个关键 section：<code>instructions</code>（AOT 机器码）与 <code>rodata</code>（快照数据：类/字符串/常量池）</li>
+<li>加载机制：Android 用 <code>dlopen</code> 加载 so，引擎通过符号 <code>_kDartVmSnapshotInstructions</code> 等定位</li>
+<li><code>--split-debug-info</code> 把行号/符号信息抽离，rodata 中仅留偏移</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Dart 快照选择打包成 ELF so 而不是独立文件？—— 借用系统已有的动态加载与 mmap 机制（免额外加载器）、获得段级权限（RX/R）与按需分页；对引擎而言是零成本的加载基础设施。</p>
+</blockquote></div></details>
+<details class="q" id="multidex-的-main-dex-list-决策源码逻辑"><summary><span class="qn">Q28</span><span class="qt">multidex 的 main-dex list 决策源码逻辑？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>legacy：<code>MainDexListBuilder</code> 从入口类（Application/Launcher）做可达性闭包 → main-dex 清单；或手动 <code>-main-dex-list</code></li>
+<li>D8 自动模式：按 <code>android:appComponentFactory</code>/Application 闭包自动算</li>
+<li>关键约束：5.0 以下系统只自动加载 <code>classes.dex</code>，main list 不全 = 启动 NoClassDefFoundError</li>
+</ul>
+<blockquote>
+<p>追问：为什么"可达性闭包"算法对 main-dex 会有误判风险？—— 反射加载的类不在静态闭包中；若它们在 Application 初始化前被需要（如 MultiDex.install 自身依赖），会启动崩溃——keep 手动清单是兜底。</p>
+</blockquote></div></details>
+<details class="q" id="gradle-依赖仲裁的完整规则版本冲突解析源码逻辑"><summary><span class="qn">Q29</span><span class="qt">Gradle 依赖仲裁的完整规则（版本冲突解析源码逻辑）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>规则序：constraint/force/platform(BOM) 显式约束 &gt; 传递依赖最高版本 &gt; conflict resolution（默认 fail 或取高）</li>
+<li>元数据请求顺序：<code>.module</code>（Gradle Module Metadata）优先，回退 POM；<code>variant aware</code> 解析用 attributes 匹配</li>
+<li>命令验证：<code>dependencyInsight --configuration releaseRuntimeClasspath</code></li>
+</ul>
+<blockquote>
+<p>追问：为什么"<code>.module</code> 优先于 POM"改变了依赖行为？—— <code>.module</code> 声明更精确的变体（api/implementation 区分、capability）；同一版本走不同元数据，仲裁结果与传播范围都可能不同——元数据格式是仲裁算法的输入。</p>
+</blockquote></div></details>
+<details class="q" id="gradle-文件监视vfs的快照与失效实现"><summary><span class="qn">Q30</span><span class="qt">Gradle 文件监视（VFS）的快照与失效实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D03</code> <code>L2</code></p>
+<ul>
+<li>实现：<code>WatchService</code>（macOS FSEvents/Linux inotify）注册输入目录 → 事件驱动维护 <code>VirtualFileSystem</code> 快照（路径→哈希）</li>
+<li>快照失效：不可监视的事件（外部批量写、权限变更）→ 整树降级为"构建期扫描"</li>
+<li>配置：<code>org.gradle.vfs.watch=true</code>；<code>-Dorg.gradle.vfs.verbose=true</code> 观测</li>
+</ul>
+<blockquote>
+<p>追问：为什么 VFS 快照对"增量构建"是量变到质变？—— 传统增量每次构建要全量哈希输入目录（大工程数十秒）；VFS 让"发现变化"的成本从 O(全目录) 降为 O(事件数)，指纹计算只对真实变化文件执行。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>分区</th>
+<th>题号</th>
+<th>掌握度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Gradle/AGP</td>
+<td>Q01-Q08</td>
+<td></td>
+</tr>
+<tr>
+<td>字节码与 R8</td>
+<td>Q09-Q15</td>
+<td></td>
+</tr>
+<tr>
+<td>签名字节级</td>
+<td>Q16-Q21</td>
+<td></td>
+</tr>
+<tr>
+<td>iOS 构建</td>
+<td>Q22-Q26</td>
+<td></td>
+</tr>
+<tr>
+<td>Dart/依赖</td>
+<td>Q27-Q30</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s4-d10-f01.html">01_构建_初级</a> · <a href="s4-d10-f03.html">03_构建_高级</a> · <a href="s1-d10-f02.html">基础题库</a></p></div>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="逐题深度扩展q01q30"></a>逐题深度扩展（Q01–Q30）</h2>
+<details class="q" id="深度扩展--q01gradle-projectevaluate-内部流程"><summary><span class="qt">深度扩展 · Q01（Gradle Project.evaluate() 内部流程）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+<code>Project.evaluate()</code> 是配置阶段的终点：脚本先被编译成 <code>Groovy/Kotlin DSL</code> 的 class，<code>apply plugin</code> 注册 Extension（<code>android {}</code> 在此创建但未生成 Variant），然后执行脚本体设置 DSL 值，最后触发 <code>afterEvaluate</code> 回调链（AGP 的 Variant/Task 生成发生在此），状态从 <code>Unconfigured</code> 转 <code>Evaluated</code>。<code>ProjectInternal.evaluate</code> 与 <code>DefaultPluginManager.apply</code> 是核心锚点。这是「配置期读 android DSL 要 afterEvaluate」的根因——Task 图在 evaluate 完成后才由 AGP 创建。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么插件修改 Task 必须在 <code>afterEvaluate</code> 里？—— Task 是 evaluate 完成后由 AGP 创建的，configure 之前 Task 图不存在，改不到；这是配置期时序最经典的坑。</li>
+<li>追问 3：Kotlin DSL 与 Groovy DSL 在 evaluate 上有差异吗？—— 两者都编译成 class 后执行，Kotlin DSL 的类型安全在编译期校验 DSL 值，Groovy 在运行期；但 evaluate 流程一致。</li>
+<li>追问 4：如果在 <code>afterEvaluate</code> 里动态 <code>project.tasks</code> 遍历并改属性，对 Configuration Cache 有何影响？—— 这是 CC 的典型破坏点（在配置末尾做副作用式遍历，捕获不可序列化状态），需改注册期 <code>configureEach</code>。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>时序</th>
+<th>能做什么</th>
+<th>不能做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>apply 期</td>
+<td>注册 Extension</td>
+<td>无 Task</td>
+</tr>
+<tr>
+<td>脚本体</td>
+<td>设 DSL 值</td>
+<td>读不到 Variant</td>
+</tr>
+<tr>
+<td>afterEvaluate</td>
+<td>改 Variant/Task</td>
+<td>已是配置末尾</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某插件在 <code>afterEvaluate</code> 遍历 Task 改 <code>minSdk</code> 触发 "cannot serialize"；改为 <code>tasks.configureEach</code> 注册期钩子后修复，并意外获得 Configuration Cache 兼容。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>多个插件在 afterEvaluate 互相依赖顺序时易冲突；需约定顺序或改用 <code>tasks.withType</code>。</li>
+<li>配置巨型工程时 afterEvaluate 回调链长，是配置阶段耗时的隐藏点。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+配置阶段耗时（<code>--profile</code> 的 configuration 段）、afterEvaluate 回调数、CC 命中率。</p></div></details>
+<details class="q" id="深度扩展--q02taskcontainerregister-惰性-api"><summary><span class="qt">深度扩展 · Q02（TaskContainer.register 惰性 API）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+<code>register</code> 返回 <code>TaskProvider</code>，仅注册"创建指令"（Action 列表），不实例化；实例化时机是任务被加入执行图或显式 <code>get()</code>。这是 Configuration Cache 的基石——缓存的是 Provider 图（求值蓝图）而非实例。<code>DefaultTaskContainer.register</code> → <code>TaskProviderImpl</code> → 惰性 <code>create</code>。<code>tasks.create</code> 立即实例化并执行配置 Action，可能捕获不可序列化 Project 引用，与 CC 不兼容。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么 <code>tasks.create</code> 与 CC 不兼容？—— 立即实例化并在配置期执行 Action，实例可能持有 Project/闭包等不可序列化状态，缓存序列化失败。</li>
+<li>追问 3：惰性模型对大型工程的配置速度有何影响？—— 只注册不实例化，未执行的任务零成本；但注册本身（每个任务的描述/依赖）仍有开销，变体数平方级放大。</li>
+<li>追问 4：Provider 的 <code>flatMap</code>/<code>map</code> 如何实现任务间惰性连接？—— 通过 Provider 组合，下游任务在真正求值时才解析上游输出，避免提前实例化。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>API</th>
+<th>实例化</th>
+<th>CC 兼容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>register</td>
+<td>惰性</td>
+<td>是</td>
+</tr>
+<tr>
+<td>create</td>
+<td>立即</td>
+<td>否</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某自定义任务用 <code>create</code> 导致每次 sync 都实例化数千任务，配置慢且 CC 报 "not serializable"；改 <code>register</code> 后配置提速 40% 且 CC 可用。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>极少数需在配置期立即读任务输出的场景仍需 <code>get()</code>，但应限制范围。</li>
+<li>惰性链过长（多层 flatMap）可能增加调试难度。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+配置阶段任务注册耗时、CC 可缓存比例、sync 耗时。</p></div></details>
+<details class="q" id="深度扩展--q03variantmanager-变体生成"><summary><span class="qt">深度扩展 · Q03（VariantManager 变体生成）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+<code>VariantManager.createVariants</code> 读 <code>productFlavors</code> 与 <code>buildTypes</code>，计算维度笛卡尔积，为每个组合建 <code>VariantDslInfo</code>、创建 sourceSets、生成任务链。变体数 = 维度乘积（如 2×3×4=24），每个变体独立任务集与 <code>InternalArtifactType</code> 管道。这是「变体数平方级拖慢配置」的根因——配置阶段为<strong>每个</strong>变体注册完整任务链（哪怕只构建 release）。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么变体数会平方级拖慢配置？—— 任务注册与变体总数线性相关，但每个变体的任务又依赖公共配置计算，整体呈组合爆炸；24 变体的注册每次 build/sync 都发生。</li>
+<li>追问 3：如何削减变体数？—— 减少 flavor 维度/组合、用 <code>flavorDimensions</code> 精简、移除无用 buildType、或对不构建的变体用 <code>variantFilter</code> 排除。</li>
+<li>追问 4：为什么 <code>variantFilter</code> 能加速？—— 它在变体生成阶段直接排除，省去后续完整的任务注册，从源头减少组合。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>手段</th>
+<th>收益</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>variantFilter</td>
+<td>源头排除</td>
+</tr>
+<tr>
+<td>精简维度</td>
+<td>减少乘积</td>
+</tr>
+<tr>
+<td>惰性任务</td>
+<td>未用不实例</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某工程 3 flavor × 4 buildType = 12 变体，每次 sync 配置 30s；用 <code>variantFilter</code> 排除测试变体后降到 8s。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>排除变体需确保 CI/分发仍覆盖所需组合。</li>
+<li>维度乘积在超大工程可能到数十，配置成本显著。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+变体数、配置阶段耗时、sync 耗时。</p></div></details>
+<details class="q" id="深度扩展--q04taskmanager-任务编排"><summary><span class="qt">深度扩展 · Q04（TaskManager 任务编排）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+<code>TaskManager.createTasks</code>（<code>ApplicationTaskManager</code>）按序编排：编译器（javac/kotlinc）→ dex/字节码 → 资源（merge/compile/link）→ manifest 合并 → 打包 → 签名。任务间通过 <code>Artifact</code>（产物管道）而非 <code>dependsOn</code> 连接——任务声明消费/产出某类 Artifact，AGP 自动接线，可在中间插入 Transform。<code>Artifact</code> 是产物导向，比任务导向的 <code>dependsOn</code> 扩展性更好。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：Artifact 管道比 <code>dependsOn</code> 好在哪？—— Artifact 声明"消费/产出某类产物"，AGP 自动接线并可在中间插入 Transform；dependsOn 耦合任务名，扩展性差。</li>
+<li>追问 3：为什么插桩/字节码处理要挂在 Artifact 边界？—— 只有明确产物边界才能做任务级增量与缓存；挂在任务体内部无法被构建系统识别为独立步骤。</li>
+<li>追问 4：自定义任务如何接入 AGP 管道？—— 用 <code>androidComponents</code> 的 <code>artifacts.use(...).toTransform(...)</code> 声明产物变换，而非手动 dependsOn。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>连接</th>
+<th>耦合</th>
+<th>可插入</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Artifact</td>
+<td>产物</td>
+<td>强</td>
+</tr>
+<tr>
+<td>dependsOn</td>
+<td>任务名</td>
+<td>弱</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某插件用 <code>dependsOn</code> 链死任务名，AGP 升级后任务名变更导致断链；迁移到 <code>ScopedArtifacts</code> 后稳定。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>任务名在不同 AGP 版本可能变化，硬编码易碎。</li>
+<li>Artifact 类型需匹配，错误类型导致接线失败。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+任务图节点数、构建阶段耗时分布、增量构建命中率。</p></div></details>
+<details class="q" id="深度扩展--q05transform--artifact-api"><summary><span class="qt">深度扩展 · Q05（Transform → Artifact API）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+旧 Transform 拦截某类型全部产物（如所有 class）全量输入全量输出，任何变更全量重跑、无法增量。新 Artifact API：<code>artifacts.use(provider).toTransform(ArtifactType)</code> 挂在具体任务边界，任务级增量+缓存。埋点插件是典型"增量杀手"——字节码插桩天然合并处理语义，Transform 全量输入使每次提交全量重跑；迁移到按 jar 分片的 Scoped Artifact 才能恢复增量。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么埋点插件是 Transform 的增量杀手？—— 插桩要扫全部 class，Transform 的全量输入使每次提交都全量重跑，无法增量。</li>
+<li>追问 3：Artifact API 怎么实现增量？—— 分片产物，只变更的分片重插桩，结果参与 build cache（键=分片指纹+插桩器版本）。</li>
+<li>追问 4：插桩器版本为何必须进缓存键？—— 插桩逻辑变更应产生新输出，不进键会用旧插桩结果冒充新逻辑。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>API</th>
+<th>输入</th>
+<th>增量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Transform</td>
+<td>全量</td>
+<td>否</td>
+</tr>
+<tr>
+<td>Artifact</td>
+<td>分片</td>
+<td>是</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某监控 SDK 用 Transform，20 万行工程每次 debug 插桩 40s+；迁移 ScopedArtifacts 后增量 &lt;2s。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li><code>toTransform</code> 与 <code>toAppend</code> 语义不同（替换 vs 追加），误用丢产物。</li>
+<li>插桩改写签名需同步 R8 keep。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+插桩 Task 增量/全量耗时、build cache 命中率。</p></div></details>
+<details class="q" id="深度扩展--q06kotlin-firk2-与-ir"><summary><span class="qt">深度扩展 · Q06（Kotlin FIR/K2 与 IR）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+K2 前端 FIR 负责解析、类型推断、诊断（只关心语义），后端 IR 把 FIR 转统一中间表示（IR），各平台后端（JVM/JS/Native）从 IR 生成代码。意义：一次语义检查多平台代码生成；编译插件（除 KSP 外）主要挂 IR 阶段。K2 让前端与后端解耦，跨平台编译插件可行——旧 FE1.0 与 JVM 后端耦合紧，插件难复用。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么 K2 让跨平台编译插件可行？—— FIR→IR 双层标准化，同一插件可服务 JVM/JS/Native 三端。</li>
+<li>追问 3：IR 插件（如 compose compiler）如何工作？—— 在 IR 阶段做转换（如 Composable 的重组逻辑注入），影响后端代码生成。</li>
+<li>追问 4：K2 迁移的常见破坏点？—— 旧编译器插件不兼容、FIR 诊断更严格（错误暴露更多）、某些反射/动态特性行为变化。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FIR(前端)</td>
+<td>语义</td>
+</tr>
+<tr>
+<td>IR(后端)</td>
+<td>代码生成</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某工程升级 K2 后编译错误增多（FIR 更严格），并发现一个旧注解处理器不兼容；适配后编译速度提升 30%。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>K2 与 K1 的编译器插件 API 不兼容，需升级插件。</li>
+<li>FIR 诊断更严格可能暴露历史错误。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+编译时长（K1 vs K2）、编译错误数、插件兼容数。</p></div></details>
+<details class="q" id="深度扩展--q07ksp-vs-kapt"><summary><span class="qt">深度扩展 · Q07（KSP vs KAPT）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+KAPT 生成 Java stub → 走 javac 注解处理（RoundEnvironment）→ 双重编译开销，且泛型/协程在 stub 中失真。KSP 直接读 Kotlin 编译器前端符号（KS 符号 API），多轮 resolver，无 stub、无 javac，快 2 倍以上且类型更准确。产物都进 <code>build/generated/</code>。兼容靠把 Kotlin 降级等价 Java（丢类型细节）再喂 javac——兼容代价是性能与精度。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么 KAPT 的 stub 方案能兼容却慢？—— 降级为 Java 全量编译 + 类型失真；兼容的代价是性能与精度。</li>
+<li>追问 3：KSP 为何无法直接替代所有 KAPT 处理器？—— 依赖 javac 特定 API（如 <code>Elements</code>）的处理器需重写；部分库仍仅提供 KAPT 版本。</li>
+<li>追问 4：KSP 的"多轮 resolver"是什么？—— 生成代码后可能引用新类型，需再解析，多轮直到稳定；与 KAPT 的 javac RoundEnvironment 类似但更轻量。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>机制</th>
+<th>速度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>KAPT</td>
+<td>Java stub+javac</td>
+<td>慢</td>
+</tr>
+<tr>
+<td>KSP</td>
+<td>KS 符号</td>
+<td>快 2x+</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某工程 KAPT 编译 60s，迁移 Room/Moshi 到 KSP 后降到 22s；但一个内部处理器仅支持 KAPT，暂保留混合。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>部分库 KSP 版本滞后或缺失，需混用。</li>
+<li>KSP 的符号 API 与 javac 语义差异，处理器需重写。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+注解处理耗时（KAPT vs KSP）、编译总时长、代码生成正确性。</p></div></details>
+<details class="q" id="深度扩展--q08aapt2-link-资源-id-与-arsc"><summary><span class="qt">深度扩展 · Q08（AAPT2 link 资源 ID 与 arsc）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+AAPT2 link 输入所有 <code>.flat</code> → 合并资源表 → 按 package/type 顺序分配 ID（<code>0x7f | type_id(8bit) | entry_id(16bit)</code>）→ 产出 <code>resources.arsc</code> + 编译二进制 XML + <code>R.java</code>。冲突：同名同类型资源冲突即失败；<code>--stable-ids</code> 固定 ID 映射（热更新必需）。资源热更新要求稳定 ID——新增/删除资源改变 entry 分配，旧代码固化 ID 可能错位引用。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么资源热更新要求稳定 ID？—— 旧代码编译期固化 ID 在新 arsc 中可能指向别的资源；stable-ids 锁定 ID→资源映射保证兼容。</li>
+<li>追问 3：0x7f 包 ID 为何是应用专属？—— 系统包用 0x01（framework），共享库 0x00，应用 0x7f 避免冲突；多 APK/动态模块各自包 ID 需规划。</li>
+<li>追问 4：资源 ID 的稀疏性为何利于 O(1) 查找？—— arsc 用 packageId→typeId→entryId 三段作数组下标，稀疏 int 比字符串查找快且紧凑。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>包 ID</td>
+<td>0x7f 应用</td>
+</tr>
+<tr>
+<td>类型 ID</td>
+<td>8bit</td>
+</tr>
+<tr>
+<td>条目 ID</td>
+<td>16bit</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某热更新方案未固定 ID，新增资源后旧包崩溃（ID 错位）；引入 <code>--stable-ids</code> 后稳定。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>动态模块/多 APK 包 ID 冲突会导致资源错乱。</li>
+<li>资源量超 16bit entry 上限（65536）会溢出。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+资源表大小、link 耗时、热更新 ID 稳定性。</p></div></details>
+<details class="q" id="深度扩展--q09d8-ir-转换流程"><summary><span class="qt">深度扩展 · Q09（D8 IR 转换流程）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+D8 把 <code>.class</code> 字节码解析为 CfIR（CfInstruction 图）→ LIR 化 → DexWriter 生成 dex。<code>com.android.tools.r8.ir</code> 的 <code>IRCode</code>、<code>LIR</code> 是核心。desugar 在 IR 层完成（lambda/desugared library 重写），与 dex 输出共用同一 IR。R8 自建 SSA 寄存器 IR 才能做内联/死代码/水平合并等优化——栈机模型字节码难以分析数据流。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么 R8 要自建 IR 而非直接翻译字节码？—— 优化需调用图与数据流分析，栈机模型难分析；SSA 寄存器 IR 是编译器优化标准形态。</li>
+<li>追问 3：CfIR → LIR 的 LIR 是什么？—— 低级中间表示，更接近 dex 的寄存器模型，便于 DexWriter 生成紧凑字节码；是 IR 到 dex 的过渡。</li>
+<li>追问 4：desugar 在 IR 层做的好处？—— 避免先生成 dex 再重写，IR 层统一处理 lambda/默认方法/接口静态方法，输出更干净。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>表示</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CfIR</td>
+<td>类文件 IR</td>
+</tr>
+<tr>
+<td>LIR</td>
+<td>低级 IR</td>
+</tr>
+<tr>
+<td>DexWriter</td>
+<td>输出</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某工程混淆后 lambda 行为异常，定位到 desugar 在 IR 层与某自定义 transformer 冲突；调整 transformer 顺序解决。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>自定义字节码处理若绕过 IR 直接改 class，可能与 R8 优化冲突。</li>
+<li>dex 方法数上限（64K）与 IR 优化（合并/内联）相关。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+dex 方法数、D8/R8 编译耗时、dex 段大小。</p></div></details>
+<details class="q" id="深度扩展--q10r8-enqueuer-可达性分析"><summary><span class="qt">深度扩展 · Q10（R8 Enqueuer 可达性分析）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+Enqueuer 从 roots（Manifest 组件、keep 规则、注解处理器入口）出发 BFS 遍历可达成员：方法体引用的类/字段/方法依次入队。反射建模：<code>-keep</code> + <code>ProguardConfiguration</code> 摄取字符串常量反射（有限支持 <code>Class.forName("x.y.Z")</code> 常量折叠）。产出可达成员集合 → shrink 删除其余。拼接字符串反射（<code>Class.forName("x."+var)</code>）不可知，需运行时覆盖方案。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么 R8 对拼接字符串反射无能为力？—— 编译期不可知目标，可达性只处理确定引用；动态字符串需 profile 指引或运行期 keep 注解。</li>
+<li>追问 3：keep 规则过多对 Enqueuer 的影响？—— 更多 roots 扩大可达集，shrink 收益下降；过度 keep 等于不优化。</li>
+<li>追问 4：注解处理器入口如何被 Enqueuer 识别？—— 处理器声明的 <code>@AutoService</code>/服务文件被 R8 识别为入口，相关类保留。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>输入</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>静态引用</td>
+<td>可达</td>
+</tr>
+<tr>
+<td>常量反射</td>
+<td>有限</td>
+</tr>
+<tr>
+<td>动态反射</td>
+<td>不处理</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某 SDK 用 <code>Class.forName(prefix+name)</code> 加载业务类，release 崩；加 <code>keep</code> 白名单+运行时 keep 注解修复。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>反射加载的序列化 Bean 若未被 keep，反序列化失败。</li>
+<li>超大 keep 规则集拖慢 Enqueuer 且削弱 shrink。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+shrink 删除的类/方法数、release 崩溃率（反射缺失）、构建耗时。</p></div></details>
+<details class="q" id="深度扩展--q11proguard-规则解析与匹配"><summary><span class="qt">深度扩展 · Q11（ProGuard 规则解析与匹配）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+规则：<code>keep [,modifier] class_specification { members }</code>。类名匹配 <code>**</code>(多段包)/<code>*</code>(单段)/<code>?</code>(单字符)；成员签名用 JVM 描述符。<code>ProguardConfigurationParser</code> 解析，<code>DexItemFactory</code> 提供类型。<code>allowobfuscation</code>/<code>allowshrinking</code>/<code>includedescriptorclasses</code> 修饰符。序列化 Bean 加 <code>includedescriptorclasses</code> 因签名涉及类型类，只保字段名而类型类被改名会 break 反序列化类型查找。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么保序列化 Bean 要加 includedescriptorclasses？—— 签名涉及字段类型，类型类被改名会 break 反序列化类型查找；descriptorclasses 一并保留。</li>
+<li>追问 3：<code>allowobfuscation</code> 为何要谨慎？—— 反射按类名查找的类被混淆即失效；allowobfuscation 仅用于非反射引用的内部类。</li>
+<li>追问 4：通配符 <code>**</code> 过度使用的影响？—— 匹配过宽导致多保留，shrink 收益降；应精确匹配。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>通配</th>
+<th>范围</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>**</td>
+<td>多段</td>
+</tr>
+<tr>
+<td>*</td>
+<td>单段</td>
+</tr>
+<tr>
+<td>?</td>
+<td>单字符</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某库混淆后反序列化失败，定位到字段类型类被改名；加 <code>includedescriptorclasses</code> 修复。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>通配过宽削弱优化。- 规则冲突（keep 与 dontshrink）需理解优先级。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+保留类/方法数、混淆后功能异常率、shrink 收益。</p></div></details>
+<details class="q" id="深度扩展--q12arsc-字符串池编码"><summary><span class="qt">深度扩展 · Q12（arsc 字符串池编码）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+arsc 全局字符串池 + 类型键字符串池；UTF-8/UTF-16 由 <code>UTF8_FLAG</code> 决定。结构：chunk 头 → 字符串数量 → 偏移数组 → 字符串数据（长度前缀式）。同字符串只存一份索引引用。AAPT2 倾向 UTF-8（应用资源多为 ASCII/UTF-8，体积小一半），运行期 <code>Resources</code> 支持两种解码，体积与解码速度权衡选体积。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么 AAPT2 倾向 UTF-8 而旧 aapt 用 UTF-16？—— 应用资源多 ASCII/UTF-8，UTF-8 体积减半；运行期两种解码都支持。</li>
+<li>追问 3：字符串池去重的收益？—— 同字符串只存一份，资源引用多时体积显著降；但偏移数组开销随字符串数线性。</li>
+<li>追问 4：UTF-8 flag 缺失时运行期如何？—— 按 flag 选择解码器，缺失/错误 flag 导致乱码，属资源编译错误。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>编码</th>
+<th>体积</th>
+<th>解码</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>UTF-8</td>
+<td>小</td>
+<td>略慢</td>
+</tr>
+<tr>
+<td>UTF-16</td>
+<td>大</td>
+<td>快</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某 App 资源体积大，排查到大量重复字符串未去重；AAPT2 默认去重已最优，优化靠减少重复资源名。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>字符串数超偏移数组容量会溢出（极端大资源）。</li>
+<li>flag 错误导致解码失败。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+arsc 体积、字符串去重率、资源表大小。</p></div></details>
+<details class="q" id="深度扩展--q13arsc-四层结构与定位"><summary><span class="qt">深度扩展 · Q13（arsc 四层结构与定位）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+<code>ResTable</code> → <code>ResTable_package</code>(包 ID) → <code>ResTable_typeSpec/type</code>(每种配置一份 Type chunk) → <code>ResTable_entry</code>(偏移数组+条目)。定位：<code>packageId→typeId→entryId</code> 三段索引，entry 在对应配置 Type chunk 偏移数组 O(1)。配置匹配：同 entryId 多 Type chunk（不同 config）由 <code>ResTable_config</code> 打分择优。资源 ID 是稀疏 int 而非字符串，因 arsc 为 ID 设计紧凑索引。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么资源查找能 O(1) 而非遍历？—— ID 三段即数组下标，arsc 为 ID 设计紧凑哈希/数组索引。</li>
+<li>追问 3：配置打分（config 匹配）怎么工作？—— 系统按设备配置（语言/密度/尺寸）给候选 Type chunk 打分，取最高分；影响资源选择正确性。</li>
+<li>追问 4：包 ID 冲突（多 APK/动态模块）如何影响查找？—— 不同包 ID 的资源各归各表，查询需指定包；冲突会导致查错表。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>下标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>packageId</td>
+<td>包</td>
+</tr>
+<tr>
+<td>typeId</td>
+<td>类型</td>
+</tr>
+<tr>
+<td>entryId</td>
+<td>条目</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某动态模块包 ID 与应用冲突，资源查错；重新规划包 ID 解决。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>配置打分逻辑（SDK 版本差异）可能导致资源选择差异。</li>
+<li>超大资源表查找开销随条目数增长。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+资源查找耗时、资源表大小、配置匹配正确率。</p></div></details>
+<details class="q" id="深度扩展--q14apk-signing-block-布局"><summary><span class="qt">深度扩展 · Q14（APK Signing Block 布局）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+Signing Block 位于 ZIP 内容之后、Central Directory 之前：首尾各写 <code>block_size</code> + 尾部 magic <code>"APK Sig Block 42"</code>。pairs：<code>pair_size | id | payload</code>，id <code>0x7109871a</code>=v2、<code>0xf05368c0</code>=v3、<code>0x3ba06f8c</code>=v3.1、自定义（Walle 渠道）。EOCD 中 CD 偏移在打块后被前移修正。首尾双写 size 提供 O(1) 双向跳跃与完整性自检。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么块首尾都写 size 且 magic 在尾？—— 校验器从文件尾反向定位（EOCD→CD→块尾→按 size 跳块头），尾部先读；双写 size 提供双向跳跃与自检。</li>
+<li>追问 3：为什么 v2 不替换 v1 而是并存？—— 旧系统（&lt;7.0）只认 v1（JAR 签名），需并存保证老设备兼容；v2 提供更快验证。</li>
+<li>追问 4：自定义 id（Walle 渠道）如何不影响校验？—— 未知 id 被校验器忽略，仅校验已知签名 id；渠道信息存自定义 payload。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v1</td>
+<td>META-INF(JAR)</td>
+</tr>
+<tr>
+<td>v2/v3</td>
+<td>Sig Block</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某渠道包注入 Walle 渠道后 v2 校验失败，因错误地改了签名块结构；正确方式用自定义 id 不影响校验。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>改动 Signing Block 结构（非自定义 id）会破坏校验。</li>
+<li>EOCD 偏移修正错误导致签名无效。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+签名验证耗时、渠道注入正确性、安装成功率。</p></div></details>
+<details class="q" id="深度扩展--q15v2-分块摘要算法"><summary><span class="qt">深度扩展 · Q15（v2 分块摘要算法）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+v2 把内容区/CD/EOCD 三区独立处理：块摘要 <code>ch=SHA256(0xa5||len32_le(chunk)||chunk)</code>（chunk≤1MB）；区摘要 <code>top=SHA256(0x5a||count32_le||concat(chunks))</code>；签名数据 <code>{signed data(digests+certs+attrs), signatures(alg+sig), public key}</code>。前缀 0xa5/0x5a 防歧义输入（不同分块策略产生相同摘要拼接），属长度扩展/歧义攻击防御。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：0xa5/0x5a 前缀防什么？—— 无前缀时不同分块策略可能产生相同摘要拼接（歧义）；固定前缀隔离输入空间。</li>
+<li>追问 3：chunk 上限 1MB 的意义？—— 限制单次哈希内存，且保证并行/流式处理；过大增加内存，过小增加 chunk 数。</li>
+<li>追问 4：为什么三区独立摘要而非整体？—— 任一区变化只重算该区摘要，支持快速增量验证与并行。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>算法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>块</td>
+<td>SHA256+a5</td>
+</tr>
+<tr>
+<td>区</td>
+<td>SHA256+5a</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某构建工具自定义分块未加前缀，导致与标准校验器摘要不一致；补前缀后兼容。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>自定义分块必须严格遵循前缀与大小约束。</li>
+<li>哈希算法（SHA256）版本需一致。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+签名验证耗时、摘要计算正确性、安装成功率。</p></div></details>
+<details class="q" id="深度扩展--q16v3-proof-of-rotation"><summary><span class="qt">深度扩展 · Q16（v3 proof-of-rotation）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+v3 lineage 是签名链表，每节点 = 旧证书签名对新证书的授权 + 有效 SDK 范围 + flags（如"允许旧证书签名仍有效"）。校验沿链验证每跳签名 → 信任最新公钥；旧包（旧钥签名）在链存在时仍可升级安装。生成：<code>apksigner rotate</code>。"允许旧证书继续有效"的 flag 是密钥轮换的灰度开关——老设备/老渠道旧钥包仍被识别合法。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：lineage 中"允许旧证书有效"flag 用途？—— 平滑过渡，老设备/渠道旧钥包仍合法；flag 控制信任时效窗口。</li>
+<li>追问 3：v3 与 v2 的关系？—— v3 在 v2 之上增加 lineage，v2 仍提供基础签名；老系统只认 v2 部分。</li>
+<li>追问 4：密钥轮换为何需要 lineage 而非直接换钥？—— 直接换钥会使旧钥签的包无法升级（签名不一致）；lineage 让旧包在新链存在时仍可升级。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>版本</th>
+<th>能力</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v1</td>
+<td>JAR</td>
+</tr>
+<tr>
+<td>v2</td>
+<td>块签名</td>
+</tr>
+<tr>
+<td>v3</td>
+<td>轮换</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某团队密钥泄露，用 <code>apksigner rotate</code> 建立 lineage 轮换，旧包仍可升级，新包用新钥。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>lineage 链过长或 flag 配置错误导致信任判断失误。</li>
+<li>老系统（&lt;9.0）不支持 v3，需 v2 兼容。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+签名验证成功率、密钥轮换覆盖、安装成功率。</p></div></details>
+<details class="q" id="深度扩展--q17codesign-codedirectory-特殊槽"><summary><span class="qt">深度扩展 · Q17（codesign CodeDirectory 特殊槽）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+CodeDirectory 用负数索引存 special slots：<code>-1</code> Info.plist 哈希、<code>-2</code> Requirements、<code>-3</code> 资源目录、<code>-4</code> Top-level 专用、<code>-7</code> entitlements。代码槽从 slot 0 按页（4KB）哈希正文。entitlements 进签名目录而非独立文件——改能力必须重新签名，"能力与签名绑定"是 iOS 权限模型基石。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么 entitlements 要进签名目录？—— 独立文件可被替换；进 CodeDirectory 后哈希参与校验，改能力须重新签名。</li>
+<li>追问 3：资源目录（-3）为何单独槽？—— 资源（图片/Storyboard）常被更新，单独槽让其校验与代码槽解耦，便于资源管理。</li>
+<li>追问 4：CodeDirectory 版本升级影响？—— v2/v3/v4 增加哈希算法/字段，旧系统可能不支持新版本，需兼容回退。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>slot</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>-1</td>
+<td>Info.plist</td>
+</tr>
+<tr>
+<td>-2</td>
+<td>Requirements</td>
+</tr>
+<tr>
+<td>-3</td>
+<td>资源目录</td>
+</tr>
+<tr>
+<td>-7</td>
+<td>entitlements</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某 App 改 entitlements 未重签，安装报错；工具链应在改 entitlements 后自动重签。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>特殊槽哈希不匹配导致校验失败（如资源被篡改）。</li>
+<li>CodeDirectory 版本与系统不兼容。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+签名验证耗时、安装成功率、校验失败率。</p></div></details>
+<details class="q" id="深度扩展--q18ios-requirements-表达式"><summary><span class="qt">深度扩展 · Q18（iOS Requirements 表达式）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+Requirements 表达式：<code>designated =&gt; identifier "com.x.app" and anchor apple generic and certificate leaf[subject.OU] = "TEAMID"</code>。存储为 blob，哈希存 CodeDirectory slot -2。声明"谁可运行此代码"；App Store 包 designated requirement 由 Apple 收紧——要求经 Apple 渠道分发。企业包要求特定 Team ID。requirement 是分发渠道的机器可验声明。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么企业 App 与 App Store 包 requirement 不同？—— App Store 包锚定 App Store 证书，企业包锚定特定 Team；requirement 是分发渠道声明。</li>
+<li>追问 3：Requirements 不匹配的后果？—— 系统拒绝运行（Gatekeeper/AMFI），即使文件完整。</li>
+<li>追问 4：如何调试 requirement 失败？—— <code>codesign -v --verbose</code> 看诊断，<code>security</code> 查证书链，确认 identifier/anchor/Team 一致。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>分发</th>
+<th>anchor</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>App Store</td>
+<td>apple generic(Store)</td>
+</tr>
+<tr>
+<td>企业</td>
+<td>Team ID</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某企业包重签名后 Team ID 错，设备上无法运行；修正 requirement 后解决。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>requirement 表达式语法错误导致永远拒绝。</li>
+<li>证书链不完整（中间证书缺失）使 anchor 校验失败。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+签名验证成功率、设备运行失败率。</p></div></details>
+<details class="q" id="深度扩展--q19cocoapods-molinillo-求解"><summary><span class="qt">深度扩展 · Q19（CocoaPods Molinillo 求解）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+Molinillo 维护"可能性图"（PossibilitySet）+ 回溯栈：冲突时生成 Unsat 状态，回溯到最近可选版本分支换版本重试；全路径耗尽报"找不到兼容版本"。Cargo/PubGrub 用区间传播（更快），Molinillo 通用回溯（够用但大图慢）。大工程 <code>pod install</code> 解析到分钟级因回溯最坏指数级，固定高频冲突版本是主要提速手段。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么大工程 pod install 解析到分钟级？—— 回溯算法最坏指数级；Pod 多、约束深时大量无效分支重试。</li>
+<li>追问 3：PubGrub 比 Molinillo 好在哪？—— 区间传播避免无效分支，更快收敛；但 Molinillo 通用性高（被 CocoaPods/Bundler 复用）。</li>
+<li>追问 4：如何避免解析冲突？—— 锁 <code>Podfile.lock</code>、固定高频冲突版本、减少传递冲突、用 <code>pod update</code> 单包而非全局。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>求解器</th>
+<th>策略</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Molinillo</td>
+<td>回溯</td>
+</tr>
+<tr>
+<td>PubGrub</td>
+<td>区间传播</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某工程 300+ Pod，pod install 5 分钟；固定高频冲突库版本后降到 40 秒。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>依赖环（A 依赖 B 版本 x，B 依赖 A 版本 y）无解。</li>
+<li>锁文件与 Podfile 不一致导致反复解析。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+pod install 解析耗时、约束冲突数、缓存命中率。</p></div></details>
+<details class="q" id="深度扩展--q20podinstaller-工程生成"><summary><span class="qt">深度扩展 · Q20（Pod::Installer 工程生成）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+<code>Pod::Installer.install!</code> 步骤：resolve → download（缓存）→ create sandbox（Pods/）→ 生成 <code>Pods.xcodeproj</code>（每 Pod 一 target）→ 写 xcconfig → 更新用户工程（workspace + script phases）。script phases：<code>Check Pods Manifest.lock</code>（lock diff 拦截）、<code>Embed Pods Frameworks</code>、<code>Copy Pods Resources</code>。Manifest.lock 对比 Podfile.lock 与本地副本，不一致构建失败——把环境漂移变构建期硬错误。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么 Manifest.lock 检查防"忘了 pod install"？—— 它对比 Podfile.lock 与 Pods 目录本地副本，不一致即失败并提示；环境漂移变硬错误而非运行期玄学。</li>
+<li>追问 3：script phases 顺序为何重要？—— Embed 在 Compile 后、Copy Resources 在适当时机；顺序错导致资源/框架缺失。</li>
+<li>追问 4：沙箱（Pods/）如何隔离？—— 每个 Pod 独立 target 与编译产物，避免头文件/符号冲突。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>产物</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Pods.xcodeproj</td>
+<td>依赖工程</td>
+</tr>
+<tr>
+<td>xcconfig</td>
+<td>编译配置</td>
+</tr>
+<tr>
+<td>script phases</td>
+<td>集成</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某 CI 未跑 pod install，本地 Manifest.lock 不一致导致构建失败；CI 加 <code>pod install --repo-update</code> 后稳定。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>锁文件与 Podfile 不一致触发失败。</li>
+<li>沙箱符号冲突需 <code>pod deintegrate</code> 清理。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+pod install 耗时、集成失败率、构建成功率。</p></div></details>
+<details class="q" id="深度扩展--q21spm-packageresolved-版本"><summary><span class="qt">深度扩展 · Q21（SPM Package.resolved 版本）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+<code>Package.resolved</code>：v1（Xcode 11）数组式；v2（Xcode 13）<code>pins</code>+<code>identity</code> 规范化 + 二进制 target checksum；v3（Xcode 15+）引入 <code>originHash</code>（仓库内容哈希）检测分支/依赖漂移。位置：工程级 <code>xcshareddata/swiftpm/</code>。originHash 解决同一分支名远程内容变化（force push）仅靠 URL+分支无法保证复现——内容哈希让分支内容变化可被检测，是供应链完整性一环。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：originHash 解决什么？—— 分支内容变化（force push）仅靠 URL+分支无法保证复现；内容哈希检测漂移。</li>
+<li>追问 3：v2 的 identity 规范化意义？—— 统一包命名（大小写/路径），避免同一包不同引用被视为不同。</li>
+<li>追问 4：resolved 与 Cartfile.resolved/Podfile.lock 的区别？—— SPM 用内容寻址（v3）+ 版本；CocoaPods 用版本锁定；Cargo 用 lock 文件。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>版本</th>
+<th>特性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v1</td>
+<td>数组</td>
+</tr>
+<tr>
+<td>v2</td>
+<td>pins+identity</td>
+</tr>
+<tr>
+<td>v3</td>
+<td>originHash</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某团队 force push 分支后 SPM 缓存旧内容导致构建不一致；升级 Xcode 15（v3 originHash）后检测并修复。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>旧 Xcode 不支持 v3，需团队统一 Xcode。</li>
+<li>内容哈希增加解析成本。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+解析一致性、缓存命中率、构建复现率。</p></div></details>
+<details class="q" id="深度扩展--q22xcodebuild-参数传递链路"><summary><span class="qt">深度扩展 · Q22（xcodebuild 参数传递链路）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+<code>xcodebuild</code> 本身不编译，它是"构建描述生成器 + 调度器"：先读 <code>.xcodeproj</code>/<code>.xcworkspace</code>，按 <code>Build Settings</code> 合并规则（target → project → xcconfig → 环境，后者覆盖前者）求出每个配置的最终键值；再把"设置"翻译成对新构建系统（llbuild）的"任务描述"——每个编译任务是一个独立 <code>swiftc</code>/<code>clang</code> 子进程命令，参数从 Build Settings 映射而来：<code>-I</code>（HEADER_SEARCH_PATHS）、<code>-F</code>（FRAMEWORK_SEARCH_PATHS）、<code>-D</code>（GCC_PREPROCESSOR_DEFINITIONS）、<code>-fmodules</code>（CLANG_ENABLE_MODULES）、<code>-target</code>/<code>-sdk</code>（SDKROOT + architectures）。关键点：设置层面的"求值结果"与"实际执行命令"可能分离——build rule、自定义 run script phase、<code>SWIFT_ACTIVE_COMPILATION_CONDITIONS</code> 等会在最终命令中改写或追加值。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么 <code>-showBuildSettings</code> 显示正确但编译不对？—— 它只展示 target 级求值结果，真正的 compile task 命令行可能被 build rule（如自定义 <code>.metal</code>/<code>.swift</code> 规则）或 script phase 注入的 <code>OTHER_SWIFT_FLAGS</code> 覆盖；看实际命令要用 <code>xcodebuild ... | xcrun swiftc ...</code> 或 <code>-verbose</code> 抓取每个子进程 argv。</li>
+<li>追问 3：Build Settings 合并顺序为何重要？—— xcconfig 间的 <code>$(inherited)</code> 决定继承；错用 <code>=</code> 覆盖而非 <code>+=</code> 会丢掉系统默认 search path，表现为"命令行编译过、Xcode 不过"。</li>
+<li>追问 4：同一 setting 在 debug/release 不同，任务如何分流？—— 每个 configuration 生成独立的 llbuild task 图，互不共享产物；这也是 configuration 切换必然全量重编的原因之一。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>观测手段</th>
+<th>看到什么</th>
+<th>盲区</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-<wbr>show<wbr>Build<wbr>Settings</code></td>
+<td>target 级求值后键值</td>
+<td>不含 build rule/script 改写</td>
+</tr>
+<tr>
+<td><code>-<wbr>verbose</code></td>
+<td>实际子进程 argv</td>
+<td>输出噪声大</td>
+</tr>
+<tr>
+<td><code>build log + xcrun</code></td>
+<td>单任务精确命令</td>
+<td>需手动过滤</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某工程 <code>OTHER_CFLAGS</code> 在 xcconfig 用 <code>=</code> 覆盖，本地 <code>pod install</code> 注入的 <code>-fmodules</code> 被清掉，CI 与本地行为不一致；用 <code>-showBuildSettings</code> 看不出来，靠 <code>-verbose</code> 抓 clang 命令才定位。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>run script phase 的"基于依赖关系" vs "基于输入文件列表"决定其是否进增量图，配错会每次全跑。</li>
+<li>自定义 build rule 优先级高于默认规则，误配导致源文件被错误工具处理。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+参数一致性（showBuildSettings 与实际 argv 差异项）、configuration 间重编率、script phase 平均耗时占比。</p></div></details>
+<details class="q" id="深度扩展--q23llbuild-新构建系统"><summary><span class="qt">深度扩展 · Q23（llbuild 新构建系统）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+llbuild 是一个声明式任务图引擎（源自 Swift 生态，底层 C++）。它把构建描述为"节点（任务）+ 边（依赖）"，每个任务声明自己的输入文件集合与输出文件集合，引擎据文件指纹（内容哈希 + 修改时间）做增量；任务图可被并行调度（基于依赖的拓扑并行）。旧系统（legacy build system）本质是顺序 shell 式执行 + 粗粒度"是否最新"判断，依赖粒度为"target 级"，并行度低且冲突静默。llbuild 还有"动态任务"能力：一个任务执行到一半才发现还需要衍生子任务（如 Swift 编译发现需先生成 bridging header），可就地插入图。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么新系统"报错更多"反而是进步？—— 旧系统对"同一文件被多个 target 输出/循环依赖"静默容忍，结果不确定且难以复现；新系统把冲突显式 fail fast，错误前置，调试成本远低于线上偶发不一致。</li>
+<li>追问 3：细粒度增量如何保证正确性？—— 任务必须精确声明输入/输出；若漏声明（如读取了未登记的隐式输入），指纹不感知变化 → 增量漏编。这是"增量失效"的头号来源。</li>
+<li>追问 4：并行调度会不会引入竞态？—— 边即 happens-before，只要依赖声明完整，引擎保证先决任务先完成；竞态几乎都来自漏声明的跨任务隐式共享文件。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>旧系统</th>
+<th>llbuild 新系统</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>依赖粒度</td>
+<td>target 级</td>
+<td>文件/任务级</td>
+</tr>
+<tr>
+<td>并行</td>
+<td>低</td>
+<td>拓扑并行</td>
+</tr>
+<tr>
+<td>冲突处理</td>
+<td>静默</td>
+<td>fail fast</td>
+</tr>
+<tr>
+<td>增量</td>
+<td>粗</td>
+<td>指纹精确</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+老工程升级 Xcode 后大量"Multiple commands produce X"报错：旧系统允许多个 target 各自输出同名 resource，新系统禁止。修复是按 target 归属拆分输出目录或改用 <code>copy files</code> 收敛。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>Clean Build Folder 会清空指纹，退化为全量；但 VFS 复用仍部分生效。</li>
+<li>动态任务插错依赖边，可能死锁或重复执行。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+增量命中率、并行加速比（核心数/墙钟）、冲突报错数（迁移期下降曲线）。</p></div></details>
+<details class="q" id="深度扩展--q24swiftobjc-桥接产物"><summary><span class="qt">深度扩展 · Q24（Swift/ObjC 桥接产物）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+混编有两套反向桥：①ObjC→Swift 经 Bridging Header（<code>-import-objc-header</code>），Clang 先把所有 ObjC 头预处理成统一接口，Swift 前端据此生成可见声明；②Swift→ObjC 经 <code>-emit-objc-header</code> 产出 <code>Product-Swift.h</code>，仅暴露 <code>@objc</code>/<code>@objcMembers</code> 标注的符号。关键是 <code>Product-Swift.h</code> 是一个"虚拟聚合头"——它把所有 Swift 公开接口集中到一个头，被每个 ObjC 编译单元 <code>#import</code>，因此它内容一变，所有引用它的 ObjC 文件时间戳失效、整批重编。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么改一个 Swift 方法签名导致 ObjC 大面积重编？—— 见上，<code>Product-Swift.h</code> 是全局聚合头；其内容是 ObjC 文件的隐式依赖，任何公开符号变化即整头失效。</li>
+<li>追问 3：如何缩小失效面？—— 收紧 <code>@objc</code> 暴露面（只暴露真正被 ObjC 调用的）；用协议/类型抹平而非暴露具体类；把 Swift 内部实现放 <code>fileprivate</code>/<code>private</code> 不进头。</li>
+<li>追问 4：Bridging Header 过大有何代价？—— 每个 Swift 编译单元都重解析整套 ObjC 头，头越胖 Swift 编译越慢且更易因 ObjC 宏/条件编译产生不稳定接口。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>桥接方向</th>
+<th>产物</th>
+<th>失效影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ObjC→Swift</td>
+<td>Bridging Header</td>
+<td>头胖→Swift 编译慢</td>
+</tr>
+<tr>
+<td>Swift→ObjC</td>
+<td>Product-Swift.h</td>
+<td>改公开符号→ObjC 全重编</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某模块把整支 Swift 类标 <code>@objcMembers</code>，每次改内部方法签名，相邻 30+ ObjC 文件重编，单次构建 +4 分钟；收敛 <code>@objc</code> 到仅 3 个接口后，平均重编文件数降到个位数。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li><code>NS_SWIFT_NAME</code> / <code>nonnull</code> 等注解影响生成头，改注解也算内容变化。</li>
+<li>循环依赖（ObjC 调 Swift，Swift 又依赖该 ObjC）需 Bridging Header 与 Swift.h 协同，易死锁编译。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+<code>Product-Swift.h</code> 行数、因 Swift 公开接口变化引起的 ObjC 重编文件数、桥接头解析耗时。</p></div></details>
+<details class="q" id="深度扩展--q25swift-module-与-clang-pcm"><summary><span class="qt">深度扩展 · Q25（Swift module 与 clang PCM）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+<code>.swiftmodule</code> 是 Swift 编译出的"接口 + 部分实现知识"序列化包：含类型定义、泛型签名、可达性/优化提示、跨模块内联所需的 SIL 片段；它与编译器版本强绑定（格式与内部 IR 数据结构耦合，无稳定 ABI）。clang PCM（Precompiled Module）则是 <code>#include</code>/模块map 的二进制化——把一组头文件预处理展开后缓存，避免每 TU 重解析；它相对更"薄"，不含实现优化信息。两者都是"接口缓存"以避免重复解析，但 Swift module 因为承载内联/泛型特化，跨版本不兼容更彻底。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么 .swiftmodule 不能跨编译器版本？—— 序列化格式绑定编译器内部数据结构，Xcode/Swift 版本一变，旧 module 无法被新编译器反序列化，必须重编。</li>
+<li>追问 3：PCM 跨版本情况呢？—— clang module 也有格式版本，但头的语义稳定时影响较小；Swift 因带优化知识，强绑定更绝对。</li>
+<li>追问 4：module 缓存污染如何排查？—— DerivedData 的 <code>ModuleCache</code> 残留旧版本 PCM/module 会导致诡异编译错误；清除 DerivedData 是最常用兜底。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>.swiftmodule</th>
+<th>clang PCM</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>内容</td>
+<td>接口+优化知识</td>
+<td>头展开缓存</td>
+</tr>
+<tr>
+<td>跨版本</td>
+<td>强绑定（不可）</td>
+<td>弱绑定（多不可）</td>
+</tr>
+<tr>
+<td>代价</td>
+<td>升级必全量重编</td>
+<td>头稳定时影响小</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+CI 混用 Xcode 14/15 构建机却共享 DerivedData 缓存，部分 target 引用了另一版本生成的 swiftmodule，报 <code>module was created by a different version of the compiler</code>；统一 Xcode 版本 + 清缓存解决。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>同一机器多 Xcode 并存时 module 缓存路径需隔离。</li>
+<li>预编译 module 与 <code>import</code> 的 search path 不一致会反复重建。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+全量重编触发频率（随 Xcode 升级）、ModuleCache 命中/失效比、模块解析阶段耗时。</p></div></details>
+<details class="q" id="深度扩展--q26linkmap-体积归因"><summary><span class="qt">深度扩展 · Q26（LinkMap 体积归因）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+LinkMap 是链接器（ld64）产出的"最终二进制账本"，三段：<code># Object files</code> 把编号 <code>[0..n]</code> 映射到具体 <code>.o</code>/<code>.a(object)</code>；<code># Sections</code> 记录每段（如 <code>__TEXT __text</code>）的起止地址；<code># Symbols</code> 列出每个符号的地址、大小、所属文件编号。归因方法：按 Object file 编号聚合该文件所有 symbol 的 Size，得到"每个目标文件/静态库对最终二进制的体积贡献排行"——这比看 framework 归档大小准，因为后者是未 strip、未 dead_strip、含所有架构的归档体积。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么 LinkMap 比 framework 文件大小更准？—— framework 大小是归档态（含调试段、全架构、未裁剪死代码）；LinkMap 是"真正进入最终二进制"的符号与大小，反映实际贡献。</li>
+<li>追问 3：如何定位"某个三方库占了多大"？—— 用 <code>Object files</code> 里的库名正则聚合，再按 <code>Symbols</code> 的 Size 求和；可脚本化生成 Top-N 贡献榜。</li>
+<li>追问 4：dead_strip 后还有冗余吗？—— <code>--dead_strip</code> 只去不可达符号，未能去的可达但无用的"活死代码"需靠 <code>-Wl,-order_file</code>/代码裁剪进一步压。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>手段</th>
+<th>反映</th>
+<th>局限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>framework 文件大小</td>
+<td>归档体积</td>
+<td>含未用/多架构/调试</td>
+</tr>
+<tr>
+<td>LinkMap</td>
+<td>实际进入大小</td>
+<td>需解析脚本</td>
+</tr>
+<tr>
+<td>bloaty 等工具</td>
+<td>段/符号级</td>
+<td>需额外工具</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某 App 二进制半年涨 12MB，看 framework 大小无明显异常；用 LinkMap 聚合发现一个被误引入的 <code>protobuf</code> 全量特性贡献 6MB，移除后回落。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>未开启 <code>-dead_strip</code>/<code>-ObjC</code> 链接标志会让 Objective-C 类别/selector 全保留。</li>
+<li>多架构 fat 二进制需分架构看 LinkMap（每个 arch 一份）。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+Top-N 库体积贡献占比、符号总数、dead code 占比（strip 前后差）、二进制月增长速率。</p></div></details>
+<details class="q" id="深度扩展--q27dart-aot-快照-section"><summary><span class="qt">深度扩展 · Q27（Dart AOT 快照 section）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+Flutter Release 把 Dart 代码经 <code>gen_snapshot</code> 编译成 AOT 机器码，打包进 <code>libapp.so</code>（Android）或 App.framework（iOS）。so 内两个关键 section：<code>instructions</code>（纯 AOT 机器码，权限 RX）与 <code>rodata</code>（快照数据：类对象、字符串、常量池、堆初始化的只读片段，权限 R）。引擎加载时 <code>dlopen</code> so，通过导出符号 <code>_kDartVmSnapshotInstructions</code> / <code>_kDartIsolateSnapshotInstructions</code> / <code>_kDartVmSnapshotData</code> / <code>_kDartIsolateSnapshotData</code> 定位各段；<code>--split-debug-info</code> 把 DWARF 行号/符号抽离到独立文件，so 内仅留偏移，缩小体积且便于符号化崩溃。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么 Dart 快照选 ELF so 而非独立文件？—— 借系统动态加载 + mmap（免自研加载器）、获得段级权限（RX 代码/R 数据）与按需分页；对引擎零成本的成熟基础设施。</li>
+<li>追问 3：instructions 与 rodata 分离有何意义？—— 代码段可整体映射为不可写（防篡改/可利用 W^X），数据段只读；二者分离便于分别处理（如混淆只动代码）。</li>
+<li>追问 4：iOS 为何不能 JIT 只能 AOT？—— App Store 禁止动态生成可执行代码（无 JIT 可执行页），故 iOS 必须 AOT；这也解释了真机调试为何要 profile 模式。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>section</th>
+<th>内容</th>
+<th>权限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>instructions</td>
+<td>AOT 机器码</td>
+<td>RX</td>
+</tr>
+<tr>
+<td>rodata</td>
+<td>类/字符串/常量</td>
+<td>R</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某工程 Flutter 升级后 <code>libapp.so</code> 暴涨，用 <code>split-debug-info</code> + 符号服务器后 so 体积降 30%，崩溃符号化仍可用独立 debug 文件还原。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>混淆（<code>--obfuscate</code>）会让符号名丢失，必须配套保存 <code>symbols/</code> 映射文件否则无法还原堆栈。</li>
+<li>不同 Flutter/引擎版本快照格式不兼容，升引擎需重打快照。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+so 体积、instructions/rodata 占比、混淆后符号还原率、AOT 编译耗时。</p></div></details>
+<details class="q" id="深度扩展--q28multidex-main-dex-list"><summary><span class="qt">深度扩展 · Q28（multidex main-dex list）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+Android 5.0 以下（Dalvik）只自动加载首个 <code>classes.dex</code>，其余 dex 需 <code>MultiDex.install()</code> 在运行时二次加载。因此"启动必经的类"必须集中在 main-dex。legacy 方案用 <code>MainDexListBuilder</code> 从入口（Application、四大组件、Instrumentation）做静态可达性闭包，生成 main-dex 清单；也可手动 <code>-main-dex-list</code> 指定。D8 自动模式则按 <code>android:appComponentFactory</code>/Application 闭包自动计算。闭包算法沿字段/方法引用遍历，含静态引用链上的类。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么可达性闭包有"误判风险"？—— 反射加载的类不在静态引用图中；若它们在 <code>MultiDex.install</code> 自身跑完前就被需要（如 Application 构造里反射实例化某类），会因该类不在 main-dex 而 <code>NoClassDefFoundError</code> 启动崩溃。</li>
+<li>追问 3：手动清单如何兜底？—— 把反射类、ContentProvider、早期初始化依赖显式列入 <code>-main-dex-list</code>，强制进首 dex。</li>
+<li>追问 4：main-dex 过大有何后果？—— Dalvik 对单个 dex 方法数有 65536 上限，main-dex 塞太多会爆；需平衡"启动必需"与"上限"。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>模式</th>
+<th>决策</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>legacy MainDexListBuilder</td>
+<td>静态闭包</td>
+<td>反射类漏</td>
+</tr>
+<tr>
+<td>D8 自动</td>
+<td>appComponentFactory 闭包</td>
+<td>仍漏反射</td>
+</tr>
+<tr>
+<td>手动 -main-dex-list</td>
+<td>显式指定</td>
+<td>维护成本</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某老工程接入热修复 SDK，其初始化在 Application 里反射加载补丁类，该类未进 main-dex，Android 4.x 启动必崩；补进 <code>-main-dex-list</code> 解决。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>5.0+ ART 支持多 dex 直接加载，main-dex 约束消失，但方法数 64K 总限仍触发原生 multidex。</li>
+<li>ContentProvider 在 Application.attachBaseContext 前实例化，其类必进 main-dex，易被遗漏。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+main-dex 方法数 / 上限比、启动因类缺失崩溃率、main-dex 体积。</p></div></details>
+<details class="q" id="深度扩展--q29gradle-依赖仲裁"><summary><span class="qt">深度扩展 · Q29（Gradle 依赖仲裁）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+Gradle 冲突解析按"约束优先级"决策：①显式约束优先——<code>constraints</code>/<code>force</code>（已废弃感但仍在）、<code>platform()</code>(BOM)、<code>resolutionStrategy</code>；②无约束时取"传递依赖中声明的最高版本"（fail 或取高，默认取高）；③<code>variant aware</code> 解析用 attributes（如 <code>usage=java-api</code> vs <code>java-runtime</code>）匹配最合适变体。元数据请求顺序：<code>.module</code>（Gradle Module Metadata，GMM）优先于 <code>POM</code>——GMM 用 <code>variant</code> 精确描述 api/implementation、capability、依赖的变体级差异；POM 只有粗粒度 <code>compile</code>/<code>runtime</code> scope。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么 <code>.module</code> 优先改变了依赖行为？—— GMM 声明更精确变体，同一版本走不同元数据，仲裁结果与传播范围都可能不同；例如 api 变体才会向上游传播，implementation 不会——元数据格式即仲裁输入。</li>
+<li>追问 3：<code>capability</code> 冲突如何解？—— 两个不同坐标声明同一 capability 视为互斥，Gradle 报冲突需 <code>select</code>/<code>substitute</code> 解决（典型：log4j-over-slf4j vs slf4j-log4j12）。</li>
+<li>追问 4：如何诊断"到底选了哪个版本"？—— <code>./gradlew dependencyInsight --dependency X --configuration releaseRuntimeClasspath</code> 给出选中版本与原因链。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>元数据</th>
+<th>精度</th>
+<th>默认优先</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GMM(.module)</td>
+<td>变体级</td>
+<td>是</td>
+</tr>
+<tr>
+<td>POM</td>
+<td>scope 级</td>
+<td>回退</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某模块引入 SDK A 依赖 <code>okhttp 4.x</code>（GMM api 变体）与 SDK B 依赖 <code>okhttp 3.x</code>（POM），因 A 用 GMM 传播 api 依赖，最终仲裁取到 4.x 但 B 编译按 3.x API 写，运行时 <code>NoSuchMethodError</code>；用 <code>dependencyInsight</code> 定位后以 <code>constraints</code> 锁 4.x 并升级 B。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li><code>force</code> 会破坏传递一致性，慎用；优先 <code>constraints</code>。</li>
+<li>动态版本（<code>+</code>）或 SNAPSHOT 让仲裁结果不可复现，破坏构建稳定性。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+冲突解决次数、版本漂移（同一依赖不同构建的选中版本数）、<code>dependencyInsight</code> 诊断耗时、构建复现率。</p></div></details>
+<details class="q" id="深度扩展--q30gradle-vfs-文件监视"><summary><span class="qt">深度扩展 · Q30（Gradle VFS 文件监视）</span><span class="chev"></span></summary><div class="qb md"><p><strong>原理 / 机制剖析</strong><br>
+Gradle 的 VFS（Virtual File System）维护"路径 → 内容哈希/元数据"的快照，供任务判定输入是否变化。底层用 <code>WatchService</code> 绑定 OS 原生机制（macOS FSEvents、Linux inotify、Windows 用 alternatives），对输入目录注册监听，事件驱动地把变更标记到 VFS 节点；增量构建只需对"被标记变化的文件"重新算指纹，未变文件直接复用缓存。守护进程（daemon）跨构建持有 VFS，故第二次构建免全量扫描。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>追问 2：为什么 VFS 对增量是量变到质变？—— 传统增量每次构建要全量哈希输入目录（大工程数十秒）；VFS 让"发现变化"成本从 O(全目录) 降为 O(事件数)，指纹计算只对真实变化文件执行。</li>
+<li>追问 3：什么会让 VFS 失效降级？—— 不可监视的事件（外部批量写、权限变更、跨文件系统移动）、监听句柄耗尽、daemon 重启；此时整树降级为"构建期扫描"，增量优势暂时消失。</li>
+<li>追问 4：如何观测 VFS 行为？—— <code>org.gradle.vfs.watch=true</code> 开启，<code>-Dorg.gradle.vfs.verbose=true</code> 打印注册/失效事件。</li>
+</ul>
+<p><strong>对比与选型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>发现变化成本</th>
+<th>持久性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全量扫描</td>
+<td>O(全目录)</td>
+<td>每次构建</td>
+</tr>
+<tr>
+<td>VFS 监听</td>
+<td>O(事件数)</td>
+<td>daemon 持有</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>真实工程案例 / 踩坑</strong><br>
+某 CI 每次新起容器无 daemon 持久，且 <code>org.gradle.vfs.watch</code> 未开，增量构建每次全扫 40s+；开启 VFS + daemon 复用后，无变化构建从 90s 降到 18s。</p>
+<p><strong>边界与失效场景</strong></p>
+<ul>
+<li>监听目录数受 OS 上限，超大仓库可能部分监听失败静默降级。</li>
+<li>容器/网络文件系统（NFS）事件不可靠，VFS 误判需退扫描。</li>
+</ul>
+<p><strong>可量化指标</strong><br>
+增量构建墙钟、VFS 命中率（事件驱动占比）、降级到全扫的频率、daemon 复用率。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="附录-a--高频追问汇总与速记"></a>附录 A · 高频追问汇总与速记</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题</th>
+<th>高频再追问</th>
+<th>一句话速记</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01 evaluate</td>
+<td>改Task为何afterEvaluate</td>
+<td>Task在evaluated后由AGP创建</td>
+</tr>
+<tr>
+<td>Q02 register</td>
+<td>create为何不兼容CC</td>
+<td>立即实例捕获不可序列化</td>
+</tr>
+<tr>
+<td>Q03 VariantManager</td>
+<td>变体为何平方级慢</td>
+<td>每变体注册完整任务链</td>
+</tr>
+<tr>
+<td>Q04 TaskManager</td>
+<td>Artifact优于dependsOn</td>
+<td>产物导向可插入</td>
+</tr>
+<tr>
+<td>Q05 Transform→Artifact</td>
+<td>埋点为啥增量杀手</td>
+<td>全量输入全量重跑</td>
+</tr>
+<tr>
+<td>Q06 FIR/K2</td>
+<td>跨平台插件可行?</td>
+<td>FIR→IR标准化</td>
+</tr>
+<tr>
+<td>Q07 KSP/KAPT</td>
+<td>stub为何慢</td>
+<td>降级Java+失真</td>
+</tr>
+<tr>
+<td>Q08 AAPT2 link</td>
+<td>热更新为何稳ID</td>
+<td>旧固化ID会错位</td>
+</tr>
+<tr>
+<td>Q09 D8 IR</td>
+<td>为何自建IR</td>
+<td>SSA便于优化</td>
+</tr>
+<tr>
+<td>Q10 Enqueuer</td>
+<td>拼接反射为何无解</td>
+<td>编译期不可知</td>
+</tr>
+<tr>
+<td>Q11 ProGuard</td>
+<td>序列化Bean加descriptor</td>
+<td>签名类型类需保留</td>
+</tr>
+<tr>
+<td>Q12 arsc字符串池</td>
+<td>UTF-8为何小</td>
+<td>应用资源多ASCII</td>
+</tr>
+<tr>
+<td>Q13 arsc四层</td>
+<td>为何O(1)</td>
+<td>ID三段即下标</td>
+</tr>
+<tr>
+<td>Q14 Signing Block</td>
+<td>首尾为何双写size</td>
+<td>双向跳跃+自检</td>
+</tr>
+<tr>
+<td>Q15 v2摘要</td>
+<td>0xa5/0x5a防啥</td>
+<td>歧义输入隔离</td>
+</tr>
+<tr>
+<td>Q16 v3 lineage</td>
+<td>为何不直接换钥</td>
+<td>旧包无法升级</td>
+</tr>
+<tr>
+<td>Q17 CodeDirectory</td>
+<td>entitlements为何进签名</td>
+<td>能力与签名绑定</td>
+</tr>
+<tr>
+<td>Q18 Requirements</td>
+<td>企业vs商店不同</td>
+<td>锚定不同分发</td>
+</tr>
+<tr>
+<td>Q19 Molinillo</td>
+<td>大工程为何分钟级</td>
+<td>回溯最坏指数</td>
+</tr>
+<tr>
+<td>Q20 Installer</td>
+<td>Manifest.lock防啥</td>
+<td>环境漂移变硬错误</td>
+</tr>
+<tr>
+<td>Q21 Package.resolved</td>
+<td>originHash解啥</td>
+<td>分支内容变化检测</td>
+</tr>
+<tr>
+<td>Q22 xcodebuild</td>
+<td>显示正确编译不对</td>
+<td>执行值可能被覆盖</td>
+</tr>
+<tr>
+<td>Q23 llbuild</td>
+<td>报错更多为何进步</td>
+<td>fail fast可控</td>
+</tr>
+<tr>
+<td>Q24 Swift/ObjC</td>
+<td>改签名为何大重编</td>
+<td>Swift.h聚合头失效</td>
+</tr>
+<tr>
+<td>Q25 swiftmodule</td>
+<td>为何不跨版本</td>
+<td>编译器强绑定</td>
+</tr>
+<tr>
+<td>Q26 LinkMap</td>
+<td>归因比framework准</td>
+<td>记真正进入的</td>
+</tr>
+<tr>
+<td>Q27 Dart快照</td>
+<td>为何打包so</td>
+<td>借系统加载</td>
+</tr>
+<tr>
+<td>Q28 main-dex</td>
+<td>闭包为何误判</td>
+<td>反射类不在静态</td>
+</tr>
+<tr>
+<td>Q29 依赖仲裁</td>
+<td>module优先POM?</td>
+<td>变体更精确</td>
+</tr>
+<tr>
+<td>Q30 VFS</td>
+<td>为啥量变到质变</td>
+<td>发现变化O(事件)</td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="附录-b--作答模板结构化答题骨架"></a>附录 B · 作答模板（结构化答题骨架）</h2>
+<div class="md"><p>面试中"构建/发布"题最怕答成名词堆砌。推荐统一骨架：</p>
+<ol>
+<li><strong>定位层</strong>：先说这是"哪个子系统/哪个阶段"的问题（Gradle 配置期 / AGP 任务期 / 链接期 / 签名期 / 运行加载期）。</li>
+<li><strong>机制层</strong>：用一句话给"它为什么这样设计"（如 VFS 把发现变化从 O(全目录) 降到 O(事件)）。</li>
+<li><strong>追问层</strong>：主动给出 2~3 层"为什么更深层"（why → why → why），展现纵深。</li>
+<li><strong>对比层</strong>：必要时列一张 2×N 对比表（旧/新、A/B、粒度/成本）。</li>
+<li><strong>落地层</strong>：讲一个你真实踩过的坑（或团队案例），带可量化数字。</li>
+<li><strong>边界层</strong>：补一句"什么情况下这套机制会失效/降级"。</li>
+</ol>
+<p><strong>反面模板</strong>：只背结论（"llbuild 比旧系统快"）不解释机制；或被追问到第二层就卡壳。L3 评分核心看"能否把机制讲到第三层并自洽"。</p></div>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-c--工具箱命令与观测速查"></a>附录 C · 工具箱（命令与观测速查）</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>命令 / 手段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Gradle 依赖树诊断</td>
+<td><code>.<wbr>/<wbr>gradlew :<wbr>mod:<wbr>dependency<wbr>Insight -<wbr>-<wbr>dependency X -<wbr>-<wbr>configuration release<wbr>Runtime<wbr>Classpath</code></td>
+</tr>
+<tr>
+<td>配置阶段耗时</td>
+<td><code>-<wbr>-<wbr>scan</code> + <code>.<wbr>/<wbr>gradlew help -<wbr>Dorg.<wbr>gradle.<wbr>daemon=false</code> 看 init</td>
+</tr>
+<tr>
+<td>VFS 观测</td>
+<td><code>-<wbr>Dorg.<wbr>gradle.<wbr>vfs.<wbr>verbose=true</code>、<code>org.<wbr>gradle.<wbr>vfs.<wbr>watch=true</code></td>
+</tr>
+<tr>
+<td>R8/混淆跟踪</td>
+<td><code>-<wbr>printconfiguration</code>、<code>-<wbr>whyareyoukeeping class X</code></td>
+</tr>
+<tr>
+<td>AAPT2 资源反查</td>
+<td><code>aapt2 dump resources &lt;apk&gt;</code>、<code>apkanalyzer</code></td>
+</tr>
+<tr>
+<td>arsc 解析</td>
+<td><code>apkanalyzer apk resources &lt;apk&gt;</code></td>
+</tr>
+<tr>
+<td>APK 签名校验</td>
+<td><code>apksigner verify -<wbr>v &lt;apk&gt;</code></td>
+</tr>
+<tr>
+<td>iOS 构建命令抓取</td>
+<td><code>xcodebuild .<wbr>.<wbr>. -<wbr>verbose \| grep clang</code></td>
+</tr>
+<tr>
+<td>Build Settings</td>
+<td><code>xcodebuild -<wbr>show<wbr>Build<wbr>Settings -<wbr>configuration Release</code></td>
+</tr>
+<tr>
+<td>LinkMap 体积</td>
+<td><code>ld</code> 输出 + 脚本聚合 Object files 编号</td>
+</tr>
+<tr>
+<td>二进制体积</td>
+<td><code>bloaty &lt;binary&gt;</code>、<code>size -<wbr>m</code></td>
+</tr>
+<tr>
+<td>Flutter 符号化</td>
+<td><code>-<wbr>-<wbr>split-<wbr>debug-<wbr>info=symbols/</code>，崩溃用 <code>flutter symbolize</code></td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-d--综合实战一次构建突然变慢的排查"></a>附录 D · 综合实战（一次&quot;构建突然变慢&quot;的排查）</h2>
+<div class="md"><p><strong>现象</strong>：某 Android 工程本地第二次构建从 25s 涨到 110s，CI 更慢。<br>
+<strong>拆解</strong>：</p>
+<ul>
+<li>第一层：是否代码变多？否，全量 clean 后二次构建仍慢。</li>
+<li>第二层：Gradle 是否启用 daemon？本地有，CI 每次新容器无 daemon → VFS 不持久（对应 Q30）。</li>
+<li>第三层：是否开了 VFS watch？本地 <code>org.gradle.vfs.watch</code> 未开，每次"发现变化"全目录扫描（大工程 40s+）。</li>
+<li>第四层：是否某个 Transform 全量跑？发现埋点插件用旧 Transform API（对应 Q05），输入全量导致增量失效。<br>
+<strong>结论</strong>：①CI 复用 daemon + 开 VFS；②埋点插件迁 Artifact API。<br>
+<strong>可量化</strong>：无变化构建 90s → 18s；埋点任务增量命中率 0% → 95%。<br>
+<strong>复盘</strong>：慢不是"代码多"，是"增量机制被两个配置同时破坏"——先量化再归因。</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-e--反向追问当面试官让你反过来考我"></a>附录 E · 反向追问（当面试官让你&quot;反过来考我&quot;）</h2>
+<div class="md"><ul>
+<li>"你说 VFS 把发现变化降到 O(事件)，那如果监听失败会怎样？"（答：降级全扫，见 Q30 边界）</li>
+<li>"你说 .swiftmodule 跨版本不兼容，那 CI 怎么避免重编风暴？"（答：统一 Xcode 版本 + 隔离 DerivedData）</li>
+<li>"你说 main-dex 用可达性闭包，那反射类怎么办？"（答：手动 -main-dex-list 兜底，见 Q28）</li>
+<li>"你说 R8 可达性分析，那拼接反射怎么保活？"（答：keep 规则 + <code>-whyareyoukeeping</code> 验证，见 Q10/Q11）</li>
+<li>"你说 .module 优先 POM，那它会不会改变仲裁结果？"（答：会，变体级传播不同，见 Q29）</li>
+</ul>
+<p><strong>要点</strong>：L3 不只要会答，还要能"预判自己答案的边界被攻击"。</p></div>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-f--度量卡构建治理的可量化指标汇总"></a>附录 F · 度量卡（构建治理的可量化指标汇总）</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>指标</th>
+<th>健康阈值（参考）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>增量</td>
+<td>无变化构建墙钟</td>
+<td>≤ 有变化构建的 30%</td>
+</tr>
+<tr>
+<td>增量</td>
+<td>VFS 命中率</td>
+<td>≥ 90%</td>
+</tr>
+<tr>
+<td>依赖</td>
+<td>冲突解决次数 / 构建</td>
+<td>0（发布配置）</td>
+</tr>
+<tr>
+<td>依赖</td>
+<td>版本漂移</td>
+<td>同依赖同版本</td>
+</tr>
+<tr>
+<td>体积</td>
+<td>Top-5 库体积占比</td>
+<td>可解释、可控</td>
+</tr>
+<tr>
+<td>体积</td>
+<td>二进制月增长</td>
+<td>≤ 2%</td>
+</tr>
+<tr>
+<td>混淆</td>
+<td>符号还原率</td>
+<td>100%（配套符号文件）</td>
+</tr>
+<tr>
+<td>签名</td>
+<td>安装成功率</td>
+<td>≥ 99.5%</td>
+</tr>
+<tr>
+<td>并行</td>
+<td>加速比</td>
+<td>接近核心数 0.7×</td>
+</tr>
+<tr>
+<td>复现</td>
+<td>构建复现率</td>
+<td>100%（同输入同输出）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>治理原则</strong>：凡提优化，先埋指标再动手；凡提结论，给出数字。</p></div>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-g--误区常见错误认知"></a>附录 G · 误区（常见错误认知）</h2>
+<div class="md"><ol>
+<li>"增量构建慢 = 代码多" —— 多数情况是增量机制被破坏（VFS 失效 / Transform 全量 / 任务输入声明不全）。</li>
+<li>"showBuildSettings 对了编译就对了" —— 它不含 build rule / script phase 改写，见 Q22。</li>
+<li>"framework 文件大小 = 它对二进制贡献" —— 错，归档含多架构/调试/死代码，见 Q26。</li>
+<li>"升级 Xcode 只需增量重编" —— Swift module 强绑定版本，必全量，见 Q25。</li>
+<li>"main-dex 自动闭包一定够" —— 反射类不在静态闭包，见 Q28。</li>
+<li>"force 版本最省事" —— 破坏传递一致性，优先 constraints，见 Q29。</li>
+<li>"混淆只是改名" —— 还影响堆栈还原与符号文件配套，见 Q27。</li>
+</ol></div>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="附录-h--打卡自测清单"></a>附录 H · 打卡（自测清单）</h2>
+<div class="md"><ul>
+<li>[ ] 能画出 xcodebuild → llbuild → clang/swiftc 的参数传递链（Q22/Q23）</li>
+<li>[ ] 能解释 Product-Swift.h 为何引发 ObjC 大面积重编（Q24）</li>
+<li>[ ] 能说清 .swiftmodule 与 PCM 的差异与跨版本代价（Q25）</li>
+<li>[ ] 能用 LinkMap 给出 Top-3 体积贡献库（Q26）</li>
+<li>[ ] 能讲 Dart 快照为何打成 so、instructions/rodata 分工（Q27）</li>
+<li>[ ] 能说清 main-dex 闭包误判与兜底（Q28）</li>
+<li>[ ] 能跑 <code>dependencyInsight</code> 并解释 .module vs POM（Q29）</li>
+<li>[ ] 能讲 VFS 量变到质变的机制与降级条件（Q30）</li>
+<li>[ ] 能用附录 F 的度量卡给自己的一次构建优化定指标</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s12"><a class="anc" id="附录-i--联动与术语"></a>附录 I · 联动与术语</h2>
+<div class="md"><ul>
+<li>与 <strong>Flutter 高级档（04_源码题库/04_Flutter）</strong> 联动：Dart AOT 快照（Q27）对应 Flutter 引擎加载；Impeller/Skia 资源与 arsc 资源（Q12/Q13）同源"资源定位"主题。</li>
+<li>与 <strong>跨端题库/Flutter</strong> 联动：FlutterBoost 混合栈的构建产物（so/framework）即本档 Q27 的产物；灰度降级涉及的"分端分维度指标"对应附录 F。</li>
+<li>与 <strong>构建高级档（03_构建_高级）</strong> 联动：本档是中级机制，高级档讲"自定义 Gradle 插件 / 自研 Transform 替代 / 构建缓存协议"等更深的工程化。</li>
+<li>术语对照：GMM=Gradle Module Metadata；PCM=Precompiled Module；VFS=Virtual File System；LLD/ld64=Apple 链接器；arsc=Android Resource Table；lineage=v3 签名轮换证明链。</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s13"><a class="anc" id="附录-j--优化清单构建提速-checklist"></a>附录 J · 优化清单（构建提速 Checklist）</h2>
+<div class="md"><ol>
+<li>开启并持久化 Gradle daemon；CI 复用 daemon。</li>
+<li>开启 <code>org.gradle.vfs.watch=true</code>，观测 VFS 命中率。</li>
+<li>把所有旧 Transform 迁移到 Artifact API（按产物而非全量输入）。</li>
+<li>用 configuration cache（<code>org.gradle.configuration-cache=true</code>）压配置期。</li>
+<li>KAPT 重度模块评估迁 KSP（见 Q07）。</li>
+<li>收敛 <code>@objc</code> 暴露面，压 <code>Product-Swift.h</code> 失效面（见 Q24）。</li>
+<li>用 LinkMap/bloaty 周期性做体积归因，设 Top-N 警报（见 Q26）。</li>
+<li>依赖统一 BOM + constraints，消灭 <code>force</code> 与动态版本。</li>
+<li>开启 R8 全模式 + 配套 <code>-whyareyoukeeping</code> 审计 keep 规则。</li>
+<li>拆分 CI：静态检查 / 单模块 / 全量 分层，缩短反馈环。</li>
+</ol></div>
+</section>
+<section class="sec">
+<h2 id="s14"><a class="anc" id="附录-k--实战模拟模拟面试问答"></a>附录 K · 实战模拟（模拟面试问答）</h2>
+<div class="md"><p><strong>面试官</strong>："你们工程构建很慢，你怎么定位？"<br>
+<strong>你</strong>：先量化——开 <code>--scan</code> 看配置期 vs 任务期占比；若任务期慢，再分"首次全量"与"二次增量"：二次仍慢基本是增量失效，重点查 VFS 是否持久（daemon/CI 容器）、是否有旧 Transform 全量跑、任务输入声明是否完整。给出数字后，再决定是迁 Artifact API 还是开 VFS。<br>
+<strong>面试官</strong>："那如果开了 VFS 还是慢呢？"<br>
+<strong>你</strong>：看 VFS verbose 日志是否频繁"整树降级为全扫"——监听失败（NFS/权限/句柄耗尽）会静默降级；另外 configuration cache 没开的话配置期本身也占大头。两层分开治。</p></div>
+</section>
+<section class="sec">
+<h2 id="s15"><a class="anc" id="附录-l--案例拆解三个真实场景"></a>附录 L · 案例拆解（三个真实场景）</h2>
+<div class="md"><p><strong>案例一 · 升级 Xcode 后全量重编风暴</strong></p>
+<ul>
+<li>根因：<code>.swiftmodule</code> 编译器版本强绑定（Q25），CI 混用版本 + 共享 DerivedData 缓存。</li>
+<li>解法：统一 Xcode 版本、隔离缓存、清理 ModuleCache。</li>
+<li>指标：全量重编从每次必触发 → 仅版本变更触发。</li>
+</ul>
+<p><strong>案例二 · 二进制体积半年涨 12MB 无头绪</strong></p>
+<ul>
+<li>根因：看 framework 大小无明显异常，但 LinkMap 聚合（Q26）暴露一个被误引的全特性 protobuf 占 6MB。</li>
+<li>解法：移除误引特性 + 启用 dead_strip。</li>
+<li>指标：二进制回落 6MB，Top-N 贡献榜可解释。</li>
+</ul>
+<p><strong>案例三 · Android 4.x 启动必崩</strong></p>
+<ul>
+<li>根因：热修复 SDK 在 Application 反射加载补丁类，该类不在 main-dex（Q28 闭包漏反射）。</li>
+<li>解法：补进 <code>-main-dex-list</code>。</li>
+<li>指标：启动崩溃率 100% → 0。</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s16"><a class="anc" id="附录-m--延伸协同进阶阅读方向"></a>附录 M · 延伸协同（进阶阅读方向）</h2>
+<div class="md"><ul>
+<li>Gradle 官方《Configuration Cache》《Worker API》——把配置期/任务执行进一步并行化。</li>
+<li>Android 官方《R8》源码与 <code>proguard-rules</code> 语义文档——可达性分析与 keep 粒度。</li>
+<li>Apple《ld64》《Code Signing Guide》——链接与签名字节级规范。</li>
+<li>LLVM/llbuild 设计文档——声明式任务图与增量指纹。</li>
+<li>Flutter 引擎《Engine build / AOT snapshot》——Dart 快照格式与加载。</li>
+<li>SPM/CocoaPods 解析器源码——Molinillo 回溯与 Package.resolved 演进。</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s17"><a class="anc" id="附录-n--索引关键词--题号"></a>附录 N · 索引（关键词 → 题号）</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>关键词</th>
+<th>题号</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>evaluate / 配置期</td>
+<td>Q01, Q29</td>
+</tr>
+<tr>
+<td>register / 惰性任务</td>
+<td>Q02</td>
+</tr>
+<tr>
+<td>VariantManager / 变体</td>
+<td>Q03</td>
+</tr>
+<tr>
+<td>TaskManager / 依赖编排</td>
+<td>Q04</td>
+</tr>
+<tr>
+<td>Transform / Artifact</td>
+<td>Q05</td>
+</tr>
+<tr>
+<td>FIR / K2 / IR</td>
+<td>Q06</td>
+</tr>
+<tr>
+<td>KSP / KAPT</td>
+<td>Q07</td>
+</tr>
+<tr>
+<td>AAPT2 / 资源 ID</td>
+<td>Q08</td>
+</tr>
+<tr>
+<td>D8 / DexIR</td>
+<td>Q09</td>
+</tr>
+<tr>
+<td>R8 / Enqueuer</td>
+<td>Q10</td>
+</tr>
+<tr>
+<td>ProGuard / keep</td>
+<td>Q11</td>
+</tr>
+<tr>
+<td>arsc / 字符串池 / 四层</td>
+<td>Q12, Q13</td>
+</tr>
+<tr>
+<td>Signing Block / v2 / v3 / lineage</td>
+<td>Q14, Q15, Q16</td>
+</tr>
+<tr>
+<td>CodeDirectory / Requirements</td>
+<td>Q17, Q18</td>
+</tr>
+<tr>
+<td>Molinillo / Installer / Package.resolved</td>
+<td>Q19, Q20, Q21</td>
+</tr>
+<tr>
+<td>xcodebuild / llbuild</td>
+<td>Q22, Q23</td>
+</tr>
+<tr>
+<td>Swift/ObjC 桥接 / module</td>
+<td>Q24, Q25</td>
+</tr>
+<tr>
+<td>LinkMap / 体积归因</td>
+<td>Q26</td>
+</tr>
+<tr>
+<td>Dart 快照 / so</td>
+<td>Q27</td>
+</tr>
+<tr>
+<td>main-dex / 可达性闭包</td>
+<td>Q28</td>
+</tr>
+<tr>
+<td>依赖仲裁 / GMM / POM</td>
+<td>Q29</td>
+</tr>
+<tr>
+<td>VFS / 文件监视</td>
+<td>Q30</td>
+</tr>
+</tbody>
+</table></div></div>
+<details class="q" id="补记--维护说明"><summary><span class="qt">补记 / 维护说明</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>本档由"薄档"按统一六维框架（原理 → 追问链 → 对比 → 案例 → 边界 → 指标）补全至 L3 高级深度；正文 30 题题面、参考要点、追问保持原样未改动。</li>
+<li>附录体系：A 速记、B 作答模板、C 工具箱、D 综合实战、E 反向追问、F 度量卡、G 误区、H 打卡、I 联动术语、J 优化清单、K 实战模拟、L 案例拆解、M 延伸协同、N 索引，外加本补记。</li>
+<li>凡涉及"优化/治理"均附可量化指标（见附录 F、D、L），呼应"指标驱动决策"主线。</li>
+<li>行数目标：≥1500 行。若后续增删题，请同步更新附录 A 速记表与附录 N 索引，保持"先题后附录、先深度后广度"。</li>
+<li>维护人：面试学习资料库；最后补全：2026-11。</li>
+</ul></div></details>
+</section>
+<nav class="pager"><a href="s4-d10-f01.html"><i>上一篇</i><b>构建 初级</b></a><a class="home" href="../s4/index.html">目录</a><a href="s4-d10-f03.html" class="nx"><i>下一篇</i><b>构建 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

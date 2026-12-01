@@ -1,0 +1,2062 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>安全与逆向攻防面试题库 · 源码 · L2 中级（2 ~ 5 年） · 源码题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s4/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">安全与逆向 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s4-d17-f01.html">安全与逆向_初级</a><a href="s4-d17-f03.html">安全与逆向_高级</a></div>
+<h1 class="pt">安全与逆向攻防面试题库 · 源码 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">源码题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 目标岗位：客户端高级 / 安全工程<br>
+<strong>考察重点：</strong> 校验流程内部、Hook 框架实现机制、加固方案内部结构、系统安全服务链路——"讲到字段与函数级"<br>
+<strong>配套：</strong> <a href="s4-d17-f01.html">L1 初级</a> ｜ <a href="s4-d17-f03.html">L3 高级</a> ｜ <a href="s1-d17-f02.html">基础题库安全</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 9 节 / 62 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、校验流程内部</span><i>8</i></a><a href="#s3"><span>二、加固与混淆内部</span><i>7</i></a><a href="#s4"><span>三、系统安全服务</span><i>15</i></a><a href="#s5"><span>附录 A · 逐题源码解剖与验证实验（对应 Q01~Q30）</span><i>3</i></a><a href="#s6"><span>附录 B · 补充源码题 20 道（换问法专项）</span><i>20</i></a><a href="#s7"><span>附录 C · 源码阅读与验证工具箱</span><i>5</i></a><a href="#s8"><span>附录 D · 二刷路径与作答模板</span><i>4</i></a><a href="#s9"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档要求说到"<strong>实现内部</strong>"：结构体字段、函数调用链、字节码/指令层面的机制</li>
+<li>与初级档分工：初级认 API，本档讲 API 背后"代码怎么写的"</li>
+<li>通过线：30 题答对 21 题（70%），Q01、Q09、Q17 必须能画出调用链</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一校验流程内部"></a>一、校验流程内部</h2>
+<details class="q" id="tls-握手在-boringsslopenssl-中的状态机流程是什么"><summary><span class="qn">Q01</span><span class="qt">TLS 握手在 BoringSSL/OpenSSL 中的状态机流程是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>状态机：<code>ssl3_connect</code> 系（OpenSSL）/ <code>tls13_client_handshake</code>（BoringSSL），状态枚举推进（<code>SSL_ST_*</code>/<code>handback</code>）</li>
+<li>流程：<code>SSL_connect</code> → ClientHello 构造（<code>ssl_write_client_hello</code>，cipher list 与 key_share）→ ServerHello 解析 → 密钥派生（HKDF）→ ChangeCipherSpec/Finished 校验</li>
+<li>证书处理：<code>ssl_verify_cert_chain</code> → 调 X509 校验（<code>x509_verify</code>）→ 回调应用层（自定义 verify）</li>
+<li>BoringSSL 与 OpenSSL 分叉：Chrome/Android 系维护，API 子集，删除弱算法</li>
+<li>应用层挂点：<code>SSL_CTX_set_verify</code> / <code>CertVerifyProc</code>（Chrome 架构参考）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"自定义 verify 回调"是 pinning 的正确挂点而 hook 发包不是？—— verify 回调拿到的是解析后的证书链（语义对象），比对可靠；hook 发包改字节流要重新解析 TLS 记录且破坏握手状态——在语义层挂钩，不在字节层动手。</p>
+</blockquote></div></details>
+<details class="q" id="trustkit开源-pinning-库的实现结构是什么"><summary><span class="qn">Q02</span><span class="qt">TrustKit（开源 pinning 库）的实现结构是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>配置驱动：plist 配置（域名/pin/是否包含子域/过期策略）</li>
+<li>实现：swizzle <code>URLSession</code> 的 challenge 方法 + <code>SSLSetSessionOption</code>/delegate 代理——把 pin 校验注入系统校验路径</li>
+<li>校验逻辑：先系统默认校验（信任链）→ 再对链上证书逐个比对 SPKI 哈希</li>
+<li>失效策略：<code>shouldIncludeSubdomains</code>、<code>disableDefaultReportUri</code>、报告（validation failure 上报服务端）</li>
+<li>Android 对应 OkHttp CertificatePinner / 自定义 TrustManager</li>
+</ol>
+<blockquote>
+<p>追问：为什么 TrustKit 要"先跑系统校验再跑 pin"？—— pin 只证明"是那台服务器"，不证明"证书本身合法"（如已吊销/过期）；两层校验顺序保证 pinning 是加固而不是替代——自己写 pinning 时常见错误就是只做 pin 跳过链校验。</p>
+</blockquote></div></details>
+<details class="q" id="ios-代码签名codesign的文件结构是什么"><summary><span class="qn">Q03</span><span class="qt">iOS 代码签名（codesign）的文件结构是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Mach-O 中的 <code>LC_CODE_SIGNATURE</code> → __LINKEDIT 末尾的 SuperBlob</li>
+<li>SuperBlob：CodeDirectory（哈希槽表：每页哈希 + 特殊槽：info.plist/entitlements/requirements）、CSSLOT_SIGNATURE（CMS 签名）、Entitlements blob</li>
+<li>CodeDirectory 版本：v2 支持 page size 与 hash type 字段</li>
+<li>校验：内核 AMFI/页级校验——运行中每页被改即杀（SIGKILL，CS_KILLED）</li>
+<li>查看工具：<code>codesign -dvvv</code>、<code>ldid</code>（逆向侧重签）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 iOS"运行时改内存代码"必然崩溃？—— 代码页哈希在 CodeDirectory 槽表里且被内核页级校验（未授权写入即 CS_KILLED）；内存补丁类破解在 iOS 天然受限，攻击转向数据段/逻辑绕过——平台安全架构决定了 iOS 破解的形态分布。</p>
+</blockquote></div></details>
+<details class="q" id="android-apk-签名-v2-的校验源码流程是什么"><summary><span class="qn">Q04</span><span class="qt">Android APK 签名 v2 的校验源码流程是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>位置：<code>ApkSignatureVerifier</code> → <code>ApkSignatureSchemeV2Verifier.verify</code></li>
+<li>流程：定位 APK Signing Block（中央目录前的 magic "APK Sig Block 42"）→ 解析 ID-value 对（0x7109871a = v2 方案块）→ 计算"三段摘要"（1: ZIP 条目区、2: 中央目录、3: 中央目录末尾+EOCD 修改）</li>
+<li>验证：摘要对照 Signature Block 中 signers 的 digests → 证书链验证 → 轮换（v3 的 proof-of-rotation 结构：SignerInfo 链）</li>
+<li>分段保护：EOCD 的签名偏移字段被特殊处理（可变长度）</li>
+<li>多签名兼容：v2 与 v1 并存时按 min-sdk 选择</li>
+</ol>
+<blockquote>
+<p>追问：为什么 v2 要把 EOCD 的"签名块偏移"字段特殊处理？—— EOCD 中记录中央目录偏移，插入 Signing Block 后偏移变化，直接摘要会死循环（摘要内容含指向摘要块的字段）；协议把这个字段视为可变并排除——数据结构与密码学协议的耦合细节，理解它才能理解"为什么改一字节都验不过"。</p>
+</blockquote></div></details>
+<details class="q" id="ios-entitlements-在系统内的校验链是什么"><summary><span class="qn">Q05</span><span class="qt">iOS entitlements 在系统内的校验链是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>结构：签名 Blob 中的 entitlements XML（codesign 时写入）→ 安装时提取</li>
+<li>校验：AMFI（AppleMobileFileIntegrity 内核扩展）对照 provisioning profile（<code>embedded.mobileprovision</code>）：entitlements ⊆ profile 声明、证书匹配、设备 UDID（开发）</li>
+<li>关键 entitlement 的强制：<code>keychain-access-groups</code>、<code>associated-domains</code>（配合 AASA 下载）、<code>aps-environment</code>（推送环境）</li>
+<li>运行时：XPC 服务（如定位）会再次验证调用方 entitlement</li>
+<li>伪造后果：重签名带高权限 entitlement 无 profile 支撑 → 拒装/拒运行</li>
+</ol>
+<blockquote>
+<p>追问：为什么 entitlement"声明了"还不算数？—— 签名证明"谁声明"，profile 证明"Apple 允许你声明"；两者闭合才是有效授权——理解这个双闸结构，才能解释"越狱工具重签名的 entitlement 为什么部分失效"。</p>
+</blockquote></div></details>
+<details class="q" id="keychain-的-securityd-与-keybag-机制是什么"><summary><span class="qn">Q06</span><span class="qt">Keychain 的 securityd 与 Keybag 机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>进程：App → <code>Security.framework</code> → XPC → <strong>securityd</strong>（守护进程，裁决访问）</li>
+<li>存储：<code>/var/Keychains/keychain-2.db</code>（SQLite，条目密文 + class key 包裹）</li>
+<li>Keybag：用户密码 → 派生 class keys（<code>BAG1</code> 文件结构：PBKDF2 → AES 解包各 class key）</li>
+<li>访问裁决：securityd 检查条目 ACL（access group + 应用列表）+ 当前锁屏态（class 可用性）</li>
+<li>备份：iTunes 加密备份才包含 keybag 解密材料（非加密备份丢 class key）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"非加密备份"里的 Keychain 数据解不开？—— 备份带走密文但 class key 留在设备 Keybag（Apple 刻意的密钥不随备份设计）；取证工具对加密备份才能恢复 Keychain——保护类设计直接决定了取证边界。</p>
+</blockquote></div></details>
+<details class="q" id="android-keystore-到-tee-的调用链是什么"><summary><span class="qn">Q07</span><span class="qt">Android Keystore 到 TEE 的调用链是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>框架：<code>KeyStore.getInstance("AndroidKeyStore")</code> → <code>AndroidKeyStoreSpi</code> → <code>KeyStore2</code>（新架构）→ keystore2 守护 → <code>KeyMint HAL</code>（AIDL：<code>IKeyMintDevice</code>）</li>
+<li>旧链：Keystore HAL → keymaster；新架构 keystore2（Rust 重写，按 namespace 隔离：APP/SELINUX/SUPER）</li>
+<li>TEE 侧：KeyMint TA（可信应用）执行生成/签名，密钥材料加密存储（与 TEE 根钥绑定）</li>
+<li>操作授权：TA 内校验 HW Authorization Token（Gatekeeper/生物认证的签名凭证）</li>
+<li>attestation：TA 用设备证明密钥签发证书链</li>
+</ol>
+<blockquote>
+<p>追问：为什么"认证 Token 进 TA 校验"比"框架层判断认证成功"强？—— 框架层判断可被 hook 伪造；HW Token 由 Gatekeeper/生物 TA 签名，KeyMint TA 验签后授权——密码学凭证在两个 TA 之间传递，Java 层无法伪造，这是认证绑定密钥的实现根基。</p>
+</blockquote></div></details>
+<details class="q" id="gatekeeperandroid-设备密码验证的机制是什么"><summary><span class="qn">Q08</span><span class="qt">Gatekeeper（Android 设备密码验证）的机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>结构：密码 → <code>enroll</code>（注册：盐+拉伸→验证句柄）→ <code>verify</code>（挑战）</li>
+<li>延迟调度：失败次数→超时指数增长（TEE 内计时，防重启绕过）</li>
+<li>令牌：验证成功签发 <code>HardwareAuthToken</code>（时间戳+user_id+type），供 KeyMint/其他 TA 消费</li>
+<li>Weaver：部分设备硬件存储通道（Pixel 等），密钥验证下沉到安全元件</li>
+<li>绑定语义：密码变更 → 旧 Token 不可用 → 部分加密数据（CE 类）重加密</li>
+</ol>
+<blockquote>
+<p>追问：为什么延迟计时要在 TEE 里做？—— 放在内核/用户态可被重启或改时钟绕过；TEE 计时器独立于主 OS，重启不清零——防暴力破解的"时间成本"必须放在攻击者改不动的位置。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二加固与混淆内部"></a>二、加固与混淆内部</h2>
+<details class="q" id="ollvm-控制流平坦化的-ir-变换机制是什么"><summary><span class="qn">Q09</span><span class="qt">OLLVM 控制流平坦化的 IR 变换机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>变换：基本块收集 → 分配 case 值（<code>swtichVar</code>）→ 入口设置初始 case → 循环头 <code>switch(i)</code> 分发到各块 → 块尾更新 i → 回到分发器</li>
+<li>结构：原 CFG 图 → 状态机环（dispatch loop），原始边信息编码进变量更新逻辑</li>
+<li>不透明谓词插入：<code>y = x*x; if (y % 2) {dead}</code>（恒假分支）</li>
+<li>位置：LLVM pass 在 IR 层（<code>Transforms/Obfuscation</code>），后端无感知</li>
+<li>强度参数：平坦化分组（多 switch 嵌套）、随机种子（每版本结构不同）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"随机种子"对平坦化是关键参数？—— 固定结构的平坦化可写通用还原器（模式识别 dispatch 环）；每版本不同种子让 case 分配/谓词形状不同，还原必须每次重做——抗通用工具的要点是"破坏模式不变量"。</p>
+</blockquote></div></details>
+<details class="q" id="dex-抽取壳的运行时回填机制是什么"><summary><span class="qn">Q10</span><span class="qt">Dex 抽取壳的运行时回填机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>结构：安装包内 dex 方法体为空（nop/抽取），真实 CodeItem 加密存储</li>
+<li>运行时：壳 hook 类加载 → 解密对应 CodeItem → 内存回填（<code>ArtMethod</code> 的 entry/CodeItem 指针替换）</li>
+<li>触发粒度：类级/方法级懒解密（首次调用才回填）</li>
+<li>典型实现点：<code>DexFile</code> 结构解析、<code>ArtMethod::SetCodeItemOffset</code>、JNI <code>GetMethodID</code> 前拦截</li>
+<li>对抗：内存扫描 dex 结构重组（脱壳机 FUPK/Youpk 类思路：调用 trace 收集回填点）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"懒解密"能对抗"整体 dump"？—— 整体 dump 在启动瞬间抓全量 dex；懒解密让未执行方法永远不在内存完整形态，dump 只能拿到"已执行过"的部分——抽取壳把"加密资产"变成"运行时行为"，防御面从静态转到动态覆盖。</p>
+</blockquote></div></details>
+<details class="q" id="xposed-hook-art-方法的实现机制是什么"><summary><span class="qn">Q11</span><span class="qt">Xposed hook ART 方法的实现机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Java 层：<code>XposedBridge.hookMethod</code> → native <code>hookMethodNative</code></li>
+<li>ArtMethod 修改：复制原方法为 backup → 修改原方法的 entry point 指向桥接函数（<code>art_quick_proxy_invoke_handler</code>），accessFlags 加 <code>kAccXposedHooked</code></li>
+<li>桥接：hook 回调链（beforeHookedMethod→原方法 backup→afterHookedMethod）</li>
+<li>检测面：<code>ArtMethod.entry_point_*</code> 与编译产物不符、accessFlags 异常位、hook 表扫描</li>
+<li>LSPosed：Zygisk 注入点（<code>zygisk</code> companion）+ 作用域过滤，注入更早更隐蔽</li>
+</ol>
+<blockquote>
+<p>追问：为什么修改"entry point"比修改字节码更稳？—— JIT/AOT 下方法体字节码会被编译优化（改字节码失效或崩溃）；entry point 是调用分发的必经点且与编译形态正交——hook 框架选点要选"分发层"而非"代码层"，检测方同理（比对分发元数据）。</p>
+</blockquote></div></details>
+<details class="q" id="frida-的-interceptorattach-实现机制是什么"><summary><span class="qn">Q12</span><span class="qt">Frida 的 Interceptor.attach 实现机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Inline hook 流程：<code>Memory.alloc</code> 写 trampoline → 原函数头改跳转（目标平台指令重写：ARM64 用 LDR+BR 跳板）→ 原指令保存到 onEnter 前执行</li>
+<li>Stalker：动态重编译（DBI），按基本块插桩追踪（copy + transform）</li>
+<li>JS↔Native：<code>gum/interceptor</code> 的 C 实现，JS 调用经 frida-core RPC</li>
+<li>防护视角：hook 后函数头几个指令被替换——检测"函数头完整性"（与文件内副本比对）</li>
+<li>iOS 侧：与 Substrate 同理（<code>MSHookFunction</code> 亦 inline hook）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 ARM64 的 inline hook 要"指令重写"而不只是改跳转？—— ARM64 固定 4 字节指令，直接嵌入"跳到任意 64 位地址"的指令序列可能超过原空间或破坏原子语义；重写器把被覆盖指令搬走+构造 LDR x16/BR 跳板——平台指令集特性决定 hook 引擎复杂度，也是检测"头部指纹"的依据。</p>
+</blockquote></div></details>
+<details class="q" id="ios-tweaksubstratemonkeydev的加载与-hook-链是什么"><summary><span class="qn">Q13</span><span class="qt">iOS tweak（Substrate/MonkeyDev）的加载与 hook 链是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>注入：越狱环境 <code>LaunchDaemons</code>/dyld 环境变量（<code>DYLD_INSERT_LIBRARIES</code> 由 substrate 的 <code>libsubstrate</code> 管理注入 tweak dylib）</li>
+<li>hook：<code>MSHookMessageEx</code>（ObjC：method_exchange/IMP 替换）、<code>MSHookFunction</code>（inline hook）</li>
+<li>filter：tweak 的 plist 声明作用 bundle（<code>com.apple.UIKit</code> 等）</li>
+<li>新体系：ElleKit 替代 substrate（兼容 iOS 新版本）</li>
+<li>检测：注入 dylib 列表扫描、<code>MSHook</code> 痕迹、ObjC category 异常</li>
+</ol>
+<blockquote>
+<p>追问：为什么 ObjC 的 hook（Method Swizzling）比 C 函数 hook 更"原生"？—— ObjC 消息机制本身就是运行时查表分发（objc_msgSend 查 IMP），替换 IMP 是官方支持的能力（method_exchangeImplementations）；这是"语言动态性=攻击面"的教科书案例——安全上 ObjC 方法逻辑必须假设可被换。</p>
+</blockquote></div></details>
+<details class="q" id="字符串加密的编译期实现llvm-pass机制是什么"><summary><span class="qn">Q14</span><span class="qt">字符串加密的编译期实现（LLVM pass）机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>识别：IR 层标记常量 GlobalVariable（字符串内容）→ 替换为字节数组（XOR/RC4 预加密）</li>
+<li>运行时：构造函数/首次使用点插入解密调用（栈上解密，用后 memset）</li>
+<li>变体：按调用点拆分（同一字符串多处使用多份密文）、解密函数本身混淆</li>
+<li>检测对抗：静态分析"解密函数特征识别 + 数据流反推"半自动还原</li>
+<li>工程化：obfuscator-llvm 的 StringEncryption pass 结构（IR 层遍历+改写）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"解密到栈上"比解密到静态缓冲区好？—— 静态缓冲区在 .data/.bss 有固定地址（dump 一发全中）；栈上生命周期随帧结束消失，dump 窗口极小——内存生命周期设计是所有"用后即毁"类防护的通用思想。</p>
+</blockquote></div></details>
+<details class="q" id="反内存-dump-的-mprotect-策略机制是什么"><summary><span class="qn">Q15</span><span class="qt">反内存 dump 的 mprotect 策略机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>原理：敏感内存段（密钥/解密后代码）默认 PROT_NONE 或 PROT_READ 收紧，使用时短暂放开</li>
+<li>实现：<code>mprotect(addr, len, PROT_READ|PROT_EXEC)</code> 用后恢复；配合 <code>mlock</code>（防 swap 落盘）</li>
+<li>对抗：dump 在放开窗口抓取——需配合"窗口极短 + 分片"</li>
+<li>iOS 侧限制：JIT 权限仅特定进程（WKWebView/JIT entitlement），普通 App 不可自改代码页——iOS 反而更依赖"不落地"策略</li>
+<li>检测误伤：自建 dump 检测（扫描 ptrace 附件/异常映射）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"mlock 防 swap"与移动端关系不大？—— 移动端无传统 swap（iOS 无交换、Android zram 压缩在内存），敏感数据风险在"内存 dump 与闪存缓存"；真正要防的是 Core Data/文件的缓存路径——机制要针对平台的真实威胁通道。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三系统安全服务"></a>三、系统安全服务</h2>
+<details class="q" id="android-packagemanager-权限校验的内部链路是什么"><summary><span class="qn">Q16</span><span class="qt">Android PackageManager 权限校验的内部链路是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>校验入口：<code>ActivityManagerService.checkPermission</code> → <code>PermissionManagerService.checkUidPermission</code></li>
+<li>数据结构：<code>PermissionState</code>（granted 标志 + flags）按 uid/包聚合；AppOps 并行层</li>
+<li>运行时权限授予：<code>grantRuntimePermission</code> → 更新 RuntimePermissionState（XML 持久化 <code>/data/system/users/0/runtime-permissions.xml</code>）</li>
+<li>安装校验：<code>PermissionManagerService</code> 在扫描时把 manifest 权限与已声明 permission 定义匹配（自定义 permission 的保护级别）</li>
+<li>审计接口：<code>dumpsys package</code> 输出完整权限状态</li>
+</ol>
+<blockquote>
+<p>追问：为什么"自定义权限"可能被抢注？—— 权限定义先安装者先得（同名冲突后装者被拒）；恶意 App 抢注你的权限名并设 signature 保护异常，导致你的 IPC 校验错乱——自定义权限要加签名保护级别并做好命名空间隔离。</p>
+</blockquote></div></details>
+<details class="q" id="ios-secitemadd-的完整调用链是什么"><summary><span class="qn">Q17</span><span class="qt">iOS SecItemAdd 的完整调用链是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>链：<code>SecItemAdd</code>（Security.framework）→ <code>securityd</code> XPC（<code>SecurityAgent</code> 交互项弹认证 UI）→ <code>keychain-2.db</code> 写入</li>
+<li>条目处理：属性序列化 → 条目密钥生成 → class key 包裹 → 落库（genp/touc/cert 表）</li>
+<li>ACL：<code>SecAccessControl</code> 编码进条目（认证要求）+ 访问应用列表（老机制）→ access group 校验（entitlement 匹配）</li>
+<li>返回错误路径：group 不匹配 → <code>errSecMissingEntitlement</code>；重复 → <code>errSecDuplicateItem</code></li>
+<li>同步：iCloud 钥匙串条目走独立同步管线（<code>kSecAttrSynchronizable</code>）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"access group 不匹配"报的是 MissingEntitlement 而不是权限拒绝？—— group 的合法性由 entitlement 定义（签进代码签名），写入声明外的 group 在"身份层"就非法；错误码指向根源（签名/entitlement 配置），不是运行时态——读懂错误码的错误域就能定位层。</p>
+</blockquote></div></details>
+<details class="q" id="ios-tcc-数据库的条目结构与决策流程是什么"><summary><span class="qn">Q18</span><span class="qt">iOS TCC 数据库的条目结构与决策流程是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>库：<code>/private/var/mobile/Library/TCC/TCC.db</code>（用户级）+ 系统级 TCC.db</li>
+<li>表：<code>access</code>（service/client/auth_value/auth_reason/flags）、<code>access_overrides</code>（精确/模糊这类二级选项）</li>
+<li>流程：框架调用 → <code>TCCService</code> XPC → 无记录且 nonDetermined → 弹窗（权限代理进程）→ 写库</li>
+<li>特殊服务：<code>kTCCServiceLocation</code> 的精确度在 override 表；<code>kTCCServicePhotos</code> 支持 per-photo 授权（limited）</li>
+<li>重置：<code>tccutil reset &lt;service&gt;</code> 删记录恢复未决定态</li>
+</ol>
+<blockquote>
+<p>追问：为什么"limited photo"能实现按照片授权？—— TCC 的 photos 服务与 PhotoKit 协作：授权粒度从"全库布尔"升级为"PHAsset 白名单"，框架层过滤查询结果——权限模型的服务端（系统服务侧）改造，App 侧 API 跟随，这是"权限粒度演进"的实现路径。</p>
+</blockquote></div></details>
+<details class="q" id="android-appopsmanager-的-noteop-链路与模式是什么"><summary><span class="qn">Q19</span><span class="qt">Android AppOpsManager 的 noteOp 链路与模式是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>链路：系统服务在真实资源访问点调用 <code>AppOpsManager.noteOp/startOp</code> → <code>AppOpsService.checkOp</code> → 模式判定</li>
+<li>模式：MODE_ALLOWED / IGNORED（静默失败）/ ERRORED / DEFAULT / FOREGROUND（仅前台允许）</li>
+<li>记录：op 访问历史（<code>getOpsForPackage</code>，设置里"权限使用记录"的数据源）</li>
+<li>与权限关系：权限 granted 但 op=IGNORED → 调用静默空结果（典型：后台定位）</li>
+<li>调试：<code>adb shell cmd appops set &lt;pkg&gt; CAMERA ignore</code> 可模拟受限</li>
+</ol>
+<blockquote>
+<p>追问：为什么 op 层用"静默失败"而不是抛异常？—— IGNORED 语义是"系统策略抑制"，抛异常会让 App 崩溃（用户感知为 App 坏）；静默空结果让 App 走"拿不到数据"的降级路径——但代价是排查困难，这就是"权限给了却拿不到数据"要查 AppOps 的原因。</p>
+</blockquote></div></details>
+<details class="q" id="android-signature-verification安装时与运行时-checksignature-的机制是什么"><summary><span class="qn">Q20</span><span class="qt">Android Signature Verification（安装时）与运行时 checkSignature 的机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>安装时：<code>Pms.systemReady</code> → 签名校验（前述 v2 流程）→ 证书与已有包比对（更新必须同签名）</li>
+<li><code>checkUidSignatures</code> / <code>checkSignatures</code>：比较两个包的签名关系（MATCH/SIGNATURES_NOT_SAME）</li>
+<li>自定义权限的 signature 保护：调用方与声明方签名一致才授予</li>
+<li>sharedUserId 时代：同签名才能共享 UID（已废弃）</li>
+<li>轮换：v3 proof-of-rotation 让 checkSignatures 认"历史链"</li>
+</ol>
+<blockquote>
+<p>追问：为什么"signature 保护级权限"是进程间信任的基石？—— 它把"是不是同一个开发者"变成系统级可验证事实（签名比对），任何 IPC 校验（Provider/Service）优先用它而非自定义 token——平台内建的身份验证永远优于应用层自制。</p>
+</blockquote></div></details>
+<details class="q" id="ios-amfiapplemobilefileintegrity的职责是什么"><summary><span class="qn">Q21</span><span class="qt">iOS AMFI（AppleMobileFileIntegrity）的职责是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>定位：内核扩展 + 用户态守护，代码签名强制执行者</li>
+<li>职责：签名页级校验（配合 vm 层）、entitlement 裁决、provisioning profile 校验、信任缓存（信任缓存里的 Apple 平台二进制直通）</li>
+<li>事件：签名异常 → SIGKILL（CS_KILLED）+ AMFI 日志</li>
+<li>与 FairPlay：App Store 加密（FairPlayDRM）解密后的完整性同样守护</li>
+<li>越狱关系：越狱本质需要绕过/利用 AMFI（patch 或利用链），这是"iOS 越狱难度"的核心来源</li>
+</ol>
+<blockquote>
+<p>追问：为什么 AMFI 是"iOS 越狱难度"的核心？—— Android 的等价物（SELinux+verifier）可被 root 后修改；iOS 的 AMFI 在内核且信任缓存机制让"系统内提权"不够，必须内核漏洞——安全架构的强度差异直接映射生态的越狱难度差异。</p>
+</blockquote></div></details>
+<details class="q" id="android-selinux-对-app-进程的策略结构是什么"><summary><span class="qn">Q22</span><span class="qt">Android SELinux 对 App 进程的策略结构是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>域：<code>untrusted_app</code>（普通）/<code>untrusted_app_25/27/28/29/30…</code>（按 targetSdk 区分域，逐版收紧）/<code>platform_app</code></li>
+<li>文件类型：app_data_file（per-app 补丁：MLS/MCS 标签按 uid 隔离文件访问）</li>
+<li>规则示例：untrusted_app 不能 read 其他 app 的 data_file（MCS 隔离）、不能访问敏感设备节点</li>
+<li>策略编译：sepolicy 二进制进系统镜像，App 无法修改</li>
+<li>调试：<code>dmesg | grep avc</code> denial → 定位缺的 allow 规则（ROM 开发向）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"per-app MCS 标签"比"统一 untrusted_app 域"强？—— 统一域下所有 App 同域（域内互访靠 DAC）；MCS 按 uid 打标让 App 间文件访问在 MAC 层也被拒（root 前的另一个护栏）——安全分层的演进方向是"同类内的再隔离"。</p>
+</blockquote></div></details>
+<details class="q" id="ios-沙盒seatbeltsandbox-profile的机制是什么"><summary><span class="qn">Q23</span><span class="qt">iOS 沙盒（Seatbelt/sandbox profile）的机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>机制：TrustedBSD MAC 框架上的策略 DSL，每个进程编译 profile（字节码进内核 hook）</li>
+<li>App 沙盒：容器目录 + 规则（允许读容器/特定系统路径，拒绝其余）；extension 的 profile 更严（如 widget 无网络）</li>
+<li>查看工具：<code>sandbox-exec -p</code> 手写 profile（开发用）、<code>sbtool</code>/逆向还原 profile</li>
+<li>违规表现：operation-not-permitted（文件）或 silent（hook 拒绝）</li>
+<li>与 entitlement 关系：entitlement 决定 profile 模板参数（如 network-client）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"profile 是编译成内核可执行策略"而非运行时查表？—— 策略编译后内联到内核 hook 点，每次操作本地判定（无查表开销与被篡改的运行时数据）；设计哲学：安全策略要"快"且"不可变"——性能与对抗同时满足。</p>
+</blockquote></div></details>
+<details class="q" id="android-jni-层的常见安全检测实现有哪些"><summary><span class="qn">Q24</span><span class="qt">Android JNI 层的常见安全检测实现有哪些？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>签名自检：native 层 <code>GetSignature</code> 走 JNI 回调取签名（绕过 Java 层 hook）+ 与 native 内置哈希比对</li>
+<li>反调试：native <code>ptrace</code>/<code>/proc/self/status</code> 解析（不依赖 Java API）</li>
+<li>完整性：<code>.text</code> 段 CRC（读自身 so 的映射内存比对）</li>
+<li>环境检测：<code>/proc/self/maps</code> 扫描异常 so（frida-gadget/xposed）</li>
+<li>通信：检测结果加密上报（Java 层伪造不可见）</li>
+</ol>
+<blockquote>
+<p>追问：为什么检测逻辑"下沉 native"有意义？—— Java 层 hook 工具（Xposed）对 native 无效，攻击者必须换工具链（IDA/Frida native）成本升级；检测与被检测在"层"上错开是对抗的基本手法——但也只是升级，native 一样可被 hook，回到经济性对抗。</p>
+</blockquote></div></details>
+<details class="q" id="ssl-pinning-在证书透明度ct框架下的增强机制是什么"><summary><span class="qn">Q25</span><span class="qt">SSL Pinning 在&quot;证书透明度（CT）&quot;框架下的增强机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>CT 机制：证书必须含 SCT（Signed Certificate Timestamp，公开日志签名）</li>
+<li>客户端校验：SCT 验证（日志公钥）+ 可选日志包含性证明（Merkle Tree 证明）</li>
+<li>Chrome 的 Expect-CT / Apple 的 CT 强制：新证书无 SCT 拒绝</li>
+<li>与 pinning 互补：CT 防"CA 误签发"（公开可查），pinning 防"信任链内已知攻击"</li>
+<li>自建 CA 场景：私有 PKI 不进公开日志，CT 不适用（内网例外）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 CT 能"防 CA 作恶"而 pinning 不能全覆盖？—— pinning 只保护"pinned 的 App"，其他用户（浏览器场景）无保护；CT 把所有签发公开化，CA 误签被全网监督——机制选择看"保护面"：App 用 pinning，生态用 CT。</p>
+</blockquote></div></details>
+<details class="q" id="android-keystore-的-keyprotection-与密钥使用绑定的实现细节是什么"><summary><span class="qn">Q26</span><span class="qt">Android Keystore 的 KeyProtection 与密钥使用绑定的实现细节是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>绑定：<code>setUserAuthenticationRequired</code> → 密钥 TA 内标记 auth-bound → 每次 <code>cipher.init</code> 无有效 Token 抛 <code>UserNotAuthenticatedException</code></li>
+<li>有效窗口：<code>setUserAuthenticationParameters(timeout, type)</code>——timeout 内 Token 复用；AUTH_BIOMETRIC_STRONG 每次操作</li>
+<li>CryptoObject 链：<code>BiometricPrompt.authenticate(CryptoObject)</code> → Keystore <code>onAuthenticated(token)</code> → Token 绑定到该操作（operation handle）</li>
+<li>失效：<code>setInvalidatedByBiometricEnrollment</code> → 指纹集变更 TA 内标记密钥失效</li>
+<li>边界：auth-bound 密钥不支持 atKey 无认证离线使用</li>
+</ol>
+<blockquote>
+<p>追问：为什么"Token 绑定 operation handle"而不是全局解锁？—— 全局解锁后密钥在窗口内可被任意代码用；操作级绑定让"认证解锁"精确到一次 Cipher 初始化——最小授权在密钥使用上的实现，这是与 iOS LAContext 模式的核心差异（Android 更细）。</p>
+</blockquote></div></details>
+<details class="q" id="ios-devicecheck-的服务端验证结构是什么"><summary><span class="qn">Q27</span><span class="qt">iOS DeviceCheck 的服务端验证结构是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>客户端：<code>DCDevice.generateToken</code>（SEP 参与的设备标识 token）</li>
+<li>服务端：Apple API（<code>query_device_fraction</code>/<code>update</code>）验证 token → 更新两位 bit + 回读</li>
+<li>JWT 鉴权：服务端用 Apple 签发的 p8 密钥（与推送同体系）调用</li>
+<li>语义：bit 持久于 Apple 侧，卸载重装不变；两位=四种状态（如：见过/标记滥用）</li>
+<li>局限：全设备粒度（不可区分同设备多用户）、量级限制</li>
+</ol>
+<blockquote>
+<p>追问：为什么 DeviceCheck 的"状态存 Apple 侧"是关键设计？—— 客户端/自家服务端存储都随卸载重装/清数据消失（作弊者重置成本为零）；Apple 侧状态"设备级且不可被 App 操作重置"——把"反重置"外包给平台，这是唯一可靠的反重置锚点。</p>
+</blockquote></div></details>
+<details class="q" id="proguard-的优化器shrinkingoptimization机制是什么"><summary><span class="qn">Q28</span><span class="qt">ProGuard 的优化器（shrinking/optimization）机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Shrinking：从入口（Manifest 组件/keep 规则）做可达性分析，不可达类/成员删除</li>
+<li>Optimization：内联、去虚化（devirtualization）、常量传播——改变调用结构</li>
+<li>Obfuscation：重命名（构建映射 mapping.txt）</li>
+<li>反射破坏点：可达性分析不知道运行时反射目标 → 被删/被改 → 运行时崩溃</li>
+<li>修复机制：<code>-keep</code> / <code>assumenosideeffects</code>（日志剥离）/ <code>adaptclassstrings</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么"可达性分析"决定了 keep 规则的本质？—— 规则的作用是把"运行时动态可达"的元素标注为"静态可达"（分析器入口）；理解这一点就能推导任何反射场景需要什么规则——规则不是背出来的，是从可达性模型推出来的。</p>
+</blockquote></div></details>
+<details class="q" id="ios-混淆工具对-objc-运行时结构的处理机制是什么"><summary><span class="qn">Q29</span><span class="qt">iOS 混淆工具对 ObjC 运行时结构的处理机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>对象：<code>class_rw_t</code> 的方法列表（SEL/IMP/type）、<code>__objc_classname</code>/<code>__objc_methname</code> section 的字符串</li>
+<li>混淆点：改名必须同步改 <code>SEL</code> 引用（<code>__objc_selrefs</code>）、property 元数据、xib/storyboard 的 target-action 字符串、KVC/KVO 路径</li>
+<li>难点：字符串拼接的选择器（<code>NSSelectorFromString</code>）静态不可见 → 工具扫描/运行时保底</li>
+<li>二进制层面：<code>__objc_classlist</code> 结构重写 + 字符串表替换 + 重定位修正</li>
+<li>风险：runtime API（<code>objc_getClass</code>）的字符串参数遗漏 → 运行时 nil</li>
+</ol>
+<blockquote>
+<p>追问：为什么"字符串拼接的选择器"是 ObjC 混淆的无解区？—— <code>NSSelectorFromString("method" + dynamic)</code> 的结果只有运行时知道，编译期改名无法跟踪；工具只能扫描常见模式 + 提供排除清单——动态语言特性决定了混淆的完备性上限，残余风险靠测试覆盖。</p>
+</blockquote></div></details>
+<details class="q" id="移动端信任根root-of-trust的结构对照是什么"><summary><span class="qn">Q30</span><span class="qt">移动端&quot;信任根&quot;（Root of Trust）的结构对照是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>iOS：BootROM（不可改）→ 链式验证 iBoot → 内核 → AMFI；SEP 独立链</li>
+<li>Android：Boot ROM → bootloader（verified boot：AVB，VBMeta 摘要链）→ system →（解锁 bootloader 即断链）</li>
+<li>密钥根：芯片内固化公钥（Apple root CA / OEM AVB key）</li>
+<li>远程延伸：attestation 把本地信任根"背书"到服务端（App Attest/Play Integrity）</li>
+<li>差异结论：iOS 锁死链（不可解），Android 可解锁（开发者自由 vs 安全降级）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"解锁 bootloader"等于"本地信任根失效"？—— AVB 的校验键校验被用户允许跳过（解锁即允许刷任意镜像）；之后的"系统可信"只能靠远程 attestation 的"降级标注"（MEETS_BASIC_INTEGRITY 而非 STRONG）——信任根的不可解锁性是 iOS/Android 安全模型差异的根节点。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="附录-a--逐题源码解剖与验证实验对应-q01q30"></a>附录 A · 逐题源码解剖与验证实验（对应 Q01~Q30）</h2>
+<div class="md"><blockquote>
+<p>正文回答「关键函数 + 链路怎么走」；本附录回答「<strong>结构体在哪定义、哪个字段被改、调用序列第几步、用什么命令能看见</strong>」。<br>
+每题固定五块：源码位置 → 结构/调用链（伪源码或字段表）→ 验证实验（命令 + 观察什么现象）→ 失效边界 → 面试话术；部分题加「追问深挖」。<br>
+开源部分给真实仓库路径与符号名；Apple / 厂商闭源部分统一标注「闭源推断 + 行为验证」，只描述可观察行为与外部验证手段，不编造内部函数名与行号。</p>
+</blockquote></div>
+<details class="q" id="a1-校验流程内部q01q08"><summary><span class="qt">A.1 校验流程内部（Q01~Q08）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--tls13_client_handshake-的状态推进与证书链校验挂点">A-Q01 · <code>tls13_client_handshake</code> 的状态推进与证书链校验挂点</h4>
+<p><strong>源码位置</strong>：BoringSSL <code>ssl/handshake_client.cc</code>（<code>tls13_client_handshake</code>、<code>do_send_client_hello</code>）、<code>ssl/internal.h</code>（<code>SSL_HANDSHAKE::tls13_state</code> / <code>wait</code>）、<code>ssl/ssl_cert.cc</code>（<code>ssl_verify_cert_chain</code>）、<code>ssl/ssl_lib.cc</code>（<code>SSL_connect</code>、<code>SSL_CTX_set_verify</code>）；OpenSSL <code>ssl/statem/statem_clnt.c</code>（<code>ossl_statem_client_read_transition</code>）、<code>crypto/x509/x509_vfy.c</code>（<code>X509_verify_cert</code>）。</p>
+<p><strong>状态机推进</strong>（按源码结构抽象）：</p>
+<pre><code class="language-c">// 每次 handshake 循环按 hs-&gt;tls13_state 推进一个 case
+for (;;) {
+  switch (hs-&gt;tls13_state) {
+    case STATE_SEND_CLIENT_HELLO:  do_send_client_hello(hs); break;  // cipher_suites / key_share
+    case STATE_READ_SERVER_HELLO:  do_read_server_hello(hs);  break;  // HKDF 派生
+    case STATE_READ_CERTIFICATE:   /* 解析 Certificate → certs */ break;
+    case STATE_READ_CERTIFICATE_VERIFY:
+        ssl_verify_cert_chain(ssl, hs-&gt;new_session-&gt;certs);     break; // ← 校验挂点
+    case STATE_READ_FINISHED:      /* 校验 Finished MAC */     break;
+    case STATE_FINISHED:           return ssl_hs_ok;
+  }
+  if (hs-&gt;wait != ssl_hs_ok) return ret;   // read / flush 让出
+}
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">openssl s_client -connect host:443 -tls1_3 -state -showcerts -verify_return_error &lt;/dev/null
+# 观察 -state 打印的 SSL_connect:* 状态序列与 verify 的 depth=/verify error: 行
+(lldb) br set -n tls13_client_handshake ; br set -n ssl_verify_cert_chain
+# 观察命中顺序：send_client_hello → read_* → verify_cert_chain
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>TLS 1.2 走 <code>ssl3_connect</code> 与 ChangeCipherSpec，不进 <code>tls13_client_handshake</code>。</li>
+<li>OpenSSL 1.1.1+ 用 <code>MSG_FLOW_READING</code> / <code>MSG_FLOW_WRITING</code> 双状态机，不能套 <code>SSL_ST_*</code> 老宏。</li>
+<li>会话复用 / 0-RTT 跳过完整证书交换，<code>verify_callback</code> 不触发（常见误判）。</li>
+<li>部分厂商 TLS 栈闭源，内部符号无法核对，标注「闭源推断 + 行为验证」。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>SSL_connect</code> 进 <code>tls13_client_handshake</code>，靠 <code>SSL_HANDSHAKE::tls13_state</code> 枚举逐 case 推进，<code>hs-&gt;wait</code> 控制让出；证书链在 <code>STATE_READ_CERTIFICATE_VERIFY</code> 交给 <code>ssl_verify_cert_chain</code>，内部跑 <code>X509_verify_cert</code> 并回调 <code>SSL_CTX_set_verify</code> 的 <code>verify_callback</code>，结果写 <code>SSL_get_verify_result</code>。pinning 挂回调是因为拿到的是解析后的证书链语义对象，不是字节流。」</p>
+</blockquote>
+<h4 id="a-q02--tskpinningvalidator-的双层校验与-delegate-代理">A-Q02 · <code>TSKPinningValidator</code> 的双层校验与 delegate 代理</h4>
+<p><strong>源码位置</strong>：TrustKit <code>TrustKit/TSKPinningValidator.m</code>（<code>evaluateTrust:forHostname:</code>、返回 <code>TSKTrustDecision</code>）、<code>TrustKit/TSKSPKIHashCache.m</code>（SPKI 哈希计算，方法名以仓库头文件为准）、<code>TrustKit/TrustKit.m</code>（<code>initWithConfiguration:</code> 读 plist）、<code>TrustKit/TSKNSURLSessionDelegateProxy.m</code>（challenge 代理转发）；Android 对照 OkHttp <code>okhttp3/CertificatePinner.java</code>（<code>check</code>、<code>Pin</code>）。</p>
+<p><strong>双层校验顺序</strong>（伪源码）：</p>
+<pre><code class="language-objc">- (TSKTrustDecision)evaluateTrust:(SecTrustRef)trust forHostname:(NSString *)hostname {
+    // ① 先系统信任链：SecTrustEvaluateWithError(trust, &amp;error)
+    //    失败直接 block，不进 pin（顺序不能反）
+    // ② 取 TSKConfiguration 里该域名的 pin 集合（含 shouldIncludeSubdomains）
+    // ③ 逐证书：取 SubjectPublicKeyInfo → SHA256 → 与 pin 比对
+    // ④ 命中 → TSKTrustDecisionShouldAllowConnection
+    //    未命中 → ShouldBlockConnection + 走报告通道（validation failure 上报）
+}
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">plutil -p TrustKitConfiguration.plist            # 观察 TSKPinnedDomains / TSKPublicKeyHashes 结构
+frida-trace -U -f &lt;bundle&gt; -m &quot;-[TSKPinningValidator evaluateTrust:forHostname:]&quot;
+# 观察 challenge 代理是否把 SecTrustRef 交给了校验器
+openssl s_client -connect host:443 -showcerts &lt;/dev/null | openssl x509 -pubkey -noout
+# 观察链上证书 SPKI 的可提取形态（不写具体哈希值）
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>swizzle / delegate 代理依赖 <code>NSURLSession</code> 的 challenge 路径；自定义 delegate 未转发时静默失效。</li>
+<li><code>shouldIncludeSubdomains</code> 与 pin 过期策略由 plist 决定，配置写错不会报错只是不生效。</li>
+<li>系统信任链失败时直接 block，pin 不会"救回"一张过期/吊销证书。</li>
+<li>iOS <code>SecTrustEvaluateWithError</code> 内部闭源，标注「闭源推断 + 行为验证」。</li>
+</ul>
+<blockquote>
+<p>追问深挖：为什么不能只做 pin 跳过系统校验？—— pin 只证明"是那台服务器"，不证明证书本身合法； TrustKit 的顺序保证 pinning 是加固而非替代。</p>
+<p><strong>面试话术</strong>：「TrustKit 用 <code>TSKNSURLSessionDelegateProxy</code> 接管 challenge，核心在 <code>TSKPinningValidator.m</code> 的 <code>evaluateTrust:forHostname:</code>：先 <code>SecTrustEvaluateWithError</code> 跑系统信任链，再用 <code>TSKSPKIHashCache</code> 对链上证书逐个算 SPKI SHA256 与 plist 里的 <code>TSKPublicKeyHashes</code> 比对，返回 <code>TSKTrustDecision</code>。Android 对照 <code>CertificatePinner.check</code>，两者都是语义层校验，不在字节层动手。」</p>
+</blockquote>
+<h4 id="a-q03--cs_codedirectory-哈希槽表与-superblob-布局">A-Q03 · <code>CS_CodeDirectory</code> 哈希槽表与 SuperBlob 布局</h4>
+<p><strong>源码位置</strong>：XNU <code>osfmk/kern/cs_blobs.h</code>（<code>CS_CodeDirectory</code>、<code>CS_SuperBlob</code>、<code>CS_BlobIndex</code>、<code>CSMAGIC_CODEDIRECTORY</code>、<code>CSSLOT_*</code>）、<code>bsd/sys/codesign.h</code>（<code>CS_VALID</code>、<code>CS_KILLED</code> 等 <code>csflags</code>）；<code>codesign(1)</code> / <code>Security.framework</code> 闭源，标注「闭源推断 + 行为验证」。</p>
+<p><strong>结构布局</strong>（按头文件抽象）：</p>
+<pre><code class="language-c">struct CS_SuperBlob {           // CSMAGIC_EMBEDDED_SIGNATURE = 0xfade0cc0
+    uint32_t magic, length, count;
+    CS_BlobIndex index[];        // { type = CSSLOT_*, offset }
+};
+struct CS_CodeDirectory {       // CSMAGIC_CODEDIRECTORY = 0xfade0c02
+    uint32_t magic, length, version, flags;
+    uint32_t hashOffset, identOffset;
+    uint32_t nSpecialSlots, nCodeSlots, codeLimit;
+    uint8_t  hashSize, hashType, platform, pageSize;
+    // hashOffset 起：nSpecialSlots 个特殊槽（负索引）+ nCodeSlots 个页哈希
+};
+// SuperBlob 的 type：CSSLOT_INFOSLOT=1 / REQUIREMENTS=2 / RESOURCEDIR=3 /
+// APPLICATION=4 / ENTITLEMENTS=5 / SIGNATURESLOT=0x10000（CMS 签名）
+</code></pre>
+<p><strong>特殊槽编号</strong>（CodeDirectory 哈希表的负索引，以 <code>cs_blobs.h</code> 为准）：<code>-1</code> Info.plist、<code>-2</code> 内部 requirements、<code>-3</code> CodeResources、<code>-4</code> application、<code>-5</code> entitlements、<code>-7</code> DER entitlements。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">codesign -dvvv --verbose=4 App.app             # 观察 CodeDirectory 版本 / hashType / TeamIdentifier
+codesign -d --entitlements :- App.app          # 观察 entitlements blob 内容
+otool -l App | grep -A4 LC_CODE_SIGNATURE      # 观察签名 Blob 在 __LINKEDIT 的偏移与大小
+ldid -e App &gt; ent.xml                          # 逆向侧重签前导出 entitlement 形态
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>CodeDirectory v2 才有 <code>pageSize</code> / <code>hashType</code> 字段，按 v1 布局读会错位。</li>
+<li><code>CS_KILLED</code> 只在页级校验开启且代码页被改时出现，数据段改写走别的路径。</li>
+<li>ad-hoc 签名有 CodeDirectory 但无有效 CMS 证书链（<code>CSSLOT_SIGNATURESLOT</code> 形态不同）。</li>
+<li>AMFI 内部校验闭源，页哈希比对只能从 XNU 的 <code>cs_blobs.h</code> 结构与行为验证推断。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「签名落在 Mach-O 的 <code>LC_CODE_SIGNATURE</code> 指向的 SuperBlob，magic 是 <code>CSMAGIC_EMBEDDED_SIGNATURE</code>，<code>CS_BlobIndex</code> 按 <code>CSSLOT_*</code> 索引各个 blob；核心是 <code>CS_CodeDirectory</code>，字段有 <code>nSpecialSlots</code>、<code>nCodeSlots</code>、<code>hashOffset</code>、<code>hashType</code>、<code>pageSize</code>，哈希表前面是负索引的特殊槽（-1 Info.plist、-5 entitlements），后面是每页哈希。运行时内核按页比对，改代码页即置 <code>CS_KILLED</code> 发 SIGKILL。」</p>
+</blockquote>
+<h4 id="a-q04--apksignatureschemev2verifier-的-id-value-与三段摘要">A-Q04 · <code>ApkSignatureSchemeV2Verifier</code> 的 ID-value 与三段摘要</h4>
+<p><strong>源码位置</strong>：AOSP <code>frameworks/base/core/java/android/util/apk/ApkSignatureVerifier.java</code>、<code>ApkSignatureSchemeV2Verifier.java</code>（<code>verify</code>、<code>verifySigner</code>、<code>verifyAdditionalAttributes</code>）、<code>ApkSigningBlockUtils.java</code>（<code>findSignature</code>、<code>computeContentDigestsPer1MbChunk</code>、<code>APK_SIG_BLOCK_MAGIC</code>、<code>APK_SIGNATURE_SCHEME_V2_BLOCK_ID</code>）、<code>ApkSignatureSchemeV3Verifier.java</code>（proof-of-rotation）、<code>ZipUtils.java</code>（<code>findZipEndOfCentralDirectoryRecord</code>）。</p>
+<p><strong>Signing Block 布局与调用序列</strong>：</p>
+<pre><code>[8B size][ ID-value pairs ... ][8B size][16B &quot;APK Sig Block 42&quot;]
+ID-value pair: [8B length][4B ID = 0x7109871a][value: v2 signer blocks]
+位置：ZIP 条目区之后、Central Directory 之前；EOCD 的 CD offset 指向 CD
+
+ApkSignatureVerifier.verify
+ → ApkSignatureSchemeV2Verifier.verify
+ → ApkSigningBlockUtils.findSignature(APK_SIGNATURE_SCHEME_V2_BLOCK_ID)
+ → 三段摘要：① ZIP 条目区 ② Central Directory ③ EOCD（CD offset 字段先改写为 Signing Block 偏移）
+ → 与 signer 的 digests 比对 → 证书链 → X509 校验
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">apksigner verify --verbose --print-certs app.apk     # 观察命中的签名方案（v1/v2/v3）与证书
+apksigner verify --min-sdk-version 24 app.apk        # 观察按 minSdk 选方案的路径
+unzip -l app.apk | head                              # 观察 ZIP 结构（不含 Signing Block）
+python3 -c &quot;d=open('app.apk','rb').read(); i=d.rfind(b'APK Sig Block 42'); print(i, len(d)-i)&quot;
+# 观察 magic 的位置与相对 EOCD 的关系（只打印偏移，不写死数值）
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>签名方案按 minSdk 选择：低 minSdk 设备上 v2 与 v1 并存，别把两套校验混答。</li>
+<li>EOCD 的 CD offset 字段在摘要前被改写（否则摘要内容含指向摘要块的偏移，形成循环依赖）。</li>
+<li>v3 的 <code>proof-of-rotation</code> 让 <code>checkSignatures</code> 认历史证书链，v2 没有这个结构。</li>
+<li><code>apksigner</code> 是 SDK 侧独立实现，与 <code>PackageManager</code> 的校验路径不同，报错文本不能互相套用。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「v2 在 <code>ApkSignatureSchemeV2Verifier.verify</code>，先由 <code>ApkSigningBlockUtils.findSignature</code> 按 <code>APK_SIGNATURE_SCHEME_V2_BLOCK_ID</code>（<code>0x7109871a</code>）在 Signing Block 里定位 ID-value 块，Block 尾是 16 字节 <code>APK Sig Block 42</code> magic。摘要不是整包一次哈希，而是三段：ZIP 条目、中央目录、EOCD，且 EOCD 里的 CD offset 字段在摘要前被改写成 Signing Block 偏移避免循环依赖；之后比 signer.digests、验证书链。」</p>
+</blockquote>
+<h4 id="a-q05--entitlements-的签名--profile双闸结构">A-Q05 · entitlements 的「签名 + profile」双闸结构</h4>
+<p><strong>源码位置</strong>：闭源推断——<code>AppleMobileFileIntegrity.kext</code>、<code>amfid</code>、<code>libmis.dylib</code>、<code>MobileInstallation</code>；开源可读——XNU <code>osfmk/kern/cs_blobs.h</code>（<code>CSSLOT_ENTITLEMENTS = 5</code>、<code>CSMAGIC_EMBEDDED_ENTITLEMENTS</code>）、<code>bsd/sys/codesign.h</code>；<code>embedded.mobileprovision</code> 是 CMS 包裹的 plist。整体标注「闭源推断 + 行为验证」。</p>
+<p><strong>双闸调用序列</strong>（结构抽象）：</p>
+<pre><code>闸 1（谁声明）：codesign 把 entitlements XML 写进 SuperBlob 的 CSSLOT_ENTITLEMENTS，
+                页哈希覆盖，改一字节即破坏 CodeDirectory
+闸 2（Apple 允许谁声明）：AMFI/amfid 解 embedded.mobileprovision
+                → Entitlements 字典、ApplicationIdentifierPrefix、TeamIdentifier、ProvisionedDevices
+                → 校验 entitlements ⊆ profile.Entitlements 且证书/TeamID 匹配
+运行期：XPC 服务（locationd / apsd 等）再次向 amfid 查调用方 entitlement
+关键项：keychain-access-groups / associated-domains（配合 AASA）/ aps-environment
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">codesign -d --entitlements :- App.app                      # 观察签名 Blob 里的 entitlement 字典
+security cms -D -i App.app/embedded.mobileprovision       # 观察 profile 的 Entitlements / TeamIdentifier
+codesign -dvvv App.app                                    # 观察 TeamIdentifier 与签名形态
+ldid -e App                                               # 观察导出后再重签的差异
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>重签名塞入高权限 entitlement 但无 profile 支撑 → 安装/运行被拒，不是"部分生效"。</li>
+<li><code>get-task-allow</code> 等开发 entitlement 只在开发 profile 下成立，发布包带它会被拒。</li>
+<li><code>associated-domains</code> 还要服务端 AASA 文件配合，entitlement 只是客户端半闸。</li>
+<li>越狱环境可 patch <code>amfid</code> 绕过闸 2，属闭源推断，只能行为验证。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「entitlement 是双闸：签名 Blob 的 <code>CSSLOT_ENTITLEMENTS</code> 证明『谁声明』，<code>embedded.mobileprovision</code> 的 <code>Entitlements</code> 字典证明『Apple 允许你声明』，AMFI/amfid 做 <code>entitlements ⊆ profile</code> 比对并核 <code>TeamIdentifier</code>。运行期 XPC 服务还会再查一次。所以重签名带高权限 entitlement 没有 profile 支撑时拒装拒运行，这解释了越狱重签后部分 entitlement 为什么失效。」</p>
+</blockquote>
+<h4 id="a-q06--securityd-裁决与-keybag--keychain-2db-条目结构">A-Q06 · <code>securityd</code> 裁决与 Keybag / <code>keychain-2.db</code> 条目结构</h4>
+<p><strong>源码位置</strong>：闭源推断——<code>Security.framework</code>（<code>SecItemAdd</code>、<code>SecItemCopyMatching</code>）、<code>securityd</code> XPC、<code>SecurityAgent</code>；公开可验证——<code>keychain-2.db</code> 的表（<code>genp</code> / <code>inet</code> / <code>cert</code> / <code>keys</code>，列含 <code>agrp</code>、<code>acct</code>、<code>svce</code>、<code>data</code>、<code>pdmn</code>）、Keybag 的 <code>BAG1</code> 结构与 class key 包裹（<code>kSecAttrAccessible*</code>）。整体标注「闭源推断 + 行为验证」。</p>
+<p><strong>条目与访问裁决</strong>（结构抽象）：</p>
+<pre><code>genp 条目：{ agrp(访问组), acct, svce, gena, data(密文), pdmn(保护类), ... }
+data = 用 class key 包裹的条目密钥 + 密文；class key 存于设备 Keybag（BAG1）
+SecItemAdd(dict)
+ → 属性序列化 + kSecClass 选表（genp/inet/cert）
+ → XPC 到 securityd：核 agrp 是否在 entitlement 的 keychain-access-groups 内
+ → 生成条目密钥 → 用当前可用 class key 包裹 → 落 data 列
+读：securityd 查 ACL + 当前锁屏态（pdmn 决定 class 是否可用）→ 解包
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">security add-generic-password -s svc -a acct -w pwd      # 观察新增与重复时的错误文本形态
+security find-generic-password -s svc -w                  # 观察读取路径
+security dump-keychain                                    # 观察条目属性（macOS）
+sqlite3 keychain-2.db &quot;.schema genp&quot;                      # 取证环境观察 agrp/pdmn/data 列
+codesign -d --entitlements :- App | grep -i keychain-access-groups
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>非加密备份只带走 <code>data</code> 密文，class key 留在设备 Keybag（刻意不随备份），标注「闭源推断 + 行为验证」。</li>
+<li><code>kSecAttrAccessibleWhenUnlocked</code> 与 <code>AfterFirstUnlock</code> 对应不同 <code>pdmn</code>，锁屏读取表现不同。</li>
+<li><code>kSecAttrSynchronizable</code> 条目走 iCloud 钥匙串独立同步管线，不走本地裁决。</li>
+<li>iOS 上 <code>securityd</code> 无公开符号，内部结构只能由 <code>.db</code> schema 与行为验证推断。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「App 调 <code>SecItemAdd</code> 经 <code>Security.framework</code> 走 XPC 到 <code>securityd</code>，它把属性序列化进 <code>keychain-2.db</code> 的 <code>genp</code>/<code>inet</code>/<code>cert</code> 表，<code>data</code> 列是用 class key 包裹的密文，class key 来自 Keybag 的 <code>BAG1</code>；<code>agrp</code> 列要匹配 entitlement 的 <code>keychain-access-groups</code>，<code>pdmn</code> 列决定锁屏态可用性。非加密备份不带 class key，所以取证工具只对加密备份能恢复 Keychain。」</p>
+</blockquote>
+<h4 id="a-q07--keystore2rust-ikeymintdevice--tee-的-namespace-分层">A-Q07 · keystore2（Rust）→ <code>IKeyMintDevice</code> → TEE 的 namespace 分层</h4>
+<p><strong>源码位置</strong>：AOSP <code>system/security/keystore2/src/</code> Rust crate（<code>database.rs</code>、<code>enforcements.rs</code>、<code>operation.rs</code>、<code>security_level.rs</code>、<code>service.rs</code>、<code>super_key.rs</code>、<code>authorization.rs</code>）；<code>frameworks/base/keystore/java/android/security/KeyStore2.java</code>、<code>android/security/keystore/AndroidKeyStoreSpi.java</code>、<code>KeyProtection.java</code>；HAL <code>hardware/interfaces/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl</code>（<code>generateKey</code>、<code>begin</code>、<code>getHardwareInfo</code>）、<code>IKeyMintOperation.aidl</code>、<code>HardwareAuthToken.aidl</code>；旧链 <code>hardware/interfaces/keymaster/4.0/IKeymasterDevice.hal</code>。</p>
+<p><strong>namespace 分层与调用链</strong>（结构抽象）：</p>
+<pre><code>keystore2 database 的 namespace 分层：
+  Domain::APP      → uid + alias（应用密钥）
+  Domain::SELINUX  → sepolicy namespace（系统 / vendor 密钥）
+  Domain::GRANT / BLOB / KEY_ID ...
+KeyDescriptor { domain, nspace, alias, blob }
+
+KeyStore2 → IKeystoreService (AIDL) → keystore2::service
+ → security_level::KeystoreSecurityLevel → IKeyMintDevice::generateKey(KeyParameter[])
+ → TEE 侧 KeyMint TA 生成密钥，blob（与 TEE 根钥绑定）回存 database（SuperKey 加密）
+ → begin() 返回 IKeyMintOperation，操作期校验 HardwareAuthToken
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">grep -n &quot;generateKey\|begin\|getHardwareInfo&quot; \
+  hardware/interfaces/security/keymint/aidl/android/hardware/security/keymint/IKeyMintDevice.aidl
+adb shell ls -R /data/misc/keystore/          # 观察 persist 的 key blob 与元数据文件形态
+adb logcat -s keystore2 KeyMint                # 观察 AIDL 调用与错误码分支
+adb shell dumpsys -l | grep -i keystore       # 观察注册的服务名（存在性以设备为准）
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>旧 keymaster 是 HIDL，新 KeyMint 是 AIDL，接口名与方法集不同，不能混答。</li>
+<li>StrongBox（独立 SE）与 TEE 是不同 security level，<code>getHardwareInfo</code> 的 <code>securityLevel</code> 区分。</li>
+<li>纯软件回退实现不进 TEE，attestation 证书链形态不同。</li>
+<li>厂商 KeyMint TA 内部闭源，标注「闭源推断 + 行为验证」。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「新架构是 <code>KeyStore2</code> → <code>keystore2</code> 这个 Rust 守护进程，<code>database.rs</code> 按 <code>Domain::APP / SELINUX / GRANT</code> 做 namespace 隔离，<code>KeyDescriptor</code> 带 <code>domain/nspace/alias/blob</code>；再由 <code>security_level.rs</code> 调 AIDL 的 <code>IKeyMintDevice.generateKey</code>，把 <code>KeyParameter[]</code> 送进 TEE 的 KeyMint TA，密钥 blob 与 TEE 根钥绑定后回存数据库。<code>begin</code> 返回 <code>IKeyMintOperation</code>，操作期在 TA 内验 <code>HardwareAuthToken</code>——Java 层伪造不了这个凭证。」</p>
+</blockquote>
+<h4 id="a-q08--gatekeeper-的-failure_record_t-与-hw_auth_token_t">A-Q08 · Gatekeeper 的 <code>failure_record_t</code> 与 <code>hw_auth_token_t</code></h4>
+<p><strong>源码位置</strong>：AOSP <code>system/gatekeeper/include/gatekeeper/gatekeeper.h</code>（<code>GateKeeper::Enroll</code>、<code>GateKeeper::Verify</code>、<code>failure_record_t</code>、<code>secure_id_t</code>）、<code>system/gatekeeper/gatekeeper.cpp</code>、<code>system/gatekeeperd/gatekeeperd.cpp</code>；HAL <code>hardware/interfaces/gatekeeper/1.0/IGatekeeper.hal</code>（<code>enroll</code>、<code>verify</code>）；<code>hardware/libhardware/include/hardware/hw_auth_token.h</code>（<code>hw_auth_token_t</code>）；Weaver <code>hardware/interfaces/weaver/1.0/IWeaver.hal</code>。</p>
+<p><strong>失败记录与认证令牌</strong>（按头文件抽象）：</p>
+<pre><code class="language-c">struct failure_record_t {
+    secure_id_t secure_user_id;
+    uint32_t    failure_counter;        // 失败次数 → 指数退避
+    uint64_t    last_failed_timestamp;  // TEE 单调时钟，重启不清零
+};
+struct hw_auth_token_t {
+    uint8_t  version;  uint64_t challenge;
+    uint64_t user_id;  uint64_t authenticator_id;
+    uint32_t authenticator_type;        // HW_AUTH_* 位
+    uint64_t timestamp;                 // 时间戳
+    uint8_t  hmac[32];                 // TA 内 HMAC，KeyMint TA 验签
+} __attribute__((packed));
+// Verify 成功 → 生成 token；失败 → 累加 failure_counter → timeout 返回 ERROR_RETRY
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">grep -n &quot;failure_counter\|timeout\|throttle&quot; system/gatekeeper/gatekeeper.cpp
+adb shell ls /data/system/ | grep -i gatekeeper   # 观察 enroll 句柄 / 失败记录文件形态
+adb shell dumpsys -l | grep -i gatekeeper         # 观察 HAL 服务注册名
+adb logcat -s gatekeeperd GateKeeper              # 观察 verify 的 retry / timeout 分支
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>延迟计时在 TEE 内，主 OS 重启/改时钟不能清零；这是"时间成本必须放在攻击者改不动的位置"。</li>
+<li>Weaver 是可选硬件通道（部分设备无），不能假设所有设备都有。</li>
+<li><code>hw_auth_token_t</code>（HIDL / hardware 头）与 KeyMint AIDL 的 <code>HardwareAuthToken</code> 字段同名但类型体系不同。</li>
+<li>厂商 TA 内部实现闭源，标注「闭源推断 + 行为验证」。</li>
+</ul>
+<blockquote>
+<p>追问深挖：为什么 Token 要在 KeyMint TA 内验签而不是框架层判断？—— 框架层判断可被 hook 伪造；<code>hw_auth_token_t.hmac</code> 由 Gatekeeper/生物 TA 签名，两个 TA 之间传密码学凭证，Java 层无法伪造。</p>
+<p><strong>面试话术</strong>：「Gatekeeper 在 <code>system/gatekeeper/gatekeeper.cpp</code> 维护 <code>failure_record_t</code>（<code>secure_user_id</code>、<code>failure_counter</code>、<code>last_failed_timestamp</code>），失败按 <code>failure_counter</code> 做指数退避，计时在 TEE 内所以重启不清零。<code>Verify</code> 成功签发 <code>hw_auth_token_t</code>，字段有 <code>challenge</code>、<code>user_id</code>、<code>authenticator_id</code>、<code>authenticator_type</code>、<code>timestamp</code>、<code>hmac</code>，这个 token 被 KeyMint TA 验签后授权密钥操作。密码变更会让旧 token 失效，CE 类数据随之重加密。」</p>
+</blockquote></div></details>
+<details class="q" id="a2-加固与混淆内部q09q15"><summary><span class="qt">A.2 加固与混淆内部（Q09~Q15）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q09--ollvm-flatteningflatten-的-switchvar-与分发环">A-Q09 · OLLVM <code>Flattening::flatten</code> 的 switchVar 与分发环</h4>
+<p><strong>源码位置</strong>：<code>obfuscator-llvm</code> 的 <code>lib/Transforms/Obfuscation/Flattening.cpp</code>（<code>Flattening::runOnFunction</code>、<code>flatten</code>）、<code>lib/Transforms/Obfuscation/Utils.cpp</code>（<code>fixStack</code>）、<code>lib/Transforms/Obfuscation/CryptoUtils.cpp</code>（<code>get_random</code> / <code>scramble32</code>）；LLVM IR 侧 <code>llvm/IR/BasicBlock.h</code>、<code>llvm/IR/Instructions.h</code>（<code>SwitchInst</code>、<code>AllocaInst</code>、<code>StoreInst</code>、<code>PHINode</code>）。部分 fork 文件命名有差异，以仓库为准。</p>
+<p><strong>IR 变换伪源码</strong>：</p>
+<pre><code class="language-cpp">// Flattening.cpp：原 CFG → switch 分发环
+AllocaInst *switchVar = new AllocaInst(Int32Ty, 0, &quot;switchVar&quot;, entryBB);
+new StoreInst(ConstantInt::get(Int32Ty, 随机初始case), switchVar, entryBB);
+BasicBlock *loopBegin = ..., *loopEnd = ..., *swDefault = ...;
+SwitchInst *sw = SwitchInst::Create(new LoadInst(switchVar), swDefault,
+                                     origBlocks.size(), loopBegin);
+for (BasicBlock *bb : origBlocks) {
+    sw-&gt;addCase(ConstantInt::get(Int32Ty, scramble(caseVal)), bb);
+    bb-&gt;getTerminator()-&gt;eraseFromParent();
+    // 块尾：写下一个 case 值 → 跳回 loopEnd → loopBegin 重新分发
+    new StoreInst(ConstantInt::get(Int32Ty, nextCase), switchVar, bb);
+    BranchInst::Create(loopEnd, bb);
+}
+fixStack(f);   // 把跨块的 PHI / 寄存器降级到栈，避免支配关系被破坏
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">clang -Xclang -load -Xclang libLLVMObfuscation.so -mllvm -fla \
+      -S -emit-llvm t.c -o t.ll
+grep -n &quot;switchVar\|switch i32&quot; t.ll          # 观察分发环与 case 常量
+llvm-dis t.bc -o -                            # 观察 IR 中 Load/Store/Branch 的形状
+opt -S t.ll -o -                              # 对比加 pass 前后的基本块数量形态
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>pass 在 IR 层，后端 <code>-O2</code> 可能重排或合并块，平坦化形态不保证保留到汇编。</li>
+<li><code>-fla</code> 的分组与随机种子不同 → case 分配/谓词形状不同，通用还原器失效，但每版都要重做还原。</li>
+<li>只改控制流不改数据流；不透明谓词（<code>if (y*y % 2)</code> 恒假分支）可被常量传播部分消解。</li>
+<li>基于符号执行/angr 的去平坦化脚本能还原 <code>switchVar</code> 的 case 映射，属于经济性对抗而非不可破。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「OLLVM 的 <code>Flattening::flatten</code> 在 IR 层收集原基本块，建一个 <code>switchVar</code> 的 <code>AllocaInst</code>，在 <code>loopBegin</code> 用 <code>SwitchInst::addCase</code> 把每个原块挂到随机 case 上；每个原块尾部抹掉原 terminator，改成 <code>StoreInst</code> 写下一个 case 值 + <code>BranchInst</code> 回分发环，把原来的 CFG 边信息编码进变量更新逻辑，再用 <code>fixStack</code> 降级 PHI。随机种子让 case 分配每版本不同，破坏通用去平坦化工具的模式不变量。」</p>
+</blockquote>
+<h4 id="a-q10--dex-抽取壳的-codeitem-回填与-artmethod-指针替换">A-Q10 · Dex 抽取壳的 <code>CodeItem</code> 回填与 <code>ArtMethod</code> 指针替换</h4>
+<p><strong>源码位置</strong>：AOSP <code>art/runtime/art_method.h</code>（<code>ArtMethod::dex_code_item_offset_</code>、<code>ptr_sized_fields_.entry_point_from_compiled_code_</code>、<code>SetCodeItemOffset</code>、<code>SetEntryPointFromCompiledCode</code>）、<code>art/runtime/dex_file.h</code>（<code>DexFile::CodeItem</code>、<code>insns_size</code>）、<code>art/runtime/class_linker.cc</code>（<code>DefineClass</code>、<code>LoadClass</code>、<code>LinkCode</code>）、<code>art/runtime/interpreter/interpreter.cc</code>（<code>Execute</code>）、<code>art/runtime/entrypoints/quick/quick_trampoline_entrypoints.cc</code>（<code>art_quick_to_interpreter_bridge</code>）；壳实现（FUPK / Youpk 类）第三方，标注「闭源推断 + 行为验证」。</p>
+<p><strong>回填调用序列</strong>（结构抽象）：</p>
+<pre><code>安装态：dex 的 CodeItem.insns 为空 / nop，真实 insns 加密存 assets
+运行态（类级或方法级懒解密）：
+  ClassLinker::DefineClass / LoadClass → 拿到 ArtMethod
+  ① 解密真实 insns（按 method_idx 索引密文）
+  ② 写回内存 dex 的 CodeItem（需先 mprotect 改可写），或
+     m-&gt;SetCodeItemOffset(指向自建 dex 的偏移)
+  ③ m-&gt;SetEntryPointFromCompiledCode(art_quick_to_interpreter_bridge)
+     // 强制走解释器，废掉已编译的 quick code
+  ④ 清 JIT/AOT 编译产物缓存，否则回填不生效
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">adb shell cat /proc/&lt;pid&gt;/maps | grep -Ei 'dex|oat|art'   # 观察 dex / oat 映射形态
+frida-trace -U -f &lt;pkg&gt; -I libart.so                      # 观察类加载与 quick 入口相关调用
+adb shell dumpsys package &lt;pkg&gt; | grep -i dex             # 观察包的代码路径形态
+dexdump / baksmali 对 dump 出的 dex                       # 观察方法体是 nop 还是已回填
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>ArtMethod</code> 字段布局随 ART 版本变化（<code>ptr_sized_fields_</code> 在新版被拆开），按旧偏移读会错位。</li>
+<li>方法已被 AOT/JIT 编译成 quick code 时不走解释器，<code>SetCodeItemOffset</code> 单独改无效。</li>
+<li>整体 dump 只能抓到"已执行过"的方法；未触发懒解密的方法在内存里永远不完整。</li>
+<li>壳自身的解密与回填时机闭源推断，行为验证靠调用 trace 收集回填点。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「抽取壳让安装包里 dex 方法体的 <code>CodeItem.insns</code> 为空，真实字节码加密存 assets；运行时在 <code>ClassLinker::DefineClass</code> 拿到 <code>ArtMethod</code> 后按 <code>method_idx</code> 解密，写回内存 <code>DexFile::CodeItem</code>，或 <code>SetCodeItemOffset</code> 指向自建 dex，并用 <code>SetEntryPointFromCompiledCode</code> 把入口换成 <code>art_quick_to_interpreter_bridge</code> 强制走解释器。懒解密让整体 dump 只能拿到已执行方法，防御面从静态转到动态覆盖。」</p>
+</blockquote>
+<h4 id="a-q11--xposed-改-artmethod-entry-point-的桥接链">A-Q11 · Xposed 改 <code>ArtMethod</code> entry point 的桥接链</h4>
+<p><strong>源码位置</strong>：AOSP <code>art/runtime/art_method.h</code>（<code>access_flags_</code>、<code>SetEntryPointFromCompiledCode</code>、<code>GetEntryPointFromCompiledCode</code>）、<code>art/runtime/entrypoints/quick/quick_trampoline_entrypoints.cc</code>（<code>art_quick_proxy_invoke_handler</code>）、<code>art/runtime/class_linker.cc</code>；Xposed <code>XposedBridge.java</code>（<code>hookMethod</code>、<code>handleHookedMethod</code>）、native <code>hookMethodNative</code>（<code>xposed_art</code> 分支源码可查，标注「ART 版本分支持续变化」）；LSPosed 用 <code>LSPlt</code> + <code>zygisk</code> companion 注入。</p>
+<p><strong>entry point 替换流程</strong>（结构抽象）：</p>
+<pre><code>hookMethodNative(原方法, 回调):
+  ArtMethod *backup = 复制原 ArtMethod（保存原 entry_point / access_flags_）
+  原方法-&gt;access_flags_ |= kAccXposedHooked      // Xposed 自定义标志位
+  原方法-&gt;SetEntryPointFromCompiledCode(&amp;art_quick_proxy_invoke_handler)
+调用分发：
+  art_quick_proxy_invoke_handler
+    → XposedBridge.handleHookedMethod(backup, this, args)
+        → beforeHookedMethod → 调 backup（原逻辑）→ afterHookedMethod
+检测面：entry_point_from_compiled_code_ 与 oat 的 OatMethod::code_offset 不符、
+        access_flags_ 出现 Xposed 自定义位、hook 表扫描
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">adb shell cat /proc/&lt;pid&gt;/maps | grep -E 'oat|dex|art'     # 观察映射，供与文件副本比对
+frida-trace -U -f &lt;pkg&gt; -I libart.so                       # 观察 quick 入口命中形态
+adb shell dumpsys package &lt;pkg&gt; | grep -Ei 'xposed|lsposed'  # 观察注入模块的形态
+grep -n &quot;art_quick_proxy_invoke_handler&quot; \
+  art/runtime/entrypoints/quick/quick_trampoline_entrypoints.cc
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>JIT/AOT 重编译会覆盖 <code>entry_point_from_compiled_code_</code>，hook 需在编译后重挂。</li>
+<li><code>kAccXposedHooked</code> 的具体数值随 ART 版本变，以 Xposed 源码里的常量定义为准。</li>
+<li>改 entry point 与改字节码是两条路线：前者与编译形态正交，后者在 AOT 下失效或崩溃。</li>
+<li>检测方比对的是"分发元数据"（entry / flags / oat code_offset），不是方法体字节。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「Xposed 的 <code>hookMethodNative</code> 复制一份 <code>ArtMethod</code> 作 backup，在原方法 <code>access_flags_</code> 上置 <code>kAccXposedHooked</code>，再用 <code>SetEntryPointFromCompiledCode</code> 把入口改成 <code>art/runtime/entrypoints/quick/quick_trampoline_entrypoints.cc</code> 的 <code>art_quick_proxy_invoke_handler</code>；调用进来先走 <code>XposedBridge.handleHookedMethod</code>，串起 before → backup 原逻辑 → after。选 entry point 是因为它是调用分发的必经点，与 JIT/AOT 编译形态正交；检测就比对 <code>entry_point_from_compiled_code_</code> 与 oat 的 <code>code_offset</code>。」</p>
+</blockquote>
+<h4 id="a-q12--frida-gum_interceptor_attach-的-trampoline-与-arm64-跳板">A-Q12 · Frida <code>gum_interceptor_attach</code> 的 trampoline 与 ARM64 跳板</h4>
+<p><strong>源码位置</strong>：<code>frida-gum/gum/guminterceptor.c</code>（<code>gum_interceptor_attach</code>、<code>gum_interceptor_replace</code>、<code>GumFunctionContext</code>、<code>gum_interceptor_begin_transaction</code>）、<code>frida-gum/gum/backend-arm64/guminterceptor-arm64.c</code>（<code>_gum_interceptor_backend_create_trampoline</code>）、<code>frida-gum/gum/arch-arm64/gumarm64writer.c</code>（<code>gum_arm64_writer_put_ldr_reg_address</code>、<code>gum_arm64_writer_put_br_reg</code>）、<code>frida-gum/gum/gumstalker.c</code>（<code>gum_stalker_follow_me</code>）；JS↔Native 走 <code>frida-core</code> RPC。</p>
+<p><strong>hook 结构与 ARM64 跳板</strong>（示意，具体由 gumarm64writer 生成）：</p>
+<pre><code>GumFunctionContext {
+    target_function, on_enter_trampoline, on_leave_trampoline,
+    replacement_function, overwritten_prologue, listener(GumInvocationListener)
+}
+// 被覆盖的原函数头指令搬到 trampoline，先执行再跳回原函数剩余部分
+// ARM64 固定 4 字节指令，常见绝对跳板序列：
+LDR x16, #8        ; 取紧随其后的 8 字节绝对地址
+BR  x16
+.quad &lt;target&gt;     ; on_enter_trampoline / replacement_function
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">frida-trace -U -f &lt;pkg&gt; -i open -i SSL_write       # 观察自动生成的 onEnter/onLeave handler
+frida-trace -U -f &lt;pkg&gt; -I libfoo.so                # 观察模块级插桩
+# 观察：函数头若干字节被替换，与 /proc/&lt;pid&gt;/maps 中文件映射的磁盘副本比对不一致
+(lldb) br set -n gum_interceptor_attach              # 观察 attach 时机与 target 地址
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>函数体短于跳板长度时无法 inline hook，Frida 会退化为其他策略或报错。</li>
+<li>ARM64 / x86 / ARM 后端指令重写完全不同；<code>Stalker</code> 是 DBI 动态重编译，不是 inline hook。</li>
+<li>检测"函数头完整性"要拿磁盘副本比对内存头，注入的 frida-gadget 本身也会被 <code>/proc/self/maps</code> 扫到。</li>
+<li>闭源 App 无符号时 <code>-i</code> 只能按导出名，<code>Interceptor.attach</code> 需自己算地址。</li>
+</ul>
+<blockquote>
+<p>追问深挖：为什么 ARM64 要"搬指令 + 构造跳板"而不只是改一条跳转？—— 单条指令放不下 64 位绝对地址，直接覆盖会破坏被覆盖指令的原子语义；重写器把原指令搬走再构造 <code>LDR/BR</code> 跳板，平台指令集特性决定 hook 引擎复杂度。</p>
+<p><strong>面试话术</strong>：「<code>Interceptor.attach</code> 落到 <code>frida-gum/gum/guminterceptor.c</code> 的 <code>gum_interceptor_attach</code>，建 <code>GumFunctionContext</code> 保存 <code>on_enter_trampoline</code> / <code>overwritten_prologue</code> / listener；<code>backend-arm64</code> 生成 trampoline，把函数头被覆盖的指令搬走，再用 <code>gumarm64writer</code> 写 <code>LDR x16, #8; BR x16; .quad target</code> 这样的跳板，进入 onEnter 前先执行原指令。Stalker 走的是 <code>gum_stalker_follow_me</code> 的按块重编译，跟 inline hook 是两套机制。」</p>
+</blockquote>
+<h4 id="a-q13--ios-tweak-的-dyld_insert_libraries-注入与-mshookmessageex">A-Q13 · iOS tweak 的 <code>DYLD_INSERT_LIBRARIES</code> 注入与 <code>MSHookMessageEx</code></h4>
+<p><strong>源码位置</strong>：闭源推断——<code>libsubstrate.dylib</code>（<code>MSHookFunction</code>、<code>MSHookMessageEx</code>，仅 <code>substrate.h</code> 头文件公开）；开源可读——<code>objc4/runtime/objc-runtime-new.h</code>（<code>class_rw_t</code>、<code>method_list_t</code>、<code>method_t</code>）、<code>objc4/runtime/objc-runtime.mm</code>（<code>class_replaceMethod</code>、<code>method_setImplementation</code>）、<code>objc4/runtime/objc-file.mm</code>（<code>_read_images</code> 处理 <code>__objc_classlist</code>）；ElleKit 为开源替代（可直接读源码）。整体标注「闭源推断 + 行为验证」。</p>
+<p><strong>注入与 hook 结构</strong>（抽象）：</p>
+<pre><code>注入：DYLD_INSERT_LIBRARIES=libsubstrate.dylib + tweak dylib
+filter：/Library/MobileSubstrate/DynamicLibraries/xxx.plist
+        Filter{ Bundles / Classes / Executables } 决定注入哪些进程
+MSHookMessageEx(cls, sel, new_imp, &amp;original)
+  ≈ ObjC runtime 的 class_replaceMethod / method_setImplementation
+  → cls-&gt;data()-&gt;methods 里 method_t::imp 指向 new_imp
+MSHookFunction  = C 函数 inline hook（实现闭源），与 Frida 同理
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">(lldb) image list | grep -Ei 'substrate|ellekit|tweak'   # 观察注入的 dylib 镜像
+otool -L App | grep -i substrate                         # 观察动态库依赖形态
+(lldb) br set -n MSHookMessageEx                         # 观察 hook 注册时机
+plutil -p /Library/MobileSubstrate/DynamicLibraries/xxx.plist   # 观察 Filter 结构
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>无根越狱（rootless）路径不同（如 <code>/var/jb</code> 前缀），老路径的 <code>image list</code> 结果不适用。</li>
+<li><code>fishhook</code>（rebind <code>__la_symbol_ptr</code>）与 <code>MSHookFunction</code>（inline）作用层不同，别混答。</li>
+<li>ObjC swizzling 影响同类所有实例；<code>method_exchangeImplementations</code> 是官方运行时能力，本身不是漏洞。</li>
+<li>Substrate 实现闭源，IMP 替换只能由 <code>objc4</code> 的 <code>method_t</code> 结构与行为验证推断。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「tweak 靠 <code>DYLD_INSERT_LIBRARIES</code> 把 dylib 注入目标进程，plist 的 <code>Filter{Bundles,Classes,Executables}</code> 决定作用范围；<code>MSHookMessageEx</code> 本质是 ObjC 运行时 <code>class_replaceMethod</code> / <code>method_setImplementation</code>，改 <code>class_rw_t</code> 方法列表里 <code>method_t::imp</code>；<code>MSHookFunction</code> 是 C 层 inline hook。ObjC 消息本来就是 <code>objc_msgSend</code> 查 IMP 分发，替换 IMP 是语言动态性自带的攻击面，所以安全上必须假设 ObjC 方法可被换。」</p>
+</blockquote>
+<h4 id="a-q14--llvm-字符串加密-pass-的-globalvariable-改写">A-Q14 · LLVM 字符串加密 pass 的 GlobalVariable 改写</h4>
+<p><strong>源码位置</strong>：<code>obfuscator-llvm</code> 分支 <code>lib/Transforms/Obfuscation/StringEncryption.cpp</code>（部分 fork 名 <code>StringObfuscation.cpp</code>，<code>runOnFunction</code> / <code>encryptConstString</code>）、<code>lib/Transforms/Obfuscation/Utils.cpp</code>、<code>lib/Transforms/Obfuscation/CryptoUtils.cpp</code>；LLVM <code>llvm/IR/GlobalVariable.h</code>（<code>setInitializer</code> / <code>setConstant</code>）、<code>llvm/IR/Constants.h</code>（<code>ConstantDataArray</code>）、<code>llvm/IR/IRBuilder.h</code>（<code>CreateCall</code> / <code>CreateMemSet</code>）。</p>
+<p><strong>IR 改写伪源码</strong>：</p>
+<pre><code class="language-cpp">for (GlobalVariable &amp;GV : M-&gt;globals()) {
+  if (!GV.isConstant() || !GV.hasInitializer()) continue;
+  auto *CDA = dyn_cast&lt;ConstantDataArray&gt;(GV.getInitializer());
+  if (!CDA || !CDA-&gt;isString()) continue;
+  // ① 取明文 → XOR / RC4 预加密成等长 ConstantDataArray
+  GV.setConstant(false);
+  GV.setInitializer(加密后的 ConstantDataArray);
+  // ② 在每个使用点前插入解密调用（栈上解密）
+  IRBuilder&lt;&gt; B(useSite);
+  B.CreateCall(decryptFn, {GV, key});
+  // ③ 用后插入 memset 擦栈（llvm.memset / CreateMemSet）
+  B.CreateMemSet(buf, ConstantInt::get(Int8Ty, 0), len, align);
+}
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">clang -Xclang -load -Xclang libLLVMObfuscation.so -mllvm -sobf \
+      -S -emit-llvm t.c -o t.ll
+grep -n &quot;@.str\|xor\|memset&quot; t.ll         # 观察字符串常量是否变成不可读数组
+strings a.out | grep '明文'                 # 观察静态 strings 是否还能直接命中
+objdump -d a.out | grep -A5 &lt;decrypt_func&gt;  # 观察解密调用与擦除序列
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>strings</code> 只是初筛，解密函数特征（固定 XOR key + memset）可被 IDA 识别并半自动反推。</li>
+<li>同一字符串多处使用需按调用点拆分，否则一份密文被多处解密函数共享会暴露模式。</li>
+<li><code>-O2</code> 可能合并/消除常量 GlobalVariable，使 pass 遍历不到，需调 pass 顺序。</li>
+<li>ObjC 的 <code>@"literal"</code> 走 <code>__cfstring</code> 结构（<code>isa/flags/data/length</code>），不是裸 C 字符串，要单独处理。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「字符串加密在 IR 层遍历 Module 的 <code>GlobalVariable</code>，筛出 <code>isConstant</code> 且 initializer 是 <code>ConstantDataArray</code> 的字符串，用 XOR/RC4 预加密后 <code>setConstant(false)</code> + <code>setInitializer</code> 换掉；再在每个使用点用 <code>IRBuilder::CreateCall</code> 插解密调用，解密到栈上，用后 <code>CreateMemSet</code> 擦除。选栈是因为静态缓冲区在 <code>.data/.bss</code> 有固定地址，dump 一发全中，栈上生命周期随帧结束消失。」</p>
+</blockquote>
+<h4 id="a-q15--反内存-dump-的-mprotect--mlock-权限窗口">A-Q15 · 反内存 dump 的 <code>mprotect</code> / <code>mlock</code> 权限窗口</h4>
+<p><strong>源码位置</strong>：Linux 内核 <code>mm/mprotect.c</code>（<code>do_mprotect_pkey</code>、<code>mprotect_fixup</code>）、<code>mm/mlock.c</code>（<code>do_mlock</code>）、<code>fs/proc/task_mmu.c</code>（<code>show_map_vma</code>，即 <code>/proc/self/maps</code>）、<code>include/uapi/asm-generic/mman-common.h</code>（<code>PROT_READ</code> / <code>PROT_WRITE</code> / <code>PROT_EXEC</code> / <code>PROT_NONE</code>）；bionic <code>bionic/libc/SYSCALLS.TXT</code>（<code>mprotect</code> / <code>mlock</code> 只是 syscall 封装）；iOS 侧 XNU <code>osfmk/vm/vm_map.c</code>（<code>vm_protect</code>，闭源推断 + XNU 开源可读）。</p>
+<p><strong>权限窗口伪源码</strong>：</p>
+<pre><code class="language-c">void *p = mmap(NULL, len, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
+写解密结果(p, len);
+mprotect(p, len, PROT_NONE);            // 空闲期不可读，dump 抓到 ---p 页
+// —— 使用窗口 ——
+mprotect(p, len, PROT_READ|PROT_EXEC);  // 短暂放开
+  使用/执行(p);
+mprotect(p, len, PROT_NONE);            // 立刻收回
+mlock(p, len);                          // 锁物理页，防回收/压缩换出
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">adb shell cat /proc/&lt;pid&gt;/maps | grep -- '---p'    # 观察 PROT_NONE 映射形态
+adb shell cat /proc/&lt;pid&gt;/smaps | grep -A3 r-xp     # 观察权限窗口与映射属性
+(lldb) br set -n mprotect ; br set -n mlock        # 观察窗口起止的调用序列
+# frida: Process.enumerateRanges('---') 观察权限变化（形态，不写具体条数）
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>移动端无传统 swap（iOS 无交换、Android zram 压缩在内存），<code>mlock</code> 防 swap 的收益有限，真正要防的是内存 dump 与文件缓存路径。</li>
+<li>放开窗口内 dump 仍可抓到，必须配合"窗口极短 + 分片"。</li>
+<li>iOS 普通 App 无 JIT 权限，不能自改代码页，反 dump 更依赖"不落地"策略。</li>
+<li><code>mprotect</code> 权限收紧与 <code>ptrace</code> 反调试、内存扫描检测是三套独立机制，别混答。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「反 dump 用 <code>mprotect</code> 把敏感段（密钥/解密后代码）默认设 <code>PROT_NONE</code>，使用时短暂放开 <code>PROT_READ|PROT_EXEC</code>，用完立刻收回，配合 <code>mlock</code> 锁页；内核侧是 <code>mm/mprotect.c</code> 的 <code>mprotect_fixup</code> 改 VMA 权限，<code>/proc/self/maps</code> 里表现为 <code>---p</code> 映射。但移动端没有传统 swap，<code>mlock</code> 意义有限，dump 风险主要在放开窗口与文件缓存，所以策略是窗口极短 + 分片 + 不落地。」</p>
+</blockquote></div></details>
+<details class="q" id="a3-系统安全服务q16q30"><summary><span class="qt">A.3 系统安全服务（Q16~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q16--checkuidpermission-到-uidpermissionstate-的权限链">A-Q16 · <code>checkUidPermission</code> 到 <code>UidPermissionState</code> 的权限链</h4>
+<p><strong>源码位置</strong>：AOSP <code>frameworks/base/services/core/java/com/android/server/am/ActivityManagerService.java</code>（<code>checkPermission</code>、<code>checkComponentPermission</code>）、<code>frameworks/base/services/core/java/com/android/server/pm/permission/PermissionManagerService.java</code>（<code>checkUidPermission</code>、<code>grantRuntimePermission</code>）、<code>.../pm/permission/UidPermissionState.java</code>、<code>PermissionState.java</code>、<code>UserPermissionState.java</code>、<code>Permission.java</code>、<code>frameworks/base/core/java/android/content/pm/PermissionInfo.java</code>（<code>PROTECTION_*</code>）。</p>
+<p><strong>调用链与持久化结构</strong>（抽象）：</p>
+<pre><code>checkPermission(perm, pid, uid)
+ → ActivityManagerService.checkComponentPermission
+ → PermissionManagerService.checkUidPermission(uid, perm)
+ → UserPermissionState.get(uid) → UidPermissionState
+ → PermissionState{ granted, flags } → PERMISSION_GRANTED / PERMISSION_DENIED
+grantRuntimePermission → 更新 PermissionState → 写
+  /data/system/users/0/runtime-permissions.xml 的
+  &lt;permission name=&quot;...&quot; granted=&quot;true&quot; flags=&quot;...&quot; /&gt;
+安装期：把 manifest 的 &lt;uses-permission&gt; 与已定义的 &lt;permission&gt; 匹配保护级别
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">adb shell dumpsys package &lt;pkg&gt; | sed -n '/runtime permissions/,/^$/p'
+# 观察 granted / flags 的形态
+adb shell cat /data/system/users/0/runtime-permissions.xml    # 观察持久化 XML 结构
+adb shell pm grant &lt;pkg&gt; android.permission.CAMERA
+adb shell dumpsys package &lt;pkg&gt; | grep -A2 CAMERA             # 观察授权后状态变化
+adb shell pm list permissions -g                              # 观察权限定义与保护级别分组
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>自定义权限"先安装者先得"，同名冲突后装者被拒；恶意 App 抢注会打乱 IPC 校验。</li>
+<li><code>PROTECTION_SIGNATURE</code> 由 <code>SigningDetails.checkCapability</code> 判定，不是字符串比对。</li>
+<li>AppOps 是并行层：权限 <code>granted</code> 但 op 可为 <code>IGNORED</code>，两者都要查。</li>
+<li><code>sharedUserId</code> 已废弃；<code>dumpsys</code> 输出格式随 Android 版本变化，不能写死字段位置。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「权限校验入口是 <code>ActivityManagerService.checkPermission</code>，转 <code>PermissionManagerService.checkUidPermission</code>，按 uid 从 <code>UserPermissionState</code> 取 <code>UidPermissionState</code>，里面每个权限是一个 <code>PermissionState{granted, flags}</code>；运行时授予 <code>grantRuntimePermission</code> 会更新它并持久化到 <code>/data/system/users/0/runtime-permissions.xml</code>。自定义权限要先安装者先得，signature 保护级走 <code>SigningDetails.checkCapability</code>，另外别忘了 AppOps 是并行的第二层。」</p>
+</blockquote>
+<h4 id="a-q17--secitemadd-的-xpc-链与-errsecmissingentitlement-错误域">A-Q17 · <code>SecItemAdd</code> 的 XPC 链与 <code>errSecMissingEntitlement</code> 错误域</h4>
+<p><strong>源码位置</strong>：闭源推断——<code>Security.framework</code>（<code>SecItemAdd</code>、<code>SecItemCopyMatching</code>）、<code>securityd</code> XPC、<code>SecurityAgent</code>；开源可读——XNU <code>osfmk/kern/cs_blobs.h</code>（<code>CSSLOT_ENTITLEMENTS</code>，access group 合法性的根源）、<code>bsd/sys/codesign.h</code>；公开逆向资料——<code>keychain-2.db</code> 的 <code>genp</code> / <code>inet</code> / <code>cert</code> 表与 <code>agrp</code> / <code>pdmn</code> 列。整体标注「闭源推断 + 行为验证」，错误码以 <code>SecBase.h</code> 为准。</p>
+<p><strong>调用链与错误路径</strong>（抽象）：</p>
+<pre><code>SecItemAdd(attributes, &amp;result)
+ → 属性序列化：kSecClass → genp/inet/cert 表；kSecAttrAccessGroup → agrp 列
+ → XPC 到 securityd：核 agrp 是否在 entitlement 的 keychain-access-groups 内
+     不匹配 → errSecMissingEntitlement（身份层非法，不是运行时权限拒绝）
+ → 生成条目密钥 → 用 class key 包裹 → 写 data 列
+ → 主键重复 → errSecDuplicateItem
+ → SecAccessControl 编码进条目（认证要求）；iCloud 项走 kSecAttrSynchronizable 管线
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">security add-generic-password -s svc -a acct -w pwd      # 观察成功与重复时的错误文本形态
+security find-generic-password -s svc -w                  # 观察读取路径
+security dump-keychain                                    # 观察条目属性（macOS）
+codesign -d --entitlements :- App | grep -i keychain-access-groups   # 观察 agrp 白名单
+sqlite3 keychain-2.db &quot;select agrp,pdmn from genp;&quot;        # 取证环境观察列形态
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>errSecMissingEntitlement</code> 指向签名/配置层（entitlement 定义 group 合法性），不是锁屏态或运行时权限。</li>
+<li><code>SecAccessControl</code> 的 ACL 编码在条目内部，与 access group 是两套裁决。</li>
+<li><code>kSecAttrSynchronizable</code> 走 iCloud 钥匙串独立同步管线，不经本地 <code>keychain-2.db</code> 裁决。</li>
+<li>模拟器与真机的 <code>securityd</code> 行为不同；iOS 侧无公开符号，内部结构由 <code>.db</code> schema 与行为推断。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>SecItemAdd</code> 把 <code>kSecClass</code> 映射到 <code>keychain-2.db</code> 的 <code>genp</code>/<code>inet</code>/<code>cert</code> 表，经 XPC 交给 <code>securityd</code>；它先核 <code>kSecAttrAccessGroup</code> 是否在 entitlement 的 <code>keychain-access-groups</code> 里，不匹配就报 <code>errSecMissingEntitlement</code>——这个错误域指向身份层而不是运行时态。通过后生成条目密钥、用 class key 包裹写 <code>data</code> 列，重复主键报 <code>errSecDuplicateItem</code>，<code>SecAccessControl</code> 把认证要求编进条目 ACL。」</p>
+</blockquote>
+<h4 id="a-q18--tccdb-的-access-表列与决策流程">A-Q18 · TCC.db 的 <code>access</code> 表列与决策流程</h4>
+<p><strong>源码位置</strong>：闭源推断——<code>tccd</code>、<code>TCC.framework</code>；公开可验证——<code>/private/var/mobile/Library/TCC/TCC.db</code>（用户级）与系统级 TCC.db、<code>tccutil</code>；公开逆向资料的 <code>access</code> 表列（<code>service</code>、<code>client</code>、<code>client_type</code>、<code>auth_value</code>、<code>auth_reason</code>、<code>auth_version</code>、<code>csreq</code>、<code>policy_id</code>、<code>indirect_object_identifier_type/value</code>、<code>flags</code>）与 <code>access_overrides</code> / <code>policies</code> 表。整体标注「闭源推断 + 行为验证」。</p>
+<p><strong>表结构与决策</strong>（列名以本机 <code>.schema</code> 为准）：</p>
+<pre><code class="language-sql">CREATE TABLE access (
+    service TEXT NOT NULL, client TEXT, client_type INTEGER,
+    auth_value INTEGER,      -- kTCCAccess* 枚举：NotDetermined / Denied / Allowed / Limited
+    auth_reason INTEGER, auth_version INTEGER,
+    csreq BLOB,             -- 调用方代码签名要求（designated requirement）
+    policy_id INTEGER,
+    indirect_object_identifier_type INTEGER, indirect_object_identifier_value TEXT,
+    flags INTEGER, ...
+);
+-- 决策：框架 → TCCService XPC → 查 (service, client, csreq)
+--       无记录 / auth_value=NotDetermined → 弹权限代理 → 写库
+--       有记录 → 直接返回 auth_value；override 表管&quot;精确/模糊&quot;&quot;limited photo&quot;
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">sqlite3 ~/Library/Application\ Support/com.apple.TCC/TCC.db '.schema access'
+sqlite3 ... &quot;select service,client,auth_value from access where client like '%YourApp%';&quot;
+# 观察列名与枚举形态（具体整数值以本机为准，不跨版本套用）
+tccutil reset Camera &lt;bundle-id&gt;        # 观察记录被删、下次调用回到弹窗
+log stream --predicate 'process == &quot;tccd&quot;'   # 观察决策日志形态
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>auth_value</code> 是整型枚举，取值集合随系统版本变，以本机 <code>.schema</code> 与 <code>tccd</code> 字符串为准，不能写死数字。</li>
+<li><code>csreq</code> 绑定调用方代码签名要求，重签名后记录失配，会回到未决定态。</li>
+<li><code>limited photo</code> 的按片粒度在 <code>access_overrides</code> / PhotoKit 侧，不是 <code>access</code> 表一个布尔。</li>
+<li>SIP / 沙盒限制对 TCC.db 的直接读写，普通进程改不了系统级库。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「TCC 的决策走 <code>tccd</code> 的 XPC，数据在 TCC.db 的 <code>access</code> 表，列有 <code>service</code>、<code>client</code>、<code>client_type</code>、<code>auth_value</code>、<code>auth_reason</code>、<code>csreq</code>、<code>policy_id</code>、<code>flags</code>；<code>auth_value</code> 存 <code>kTCCAccessNotDetermined/Denied/Allowed/Limited</code> 这类枚举，<code>csreq</code> 是调用方签名要求。无记录或非决定态就弹权限代理再写库；<code>tccutil reset</code> 删记录恢复未决定。limited photo 的细粒度在 <code>access_overrides</code> 与 PhotoKit 侧，是服务端权限模型改造，App 侧 API 跟随。」</p>
+</blockquote>
+<h4 id="a-q19--appopsservicenoteoperation-与-mode_ignored-的返回形态">A-Q19 · <code>AppOpsService.noteOperation</code> 与 MODE_IGNORED 的返回形态</h4>
+<p><strong>源码位置</strong>：AOSP <code>frameworks/base/core/java/android/app/AppOpsManager.java</code>（<code>MODE_ALLOWED</code> / <code>IGNORED</code> / <code>ERRORED</code> / <code>DEFAULT</code> / <code>FOREGROUND</code>、<code>noteOp</code>、<code>startOp</code>、<code>unsafeCheckOpNoRecord</code>）、<code>frameworks/base/services/core/java/com/android/server/appop/AppOpsService.java</code>（<code>checkOperation</code>、<code>noteOperation</code>、<code>startOperation</code>、<code>finishOperation</code>、<code>setMode</code>、<code>Op</code>、<code>UidState</code>、<code>OpEntry</code>）、<code>frameworks/base/services/core/java/com/android/server/pm/permission/PermissionManagerService.java</code>（并行层）。</p>
+<p><strong>模式常量与调用链</strong>（抽象）：</p>
+<pre><code class="language-java">// AppOpsManager.java，以源码常量为准
+MODE_ALLOWED = 0; MODE_IGNORED = 1; MODE_ERRORED = 2;
+MODE_DEFAULT = 3; MODE_FOREGROUND = 4;
+
+// 真实资源访问点
+AppOpsManager.noteOp(op, uid, pkg)
+ → AppOpsService.noteOperation(code, uid, pkg, ...)
+ → UidState.ops[code].mode 判定
+   MODE_IGNORED → 返回该 mode（静默失败形态，不抛异常）
+   MODE_ERRORED → startOp 抛 SecurityException
+   checkOp / unsafeCheckOpNoRecord → 直接返回 mode（后者不记访问历史）
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">adb shell cmd appops set &lt;pkg&gt; CAMERA ignore     # 观察模式写入
+adb shell cmd appops get &lt;pkg&gt;                   # 观察每个 op 的 mode 与最近访问时间
+adb shell dumpsys appops --op CAMERA             # 观察访问记录（&quot;权限使用记录&quot;数据源）
+adb shell cmd appops reset &lt;pkg&gt;                 # 观察恢复 DEFAULT 形态
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>MODE_IGNORED</code> 是系统策略抑制：<code>noteOp</code> 返回模式常量而非抛异常，让 App 走"拿不到数据"的降级路径，代价是排查困难。</li>
+<li>权限 <code>granted</code> 与 op <code>IGNORED</code> 是两层，"权限给了却拿不到数据"要查 AppOps。</li>
+<li><code>MODE_FOREGROUND</code> 要结合 <code>UidState</code> 的前后台态判定，不是静态常量比较。</li>
+<li><code>cmd appops</code> 子命令与 <code>dumpsys</code> 输出随版本变化，以本机 <code>cmd appops help</code> 为准。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「AppOps 的入口是资源访问点调 <code>noteOp</code>/<code>startOp</code>，落到 <code>AppOpsService.noteOperation</code> 查 <code>UidState.ops[code].mode</code>；<code>AppOpsManager</code> 里 <code>MODE_ALLOWED=0 / IGNORED=1 / ERRORED=2 / DEFAULT=3 / FOREGROUND=4</code>。IGNORED 是静默失败——<code>noteOp</code> 返回这个 mode 而不是抛异常，<code>startOp</code> 才抛 <code>SecurityException</code>，<code>unsafeCheckOpNoRecord</code> 只查不记历史。它和 <code>PermissionState.granted</code> 是并行两层，所以排查时要同时看。」</p>
+</blockquote>
+<h4 id="a-q20--checkuidsignatures-与-signingdetailscheckcapability">A-Q20 · <code>checkUidSignatures</code> 与 <code>SigningDetails.checkCapability</code></h4>
+<p><strong>源码位置</strong>：AOSP <code>frameworks/base/services/core/java/com/android/server/pm/PackageManagerService.java</code>（<code>checkUidSignatures</code>、<code>checkSignatures</code>、<code>installPackagesLI</code>）、<code>frameworks/base/core/java/android/content/pm/SigningDetails.java</code>（<code>checkCapability</code>、<code>hasAncestor</code>、<code>signatures</code>、<code>pastSigningCertificates</code>、<code>SignatureSchemeVersion</code>）、<code>frameworks/base/core/java/android/content/pm/Signature.java</code>（<code>toByteArray</code>、<code>hashCode</code>）、<code>frameworks/base/core/java/android/util/apk/ApkSignatureVerifier.java</code>、<code>frameworks/base/services/core/java/com/android/server/pm/permission/PermissionManagerService.java</code>（signature 保护级）。</p>
+<p><strong>签名比对结构</strong>（抽象）：</p>
+<pre><code>安装/更新：SigningDetails.checkCapability(oldDetails, CAPABILITY_MATCH)
+   → SIGNATURE_MATCH / SIGNATURE_NO_MATCH / SIGNATURE_UNKNOWN_PACKAGE ...
+自定义权限的 signature 保护级：
+   if (perm.protectionLevel &amp; PROTECTION_FLAG_SIGNATURE)
+      → checkSignatures(声明方, 调用方) == SIGNATURE_MATCH 才授予
+v3 轮换：pastSigningCertificates + capabilities（证明历史证书链仍可匹配）
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">apksigner verify --verbose --print-certs app.apk    # 观察签名证书与方案（v1/v2/v3）
+adb shell dumpsys package &lt;pkg&gt; | sed -n '/Signatures/,/^$/p'  # 观察签名摘要形态
+adb shell pm install -r app.apk                     # 观察同签名更新校验路径
+grep -n &quot;checkCapability\|pastSigningCertificates&quot; \
+  frameworks/base/core/java/android/content/pm/SigningDetails.java
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>checkSignatures</code> 返回的是"关系"（MATCH / NO_MATCH / UNKNOWN_PACKAGE），不是布尔。</li>
+<li><code>sharedUserId</code> 已废弃，不能拿它解释现在的 UID 共享。</li>
+<li>v3 <code>proof-of-rotation</code> 让 <code>checkSignatures</code> 认历史链，v2 没有该结构。</li>
+<li>签名方案按 minSdk 选择，别把 v1 的 <code>META-INF/*.RSA</code> 与 v2 的 Signing Block 混为一谈。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「安装期由 <code>PackageManagerService</code> 走 <code>ApkSignatureVerifier</code>，运行期 <code>checkUidSignatures</code> / <code>checkSignatures</code> 比两个包的签名关系，底层是 <code>SigningDetails.checkCapability</code>（返回的是 MATCH / NO_MATCH 这类关系，不是布尔），<code>signatures</code> 与 <code>pastSigningCertificates</code> 支撑 v3 的 proof-of-rotation。自定义权限的 signature 保护级就是拿这个比对结果当授权依据，所以它是进程间信任的基石，优于应用层自制 token。」</p>
+</blockquote>
+<h4 id="a-q21--amfi-的-csflags信任缓存与页级校验">A-Q21 · AMFI 的 <code>csflags</code>、信任缓存与页级校验</h4>
+<p><strong>源码位置</strong>：闭源推断——<code>AppleMobileFileIntegrity.kext</code>、<code>amfid</code>、<code>libmis.dylib</code>；开源可读——XNU <code>bsd/sys/codesign.h</code>（<code>CS_VALID</code>、<code>CS_KILLED</code>、<code>CS_GET_TASK_ALLOW</code>、<code>CS_ENTITLEMENTS_VALIDATED</code>、<code>CS_PLATFORM_BINARY</code> 等 <code>csflags</code>）、<code>osfmk/kern/cs_blobs.h</code>（<code>CS_CodeDirectory</code>、<code>CSSLOT_*</code>）、<code>security/mac_policy.h</code>（MAC hook 点）、<code>bsd/kern/kern_proc.c</code>（<code>struct proc</code> 的 <code>p_csflags</code>）。整体标注「闭源推断 + 行为验证」。</p>
+<p><strong>csflags 与校验职责</strong>（按头文件系统抽象）：</p>
+<pre><code>AMFI 在 exec 时给进程 p_csflags 置位：
+  CS_VALID                 签名有效
+  CS_PLATFORM_BINARY       信任缓存里的平台二进制（直通，非&quot;没校验&quot;）
+  CS_GET_TASK_ALLOW        允许 task_for_pid（调试 entitlement）
+  CS_ENTITLEMENTS_VALIDATED
+  CS_KILLED                页级校验失败 → 内核发 SIGKILL
+职责：签名页级校验（配合 vm_fault）、entitlement 裁决、
+      provisioning profile 校验、信任缓存、FairPlay 解密后完整性
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">codesign -dvvv --verbose=4 App.app        # 观察 CodeDirectory / flags / TeamIdentifier
+security cms -D -i embedded.mobileprovision   # 观察 profile 与 entitlement 对照
+log stream --predicate 'process == &quot;amfid&quot;'  # 观察校验拒绝日志形态
+sysctl -a | grep -i amfi                     # 观察 AMFI 相关开关（存在性以系统为准）
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>CS_PLATFORM_BINARY</code>（信任缓存直通）不等同于"没有校验"，是另一条已验证路径。</li>
+<li>越狱需要绕过/利用 AMFI，具体 patch 点闭源推断，行为只能从现象验证。</li>
+<li><code>CS_KILLED</code>（页级失败被杀）与 <code>CS_INVALID</code>（签名无效）是不同位，别混。</li>
+<li>Android 的等价物（SELinux + verifier）root 后可改，iOS AMFI 在内核且信任缓存让"系统内提权"不够，必须内核漏洞。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「AMFI 是代码签名的强制执行者，<code>exec</code> 时给 <code>struct proc</code> 的 <code>p_csflags</code> 置 <code>CS_VALID</code> / <code>CS_PLATFORM_BINARY</code> / <code>CS_ENTITLEMENTS_VALIDATED</code> 等位；运行中 <code>vm_fault</code> 取页与 <code>CS_CodeDirectory</code> 的 <code>nCodeSlots</code> 哈希槽比对，失败置 <code>CS_KILLED</code> 发 SIGKILL。它还管 entitlement 裁决、profile 校验和信任缓存直通。iOS 越狱难度高的根源就在这里：Android 等价物 root 后可改，AMFI 在内核且信任缓存让系统内提权不够，必须内核漏洞。」</p>
+</blockquote>
+<h4 id="a-q22--seapp_contexts-的域分层与-mcs-标签">A-Q22 · <code>seapp_contexts</code> 的域分层与 MCS 标签</h4>
+<p><strong>源码位置</strong>：AOSP <code>system/sepolicy/private/untrusted_app.te</code>、<code>untrusted_app_25.te</code> / <code>untrusted_app_27.te</code> / <code>untrusted_app_29.te</code>（按 targetSdk 分域）、<code>public/domain.te</code>、<code>private/seapp_contexts</code>、<code>private/mac_permissions.xml</code>、<code>system/sepolicy/tools/checkseapp</code>；<code>external/selinux/libsepol/</code>（<code>policydb</code>、<code>sepol_policy_file</code>）、<code>external/selinux/libselinux/src/android/android_platform.c</code>（<code>selinux_android_setcontext</code>）；内核 <code>security/selinux/avc.c</code>（<code>avc_audit</code>、<code>avc_has_perm</code>）。</p>
+<p><strong>域与标签结构</strong>（抽象）：</p>
+<pre><code># seapp_contexts：按 targetSdkVersion 分域 + MCS 类别
+user=_app domain=untrusted_app type=app_data_file levelFrom=all
+user=_app seinfo=platform domain=platform_app type=app_data_file
+# 逐版收紧：untrusted_app_29.te 里大量 neverallow
+neverallow untrusted_app { ... }:file { read write };
+# avc denial 形态（dmesg）：
+# avc: denied { read } ... scontext=u:r:untrusted_app:s0:cNNN tcontext=... tclass=file
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">adb shell getenforce                       # 观察 Enforcing / Permissive
+adb shell dmesg | grep 'avc: denied'       # 观察 denial 的 scontext/tcontext/tclass
+adb shell ls -Z /data/data/&lt;pkg&gt;           # 观察 u:object_r:app_data_file:s0:cNNN 标签
+adb shell id -Z                            # 观察当前进程域（shell 上下文）
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>域名按 targetSdk 逐版收紧（<code>untrusted_app_25/27/29…</code>），不能写死一个域。</li>
+<li><code>levelFrom=all</code> 的 MCS 类别按 uid/appId 生成，是"同类内再隔离"的关键。</li>
+<li><code>setenforce 0</code> 只是临时 Permissive，重启恢复；厂商自定义 sepolicy 会增删规则。</li>
+<li><code>dmesg</code> 在部分设备需 root，观察不到不代表没有 denial。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「App 进程域由 <code>seapp_contexts</code> 的 <code>domain=untrusted_app</code> 按 targetSdk 分版（<code>untrusted_app_25/27/29…</code>），文件类型 <code>app_data_file</code> 靠 <code>levelFrom=all</code> 生成 MCS 类别实现 per-app 隔离；策略编译成 sepolicy 二进制进系统镜像，App 改不了。违规在 <code>dmesg</code> 里是 <code>avc: denied</code> 带 <code>scontext</code>/<code>tcontext</code>/<code>tclass</code>。per-app MCS 比统一 <code>untrusted_app</code> 域强，因为域内互访在 MAC 层也被拒，是 root 前的另一道护栏。」</p>
+</blockquote>
+<h4 id="a-q23--seatbelt-的-mac-hook-点与编译后-profile">A-Q23 · Seatbelt 的 MAC hook 点与编译后 profile</h4>
+<p><strong>源码位置</strong>：开源可读——XNU <code>security/mac_policy.h</code>（<code>struct mac_policy_ops</code>、<code>mpo_vnode_check_open</code>、<code>mpo_file_check_mmap</code> 等 hook 点）、<code>security/mac_base.c</code>、<code>bsd/kern/kern_exec.c</code>（<code>mac_execve</code>）；闭源推断——<code>Sandbox.kext</code>、SBPL profile 编译器（DSL → 内核字节码）、<code>sandbox_init</code> / <code>sandbox_apply</code> / <code>sandbox_check</code> / <code>sandbox-exec -p</code>。整体标注「闭源推断 + 行为验证」。</p>
+<p><strong>MAC 框架与 profile 绑定</strong>（抽象）：</p>
+<pre><code class="language-c">// TrustedBSD MAC 框架：策略模块注册 mac_policy_ops，内核在 hook 点回调
+struct mac_policy_ops {
+    mpo_vnode_check_open_t   *mpo_vnode_check_open;   // 文件打开
+    mpo_file_check_mmap_t    *mpo_file_check_mmap;    // mmap 可执行
+    mpo_proc_check_get_task_t *...;                   // task 端口
+};
+// Seatbelt：SBPL profile 编译成内核内字节码，每次操作本地判定（无查表）
+sandbox_init(profile, flags, &amp;errbuf);    // 进程绑定 profile
+// entitlement 决定 profile 模板参数（如 network-client / file-read*）
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash"># macOS
+sandbox-exec -p '(version 1)(deny default)(allow file-read* (literal &quot;/etc/hosts&quot;))' cat /etc/hosts
+# 观察：allow 列表外的路径返回 operation not permitted
+sandbox-exec -p '(version 1)(deny default)' ls /    # 观察被拒形态
+codesign -d --entitlements :- App | grep -i sandbox  # 观察 entitlement 模板参数
+log stream --predicate 'eventMessage CONTAINS &quot;sandbox&quot;'   # 观察 deny 日志形态
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>iOS 上 profile 由系统按 entitlement 模板下发，App 不能自己 <code>sandbox_init</code>。</li>
+<li>违规可能是静默拒绝（返回错误码）而非崩溃，别把"没崩"当"没拦"。</li>
+<li>SBPL 语法与编译后的字节码不一一对应，源码级 profile 无法从二进制完整还原。</li>
+<li>extension 的 profile 更严（如 widget 无网络），与 App 主进程模板不同。</li>
+</ul>
+<blockquote>
+<p>追问深挖：为什么 profile 编译成内核可执行策略而不是运行时查表？—— 策略内联到内核 hook 点，每次操作本地判定，没有查表开销，也不依赖可被篡改的运行时数据，同时满足性能与不可变。</p>
+<p><strong>面试话术</strong>：「Seatbelt 建立在 TrustedBSD MAC 框架上，XNU 的 <code>security/mac_policy.h</code> 定义 <code>struct mac_policy_ops</code>，<code>mpo_vnode_check_open</code>、<code>mpo_file_check_mmap</code> 这些 hook 点在内核里回调；SBPL 写的 profile 被编译成内核内字节码，进程通过 <code>sandbox_init</code> 绑定，每次操作本地判定。App 沙盒是容器目录 + 允许特定系统路径、拒绝其余；entitlement 决定 profile 模板参数。iOS 上模板由系统下发，App 自己不能调 <code>sandbox_init</code>。」</p>
+</blockquote>
+<h4 id="a-q24--jni-层自检的-getmethodid-链与-procself-扫描">A-Q24 · JNI 层自检的 <code>GetMethodID</code> 链与 <code>/proc/self</code> 扫描</h4>
+<p><strong>源码位置</strong>：AOSP <code>art/runtime/jni/jni_internal.cc</code>（<code>JNIEnvExt</code>、<code>FindClass</code>、<code>GetMethodID</code>、<code>CallObjectMethod</code>）、<code>art/runtime/jni/jni_env_ext.h</code>、<code>art/runtime/reflection.cc</code>；内核 <code>fs/proc/task_mmu.c</code>（<code>/proc/self/maps</code>）、<code>fs/proc/array.c</code>（<code>/proc/self/status</code> 的 <code>TracerPid</code>）、<code>kernel/ptrace.c</code>；<code>frameworks/base/core/java/android/content/pm/Signature.java</code>（<code>toByteArray</code>）；工具 <code>readelf</code> / <code>llvm-objdump</code> / <code>objdump</code>。</p>
+<p><strong>native 自检伪源码</strong>（抽象）：</p>
+<pre><code class="language-cpp">// ① 签名自检：native 自己走 JNI 反射，绕过 Java 层 Xposed hook
+jclass ctx = env-&gt;FindClass(&quot;android/content/Context&quot;);
+jmethodID getPM = env-&gt;GetMethodID(ctx, &quot;getPackageManager&quot;,
+                                   &quot;()Landroid/content/pm/PackageManager;&quot;);
+// → getPackageInfo(..., GET_SIGNING_CERTIFICATES) → signingInfo.getApkContentsSigners()
+// → Signature.toByteArray → 与 native 内置哈希比对（结果加密上报，Java 层不可见）
+
+// ② 反调试：读 /proc/self/status 的 TracerPid；ptrace(PTRACE_TRACEME) 占位
+// ③ 完整性：读自身 so 的 .text 映射，与预存 CRC 比对
+// ④ 环境：/proc/self/maps 扫 frida-gadget / xposed / substrate 等异常 so
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">adb shell cat /proc/&lt;pid&gt;/maps | grep -Ei 'frida|gadget|xposed|substrate'  # 观察异常映射
+adb shell cat /proc/&lt;pid&gt;/status | grep TracerPid                          # 观察是否被 ptrace
+readelf -S libnative.so | grep -A1 .text                                   # 观察段偏移/大小
+adb shell am start -D -n &lt;pkg&gt;/&lt;activity&gt;                                  # 观察调试态检测路径
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>Java 层 hook（Xposed）对 native 无效，但 native 一样可被 Frida inline hook，只是工具链升级（经济性对抗）。</li>
+<li><code>GET_SIGNING_CERTIFICATES</code> 是新 API，旧代码用 <code>GET_SIGNATURES</code>；按 minSdk 选，别混。</li>
+<li><code>/proc/self/maps</code> 本身可被 hook 过滤，扫描结果不是可信证据。</li>
+<li>检测逻辑与结果上报要一起保护，只做检测不保护通信等于把判定结果暴露给攻击者。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「native 自检用 <code>art/runtime/jni/jni_internal.cc</code> 的 <code>FindClass</code> / <code>GetMethodID</code> 自己反射取 <code>getPackageManager</code> → <code>getPackageInfo(GET_SIGNING_CERTIFICATES)</code> → <code>Signature.toByteArray</code>，和 native 内置哈希比对，绕过 Java 层 hook；反调试读 <code>/proc/self/status</code> 的 <code>TracerPid</code> 和 <code>ptrace</code>；完整性读自身 so 的 <code>.text</code> 段 CRC；环境扫 <code>/proc/self/maps</code> 找 frida-gadget 之类异常 so。但检测下沉 native 只是升级成本，native 同样可被 inline hook。」</p>
+</blockquote>
+<h4 id="a-q25--sct-的三个传递渠道与-ctverifyresult">A-Q25 · SCT 的三个传递渠道与 <code>CTVerifyResult</code></h4>
+<p><strong>源码位置</strong>：Chromium <code>net/cert/cert_verify_proc.cc</code>（<code>Verify</code> 里触发 CT 校验）、<code>net/cert/ct_verifier.h</code>、<code>net/cert/multi_log_ct_verifier.cc</code>、<code>net/cert/signed_certificate_timestamp.h</code>（<code>SignedCertificateTimestamp::Status</code>）、<code>net/cert/ct_verify_result.h</code>（<code>CTVerifyResult::verified_scts</code>）、<code>net/cert/ct_policy_enforcer.cc</code>、<code>net/cert/ct_objects_extractor.cc</code>、<code>net/cert/sct_status_flags.h</code>；OpenSSL <code>crypto/ct/ct_sct.c</code>（<code>SCT</code> 结构与 <code>SCT_get_*</code> 访问器）、<code>include/openssl/ct.h</code>；BoringSSL 握手侧扩展传递，部分标注「闭源推断 + 行为验证」。</p>
+<p><strong>SCT 结构与校验链</strong>（抽象）：</p>
+<pre><code>SCT 三个来源：① X.509 扩展 ② TLS 的 signed_certificate_timestamp extension
+              ③ OCSP stapling
+struct SignedCertificateTimestamp {
+    version, log_id(日志公钥 SHA256), timestamp, extensions,
+    signature(DigitallySigned: hash/sig alg + bytes), Status;
+};
+// 校验：CTLogVerifier 用日志公钥验签 → CTVerifyResult.verified_scts
+//       CTPolicyEnforcer 检查 SCT 数量 / 日志多样性 / 新鲜度
+//       pinning 与之互补：CT 防&quot;CA 误签发&quot;（生态公开监督），pinning 防已知链内攻击
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">openssl s_client -connect host:443 -servername host -tlsextdebug &lt;/dev/null 2&gt;&amp;1 \
+  | grep -i sct
+# 观察 TLS extension 中是否出现 signed_certificate_timestamp
+openssl x509 -in cert.pem -noout -text | grep -A3 'SCT'
+# 观察证书内嵌 SCT 扩展的形态（不写具体 OID 数字）
+grep -n &quot;verified_scts\|CTPolicyEnforcer&quot; net/cert/ct_verify_result.h
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>私有 PKI / 自建 CA 不进公开日志，CT 不适用（内网例外）。</li>
+<li>Expect-CT 已被 Chrome 弃用，改为默认 CT 强制，别照旧文档答。</li>
+<li>SCT 校验失败在部分客户端是软失败（记录而非硬拒），策略强度看实现。</li>
+<li>iOS/macOS 的 CT 策略由系统闭源实现，标注「闭源推断 + 行为验证」。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「CT 要求证书带 SCT（Signed Certificate Timestamp），三个传递渠道是 X.509 扩展、TLS 的 <code>signed_certificate_timestamp</code> extension、OCSP stapling；Chromium 在 <code>net/cert/cert_verify_proc.cc</code> 触发，<code>multi_log_ct_verifier.cc</code> 用日志公钥验签，写进 <code>CTVerifyResult.verified_scts</code>，再由 <code>CTPolicyEnforcer</code> 查数量/多样性/新鲜度。OpenSSL 侧对应 <code>crypto/ct/ct_sct.c</code> 的 <code>SCT</code> 结构。CT 是生态级公开监督防 CA 误签，pinning 是单 App 加固，保护面不同，私有 PKI 不走 CT。」</p>
+</blockquote>
+<h4 id="a-q26--keyprotection-的-auth-bound-参数与-operation-handle-绑定">A-Q26 · <code>KeyProtection</code> 的 auth-bound 参数与 operation handle 绑定</h4>
+<p><strong>源码位置</strong>：AOSP <code>frameworks/base/keystore/java/android/security/keystore/KeyProtection.java</code>（<code>setUserAuthenticationRequired</code>、<code>setUserAuthenticationParameters</code>、<code>setInvalidatedByBiometricEnrollment</code>）、<code>AndroidKeyStoreSpi.java</code>（<code>engineInit</code>）、<code>AndroidKeyStoreKeyGeneratorSpi.java</code>（<code>engineGenerateKey</code> → <code>KeyStore2.generateKey</code>）、<code>frameworks/base/core/java/android/hardware/biometrics/BiometricPrompt.java</code>（<code>CryptoObject</code>）；HAL <code>hardware/interfaces/security/keymint/aidl/.../Tag.aidl</code>（<code>USER_SECURE_ID</code>、<code>USER_AUTH_TYPE</code>、<code>AUTH_TIMEOUT</code>）、<code>KeyParameter.aidl</code>、<code>HardwareAuthToken.aidl</code>。</p>
+<p><strong>参数编码与认证绑定</strong>（抽象）：</p>
+<pre><code>生成时把认证要求编进 KeyParameter[] 送进 KeyMint TA：
+  Tag.USER_SECURE_ID        secureId
+  Tag.USER_AUTH_TYPE        HW_AUTH_BIOMETRIC_STRONG | HW_AUTH_PASSWORD
+  Tag.AUTH_TIMEOUT          timeoutSeconds（0 表示每次操作都需认证）
+使用：BiometricPrompt.authenticate(new CryptoObject(cipher))
+  → Gatekeeper / 生物 TA 签 HardwareAuthToken
+  → IKeyMintOperation.update / finish 带 token，TA 内验签 + 挑战匹配
+  → 无有效 token → 框架抛 UserNotAuthenticatedException
+失效：setInvalidatedByBiometricEnrollment → 指纹集变更时 TA 内标记密钥失效
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">adb shell dumpsys -l | grep -Ei 'biometric|keystore|gatekeeper'  # 观察服务名（存在性以设备为准）
+adb logcat -s AndroidKeyStore BiometricPrompt keystore2           # 观察认证绑定异常分支
+grep -n &quot;AUTH_TIMEOUT\|USER_AUTH_TYPE&quot; \
+  hardware/interfaces/security/keymint/aidl/android/hardware/security/keymint/Tag.aidl
+# 代码侧：Cipher.init 观察 UserNotAuthenticatedException 的抛出时机（不写实测数字）
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>AUTH_TIMEOUT = 0</code> 等价于"每次操作都需认证"；<code>setUserAuthenticationValidityDurationSeconds</code> 已弃用，改用 <code>setUserAuthenticationParameters</code>。</li>
+<li><code>setInvalidatedByBiometricEnrollment</code> 只在 <code>BIOMETRIC_STRONG</code> 且密钥 auth-bound 时生效。</li>
+<li>Token 绑定的是 operation handle（一次 <code>Cipher</code> 初始化），不是全局解锁窗口，这是与 iOS <code>LAContext</code> 模式的核心差异。</li>
+<li>TA 内部的验签与授权判定闭源，标注「闭源推断 + 行为验证」。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>KeyProtection</code> 的认证绑定是在生成密钥时把 <code>Tag.USER_SECURE_ID</code>、<code>Tag.USER_AUTH_TYPE</code>、<code>Tag.AUTH_TIMEOUT</code> 编进 <code>KeyParameter[]</code> 送进 KeyMint TA；使用时 <code>BiometricPrompt.authenticate(CryptoObject)</code> 让 Gatekeeper/生物 TA 签 <code>HardwareAuthToken</code>，<code>IKeyMintOperation</code> 带 token 由 TA 内验签并匹配 challenge，无有效 token 框架抛 <code>UserNotAuthenticatedException</code>。Token 绑定 operation handle 而非全局解锁，所以授权精确到一次 <code>Cipher.init</code>，这比 iOS <code>LAContext</code> 的窗口模式更细。」</p>
+</blockquote>
+<h4 id="a-q27--devicecheck-的-token-与服务端两位-bit-结构">A-Q27 · DeviceCheck 的 token 与服务端两位 bit 结构</h4>
+<p><strong>源码位置</strong>：闭源推断——<code>DeviceCheck.framework</code> 的 <code>DCDevice.generateToken</code>、SEP 参与、<code>DCAppAttestService.h</code>（App Attest，另一套 API）、Apple 服务端（<code>api.devicecheck.apple.com</code> 的 <code>/v1/query_two_bits</code>、<code>/v1/update_two_bits</code>）与 ES256 JWT（p8 密钥）；对照 Play Integrity <code>com.google.android.play.core.integrity.IntegrityManager</code>（AOSP 无源码）。整体标注「闭源推断 + 行为验证」。</p>
+<p><strong>客户端→服务端结构</strong>（抽象）：</p>
+<pre><code>客户端：DCDevice.currentDevice.generateToken(completion:)   // 返回 NSData token（SEP 参与）
+服务端：POST /v1/query_two_bits
+  header: Authorization: Bearer &lt;ES256 JWT(teamId, keyId, p8)&gt;
+  body:   { device_token, transaction_id, timestamp }
+  响应：  bit0 / bit1 + last_update_time（两位 = 四种状态，如&quot;见过/标记滥用&quot;）
+更新：   POST /v1/update_two_bits 写 bit0 / bit1
+语义：   bit 存 Apple 侧，卸载重装不变；全设备粒度，不能区分同设备多用户
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash"># 客户端：打印 generateToken 返回的 data.length，观察是否非空与长度形态（不写实测数值）
+# 服务端（占位符，不写实测响应）：
+curl -i -X POST https://api.devicecheck.apple.com/v1/query_two_bits \
+  -H 'Authorization: Bearer &lt;ES256-JWT&gt;' \
+  -d '{&quot;device_token&quot;:&quot;&lt;base64&gt;&quot;,&quot;transaction_id&quot;:&quot;&lt;uuid&gt;&quot;,&quot;timestamp&quot;:&lt;ms&gt;}'
+# 观察：HTTP 状态码与 JSON 里 bit0/bit1 字段的形态
+security cms -D -i embedded.mobileprovision | grep -i devicecheck  # 观察 entitlement 关联形态
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>状态存 Apple 侧，客户端/自家服务端存储随卸载重装消失（作弊者重置成本为零）。</li>
+<li>全设备粒度，不可区分同设备多用户；官方未公开频控的具体限值，别编数字。</li>
+<li>模拟器不支持 <code>DCDevice.generateToken</code>；开发环境与生产环境的 API 端点不同。</li>
+<li>App Attest 与 DeviceCheck 是两套 API，别把 <code>generateAssertion</code> 混进 DeviceCheck 回答。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「DeviceCheck 客户端用 <code>DCDevice.generateToken</code> 生成 SEP 参与的设备 token，服务端用 p8 密钥签 ES256 JWT 调 Apple 的 <code>/v1/query_two_bits</code> 与 <code>/v1/update_two_bits</code>，读写两位 bit（四种状态）+ 回读时间戳。关键设计是 bit 存在 Apple 侧、设备级且不可被 App 重置，卸载重装不变——把"反重置"外包给平台，这是唯一可靠的反重置锚点。局限是全设备粒度、不区分多用户，且官方未公开频控具体数字。」</p>
+</blockquote>
+<h4 id="a-q28--proguard--r8-的可达性入口与-mappingusage-产物">A-Q28 · ProGuard / R8 的可达性入口与 mapping/usage 产物</h4>
+<p><strong>源码位置</strong>：ProGuard（Guardsquare/proguard）<code>proguard/src/proguard/shrink/Shrinker.java</code>、<code>proguard/src/proguard/optimize/Optimizer.java</code>、<code>proguard/src/proguard/obfuscate/Obfuscator.java</code>、<code>proguard/src/proguard/Configuration.java</code>（<code>-keep</code> / <code>assumenosideeffects</code> / <code>adaptclassstrings</code>）；R8 <code>r8/src/main/java/com/android/tools/r8/R8.java</code>、<code>r8/src/main/java/com/android/tools/r8/shaking/Enqueuer.java</code>、<code>r8/src/main/java/com/android/tools/r8/shaking/RootSetUtils.java</code>、<code>r8/src/main/java/com/android/tools/r8/shaking/ProguardConfiguration.java</code>、<code>r8/src/main/java/com/android/tools/r8/shaking/TreePruner.java</code>。</p>
+<p><strong>可达性分析结构</strong>（抽象）：</p>
+<pre><code>roots（RootSetUtils 汇总）= -keep 规则匹配的类/成员
+   + AndroidManifest 声明的四大组件（R8 从 manifest 解析）
+   + 反射 / JNI / 资源 / 序列化 / Parcelable 等隐式引用（需 -keep 显式补）
+Enqueuer.enqueue(roots) → 沿成员引用、虚调用遍历 → 标记存活
+TreePruner   → 删除未标记的类/成员（shrinking）
+Optimizer    → 内联、去虚化、常量传播（optimization）
+Obfuscator   → 重命名 + 生成 mapping.txt / seeds.txt / usage.txt
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">./gradlew :app:assembleRelease --info | grep -i r8        # 观察 R8 任务执行
+cat app/build/outputs/mapping/release/seeds.txt            # 观察被 keep 的入口
+cat app/build/outputs/mapping/release/usage.txt            # 观察被删除的类/成员
+cat app/build/outputs/mapping/release/mapping.txt          # 观察 原名 -&gt; 短名 映射
+java -jar proguard.jar @proguard.pro -printseeds seeds.txt -printusage usage.txt
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>Class.forName</code> / <code>NSSelectorFromString</code> 这类字符串目标静态不可见 → 被删/改名，运行时崩溃。</li>
+<li><code>-assumenosideeffects</code> 剥日志会改变控制流，对有副作用的表达式不能乱用。</li>
+<li><code>-adaptclassstrings</code> 只修字符串常量里的类名，不修拼接出来的类名。</li>
+<li><code>mapping.txt</code> 与 APK 一一对应，丢了就无法还原混淆后的崩溃堆栈。</li>
+</ul>
+<blockquote>
+<p>追问深挖：为什么 keep 规则是从可达性模型推出来的？—— keep 的作用是把"运行时动态可达"的元素标注为"静态可达"（分析器入口）；理解这一点就能推导任何反射场景需要什么规则，而不是背规则。</p>
+<p><strong>面试话术</strong>：「ProGuard / R8 的 shrinking 本质是可达性分析：<code>RootSetUtils</code> 汇总 <code>-keep</code> 规则、Manifest 四大组件、反射/JNI/序列化的隐式引用作为 roots，<code>Enqueuer.enqueue</code> 沿引用遍历标记存活，<code>TreePruner</code> 删未标记的，再 <code>Optimizer</code> 做内联/去虚化/常量传播，最后 <code>Obfuscator</code> 重命名并产出 <code>mapping.txt</code>、<code>seeds.txt</code>、<code>usage.txt</code>。反射目标静态不可见就是被删的根因，所以 keep 规则是从可达性模型推出来的，不是背出来的。」</p>
+</blockquote>
+<h4 id="a-q29--objc-混淆的-__objc_selrefs-重定位与-method_t-改写">A-Q29 · ObjC 混淆的 <code>__objc_selrefs</code> 重定位与 <code>method_t</code> 改写</h4>
+<p><strong>源码位置</strong>：<code>objc4/runtime/objc-runtime-new.h</code>（<code>class_rw_t</code>、<code>class_ro_t</code>、<code>method_list_t</code>、<code>method_t::big</code> 的 <code>name/types/imp</code>）、<code>objc4/runtime/objc-private.h</code>、<code>objc4/runtime/objc-file.mm</code>（<code>_read_images</code> 处理 <code>__objc_classlist</code>）、<code>objc4/runtime/objc-runtime.mm</code>（<code>sel_registerName</code>、<code>objc_getClass</code>、<code>class_replaceMethod</code>）、<code>objc4/runtime/objc-typeencoding.mm</code>；Mach-O section <code>__objc_methname</code>、<code>__objc_selrefs</code>、<code>__objc_classname</code>、<code>__objc_const</code>、<code>__objc_classlist</code>。</p>
+<p><strong>二进制改写结构</strong>（抽象）：</p>
+<pre><code>method_t::big = { SEL name; const char *types; IMP imp; }
+__objc_selrefs : 指针表，每项指向 __objc_methname 里的 SEL 字符串
+改名必须同步：
+  ① __objc_methname 里的选择器字符串
+  ② __objc_selrefs / __objc_const 里的指针与重定位
+  ③ property 元数据、protocol 方法名、xib/storyboard 的 target-action 字符串
+  ④ KVC/KVO key path、__objc_classlist 里的类名引用
+二进制重写：替换字符串表 + 修正重定位 + 重算 LC_CODE_SIGNATURE 页哈希（否则 AMFI 拒）
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">otool -oV App | grep -A6 method_list_t        # 观察 name / types / imp 三列
+otool -s __TEXT __objc_methname App | head     # 观察选择器字符串表
+nm -nm App | grep -i objc_classlist            # 观察类列表符号
+strings App | grep -E '^set[A-Z]|^initWith'     # 观察可识别方法名（混淆前后对比形态）
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>NSSelectorFromString("method" + dynamic)</code> 的结果只有运行时知道，静态改名无法跟踪，是完备性上限。</li>
+<li><code>objc_getClass("...")</code> / <code>NSClassFromString</code> 的字符串参数遗漏 → 运行时 nil。</li>
+<li>重签名必须重算 <code>CS_CodeDirectory</code> 的页哈希，否则 <code>CS_KILLED</code> 拒运行。</li>
+<li>Swift 的 metadata / <code>class_rw_t</code> 结构不同，不能照搬 ObjC 的字符串表方案。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「ObjC 混淆的对象是 <code>objc4</code> 的 <code>class_rw_t</code> 方法列表：<code>method_t::big</code> 的 <code>name/types/imp</code>，以及 Mach-O 的 <code>__objc_methname</code> / <code>__objc_selrefs</code> / <code>__objc_classname</code> / <code>__objc_classlist</code> section。改名要同步改 SEL 字符串、<code>__objc_selrefs</code> 的指针表项、property/protocol 元数据、xib 的 target-action 和 KVC 路径，最后重算 <code>LC_CODE_SIGNATURE</code> 的页哈希。<code>NSSelectorFromString</code> 拼接出来的选择器静态不可见，是完备性上限，只能靠扫描常见模式 + 排除清单 + 测试覆盖兜底。」</p>
+</blockquote>
+<h4 id="a-q30--信任根对照avb-vbmeta-结构链与-ios-闭源链">A-Q30 · 信任根对照：AVB <code>vbmeta</code> 结构链与 iOS 闭源链</h4>
+<p><strong>源码位置</strong>：Android 开源可读——<code>external/avb/libavb/avb_vbmeta_image.h</code>（<code>AvbVBMetaImageHeader</code>、<code>AVB_MAGIC</code>、<code>AVB_VBMETA_IMAGE_HEADER_MAGIC</code>）、<code>external/avb/libavb/avb_slot_verify.c</code>（<code>avb_slot_verify</code>、<code>AvbSlotVerifyResult</code>）、<code>external/avb/libavb/avb_chain_partition_descriptor.c</code>、<code>avb_hash_descriptor.c</code>、<code>external/avb/libavb/avb_footer.h</code>（<code>AVB_FOOTER_MAGIC</code>）、<code>external/avb/libavb/avb_ops.h</code>（<code>AvbOps::validate_vbmeta_public_key</code>）；iOS 闭源推断——BootROM、iBoot、LLB、SEP、信任缓存、<code>AppleMobileFileIntegrity</code>，XNU <code>osfmk/kern/cs_blobs.h</code> 可读。整体标注「闭源推断 + 行为验证」。</p>
+<p><strong>vbmeta 头与两条链</strong>（抽象）：</p>
+<pre><code class="language-c">struct AvbVBMetaImageHeader {
+    uint8_t  magic[4];              // &quot;AVB0&quot;
+    uint32_t required_libavb_version_major, required_libavb_version_minor;
+    uint64_t authentication_data_block_size, auxiliary_data_block_size;
+    uint32_t algorithm_type;
+    uint64_t hash_offset, hash_size;
+    uint64_t public_key_offset, public_key_size;      // 验签公钥
+    uint64_t descriptors_offset, descriptors_size;   // Hash/Hashtree/ChainPartition 描述符
+    uint64_t rollback_index; uint32_t rollback_index_location, flags;
+};
+// Android：BootROM(固化公钥) → 验 vbmeta → 描述符链 → system/vendor → dm-verity
+// iOS：BootROM → iBoot → kernel → AMFI（信任缓存里平台二进制直通），SEP 独立链
+// 远程延伸：attestation 把本地信任根背书到服务端（App Attest / Play Integrity）
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">adb shell ls -l /dev/block/by-name/ | grep vbmeta   # 观察 vbmeta 分区（存在性以设备为准）
+fastboot getvar unlocked                            # 观察 bootloader 锁态
+avbtool info_image --image vbmeta.img               # 观察 Header 与描述符形态
+grep -n &quot;AVB_SLOT_VERIFY_RESULT_OK\|rollback_index&quot; \
+  external/avb/libavb/avb_slot_verify.c
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>解锁 bootloader 后 AVB 允许刷未签名镜像 → 本地信任根失效，只剩远程 attestation 的降级标注。</li>
+<li><code>rollback_index</code> 防回滚依赖 RPMB / 安全存储，厂商实现闭源推断。</li>
+<li>iOS 信任链不可解锁（<code>CS_PLATFORM_BINARY</code> 直通），Android 可解锁（开发者自由 vs 安全降级）。</li>
+<li><code>MEETS_BASIC_INTEGRITY</code> / <code>MEETS_STRONG_INTEGRITY</code> 等判定常量以 Play Integrity 文档为准，别写死。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「Android 的 verified boot 在 <code>external/avb/libavb/avb_slot_verify.c</code> 的 <code>avb_slot_verify</code>，读 vbmeta 分区的 <code>AvbVBMetaImageHeader</code>（magic <code>AVB0</code>、<code>public_key_*</code>、<code>descriptors_*</code>、<code>rollback_index</code>），由 <code>AvbOps::validate_vbmeta_public_key</code> 校验签名，再沿 Hash/Hashtree/ChainPartition 描述符链验到 system/vendor 并接 dm-verity。iOS 是 BootROM → iBoot → kernel → AMFI 加 SEP 独立链，且不可解锁。解锁 bootloader 等于允许跳过 AVB 校验，本地信任根失效，只能靠远程 attestation 的降级标注——这是两者安全模型的根节点差异。」</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-b--补充源码题-20-道换问法专项"></a>附录 B · 补充源码题 20 道（换问法专项）</h2>
+<div class="md"><blockquote>
+<p>正文 30 题练"讲清一条路径"，这 20 题练"被追问一句还能接住"：反向问、对比问、数字问、字段名问。<br>
+每题固定三段：答（结论）/ 源码（文件 + 符号）/ 边界（什么时候不成立）；不与正文主题目重复。</p>
+</blockquote></div>
+<details class="q" id="b-q01-v2-signing-block-的-magic-有多长放在哪里"><summary><span class="qt">B-Q01. v2 Signing Block 的 magic 有多长、放在哪里？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>"APK Sig Block 42"</code> 是 16 字节，位于 APK Signing Block 的<strong>尾部</strong>（紧跟第二份 8 字节 size 之后），块首还有一份相同的 8 字节 size；整个 Signing Block 夹在 ZIP 条目区与 Central Directory 之间，EOCD 的 CD offset 指向 CD 而不是 Signing Block。<br>
+<strong>源码</strong>：<code>ApkSigningBlockUtils.java</code> 的 <code>APK_SIG_BLOCK_MAGIC</code>（实现里拆成 <code>APK_SIG_BLOCK_MAGIC_HI</code> / <code>APK_SIG_BLOCK_MAGIC_LO</code> 两个 long 比对）、<code>findSignature</code>；<code>ZipUtils.java</code> 的 <code>findZipEndOfCentralDirectoryRecord</code>。<br>
+<strong>边界</strong>：magic 是"尾部回退锚点"，<code>findSignature</code> 先从 EOCD 取 CD offset 再往前定位；各 Android 版本 magic 相同，但块内 ID-value 集合不同（v2 / v3 / v3.1 / verity padding / source stamp 可并存）。</p></div></details>
+<details class="q" id="b-q02-codedirectory-的特殊槽编号到底指什么"><summary><span class="qt">B-Q02. CodeDirectory 的&quot;特殊槽&quot;编号到底指什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：特殊槽是 CodeDirectory 哈希表里 <code>nSpecialSlots</code> 个<strong>负索引</strong>槽，从 -1 向下：-1 Info.plist、-2 内部 requirements、-3 CodeResources（资源封套）、-4 application-specific、-5 entitlements、-7 DER entitlements；正索引 0 起才是 <code>nCodeSlots</code> 个代码页哈希。<br>
+<strong>源码</strong>：XNU <code>osfmk/kern/cs_blobs.h</code> 的 <code>CS_CodeDirectory::{nSpecialSlots, nCodeSlots, hashOffset}</code> 与 <code>CSSLOT_INFOSLOT=1</code> 等 index type；<code>codesign -dvvv</code> 可看形态。<br>
+<strong>边界</strong>：SuperBlob 的 <code>CSSLOT_*</code>（正 1~5、<code>0x10000</code>）与哈希表的负索引槽是<strong>两处不同结构</strong>，别混；<code>-6</code> 及更低槽随版本扩展，以头文件为准。</p></div></details>
+<details class="q" id="b-q03-eocd-的-cd-offset-字段为什么被排除"><summary><span class="qt">B-Q03. EOCD 的 CD offset 字段为什么&quot;被排除&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：准确说是"改写后参与摘要"而非排除。EOCD 里 <code>ZIP_EOCD_CENTRAL_DIR_OFFSET_FIELD_OFFSET</code>（16）处的 4 字节记录 Central Directory 偏移，插入 Signing Block 后该偏移变化；若照原值摘要，摘要内容里含一个指向被摘要数据块的字段，形成循环依赖。协议在算第三段摘要前把该字段临时写成 Signing Block 的偏移。<br>
+<strong>源码</strong>：<code>ApkSigningBlockUtils.java</code> 的 <code>computeContentDigestsPer1MbChunk</code> / <code>setUnsignedInt32LittleEndian</code>；<code>ZipUtils.java</code> 的 <code>ZIP_EOCD_CENTRAL_DIR_OFFSET_FIELD_OFFSET</code>。<br>
+<strong>边界</strong>：只有这一个字段被特殊处理，EOCD 其余字节照常摘要；v1 签名验的是 ZIP 条目内容而非整包布局，没有这个耦合问题。</p></div></details>
+<details class="q" id="b-q04-ssl_ctx_set_verify-回调的返回值是什么语义"><summary><span class="qt">B-Q04. SSL_CTX_set_verify 回调的返回值是什么语义？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：回调签名 <code>int verify_callback(int ok, X509_STORE_CTX *ctx)</code>；返回 1 = 接受并继续握手，返回 0 = 拒绝、握手以证书校验失败终止。入参 <code>ok</code> 是系统 <code>X509_verify_cert</code> 的前置结果，回调可以覆盖它（pinning 就在这里比对 SPKI 后决定返回 0/1），最终错误码落在 <code>SSL_get_verify_result</code>。<br>
+<strong>源码</strong>：BoringSSL <code>ssl/ssl_lib.cc</code> 的 <code>SSL_CTX_set_verify</code> / <code>SSL_get_verify_result</code>、<code>ssl/ssl_cert.cc</code> 的 <code>ssl_verify_cert_chain</code>；OpenSSL <code>crypto/x509/x509_vfy.c</code> 的 <code>X509_verify_cert</code>。<br>
+<strong>边界</strong>：<code>SSL_VERIFY_PEER</code> / <code>SSL_VERIFY_FAIL_IF_NO_PEER_CERT</code> 决定是否回调；返回 0 是终止而不是"降级继续"；会话复用 / 0-RTT 可能不触发该回调。</p></div></details>
+<details class="q" id="b-q05-keymint-hal-的-aidl-接口名叫什么"><summary><span class="qt">B-Q05. KeyMint HAL 的 AIDL 接口名叫什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：主接口 <code>android.hardware.security.keymint.IKeyMintDevice</code>，配套 <code>IKeyMintOperation</code>（<code>begin</code> 返回的对象）、<code>IRemotelyProvisionedComponent</code>、<code>ISecureClock</code>、<code>ISharedSecret</code>；<code>generateKey</code> / <code>importKey</code> / <code>begin</code> / <code>getHardwareInfo</code> / <code>deviceLocked</code> 都在 <code>IKeyMintDevice</code> 上。<br>
+<strong>源码</strong>：<code>hardware/interfaces/security/keymint/aidl/android/hardware/security/keymint/</code> 下的 <code>IKeyMintDevice.aidl</code>、<code>IKeyMintOperation.aidl</code>、<code>KeyParameter.aidl</code>、<code>Tag.aidl</code>、<code>HardwareAuthToken.aidl</code>。<br>
+<strong>边界</strong>：旧 keymaster 是 HIDL <code>android.hardware.keymaster@4.x::IKeymasterDevice</code>，接口体系不同别混；AIDL 是 stable interface，version 冻结后不能随意加方法。</p></div></details>
+<details class="q" id="b-q06-hardwareauthtoken-有哪些字段"><summary><span class="qt">B-Q06. HardwareAuthToken 有哪些字段？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>challenge</code>、<code>userId</code>、<code>authenticatorId</code>、<code>authenticatorType</code>（<code>HardwareAuthenticatorType</code>，如 PASSWORD / BIOMETRIC_STRONG）、<code>timestamp</code>（<code>Timestamp.milliSeconds</code>）、<code>mac</code>（TA 内 HMAC）；旧 <code>hw_auth_token_t</code> 对应 <code>challenge/user_id/authenticator_id/authenticator_type/timestamp/hmac</code>。Token 由 Gatekeeper / 生物 TA 签发，KeyMint TA 验签并对 challenge。<br>
+<strong>源码</strong>：<code>hardware/interfaces/security/keymint/aidl/.../HardwareAuthToken.aidl</code>、<code>hardware/libhardware/include/hardware/hw_auth_token.h</code>。<br>
+<strong>边界</strong>：AIDL 版是驼峰命名且 <code>authenticatorType</code> 为枚举类型，<code>hw_auth_token_t</code> 是 <code>__attribute__((packed))</code> C 结构；两套字段名/类型不能混用。</p></div></details>
+<details class="q" id="b-q07-tcc-access-表的-auth_value-是什么枚举"><summary><span class="qt">B-Q07. TCC access 表的 auth_value 是什么枚举？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>auth_value</code> 是整型枚举，公开符号名为 <code>kTCCAccessNotDetermined</code> / <code>kTCCAccessDenied</code> / <code>kTCCAccessAllowed</code> / <code>kTCCAccessLimited</code>（还有 <code>kTCCAccessUnknown</code> 等变体），对应未决定 / 拒绝 / 允许 / 受限（limited photo）；无记录或 NotDetermined 才弹窗，<code>tccutil reset</code> 删记录回到该态。<br>
+<strong>源码</strong>：<code>tccd</code> / <code>TCC.framework</code> 的字符串常量（闭源推断）、本机 <code>TCC.db</code> 的 <code>access</code> 表 <code>auth_value</code> 列（行为验证）。<br>
+<strong>边界</strong>：整数取值集合随 macOS/iOS 版本变化，<strong>不能跨版本写死数字</strong>，以本机 <code>.schema</code> 与 <code>tccd</code> 字符串为准；<code>auth_reason</code> / <code>flags</code> 是另外的列。</p></div></details>
+<details class="q" id="b-q08-mode_ignored-的返回形态是什么"><summary><span class="qt">B-Q08. MODE_IGNORED 的返回形态是什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>MODE_IGNORED = 1</code>。<code>noteOp</code> 返回该 mode 常量（静默失败，不抛异常），<code>checkOp</code> / <code>unsafeCheckOpNoRecord</code> 也返回 mode；<code>startOp</code> 在 ERRORED / IGNORED 分支抛 <code>SecurityException</code>。所以"权限 granted 却拿不到数据"往往是 IGNORED 让 App 走空结果降级，而不是报错。<br>
+<strong>源码</strong>：<code>AppOpsManager.java</code> 的 <code>MODE_*</code> 常量与 <code>noteOp</code>；<code>AppOpsService.java</code> 的 <code>noteOperation</code> / <code>checkOperation</code> / <code>startOperation</code>。<br>
+<strong>边界</strong>：<code>unsafeCheckOpNoRecord</code> 查模式但不写访问历史；<code>MODE_FOREGROUND</code> 要叠 <code>UidState</code> 前后台态；<code>cmd appops set</code> 只是调试注入，策略更新后可能重置。</p></div></details>
+<details class="q" id="b-q09-frida-的-arm64-inline-hook-跳板指令序列是什么"><summary><span class="qt">B-Q09. Frida 的 ARM64 inline hook 跳板指令序列是什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：常见序列 <code>LDR x16, #8</code> / <code>BR x16</code> / <code>.quad &lt;target&gt;</code>（4 + 4 + 8 = 16 字节，两条指令 + 8 字节绝对地址），由 <code>gumarm64writer</code> 生成；被覆盖的原函数头指令搬到 <code>overwritten_prologue</code>，onEnter 前先执行再跳回原函数剩余部分。ARM64 固定 4 字节指令，单条放不下 64 位绝对地址，必须"搬指令 + 构造跳板"。<br>
+<strong>源码</strong>：<code>frida-gum/gum/arch-arm64/gumarm64writer.c</code>、<code>frida-gum/gum/backend-arm64/guminterceptor-arm64.c</code>、<code>frida-gum/gum/guminterceptor.c</code> 的 <code>GumFunctionContext</code>。<br>
+<strong>边界</strong>：具体用哪个寄存器、是否 <code>LDR literal</code> 变体随 frida-gum 版本与后端不同；短函数（不足跳板长度）无法 inline hook；检测方拿函数头与磁盘副本比对。</p></div></details>
+<details class="q" id="b-q10-ollvm-的-switchvar-在哪个位置被更新"><summary><span class="qt">B-Q10. OLLVM 的 switchVar 在哪个位置被更新？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>switchVar</code> 是 entry 基本块里建的 <code>AllocaInst</code>（<code>Int32Ty</code>），初始值由 entry 的 <code>StoreInst</code> 写入；每个原基本块尾部抹掉原 terminator 后，用一条 <code>StoreInst</code> 写"下一个 case 值"，再 <code>BranchInst::Create(loopEnd)</code> 跳回分发环，<code>loopBegin</code> 的 <code>SwitchInst</code> 用 <code>LoadInst(switchVar)</code> 重新分发——原始 CFG 的边信息就编码在这些块尾 Store 里。<br>
+<strong>源码</strong>：<code>lib/Transforms/Obfuscation/Flattening.cpp</code> 的 <code>flatten</code>；<code>lib/Transforms/Obfuscation/Utils.cpp</code> 的 <code>fixStack</code>。<br>
+<strong>边界</strong>：<code>-fla</code> 分组会产生多组 switchVar / 嵌套分发；随机种子改变 case 分配；后端优化可能合并/提升 Store，去平坦化要针对 IR 而非汇编。</p></div></details>
+<details class="q" id="b-q11-proguard--r8-的可达性入口来自哪里"><summary><span class="qt">B-Q11. ProGuard / R8 的可达性入口来自哪里？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：roots 来自 <code>-keep</code> 规则匹配的类/成员、AndroidManifest 声明的四大组件（R8 解析 manifest）、JNI <code>native</code> 方法、反射 / 资源布局 / 序列化 / Parcelable 等隐式引用（需显式 keep 补）、注解与 <code>-keepattributes</code>；<code>Enqueuer</code> 从 roots 沿字段/方法/虚调用遍历标记存活，<code>TreePruner</code> 删其余。<br>
+<strong>源码</strong>：<code>r8/src/main/java/com/android/tools/r8/shaking/RootSetUtils.java</code>、<code>Enqueuer.java</code>、<code>TreePruner.java</code>；<code>proguard/src/proguard/shrink/Shrinker.java</code>；产物 <code>seeds.txt</code> 直接列出被 keep 的入口。<br>
+<strong>边界</strong>：<code>Class.forName("...")</code> 的字符串参数静态不可见，不 keep 就被删/改名；<code>seeds.txt</code> / <code>usage.txt</code> 是验证入口最直接的证据；<code>-keep</code> 写太宽会让 shrinking 几乎失效。</p></div></details>
+<details class="q" id="b-q12-csmagic_embedded_signature-与-csslot_signatureslot-是什么关系"><summary><span class="qt">B-Q12. CSMAGIC_EMBEDDED_SIGNATURE 与 CSSLOT_SIGNATURESLOT 是什么关系？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：前者（<code>0xfade0cc0</code>）是 SuperBlob 头 4 字节的 magic，回答"整个容器是什么"；后者（<code>0x10000</code>）是 SuperBlob 里 <code>CS_BlobIndex.type</code> 的取值之一，指向 CMS 签名 blob，回答"容器里第几项是什么"。两者不在同一层。<br>
+<strong>源码</strong>：XNU <code>osfmk/kern/cs_blobs.h</code> 的 <code>CSMAGIC_*</code> 枚举、<code>CS_SuperBlob</code> / <code>CS_BlobIndex</code>、<code>CSSLOT_*</code>。<br>
+<strong>边界</strong>：ad-hoc 签名同样有 SuperBlob 与该槽位置，但 CMS 内容不是有效证书链；<code>CSSLOT_CODEDIRECTORY = 0</code> 是另一个 index type，别和 <code>CSMAGIC_CODEDIRECTORY</code> 混。</p></div></details>
+<details class="q" id="b-q13-art_quick_proxy_invoke_handler-定义在哪个文件"><summary><span class="qt">B-Q13. art_quick_proxy_invoke_handler 定义在哪个文件？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>art/runtime/entrypoints/quick/quick_trampoline_entrypoints.cc</code>，是 ART 的 quick 入口 trampoline；Xposed 复制原 <code>ArtMethod</code> 作 backup 后，用 <code>SetEntryPointFromCompiledCode</code> 把原方法入口指向它，调用进来再转 <code>XposedBridge.handleHookedMethod</code>，串起 before → backup → after。<br>
+<strong>源码</strong>：<code>art/runtime/entrypoints/quick/quick_trampoline_entrypoints.cc</code>、<code>art/runtime/art_method.h</code> 的 <code>SetEntryPointFromCompiledCode</code>；Xposed <code>XposedBridge.java</code> / <code>hookMethodNative</code>。<br>
+<strong>边界</strong>：该符号是否导出随 ART 版本/编译选项变化；JIT/AOT 重编译会覆盖 entry point，需要重挂；检测面是比对 <code>entry_point_from_compiled_code_</code> 与 oat 的 <code>OatMethod::code_offset</code>。</p></div></details>
+<details class="q" id="b-q14-v2--v3-方案块的-id-常量分别是什么"><summary><span class="qt">B-Q14. v2 / v3 方案块的 ID 常量分别是什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>APK_SIGNATURE_SCHEME_V2_BLOCK_ID = 0x7109871a</code>、<code>APK_SIGNATURE_SCHEME_V3_BLOCK_ID = 0xf05368c0</code>、<code>APK_SIGNATURE_SCHEME_V3_1_BLOCK_ID = 0x1b93ad61</code>、<code>VERITY_PADDING_BLOCK_ID = 0x42726577</code>；<code>ApkSigningBlockUtils.findSignature</code> 按 ID 在 ID-value 对里挑对应方案块。<br>
+<strong>源码</strong>：<code>frameworks/base/core/java/android/util/apk/ApkSigningBlockUtils.java</code>、<code>ApkSignatureSchemeV2Verifier.java</code> / <code>ApkSignatureSchemeV3Verifier.java</code>。<br>
+<strong>边界</strong>：ID-value 对按"8 字节 length + 4 字节 ID + value"布局；多个方案块可并存，校验器按 minSdk 与方案优先级选；常量值以 AOSP 源码为准，别凭记忆写。</p></div></details>
+<details class="q" id="b-q15-keychain-2db-的-pdmn-列存的是什么"><summary><span class="qt">B-Q15. keychain-2.db 的 pdmn 列存的是什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>pdmn</code>（protection domain）存保护类编码，对应 <code>kSecAttrAccessibleWhenUnlocked</code> / <code>AfterFirstUnlock</code> / <code>Always</code> / <code>*ThisDeviceOnly</code> 等；securityd 读它判断当前锁屏态下 class key 是否可用，<code>data</code> 列是密文，<code>agrp</code> 列是 access group。<br>
+<strong>源码</strong>：公开逆向资料的 <code>keychain-2.db</code> schema（<code>genp</code> / <code>inet</code> / <code>cert</code> 表）、<code>Security.framework</code> 的 <code>kSecAttrAccessible*</code>（闭源推断 + 行为验证）。<br>
+<strong>边界</strong>：<code>pdmn</code> 的具体短码字符串不同系统版本不完全一致，以本机库为准，别写死；<code>ThisDeviceOnly</code> 项不进 iCloud 同步；非加密备份只带 <code>data</code> 不带 class key。</p></div></details>
+<details class="q" id="b-q16-seapp_contexts-的-levelfrom-字段做什么用"><summary><span class="qt">B-Q16. seapp_contexts 的 levelFrom 字段做什么用？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>levelFrom</code> 决定 SELinux MLS/MCS 类别来源，常见取值 <code>none</code> / <code>user</code> / <code>app</code> / <code>all</code>；<code>selinux_android_setcontext</code> 读 <code>seapp_contexts</code> 匹配行，按 uid/appId 生成 <code>s0:cNNN</code> 类别，实现 per-app 文件隔离；<code>checkseapp</code> 在编译期校验配置合法性。<br>
+<strong>源码</strong>：<code>external/selinux/libselinux/src/android/android_platform.c</code>、<code>system/sepolicy/private/seapp_contexts</code>、<code>system/sepolicy/tools/checkseapp</code>。<br>
+<strong>边界</strong>：分域靠 <code>domain=untrusted_app_XX</code>（按 targetSdk），<code>levelFrom</code> 只管类别，两者配合才是"域 + 类"双层隔离；厂商 sepolicy 常改写这些行。</p></div></details>
+<details class="q" id="b-q17-sct-有哪三个传递渠道"><summary><span class="qt">B-Q17. SCT 有哪三个传递渠道？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：① 证书内嵌 X.509 扩展（precertificate 签发的 SCT）、② TLS 握手的 <code>signed_certificate_timestamp</code> extension、③ OCSP stapling 响应中的 SCT；Chromium 的 <code>ct_objects_extractor.cc</code> 负责从三处提取，再由 <code>multi_log_ct_verifier.cc</code> 验签。<br>
+<strong>源码</strong>：<code>net/cert/ct_objects_extractor.cc</code>、<code>net/cert/signed_certificate_timestamp.h</code>、OpenSSL <code>crypto/ct/ct_sct.c</code>。<br>
+<strong>边界</strong>：私有 PKI 不进公开日志，三条渠道都没有 SCT；<code>openssl s_client -tlsextdebug</code> 只看得到 TLS 渠道，证书内嵌渠道要 <code>openssl x509 -text</code>，OCSP 渠道要服务端开启 stapling。</p></div></details>
+<details class="q" id="b-q18-avb_slot_verify-的返回值与-avb-magic-分别是什么"><summary><span class="qt">B-Q18. avb_slot_verify 的返回值与 AVB magic 分别是什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：返回 <code>AvbSlotVerifyResult</code> 枚举（<code>AVB_SLOT_VERIFY_RESULT_OK</code>、<code>..._ERROR_IO</code>、<code>..._ERROR_VERIFICATION</code>、<code>..._ERROR_ROLLBACK_INDEX</code>、<code>..._ERROR_PUBLIC_KEY_REJECTED</code> 等）；vbmeta 头 magic 是 <code>AVB_MAGIC = "AVB0"</code>，footer magic 是 <code>AVB_FOOTER_MAGIC = "AVBF"</code>；公钥合法性由 <code>AvbOps::validate_vbmeta_public_key</code> 回调判定。<br>
+<strong>源码</strong>：<code>external/avb/libavb/avb_slot_verify.c</code>、<code>avb_vbmeta_image.h</code>、<code>avb_footer.h</code>、<code>avb_ops.h</code>。<br>
+<strong>边界</strong>：枚举成员随 libavb 版本增补，以头文件为准；<code>rollback_index</code> 校验依赖 RPMB / 安全存储（厂商闭源推断）；解锁 bootloader 后 <code>validate_vbmeta_public_key</code> 路径被绕过。</p></div></details>
+<details class="q" id="b-q19-signingdetailscheckcapability-的-capability-位是什么"><summary><span class="qt">B-Q19. SigningDetails.checkCapability 的 capability 位是什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>checkCapability</code> 做的是位掩码判定而非布尔相等：传入旧 <code>SigningDetails</code> 与待查 capability（如 <code>CAPABILITY_MATCH</code>、<code>CAPABILITY_ROLLBACK</code>、<code>CAPABILITY_PERMISSION</code> 等，常量定义在 <code>SigningDetails.java</code> 的 <code>Capability</code> 接口），返回该签名关系是否具备该能力；<code>hasAncestor</code> / <code>hasCommonAncestor</code> 配合 v3 <code>pastSigningCertificates</code> 判断轮换链。<br>
+<strong>源码</strong>：<code>frameworks/base/core/java/android/content/pm/SigningDetails.java</code>、<code>PackageManagerService.checkUidSignatures</code>。<br>
+<strong>边界</strong>：capability 常量集合随 Android 版本增补，别写死掩码数值；<code>checkSignatures</code> 对外返回 SIGNATURE_MATCH 等关系常量，与内部 capability 位是两层；<code>sharedUserId</code> 相关能力已随其废弃而弱化。</p></div></details>
+<details class="q" id="b-q20-__objc_selrefs-与-__objc_methname-是什么指向关系"><summary><span class="qt">B-Q20. __objc_selrefs 与 __objc_methname 是什么指向关系？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>__objc_methname</code> 是 <code>__TEXT</code> 里的只读 SEL 字符串池；<code>__objc_selrefs</code> 是指针表，每项指向 <code>__objc_methname</code> 中某个字符串（重定位项）；<code>method_list_t</code> 里 <code>method_t::big.name</code> 也指向这里。混淆改选择器必须同时改字符串池内容与 <code>__objc_selrefs</code> / <code>__objc_const</code> 的指针/重定位，只改字符串会留下悬空或错位引用。<br>
+<strong>源码</strong>：<code>objc4/runtime/objc-runtime-new.h</code>（<code>method_t::big</code>）、<code>objc4/runtime/objc-file.mm</code>（<code>_read_images</code> 读 <code>__objc_classlist</code> / 修正 selrefs）；<code>otool -oV</code> / <code>otool -s __TEXT __objc_methname</code> 可看。<br>
+<strong>边界</strong>：新版 runtime 用 <code>method_t::small</code>（相对偏移）时布局不同；<code>NSSelectorFromString</code> 动态注册的选择器不在静态 selrefs 表里；改完必须重算 <code>LC_CODE_SIGNATURE</code> 页哈希。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-c--源码阅读与验证工具箱"></a>附录 C · 源码阅读与验证工具箱</h2>
+<details class="q" id="c1-必读源码仓库--文件清单"><summary><span class="qt">C.1 必读源码仓库 / 文件清单</span><span class="chev"></span></summary><div class="qb md"><blockquote>
+<p>「可直接读源码」= 有公开仓库可 <code>grep</code> 到符号；「闭源推断 + 行为验证」= 只能靠公开头文件常量与外部命令观察，不臆造内部函数名。</p>
+</blockquote>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>组</th>
+<th>仓库 / 文件</th>
+<th>关键符号</th>
+<th>属性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AOSP</td>
+<td><code>frameworks/<wbr>base/<wbr>core/<wbr>java/<wbr>android/<wbr>util/<wbr>apk/<wbr>Apk<wbr>Signature<wbr>Scheme<wbr>V2<wbr>Verifier.<wbr>java</code></td>
+<td><code>verify</code>、<code>verify<wbr>Signer</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>AOSP</td>
+<td><code>frameworks/<wbr>base/<wbr>core/<wbr>java/<wbr>android/<wbr>util/<wbr>apk/<wbr>Apk<wbr>Signing<wbr>Block<wbr>Utils.<wbr>java</code></td>
+<td><code>APK_<wbr>SIG_<wbr>BLOCK_<wbr>MAGIC</code>、<code>find<wbr>Signature</code>、<code>compute<wbr>Content<wbr>Digests<wbr>Per1<wbr>Mb<wbr>Chunk</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>AOSP</td>
+<td><code>frameworks/<wbr>base/<wbr>core/<wbr>java/<wbr>android/<wbr>content/<wbr>pm/<wbr>Signing<wbr>Details.<wbr>java</code></td>
+<td><code>check<wbr>Capability</code>、<code>past<wbr>Signing<wbr>Certificates</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>AOSP</td>
+<td><code>frameworks/<wbr>base/<wbr>services/<wbr>core/<wbr>java/<wbr>com/<wbr>android/<wbr>server/<wbr>pm/<wbr>Package<wbr>Manager<wbr>Service.<wbr>java</code></td>
+<td><code>check<wbr>Uid<wbr>Signatures</code>、<code>install<wbr>Packages<wbr>LI</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>AOSP</td>
+<td><code>frameworks/<wbr>base/<wbr>services/<wbr>core/<wbr>java/<wbr>com/<wbr>android/<wbr>server/<wbr>pm/<wbr>permission/<wbr>Permission<wbr>Manager<wbr>Service.<wbr>java</code></td>
+<td><code>check<wbr>Uid<wbr>Permission</code>、<code>grant<wbr>Runtime<wbr>Permission</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>AOSP</td>
+<td><code>frameworks/<wbr>base/<wbr>services/<wbr>core/<wbr>java/<wbr>com/<wbr>android/<wbr>server/<wbr>appop/<wbr>App<wbr>Ops<wbr>Service.<wbr>java</code></td>
+<td><code>note<wbr>Operation</code>、<code>check<wbr>Operation</code>、<code>set<wbr>Mode</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>AOSP</td>
+<td><code>frameworks/<wbr>base/<wbr>core/<wbr>java/<wbr>android/<wbr>app/<wbr>App<wbr>Ops<wbr>Manager.<wbr>java</code></td>
+<td><code>MODE_<wbr>*</code> 常量、<code>note<wbr>Op</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>AOSP</td>
+<td><code>frameworks/<wbr>base/<wbr>keystore/<wbr>java/<wbr>android/<wbr>security/<wbr>keystore/<wbr>Key<wbr>Protection.<wbr>java</code></td>
+<td><code>set<wbr>User<wbr>Authentication<wbr>Parameters</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>AOSP</td>
+<td><code>system/<wbr>security/<wbr>keystore2/<wbr>src/</code>（Rust crate）</td>
+<td><code>database.<wbr>rs</code>、<code>security_<wbr>level.<wbr>rs</code>、<code>enforcements.<wbr>rs</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>AOSP</td>
+<td><code>hardware/<wbr>interfaces/<wbr>security/<wbr>keymint/<wbr>aidl/<wbr>.<wbr>.<wbr>.<wbr>/<wbr>IKey<wbr>Mint<wbr>Device.<wbr>aidl</code></td>
+<td><code>generate<wbr>Key</code>、<code>begin</code>、<code>get<wbr>Hardware<wbr>Info</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>AOSP</td>
+<td><code>system/<wbr>gatekeeper/<wbr>include/<wbr>gatekeeper/<wbr>gatekeeper.<wbr>h</code></td>
+<td><code>Enroll</code>、<code>Verify</code>、<code>failure_<wbr>record_<wbr>t</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>AOSP</td>
+<td><code>hardware/<wbr>libhardware/<wbr>include/<wbr>hardware/<wbr>hw_<wbr>auth_<wbr>token.<wbr>h</code></td>
+<td><code>hw_<wbr>auth_<wbr>token_<wbr>t</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>AOSP</td>
+<td><code>system/<wbr>sepolicy/<wbr>private/<wbr>seapp_<wbr>contexts</code>、<code>untrusted_<wbr>app.<wbr>te</code></td>
+<td><code>level<wbr>From</code>、<code>domain</code>、<code>neverallow</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>AOSP</td>
+<td><code>external/<wbr>selinux/<wbr>libselinux/<wbr>src/<wbr>android/<wbr>android_<wbr>platform.<wbr>c</code></td>
+<td><code>selinux_<wbr>android_<wbr>setcontext</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>AOSP</td>
+<td><code>external/<wbr>avb/<wbr>libavb/<wbr>avb_<wbr>slot_<wbr>verify.<wbr>c</code>、<code>avb_<wbr>vbmeta_<wbr>image.<wbr>h</code></td>
+<td><code>avb_<wbr>slot_<wbr>verify</code>、<code>Avb<wbr>VBMeta<wbr>Image<wbr>Header</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>BoringSSL / OpenSSL</td>
+<td><code>ssl/<wbr>handshake_<wbr>client.<wbr>cc</code>（BoringSSL）</td>
+<td><code>tls13_<wbr>client_<wbr>handshake</code>、<code>do_<wbr>send_<wbr>client_<wbr>hello</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>BoringSSL / OpenSSL</td>
+<td><code>ssl/<wbr>ssl_<wbr>cert.<wbr>cc</code>、<code>ssl/<wbr>ssl_<wbr>lib.<wbr>cc</code>（BoringSSL）</td>
+<td><code>ssl_<wbr>verify_<wbr>cert_<wbr>chain</code>、<code>SSL_<wbr>CTX_<wbr>set_<wbr>verify</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>BoringSSL / OpenSSL</td>
+<td><code>crypto/<wbr>ct/<wbr>ct_<wbr>sct.<wbr>c</code>、<code>include/<wbr>openssl/<wbr>ct.<wbr>h</code>（OpenSSL）</td>
+<td><code>SCT</code>、<code>SCT_<wbr>get_<wbr>*</code> 访问器</td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>Chromium</td>
+<td><code>net/<wbr>cert/<wbr>multi_<wbr>log_<wbr>ct_<wbr>verifier.<wbr>cc</code>、<code>ct_<wbr>verify_<wbr>result.<wbr>h</code></td>
+<td><code>CTVerify<wbr>Result.<wbr>verified_<wbr>scts</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>ART</td>
+<td><code>art/<wbr>runtime/<wbr>art_<wbr>method.<wbr>h</code></td>
+<td><code>dex_<wbr>code_<wbr>item_<wbr>offset_</code>、<code>entry_<wbr>point_<wbr>from_<wbr>compiled_<wbr>code_</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>ART</td>
+<td><code>art/<wbr>runtime/<wbr>entrypoints/<wbr>quick/<wbr>quick_<wbr>trampoline_<wbr>entrypoints.<wbr>cc</code></td>
+<td><code>art_<wbr>quick_<wbr>proxy_<wbr>invoke_<wbr>handler</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>ART</td>
+<td><code>art/<wbr>runtime/<wbr>class_<wbr>linker.<wbr>cc</code>、<code>art/<wbr>runtime/<wbr>jni/<wbr>jni_<wbr>internal.<wbr>cc</code></td>
+<td><code>Define<wbr>Class</code>、<code>Get<wbr>Method<wbr>ID</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>LLVM / R8</td>
+<td><code>lib/<wbr>Transforms/<wbr>Obfuscation/<wbr>Flattening.<wbr>cpp</code>（obfuscator-llvm）</td>
+<td><code>Flattening:<wbr>:<wbr>flatten</code>、<code>switch<wbr>Var</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>LLVM / R8</td>
+<td><code>lib/<wbr>Transforms/<wbr>Obfuscation/<wbr>String<wbr>Encryption.<wbr>cpp</code></td>
+<td><code>run<wbr>On<wbr>Function</code>、<code>encrypt<wbr>Const<wbr>String</code></td>
+<td>可直接读源码（部分 fork 名不同）</td>
+</tr>
+<tr>
+<td>LLVM / R8</td>
+<td><code>r8/<wbr>src/<wbr>main/<wbr>java/<wbr>com/<wbr>android/<wbr>tools/<wbr>r8/<wbr>shaking/<wbr>Enqueuer.<wbr>java</code></td>
+<td><code>enqueue</code>、<code>Root<wbr>Set<wbr>Utils</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>Frida</td>
+<td><code>frida-<wbr>gum/<wbr>gum/<wbr>guminterceptor.<wbr>c</code></td>
+<td><code>gum_<wbr>interceptor_<wbr>attach</code>、<code>Gum<wbr>Function<wbr>Context</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>Frida</td>
+<td><code>frida-<wbr>gum/<wbr>gum/<wbr>backend-<wbr>arm64/<wbr>guminterceptor-<wbr>arm64.<wbr>c</code></td>
+<td><code>_<wbr>gum_<wbr>interceptor_<wbr>backend_<wbr>create_<wbr>trampoline</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>Frida</td>
+<td><code>frida-<wbr>gum/<wbr>gum/<wbr>arch-<wbr>arm64/<wbr>gumarm64writer.<wbr>c</code></td>
+<td><code>gum_<wbr>arm64_<wbr>writer_<wbr>put_<wbr>br_<wbr>reg</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>TrustKit</td>
+<td><code>Trust<wbr>Kit/<wbr>TSKPinning<wbr>Validator.<wbr>m</code>、<code>TSKSPKIHash<wbr>Cache.<wbr>m</code></td>
+<td><code>evaluate<wbr>Trust:<wbr>for<wbr>Hostname:</code>、<code>TSKTrust<wbr>Decision</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>XNU / objc4</td>
+<td><code>osfmk/<wbr>kern/<wbr>cs_<wbr>blobs.<wbr>h</code>、<code>bsd/<wbr>sys/<wbr>codesign.<wbr>h</code>（XNU）</td>
+<td><code>CS_<wbr>Code<wbr>Directory</code>、<code>CS_<wbr>Super<wbr>Blob</code>、<code>CS_<wbr>KILLED</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>XNU / objc4</td>
+<td><code>security/<wbr>mac_<wbr>policy.<wbr>h</code>（XNU）</td>
+<td><code>mac_<wbr>policy_<wbr>ops</code>、<code>mpo_<wbr>vnode_<wbr>check_<wbr>open</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>XNU / objc4</td>
+<td><code>objc4/<wbr>runtime/<wbr>objc-<wbr>runtime-<wbr>new.<wbr>h</code>、<code>objc-<wbr>file.<wbr>mm</code></td>
+<td><code>class_<wbr>rw_<wbr>t</code>、<code>method_<wbr>t:<wbr>:<wbr>big</code>、<code>_<wbr>read_<wbr>images</code></td>
+<td>可直接读源码</td>
+</tr>
+<tr>
+<td>闭源推断</td>
+<td><code>Security.<wbr>framework</code> / <code>securityd</code> / <code>keychain-<wbr>2.<wbr>db</code>（Apple）</td>
+<td><code>Sec<wbr>Item<wbr>Add</code>、<code>genp/<wbr>agrp/<wbr>pdmn</code>、Keybag <code>BAG1</code></td>
+<td>闭源推断 + 行为验证</td>
+</tr>
+<tr>
+<td>闭源推断</td>
+<td><code>tccd</code> / <code>TCC.<wbr>framework</code> / <code>TCC.<wbr>db</code>（Apple）</td>
+<td><code>access</code> 表、<code>tccutil</code></td>
+<td>闭源推断 + 行为验证</td>
+</tr>
+<tr>
+<td>闭源推断</td>
+<td><code>Apple<wbr>Mobile<wbr>File<wbr>Integrity.<wbr>kext</code> / <code>amfid</code> / <code>Sandbox.<wbr>kext</code></td>
+<td><code>csflags</code>、<code>sandbox_<wbr>init</code></td>
+<td>闭源推断 + 行为验证</td>
+</tr>
+<tr>
+<td>闭源推断</td>
+<td><code>libsubstrate.<wbr>dylib</code> / <code>MSHook<wbr>Message<wbr>Ex</code>（头文件公开）</td>
+<td><code>substrate.<wbr>h</code>、<code>method_<wbr>set<wbr>Implementation</code></td>
+<td>闭源推断 + 行为验证</td>
+</tr>
+<tr>
+<td>闭源推断</td>
+<td><code>Device<wbr>Check.<wbr>framework</code> / <code>DCApp<wbr>Attest<wbr>Service</code></td>
+<td><code>generate<wbr>Token</code>、Apple 侧两位 bit</td>
+<td>闭源推断 + 行为验证</td>
+</tr>
+<tr>
+<td>闭源推断</td>
+<td>厂商 KeyMint TA / Gatekeeper TA / Weaver SE</td>
+<td><code>IKey<wbr>Mint<wbr>Device</code> 的 TA 侧实现</td>
+<td>闭源推断 + 行为验证</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-验证命令速查"><summary><span class="qt">C.2 验证命令速查</span><span class="chev"></span></summary><div class="qb md"><p>iOS / macOS 组：</p>
+<pre><code class="language-bash">codesign -dvvv --verbose=4 App.app                 # CodeDirectory 版本 / hashType / TeamIdentifier
+codesign -d --entitlements :- App.app               # 导出签名 Blob 里的 entitlements
+codesign -d --extract-certificates=certs App.app    # 导出 CMS 证书链
+otool -l App | grep -A4 LC_CODE_SIGNATURE           # 签名 Blob 在 __LINKEDIT 的偏移/大小
+otool -oV App | grep -A6 method_list_t              # ObjC 方法列表 name / types / imp
+otool -s __TEXT __objc_methname App | head          # 选择器字符串池
+security cms -D -i embedded.mobileprovision         # 解 profile plist，看 Entitlements / TeamIdentifier
+security find-generic-password -s svc -w            # Keychain 读取，观察成功/失败形态
+sqlite3 ~/Library/Application\ Support/com.apple.TCC/TCC.db '.schema access'
+tccutil reset Camera &lt;bundle-id&gt;                    # 删记录，回到未决定态
+log stream --predicate 'process == &quot;amfid&quot;'         # AMFI / amfid 决策日志形态
+sandbox-exec -p '(version 1)(deny default)' ls /    # Seatbelt 拒绝实验
+</code></pre>
+<p>Android 组：</p>
+<pre><code class="language-bash">apksigner verify --verbose --print-certs app.apk     # 观察命中的签名方案与证书
+apksigner verify --min-sdk-version 24 app.apk        # 按 minSdk 选方案
+adb shell dumpsys package &lt;pkg&gt; | grep -A2 runtime   # 运行时权限 granted / flags
+adb shell cat /data/system/users/0/runtime-permissions.xml   # 权限持久化 XML
+adb shell cmd appops get &lt;pkg&gt;                       # 每个 op 的 mode 与最近访问时间
+adb shell cmd appops set &lt;pkg&gt; CAMERA ignore         # 模拟受限（静默失败形态）
+adb shell dumpsys appops --op CAMERA                 # 访问记录（权限使用记录数据源）
+adb shell getenforce                                 # SELinux Enforcing / Permissive
+adb shell dmesg | grep 'avc: denied'                 # denial 的 scontext / tcontext / tclass
+adb shell ls -Z /data/data/&lt;pkg&gt;                     # app_data_file 的 MCS 标签
+adb shell cat /proc/&lt;pid&gt;/maps | grep -Ei 'frida|gadget|xposed'   # 异常 so 映射
+adb shell dumpsys -l | grep -Ei 'keystore|gatekeeper'             # 服务注册名（存在性以设备为准）
+</code></pre>
+<p>逆向 / 通用组：</p>
+<pre><code class="language-bash">openssl s_client -connect host:443 -tls1_3 -state -showcerts -verify_return_error &lt;/dev/null
+openssl x509 -in cert.pem -noout -text | grep -A3 'SCT'    # 证书内嵌 SCT 扩展形态
+readelf -S libnative.so | grep -A1 .text                   # .text 段偏移 / 大小
+objdump -d libnative.so | head                             # 指令形态
+xxd -s -24 -l 24 app.apk                                  # Signing Block 尾部 magic 区域
+avbtool info_image --image vbmeta.img                     # AVB Header 与描述符形态
+llvm-dis t.bc -o -                                        # IR 反汇编，观察 switchVar / SwitchInst
+clang -Xclang -load -Xclang libLLVMObfuscation.so -mllvm -fla -S -emit-llvm t.c -o t.ll
+strings a.out | grep '明文'                                # 静态字符串初筛（只能证&quot;有/没有&quot;）
+frida-trace -U -f &lt;pkg&gt; -i open -i SSL_write              # 自动生成 onEnter/onLeave handler
+frida-trace -U -f &lt;pkg&gt; -I libart.so                      # 模块级插桩
+(lldb) br set -n gum_interceptor_attach                   # 观察 Frida attach 时机
+(lldb) image list | grep -i substrate                     # 观察注入的 dylib 镜像
+</code></pre>
+<blockquote>
+<p>命令只描述"观察什么现象"，不写具体输出数值；需 root / 越狱 / 调试构建的命令以目标环境为准。</p>
+</blockquote></div></details>
+<details class="q" id="c3-关键结构体--常量--错误码速查表"><summary><span class="qt">C.3 关键结构体 · 常量 · 错误码速查表</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>名称</th>
+<th>所属</th>
+<th>值 / 字段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>CSMAGIC_<wbr>CODEDIRECTORY</code></td>
+<td>XNU <code>cs_<wbr>blobs.<wbr>h</code></td>
+<td><code>0xfade0c02</code></td>
+<td>CodeDirectory 的 magic</td>
+</tr>
+<tr>
+<td><code>CSMAGIC_<wbr>EMBEDDED_<wbr>SIGNATURE</code></td>
+<td>XNU <code>cs_<wbr>blobs.<wbr>h</code></td>
+<td><code>0xfade0cc0</code></td>
+<td>SuperBlob 的 magic</td>
+</tr>
+<tr>
+<td><code>CSMAGIC_<wbr>EMBEDDED_<wbr>ENTITLEMENTS</code></td>
+<td>XNU <code>cs_<wbr>blobs.<wbr>h</code></td>
+<td><code>0xfade7171</code></td>
+<td>entitlements blob 的 magic</td>
+</tr>
+<tr>
+<td><code>CSSLOT_<wbr>SIGNATURESLOT</code></td>
+<td>XNU <code>cs_<wbr>blobs.<wbr>h</code></td>
+<td><code>0x10000</code></td>
+<td>CMS 签名 blob 的 <code>CS_<wbr>Blob<wbr>Index.<wbr>type</code></td>
+</tr>
+<tr>
+<td><code>CSSLOT_<wbr>ENTITLEMENTS</code></td>
+<td>XNU <code>cs_<wbr>blobs.<wbr>h</code></td>
+<td><code>5</code></td>
+<td>SuperBlob 里 entitlements 的 index type</td>
+</tr>
+<tr>
+<td><code>CS_<wbr>Code<wbr>Directory</code></td>
+<td>XNU <code>cs_<wbr>blobs.<wbr>h</code></td>
+<td><code>hash<wbr>Offset / n<wbr>Special<wbr>Slots / n<wbr>Code<wbr>Slots / hash<wbr>Type / page<wbr>Size</code></td>
+<td>页哈希槽表</td>
+</tr>
+<tr>
+<td><code>CS_<wbr>KILLED</code></td>
+<td>XNU <code>bsd/<wbr>sys/<wbr>codesign.<wbr>h</code></td>
+<td><code>csflags</code> 位</td>
+<td>页级校验失败 → SIGKILL</td>
+</tr>
+<tr>
+<td><code>APK_<wbr>SIG_<wbr>BLOCK_<wbr>MAGIC</code></td>
+<td><code>Apk<wbr>Signing<wbr>Block<wbr>Utils.<wbr>java</code></td>
+<td><code>"APK Sig Block 42"</code>（16 字节）</td>
+<td>Signing Block 尾 magic</td>
+</tr>
+<tr>
+<td><code>APK_<wbr>SIGNATURE_<wbr>SCHEME_<wbr>V2_<wbr>BLOCK_<wbr>ID</code></td>
+<td>同上</td>
+<td><code>0x7109871a</code></td>
+<td>v2 方案块 ID</td>
+</tr>
+<tr>
+<td><code>APK_<wbr>SIGNATURE_<wbr>SCHEME_<wbr>V3_<wbr>BLOCK_<wbr>ID</code></td>
+<td>同上</td>
+<td><code>0xf05368c0</code></td>
+<td>v3 方案块 ID</td>
+</tr>
+<tr>
+<td><code>VERITY_<wbr>PADDING_<wbr>BLOCK_<wbr>ID</code></td>
+<td>同上</td>
+<td><code>0x42726577</code></td>
+<td>对齐填充块 ID</td>
+</tr>
+<tr>
+<td><code>ZIP_<wbr>EOCD_<wbr>CENTRAL_<wbr>DIR_<wbr>OFFSET_<wbr>FIELD_<wbr>OFFSET</code></td>
+<td><code>Zip<wbr>Utils.<wbr>java</code></td>
+<td><code>16</code>（字段在 EOCD 内偏移，以源码为准）</td>
+<td>摘要前被改写的字段</td>
+</tr>
+<tr>
+<td><code>MODE_<wbr>ALLOWED / IGNORED / ERRORED / DEFAULT / FOREGROUND</code></td>
+<td><code>App<wbr>Ops<wbr>Manager.<wbr>java</code></td>
+<td><code>0 / 1 / 2 / 3 / 4</code></td>
+<td>op 模式枚举</td>
+</tr>
+<tr>
+<td><code>err<wbr>Sec<wbr>Missing<wbr>Entitlement</code></td>
+<td><code>Sec<wbr>Base.<wbr>h</code></td>
+<td>错误域（整数值以 SDK 为准）</td>
+<td>access group 不在 entitlement 内</td>
+</tr>
+<tr>
+<td><code>err<wbr>Sec<wbr>Duplicate<wbr>Item</code></td>
+<td><code>Sec<wbr>Base.<wbr>h</code></td>
+<td>错误域</td>
+<td>主键重复</td>
+</tr>
+<tr>
+<td><code>hw_<wbr>auth_<wbr>token_<wbr>t</code></td>
+<td><code>hw_<wbr>auth_<wbr>token.<wbr>h</code></td>
+<td><code>challenge / user_<wbr>id / authenticator_<wbr>id / authenticator_<wbr>type / timestamp / hmac</code></td>
+<td>Gatekeeper → KeyMint 凭证（HIDL 侧）</td>
+</tr>
+<tr>
+<td><code>Hardware<wbr>Auth<wbr>Token</code></td>
+<td>keymint AIDL</td>
+<td><code>challenge / user<wbr>Id / authenticator<wbr>Id / authenticator<wbr>Type / timestamp / mac</code></td>
+<td>同语义的 AIDL 版凭证</td>
+</tr>
+<tr>
+<td><code>Avb<wbr>VBMeta<wbr>Image<wbr>Header</code></td>
+<td><code>avb_<wbr>vbmeta_<wbr>image.<wbr>h</code></td>
+<td><code>magic / public_<wbr>key_<wbr>* / descriptors_<wbr>* / rollback_<wbr>index</code></td>
+<td>vbmeta 分区头</td>
+</tr>
+<tr>
+<td><code>AVB_<wbr>MAGIC</code> / <code>AVB_<wbr>FOOTER_<wbr>MAGIC</code></td>
+<td><code>avb_<wbr>*.<wbr>h</code></td>
+<td><code>"AVB0"</code> / <code>"AVBF"</code></td>
+<td>vbmeta 头与 footer magic</td>
+</tr>
+<tr>
+<td><code>Art<wbr>Method</code></td>
+<td><code>art_<wbr>method.<wbr>h</code></td>
+<td><code>declaring_<wbr>class_ / access_<wbr>flags_ / dex_<wbr>code_<wbr>item_<wbr>offset_ / ptr_<wbr>sized_<wbr>fields_</code></td>
+<td>ART 方法元数据</td>
+</tr>
+<tr>
+<td><code>method_<wbr>t:<wbr>:<wbr>big</code></td>
+<td><code>objc-<wbr>runtime-<wbr>new.<wbr>h</code></td>
+<td><code>name / types / imp</code></td>
+<td>ObjC 方法三字段</td>
+</tr>
+<tr>
+<td><code>Gum<wbr>Function<wbr>Context</code></td>
+<td><code>guminterceptor.<wbr>c</code></td>
+<td><code>on_<wbr>enter_<wbr>trampoline / overwritten_<wbr>prologue / listener</code></td>
+<td>Frida hook 上下文</td>
+</tr>
+<tr>
+<td><code>TSKTrust<wbr>Decision</code></td>
+<td><code>TSKPinning<wbr>Validator.<wbr>m</code></td>
+<td><code>Should<wbr>Allow<wbr>Connection / Should<wbr>Block<wbr>Connection / Domain<wbr>Not<wbr>Pinned</code></td>
+<td>pin 决策枚举</td>
+</tr>
+<tr>
+<td><code>SCT</code></td>
+<td><code>openssl/<wbr>ct.<wbr>h</code></td>
+<td><code>log_<wbr>id / timestamp / signature / Status</code></td>
+<td>证书透明度时间戳</td>
+</tr>
+<tr>
+<td><code>PROTECTION_<wbr>SIGNATURE</code></td>
+<td><code>Permission<wbr>Info.<wbr>java</code></td>
+<td>保护级别位</td>
+<td>signature 保护级权限</td>
+</tr>
+<tr>
+<td><code>SIGNATURE_<wbr>MATCH</code></td>
+<td><code>Package<wbr>Manager.<wbr>java</code></td>
+<td>签名比对结果常量</td>
+<td><code>check<wbr>Signatures</code> 返回值之一</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c4-从现象定位到源码符号四步法"><summary><span class="qt">C.4 「从现象定位到源码符号」四步法</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li><strong>定层</strong>：先判断现象落在哪一层——框架/AOSP Java（可 <code>grep</code>）、内核/XNU（读头文件）、TEE/TA 或 Apple 闭源服务（只能行为验证）。定错层会一路找错仓库。</li>
+<li><strong>找符号</strong>：用 <code>dumpsys -l</code> / <code>logcat -s</code> / <code>frida-trace</code> / <code>image list</code> / <code>nm</code> 拿到进程名、服务名、函数名，再回源码 <code>grep -n "符号名 文件目录"</code> 定位文件与调用点；闭源部分只记"公开头文件里的常量名"。</li>
+<li><strong>对结构</strong>：读头文件里的 <code>struct</code> / <code>enum</code> / AIDL 定义，确认字段名与位含义；特别注意<strong>同名不同层</strong>（如 <code>HardwareAuthToken</code> AIDL vs <code>hw_auth_token_t</code> C 结构）与<strong>跨版本字段布局</strong>（如 <code>ArtMethod::ptr_sized_fields_</code>）。</li>
+<li><strong>做反例</strong>：改一个条件让它失效（改权限位、换签名方案、设 <code>MODE_IGNORED</code>、hook 掉一个函数），或用 C.2 的命令观察另一条分支，证明"这个字段/这条分支是必要的"——能从现象反推到符号，才算真懂。</li>
+</ol>
+<blockquote>
+<p>红线：闭源部分只用「闭源推断 + 行为验证」，外部命令观察现象 + 对照公开头文件常量，<strong>不臆造内部函数名与行号</strong>。</p>
+</blockquote></div></details>
+<details class="q" id="c5-高频反直觉结论速查"><summary><span class="qt">C.5 高频反直觉结论速查</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>v2 摘要是"三段"（ZIP 条目 / 中央目录 / EOCD），不是整包一次哈希；EOCD 的 CD offset 字段是"改写后参与"，不是被简单排除。</li>
+<li><code>CSSLOT_ENTITLEMENTS</code>（SuperBlob 正索引 5）与 CodeDirectory 的特殊槽 -5 是<strong>两处不同结构</strong>。</li>
+<li>CodeDirectory 哈希槽的负索引从 <code>-1</code> 开始向下，正索引 <code>0</code> 起才是代码页哈希。</li>
+<li><code>verify_callback</code> 返回 <code>1</code> 才继续握手；入参 <code>ok</code> 是系统校验结果，可被回调覆盖（pinning 就靠这个）。</li>
+<li><code>MODE_IGNORED</code> 是静默失败：<code>noteOp</code> 返回模式常量不抛异常，<code>startOp</code> 才抛 <code>SecurityException</code>。</li>
+<li><code>errSecMissingEntitlement</code> 指向签名/配置层（身份层），不是锁屏态或运行时权限拒绝。</li>
+<li>TCC 的 <code>auth_value</code> 是整型枚举，取值随系统版本变，不能跨版本写死数字。</li>
+<li><code>HardwareAuthToken</code>（AIDL）与 <code>hw_auth_token_t</code>（HIDL / hardware 头）字段同名但类型体系不同。</li>
+<li><code>ArtMethod::ptr_sized_fields_</code> 在新版 ART 被拆开，按旧博客的偏移读必然错位。</li>
+<li>Frida inline hook 改的是函数头指令，<code>Stalker</code> 是 DBI 重编译，两者检测面完全不同。</li>
+<li>OLLVM 平坦化在 IR 层，后端 <code>-O2</code> 可能重排；随机种子让还原器不能通用，但每版都要重做。</li>
+<li>抽取壳"懒解密"只让已执行方法在内存完整，整体 dump 拿不到未执行方法的字节码。</li>
+<li><code>keychain-2.db</code> 的 <code>data</code> 是密文，class key 在 Keybag；非加密备份只带走密文。</li>
+<li>解锁 bootloader 断的是"本地信任根"，不是"系统不能启动"。</li>
+<li><code>checkSignatures</code> 返回的是"关系"（MATCH / NO_MATCH / UNKNOWN_PACKAGE），不是布尔。</li>
+<li>ObjC 混淆改 SEL 字符串必须同步修 <code>__objc_selrefs</code> 重定位，只改字符串会留下悬空引用。</li>
+<li>CT 与 pinning 保护面不同：CT 是生态级公开监督，pinning 是单 App 加固；私有 PKI 不走 CT。</li>
+<li><code>CS_PLATFORM_BINARY</code>（信任缓存直通）不等同于"没校验"，它是另一条已验证路径。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-d--二刷路径与作答模板"></a>附录 D · 二刷路径与作答模板</h2>
+<details class="q" id="d1-三轮复习法"><summary><span class="qt">D.1 三轮复习法</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>轮次</th>
+<th>目标</th>
+<th>时间</th>
+<th>自检方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>一轮</td>
+<td>建立坐标：每题能说出「仓库 + 文件 + 符号名」</td>
+<td>3 天</td>
+<td>遮住附录 A，只看 Q01~Q30 题干复述源码位置</td>
+</tr>
+<tr>
+<td>二轮</td>
+<td>打通路径：把 A.1 / A.2 / A.3 三组串成校验、加固、系统服务三条链</td>
+<td>2 天</td>
+<td>白板画 v2 三段摘要、KeyMint→TA、SecItemAdd→securityd 三条链</td>
+</tr>
+<tr>
+<td>三轮</td>
+<td>边界与常量：每题至少一条失效边界 + 一个字段/常量名</td>
+<td>1 天</td>
+<td>对照附录 A 的「失效边界」与 C.3 速查表抽查，再用 B-Q 换问法验</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-60-秒作答模板"><summary><span class="qt">D.2 60 秒作答模板</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 结论（10s）：一句话回答&quot;在哪个仓库的哪个文件、哪个符号&quot;
+② 结构（20s）：报结构体名 + 2~3 个关键字段（必要时画 3 行伪源码 / ID-value 布局）
+③ 路径（20s）：从入口函数到目标的调用序列，点名 3~5 个函数或字段
+④ 验证 + 边界（10s）：一条可执行验证命令（观察什么现象）+ 一条&quot;什么时候不成立&quot;
+</code></pre></div></details>
+<details class="q" id="d3-三组必背调用链a1a3"><summary><span class="qt">D.3 三组必背调用链（A.1~A.3）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>组</th>
+<th>必须能默写的内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A.1 Q01~Q08</td>
+<td><code>SSL_<wbr>connect → tls13_<wbr>client_<wbr>handshake → ssl_<wbr>verify_<wbr>cert_<wbr>chain → verify_<wbr>callback</code>；<code>Apk<wbr>Signature<wbr>Verifier → Apk<wbr>Signature<wbr>Scheme<wbr>V2<wbr>Verifier.<wbr>verify → 三段摘要（EOCD 字段改写）</code>；<code>Key<wbr>Store2 → keystore2(Rust, Domain:<wbr>:<wbr>APP/<wbr>SELINUX) → IKey<wbr>Mint<wbr>Device.<wbr>generate<wbr>Key → Key<wbr>Mint TA → Hardware<wbr>Auth<wbr>Token</code></td>
+</tr>
+<tr>
+<td>A.2 Q09~Q15</td>
+<td><code>Flattening:<wbr>:<wbr>flatten → switch<wbr>Var(Alloca<wbr>Inst) → Switch<wbr>Inst:<wbr>:<wbr>add<wbr>Case → 块尾 Store<wbr>Inst → loop<wbr>End</code>；<code>hook<wbr>Method<wbr>Native → Art<wbr>Method:<wbr>:<wbr>Set<wbr>Entry<wbr>Point<wbr>From<wbr>Compiled<wbr>Code(art_<wbr>quick_<wbr>proxy_<wbr>invoke_<wbr>handler) → Xposed<wbr>Bridge.<wbr>handle<wbr>Hooked<wbr>Method</code>；<code>gum_<wbr>interceptor_<wbr>attach → Gum<wbr>Function<wbr>Context → ARM64 跳板 → on_<wbr>enter/<wbr>on_<wbr>leave</code></td>
+</tr>
+<tr>
+<td>A.3 Q16~Q30</td>
+<td><code>check<wbr>Permission → check<wbr>Uid<wbr>Permission → Uid<wbr>Permission<wbr>State / runtime-<wbr>permissions.<wbr>xml</code>；<code>Sec<wbr>Item<wbr>Add → securityd XPC → keychain-<wbr>2.<wbr>db(genp/<wbr>agrp/<wbr>pdmn)</code>；<code>note<wbr>Op → App<wbr>Ops<wbr>Service.<wbr>note<wbr>Operation → MODE_<wbr>IGNORED</code>；<code>avb_<wbr>slot_<wbr>verify → Avb<wbr>VBMeta<wbr>Image<wbr>Header → 描述符链 → dm-<wbr>verity</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d4-常见答崩场景与补救话术"><summary><span class="qt">D.4 常见「答崩」场景与补救话术</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>典型错误</th>
+<th>补救话术</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>被追问"具体哪个函数/文件"</td>
+<td>只说"系统有个校验"</td>
+<td>「在 <code>frameworks/<wbr>base/<wbr>.<wbr>.<wbr>.<wbr>/<wbr>Apk<wbr>Signature<wbr>Scheme<wbr>V2<wbr>Verifier.<wbr>java</code> 的 <code>verify</code>，入口由 <code>Apk<wbr>Signature<wbr>Verifier</code> 分派」</td>
+</tr>
+<tr>
+<td>被追问"字段叫什么"</td>
+<td>说"有个标志位"</td>
+<td>「报结构体 + 字段：<code>CS_<wbr>Code<wbr>Directory</code> 的 <code>n<wbr>Special<wbr>Slots / n<wbr>Code<wbr>Slots / hash<wbr>Offset / hash<wbr>Type</code>」</td>
+</tr>
+<tr>
+<td>把 v1 / v2 / v3 混答</td>
+<td>说"验 <code>META-<wbr>INF</code> 里的 RSA"</td>
+<td>「v2 走 APK Signing Block 的 <code>0x7109871a</code> ID-value，v1 才是 <code>META-<wbr>INF/<wbr>*.<wbr>RSA</code>，按 minSdk 选方案」</td>
+</tr>
+<tr>
+<td>把 iOS 闭源部分编出函数名</td>
+<td>硬编 AMFI 内部符号</td>
+<td>「这块 Apple 闭源，我按 <code>cs_<wbr>blobs.<wbr>h</code> 的结构 + <code>codesign</code> / <code>log stream</code> 的行为验证讲，不臆造内部函数名」</td>
+</tr>
+<tr>
+<td>被追问"数字/常量"</td>
+<td>乱编偏移或错误码整数值</td>
+<td>「以头文件常量为准：<code>APK_<wbr>SIG_<wbr>BLOCK_<wbr>MAGIC</code> 是 16 字节、<code>CSSLOT_<wbr>SIGNATURESLOT</code> 是 <code>0x10000</code>；枚举整数值不跨版本套用」</td>
+</tr>
+<tr>
+<td>把"机制"答成科普</td>
+<td>讲一堆概念不落源码</td>
+<td>「回到字段/函数：这条链是 <code>check<wbr>Uid<wbr>Permission</code> → <code>Uid<wbr>Permission<wbr>State</code>，落库在 <code>runtime-<wbr>permissions.<wbr>xml</code>」</td>
+</tr>
+<tr>
+<td>把两套同名结构混用</td>
+<td>拿 <code>hw_<wbr>auth_<wbr>token_<wbr>t</code> 答 AIDL 题</td>
+<td>「<code>Hardware<wbr>Auth<wbr>Token</code> 是 keymint AIDL 的驼峰字段，<code>hw_<wbr>auth_<wbr>token_<wbr>t</code> 是 hardware 头的 packed C 结构，语义相同但类型体系不同」</td>
+</tr>
+<tr>
+<td>完全不会</td>
+<td>硬编</td>
+<td>「这块我只到'知道在这套源码里'的程度，具体符号回去查 <code>xxx</code> 文件补」</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q08</td>
+<td>BoringSSL 状态机、TrustKit、codesign、v2 校验、entitlements、securityd/Keybag、Keystore 链、Gatekeeper</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q09~Q15</td>
+<td>OLLVM、Dex 抽取、Xposed、Frida、tweak、字符串加密、mprotect</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q16~Q23</td>
+<td>PM 权限链、SecItemAdd 链、TCC、AppOps、签名比对、AMFI、SELinux、Seatbelt</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q24~Q30</td>
+<td>JNI 检测、CT、KeyProtection 绑定、DeviceCheck、ProGuard、ObjC 混淆、信任根</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>A-Q01~A-Q30</td>
+<td>逐题源码解剖（源码位置 + 结构/调用链 + 验证实验 + 失效边界 + 话术）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>B-Q01~B-Q20</td>
+<td>换问法补充源码题（反向问 / 对比问 / 数字问 / 字段名问）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>C.1~C.5</td>
+<td>源码阅读与验证工具箱（仓库清单 / 验证命令 / 速查表 / 定位法 / 反直觉）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>D.1~D.4</td>
+<td>二刷路径与作答模板（三轮复习 / 60 秒模板 / 必背调用链 / 补救话术）</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s4-d17-f01.html">L1 初级</a> ｜ <a href="s4-d17-f03.html">L3 高级</a> ｜ <a href="s4-d17-f01.html">综合速览 8 题</a> ｜ <a href="s1-d17-f02.html">基础题库安全</a> ｜ <a href="../s4/index.html">源码题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s4-d17-f01.html"><i>上一篇</i><b>安全与逆向 初级</b></a><a class="home" href="../s4/index.html">目录</a><a href="s4-d17-f03.html" class="nx"><i>下一篇</i><b>安全与逆向 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,2158 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>Android 面试题库 · 源码 · L3 高级（5 年以上） · 源码题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s4/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">Android 高级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s4-d02-f01.html">初级</a><a href="s4-d02-f02.html">中级</a></div>
+<h1 class="pt">Android 面试题库 · 源码 · L3 高级（5 年以上）</h1>
+<div class="meta">源码题库 · 25 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 25 题 + 附录</strong> ｜ 目标岗位：Android 资深 / 技术专家 / 架构师<br>
+<strong>考察重点：</strong> 系统服务与内核路径（Zygote/Binder 驱动/WMS/SurfaceFlinger）、ART 运行时、编译器与字节码层的改写<br>
+<strong>附录：</strong> <a href="#附录-a--逐题源码解剖25-条">A 逐题源码解剖 25 条</a> ｜ <a href="#附录-b--系统层证据链怎么证明你说的那一层真的发生了">B 系统层证据链</a> ｜ <a href="#附录-c--版本演进与兼容系统层20-处">C 版本演进</a> ｜ <a href="#附录-d--aosp-源码索引与阅读路线">D 源码索引与路线</a> ｜ <a href="#附录-e--分层速查表类结构体--层--关键函数">E 分层速查</a><br>
+<strong>配套：</strong> <a href="s4-d02-f01.html">L1 初级</a> ｜ <a href="s4-d02-f02.html">L2 中级</a> ｜ <a href="s1-d02-f03.html">基础题库 Android</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 11 节 / 44 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、系统底层</span><i>10</i></a><a href="#s3"><span>二、渲染与状态</span><i>4</i></a><a href="#s4"><span>三、编译与字节码</span><i>5</i></a><a href="#s5"><span>四、运行时机制</span><i>6</i></a><a href="#s6"><span>附录 A · 逐题源码解剖（25 条）</span><i>4</i></a><a href="#s7"><span>附录 B · 系统层证据链（怎么证明你说的那一层真的发生了）</span><i>6</i></a><a href="#s8"><span>附录 C · 版本演进与兼容（系统层，20 处）</span></a><a href="#s9"><span>附录 D · AOSP 源码索引与阅读路线</span><i>5</i></a><a href="#s10"><span>附录 E · 分层速查表（类/结构体 → 层 → 关键函数）</span><i>4</i></a><a href="#s11"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档要求能讲出<strong>跨进程/跨层的完整链路</strong>，并知道"在哪一层能查到证据"（logcat/trace/hprof）</li>
+<li>与基础题库的分工：基础题库讲"Binder 怎么用"，本档讲"驱动里 <code>binder_transaction</code> 做了什么拷贝"</li>
+<li>通过线：25 题答对 17 题（≈67%），Q01、Q03、Q09 必须能画层级图</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一系统底层"></a>一、系统底层</h2>
+<details class="q" id="zygote-为什么用-fork-而不是-exec"><summary><span class="qn">Q01</span><span class="qt">Zygote 为什么用 fork 而不是 exec？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li>Zygote 启动时预加载系统类/资源（<code>preloadClasses</code>/<code>preloadResources</code>），构建好 ART 运行时</li>
+<li><code>fork()</code> 后子进程<strong>写时复制（COW）</strong>共享父进程内存页，预加载成果零拷贝复用</li>
+<li><code>exec</code> 会替换映像，所有预加载作废——每个进程都要重新加载 ART 与系统类，启动慢数倍</li>
+<li><code>ZygoteConnection.runOnce</code> → <code>Zygote.forkAndSpecialize</code>（设置 uid/gid、<code>enableDebug</code> 等）</li>
+<li>也有 <code>ZygoteServer</code> 的 socket 监听（<code>/dev/socket/zygote</code>），AMS 通过 socket 发请求</li>
+</ol>
+<blockquote>
+<p>追问：为什么"fork 出的进程不能改 zygote 的共享页"还能正常跑？—— COW 保证写时复制：写触发页拷贝，读共享原页；所以各进程数据隔离、代码共享。</p>
+</blockquote></div></details>
+<details class="q" id="systemserver-启动了哪些关键服务顺序为什么重要"><summary><span class="qn">Q02</span><span class="qt">SystemServer 启动了哪些关键服务？顺序为什么重要？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li><code>SystemServer.main</code> → <code>run()</code>：<code>startBootstrapServices</code>（Installer/AMS/ATMS/PMS）→ <code>startCoreServices</code> → <code>startOtherServices</code>（WMS/InputFlinger 等）</li>
+<li>AMS 在 PMS 之前（AMS 需要 Package 之外的服务），WMS 在 AMS 之后（依赖 ActivityTask）</li>
+<li>服务间用 <code>SystemServiceManager.startService</code> 创建并 <code>publishBinderService</code> 注册到 ServiceManager</li>
+<li>全部就绪后 <code>ActivityManagerService.systemReady</code> → 启动 Launcher</li>
+<li>应用侧看到的一切系统服务都在这条链上；启动顺序决定依赖可用性</li>
+</ol>
+<blockquote>
+<p>追问：为什么"App 抢在 systemReady 前调用系统服务"会失败？—— 服务尚未 publish，ServiceManager 查不到句柄；<code>systemReady</code> 是应用可安全使用系统服务的边界。</p>
+</blockquote></div></details>
+<details class="q" id="binder-驱动的-binder_transaction-做了什么拷贝"><summary><span class="qn">Q03</span><span class="qt">Binder 驱动的 binder_transaction 做了什么拷贝？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li>客户端 <code>binder_ioctl(BINDER_WRITE_READ)</code> → 驱动解析 <code>binder_transaction_data</code></li>
+<li>驱动在<strong>目标进程</strong>的 mmap 缓冲区（<code>binder_alloc</code>）分配空间，把数据从客户端用户态<strong>一次拷贝</strong>进去</li>
+<li>目标进程用户态直接读这块映射内存（不再拷贝）——这就是"一次拷贝"的实现</li>
+<li>同时在目标进程创建 <code>binder_proc/binder_node</code> 引用，唤醒目标线程池（<code>BR_TRANSACTION</code>）</li>
+<li>返回路径对称：服务端写 reply → 拷回客户端缓冲 → <code>BC_REPLY</code> 完成事务</li>
+</ol>
+<blockquote>
+<p>追问：为什么 mmap 大小限制在 1MB？—— 驱动按进程分配固定 mmap 缓冲（默认 1MB-8KB 页），所有进行中事务共享；这是 <code>TransactionTooLargeException</code> 的物理根源。</p>
+</blockquote></div></details>
+<details class="q" id="surfaceflinger-的合成流程应用视角"><summary><span class="qn">Q04</span><span class="qt">SurfaceFlinger 的合成流程（应用视角）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li>应用 <code>queueBuffer</code> → SF 收到帧就绪事件，收集所有 Layer 的 buffer</li>
+<li>vsync 到来 → SF 遍历 Layer 树做变换/裁剪/混合（GPU 合成走 <code>RenderEngine</code>，HWC 合成走硬件 composer）</li>
+<li>优先让 HWC（Display Hardware Composer）合成以省电，不支持的部分回退 GPU</li>
+<li>合成结果提交到 display；同时 SF 生成新的 vsync 分发给订阅者（App 的 <code>Choreographer</code>）</li>
+<li>BufferQueue 的 acquire/release 保证 SF 使用期间应用不会覆盖同一块 buffer</li>
+</ol>
+<blockquote>
+<p>追问：为什么"掉帧"要区分是应用还是 SF？—— 应用没按时 <code>queueBuffer</code>（主线程卡）与 SF 没按时合成（系统忙）是两类问题；Perfetto 里看 layer 的 pending 状态即可区分。</p>
+</blockquote></div></details>
+<details class="q" id="输入事件从内核到-view-的路径"><summary><span class="qn">Q05</span><span class="qt">输入事件从内核到 View 的路径？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li>InputDriver → <code>InputDispatcher</code>（system_server）按焦点窗口路由</li>
+<li>通过窗口注册的 <code>InputChannel</code>（一对 socketpair fd）发送 <code>InputMessage</code></li>
+<li>应用侧 <code>InputConsumer</code>（native）在 <code>epoll</code>（主线程 MessageQueue）上等待</li>
+<li><code>ViewRootImpl.WindowInputEventReceiver</code> 收到 → <code>dispatchInputEvent</code> → <code>Choreographer</code> 的 INPUT 阶段 → View 树分发</li>
+<li>应用必须回应 <code>finished</code>（<code>finishInputEvent</code>），否则 dispatcher 认为超时 → <strong>ANR（5s）</strong></li>
+</ol>
+<blockquote>
+<p>追问：为什么输入超时的 ANR 与普通 ANR 阈值不同？—— 输入直接影响用户操作感知，系统用 5 秒短阈值；超时后 dispatcher 还会丢弃后续事件直至窗口恢复。</p>
+</blockquote></div></details>
+<details class="q" id="windowmanagerservice-与-viewrootimpl-的关系"><summary><span class="qn">Q06</span><span class="qt">WindowManagerService 与 ViewRootImpl 的关系？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li><code>ViewRootImpl.setView</code> → <code>Session.addToDisplay</code>（Binder）→ WMS 校验权限/焦点/层级 → 创建 <code>WindowState</code></li>
+<li>WMS 管理窗口的 Z 序、动画、输入焦点、Surface 分配（<code>SurfaceControl</code>）</li>
+<li>应用改变窗口属性（size/alpha）→ <code>relayout</code> → WMS 重新计算 → 返回新的 Surface 状态</li>
+<li>窗口动画（转场）由 WMS 的 <code>WindowStateAnimator</code> 驱动，与应用动画无关</li>
+<li>所以"Window 级"的一切（全屏、沉浸、焦点）都由 WMS 决定，应用只是申请方</li>
+</ol>
+<blockquote>
+<p>追问：为什么"两个 App 争焦点"由 WMS 裁决？—— 焦点必须全局唯一且有序（启动顺序/类型优先级），应用无法自己决定；WMS 按 <code>WindowType</code> 与 Z 序统一仲裁。</p>
+</blockquote></div></details>
+<details class="q" id="lowmemorykillerlmk怎么决定杀谁"><summary><span class="qn">Q07</span><span class="qt">lowmemorykiller（LMK）怎么决定杀谁？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li>进程有 <code>oom_adj_score</code>：前台 &lt; 可见 &lt; 服务 &lt; 缓存进程，分值越高越先被杀</li>
+<li>老版本 lmkd 用 minfree/adj 阈值表；新版 <code>psimonious</code>（psi）按内存压力回调杀进程</li>
+<li>分值由 AMS 的 <code>ProcessRecord.setAdj</code> 维护（组件状态变化时更新：Activity resume → 前台）</li>
+<li><code>onTrimMemory</code> 回调与 LMK 无关——它是"低内存提醒"，不保证随后不被杀</li>
+<li>应用侧证据：<code>dumpsys activity oom</code> 查看当前 adj 与分组</li>
+</ol>
+<blockquote>
+<p>追问：为什么"后台 Service 保活"在 LMK 面前很脆弱？—— Service 会提升 adj 到"服务级"，但缓存进程/空进程仍比它先死；内存压力大时服务级照样被杀（且用户可手动冻结）。</p>
+</blockquote></div></details>
+<details class="q" id="art-的-classlinker-与类加载流程"><summary><span class="qn">Q08</span><span class="qt">ART 的 ClassLinker 与类加载流程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li><code>ClassLinker</code> 管理 dex 文件与类的解析：<code>FindClass</code> → 查 boot/app classpath → <code>DefineClass</code></li>
+<li>加载路径：<code>ClassLoader.loadClass</code>（双亲委派）→ <code>BaseDexClassLoader</code> → <code>DexPathList.findClass</code> → native <code>ClassLinker::FindClass</code></li>
+<li>双亲委派在 ART 里依然成立：boot → system → app classloader</li>
+<li>oat 文件里的类已预编译，命中则直接取 ArtMethod 机器码；未编译走 JIT/解释</li>
+<li>插件化/热修的关键：控制 <code>DexPathList.elements</code>（<code>pathList</code> 反射注入 dex）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"注入 dex 后要重建 ClassLoader"？—— 已加载类的查找结果会缓存；新 dex 必须通过新的 <code>DexClassLoader</code> 或重新构造 <code>DexPathList</code> 才能被检索到。</p>
+</blockquote></div></details>
+<details class="q" id="art-的-ccconcurrent-copyinggc-是怎么工作的"><summary><span class="qn">Q09</span><span class="qt">ART 的 CC（Concurrent Copying）GC 是怎么工作的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L3</code></p>
+<ol>
+<li>主体是<strong>并发复制</strong>：标记阶段与应用并发，通过<strong>读屏障</strong>（read barrier）保证引用一致性</li>
+<li>从 GC roots（线程栈/jni 全局/类静态）出发标记；被标记对象可能被"转发"（forwarding address）</li>
+<li>应用读到"已转发"对象时由读屏障修正引用——这是 CC 的核心技巧</li>
+<li>复制阶段把存活对象搬进新空间，碎片少、STW 短（通常 &lt; 数毫秒）</li>
+<li>大对象走 <code>LargeObjectSpace</code>（不复制）；年轻代仍有 Semispace 复制（非 CC 模式下）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 CC 的"读屏障"只有少数系统采用？—— 读屏障在每次对象引用读取时都要检查，对解释器/JIT 都有开销；换来的是更短的暂停，Google 认为值得（8.0+ 默认）。</p>
+</blockquote></div></details>
+<details class="q" id="jit-与-profile-的运行时协作源码层"><summary><span class="qn">Q10</span><span class="qt">JIT 与 profile 的运行时协作（源码层）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li><code>JitCompiler</code> 在方法被调用/回边（循环）计数达到阈值时触发编译（后台线程）</li>
+<li>编译结果进 <code>code_cache</code>（有上限，满了会触发 GC/JIT 缓存清理）</li>
+<li><code>ProfileSaver</code> 周期性把热点方法列表写盘（<code>primary.prof</code>）→ 供空闲时 <code>dex2oat</code> 做 speed-profile AOT</li>
+<li>方法有三种执行态：解释 → JIT 代码 → AOT 代码（oat 里预编译）</li>
+<li><code>Baseline Profile</code> 本质是把"要预编译的列表"在安装时给定，跳过运行时积累</li>
+</ol>
+<blockquote>
+<p>追问：为什么 code_cache 有大小限制？—— 它是可执行内存（W^X 约束下的特殊映射），过大占用进程地址空间；超出后最不热的 JIT 代码被丢弃回退解释执行。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二渲染与状态"></a>二、渲染与状态</h2>
+<details class="q" id="compose-重组的作用域与-slottable"><summary><span class="qn">Q11</span><span class="qt">Compose 重组的作用域与 SlotTable？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li><strong><code>SlotTable</code></strong>：一个"扁平数组 + gap 缓冲区"的结构，存每个 composable 的槽位（<code>remember</code> 的值、<code>RecomposeScope</code> 等）</li>
+<li><strong><code>RecomposeScope</code></strong>：每个可跳过的 composable 有一个作用域，状态变化时精确标记"哪个 scope 需要重组"</li>
+<li>gap：插入/删除时移动 gap，避免整体搬移</li>
+<li><code>Composer</code> 是重组时的"游标"，<code>startRestartGroup</code>/<code>endRestartGroup</code> 包住一个 scope</li>
+<li>跳过：参数稳定且未变 → 不进入 group 内部</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Compose 不用虚拟 DOM diff？—— 它在编译期为每个 composable 生成"位置信息"，运行时按位置定位，避免遍历整棵树比对。</p>
+</blockquote></div></details>
+<details class="q" id="art-的分代-gc-与-card-table"><summary><span class="qn">Q12</span><span class="qt">ART 的分代 GC 与 Card Table？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L3</code></p>
+<ol>
+<li><strong>分代</strong>：新生代（<code>young</code>，<code>Semispace</code> 复制算法）+ 老年代（<code>old</code>，标记-清除/压缩）</li>
+<li><strong><code>Card Table</code></strong>：把堆按 128 字节分"卡"，跨代引用时标记脏卡；YGC 只扫脏卡对应的老年代对象，避免全堆扫描</li>
+<li>并发标记：<code>CMS</code>/<code>CC</code>（Concurrent Copying）减少 STW</li>
+<li>触发：分配失败/阈值/<code>System.gc()</code>（建议禁用）</li>
+<li>调优：减少大对象分配（直接进老年代）、避免频繁创建临时对象</li>
+</ol>
+<blockquote>
+<p>追问：为什么"大对象直接进老年代"？—— 复制算法对老年代成本高；大对象在新生代存活率低，反复复制不划算。</p>
+</blockquote></div></details>
+<details class="q" id="compose-快照的-staterecord-链是怎么存储状态的"><summary><span class="qn">Q13</span><span class="qt">Compose 快照的 StateRecord 链是怎么存储状态的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li>每个 <code>MutableState</code> 内部是 <code>SnapshotMutableStateImpl</code>，值存 <code>StateRecord</code> <strong>链表</strong>（每个快照写一份新记录）</li>
+<li><code>Snapshot.write</code> 把新值包装成记录加进链（<code>previous</code> 指针串联），全局快照 <code>apply</code> 后对读取者可见</li>
+<li>读取时按当前快照的 id 找"可见的最新记录"（<code>readable()</code>），找不到回退到上一个快照</li>
+<li>无效记录在快照弃用后回收（<code>abandoned</code>），避免链无限增长</li>
+<li>这解释了"同一帧内读到的值是快照一致的"——原子性与一致性由快照版本保证</li>
+</ol>
+<blockquote>
+<p>追问：为什么"在 lambda 里改 State、马上读"读到的是新值？—— 同一快照内写后读会命中刚写入的记录（局部可见）；跨快照才需要 apply 生效。</p>
+</blockquote></div></details>
+<details class="q" id="recomposer-是怎么与-choreographer-桥接的"><summary><span class="qn">Q14</span><span class="qt">Recomposer 是怎么与 Choreographer 桥接的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li>Android 上 <code>Recomposer</code> 的 clock 是 <code>MonotonicFrameClock</code>，实现为 <code>AndroidUiDispatcher</code> 的帧调度</li>
+<li><code>AndroidUiDispatcher</code> 把帧回调挂在 <code>Choreographer.postFrameCallback</code>，同时处理普通任务（队列）</li>
+<li><code>Recomposer.runRecomposeAndApplyChanges</code> 在 <code>withFrameNanos</code> 中：处理失效 scope → <code>snapshot.apply()</code> → 唤醒等待 apply 的协程</li>
+<li>应用后 <code>LayoutNode</code> 标脏，走 Compose 自己的 measure/layout/draw（<code>AndroidComposeView</code> 承接）</li>
+<li>多窗口/多 ComposeView 共享 <code>WindowRecomposerPolicy</code> 决定的 Recomposer</li>
+</ol>
+<blockquote>
+<p>追问：为什么"Compose 重组发生在 vsync 之后"？—— 设计上把同一帧内的多次状态变更合并成一次重组，对齐帧边界，避免重复布局。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三编译与字节码"></a>三、编译与字节码</h2>
+<details class="q" id="kotlin-编译器插件ir前端能改写什么"><summary><span class="qn">Q15</span><span class="qt">Kotlin 编译器插件（IR/前端）能改写什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li>两类扩展点：<strong>前端扩展</strong>（诊断、解析期检查）与 <strong>IR 扩展</strong>（改写中间表示，生成代码）</li>
+<li>IR 是 Kotlin 编译到各后端（JVM/JS/Native）前的统一表示，插件在 IR 树上增删改函数体</li>
+<li><code>kotlinx.serialization</code>/<code>@Parcelize</code>/Compose 都靠 IR 插件生成代码（无注解处理器）</li>
+<li>能力边界：可以改方法体、加成员，但不能跨模块改语义、不能依赖未编译符号</li>
+<li>代价：编译时间增加、IDE 体验需要插件适配、调试生成代码困难</li>
+</ol>
+<blockquote>
+<p>追问：为什么这些框架不用注解处理器（KAPT/KSP）？—— 注解处理器只能生成<strong>新文件</strong>，无法改写现有类的方法体；IR 插件能就地注入（如给 <code>@Serializable</code> 类加 serializer）。</p>
+</blockquote></div></details>
+<details class="q" id="compose-编译器插件对-composable-的改写清单"><summary><span class="qn">Q16</span><span class="qt">Compose 编译器插件对 @Composable 的改写清单？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li>函数签名追加：<code>composer: Composer</code>、<code>changed: Int</code>（位掩码）、<code>changedDefaults</code> 等合成参数</li>
+<li>包裹 <code>startRestartGroup/endRestartGroup</code>（或 <code>startReplaceGroup</code>），声明 group 边界</li>
+<li>参数判断：<code>composer.changed(param)</code> 序列决定是否<strong>跳过</strong>整个 group</li>
+<li>State 读取：自动插入 <code>composer.recordReadOf(state)</code>（通过 <code>snapshot.observe</code> 的读写观察）</li>
+<li><code>@Composable</code> lambda 编译为 <code>ComposableLambda</code>（带缓存与 key，避免每次重组新建）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"跳过"判断要按位掩码而不是逐参数比较？—— 位运算便宜且可批量判断（compose 运行时用位表），减少每次重组的比较成本。</p>
+</blockquote></div></details>
+<details class="q" id="ksp-的实现原理与-kapt-的差异源码层"><summary><span class="qn">Q17</span><span class="qt">KSP 的实现原理与 KAPT 的差异（源码层）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li>KSP 是独立的编译器插件宿主：直接解析 Kotlin 前端 AST 为 <code>KSP</code> 符号模型（<code>KSClassDeclaration</code> 等）</li>
+<li>不生成 Java stub（KAPT 需要），处理速度 2~5 倍，内存更省</li>
+<li><code>SymbolProcessorEnvironment</code> 提供 resolver/options/codeGenerator；处理器可多轮</li>
+<li>增量模型：每个符号声明 <code>Dependencies</code>（依赖哪些文件），KSP 据此做失效传播</li>
+<li>局限：看不到字节码、不能改现有类、Java-only 库仍需 KAPT</li>
+</ol>
+<blockquote>
+<p>追问：为什么 KSP 的"增量"比 KAPT 好？—— KAPT 的 stub 生成是文件级的粗粒度，KSP 以符号级依赖声明做精确失效，只重跑受影响部分。</p>
+</blockquote></div></details>
+<details class="q" id="r8-的优化管线从-dex-输入到输出"><summary><span class="qn">Q18</span><span class="qt">R8 的优化管线（从 dex 输入到输出）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li>输入：class/dex + keep 规则 + library 描述 → 转内部 IR（Cf/IR 两次转换）</li>
+<li>管线：水平类合并 → shrink（可达性）→ 优化（内联/常量传播/去虚化/枚举优化）→ 重命名 → 写 dex</li>
+<li>每一步都可能保留 <code>synthetic</code> 桥接方法；<code>-whyareyoukeeping</code> 输出保留原因链</li>
+<li><code>outline</code>（<code>-outlining</code>）可合并重复代码为合成方法，减小体积</li>
+<li>与 ProGuard 差异：R8 直接产 dex（无需 dx/d8），全局优化更强，但规则语义有细微差异</li>
+</ol>
+<blockquote>
+<p>追问：为什么"去虚化（devirtualization）"能提速？—— 若某接口只有一个实现，调用可从虚分派改为直接调用（甚至内联），消除查虚表的开销。</p>
+</blockquote></div></details>
+<details class="q" id="agp-的-artifact-api-与任务图源码层"><summary><span class="qn">Q19</span><span class="qt">AGP 的 Artifact API 与任务图（源码层）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li><code>AndroidComponentsExtension.onVariants</code> 提供变体句柄：<code>artifacts</code>（Typed API）、<code>taskContainer</code></li>
+<li>Artifact 分 <code>Single</code>（合并产物，如 APK）/<code>Multiple</code>（多文件，如 Clazz）/<code>FileSystemLocationProperty</code></li>
+<li>任务通过 <code>TaskProvider</code> 惰性创建；<code>InAndOutFileOperation</code> 声明输入输出 → Gradle 推导依赖</li>
+<li>替代旧的 <code>variant.outputs</code>（配置期可变对象），是 Configuration Cache 的前提</li>
+<li>自定义插桩/资源处理用 <code>Artifacts.use(taskProvider).toAppendTo(...)</code> 挂进图</li>
+</ol>
+<blockquote>
+<p>追问：为什么 AGP 7 移除了 <code>outputFile</code> 属性？—— 可变对象在配置缓存下无法安全恢复（反序列化后引用失效）；Typed Artifact 把产物变成"可查询的契约"。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四运行时机制"></a>四、运行时机制</h2>
+<details class="q" id="skia-渲染管线在-android-上的位置"><summary><span class="qn">Q20</span><span class="qt">Skia 渲染管线在 Android 上的位置？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L3</code></p>
+<ol>
+<li><code>Canvas</code>（java）→ <code>RecordingCanvas</code> 命令 → RenderThread 的 <code>SkiaCanvas</code> 回放</li>
+<li>Skia 后端：OpenGL（Ganesh）/ Vulkan（部分设备）/ 软渲染（Skia CPU）</li>
+<li>每个绘制命令编译为 GPU 程序：路径 → 三角剖分/距离场，图片 → 纹理采样</li>
+<li>Shader/Program 缓存（<code>SkiaPipeline</code>）避免每帧重编；首次绘制复杂效果有"编译卡顿"</li>
+<li><code>hwui.skia.cache</code> 等属性可调（调试用），包体积/内存与 GPU 缓存相关</li>
+</ol>
+<blockquote>
+<p>追问：为什么"首次使用大阴影/模糊"会卡一下？—— Skia 要编译对应 shader 并上传纹理；预热（启动时画一次隐形元素）可把编译挪到启动期。</p>
+</blockquote></div></details>
+<details class="q" id="strictmodeblockguard-的实现层"><summary><span class="qn">Q21</span><span class="qt">StrictMode/BlockGuard 的实现层？</span><span class="chev"></span></summary><div class="qb md"><p><code>D14</code> <code>L3</code></p>
+<ol>
+<li><code>StrictMode.setThreadPolicy</code> 写入 <code>ThreadLocal&lt;AndroidBlockGuardPolicy&gt;</code></li>
+<li><code>libcore</code> 在 <code>BlockGuardOs</code>（包装 <code>Os</code> 系统调用）的 <code>open/read/write/connect</code> 等方法里调 <code>BlockGuard.onNetwork/onWriteToDisk</code></li>
+<li>违规 → <code>policy.onStrictModeViolation</code> → 记录堆栈 → 按 penalty（log/death/dialog/dropbox）处理</li>
+<li><code>VmPolicy</code> 走对象级钩子（<code>CloseGuard</code>、<code>InstanceCount</code>），依赖 GC 与 <code>finalizer</code> 时机</li>
+<li>覆盖范围有限：JNI/native 直接系统调用、部分三方实现绕过 <code>BlockGuardOs</code> 检测不到</li>
+</ol>
+<blockquote>
+<p>追问：为什么 StrictMode 检测不到"JNI 里直接 open 文件"？—— 它包装的是 Java 层 <code>Os</code> 实现；Native 侧的 POSIX 调用不经过 <code>BlockGuardOs</code>，只能靠 seccomp/perfetto 之类系统级手段。</p>
+</blockquote></div></details>
+<details class="q" id="jni-的注册与调用机制"><summary><span class="qn">Q22</span><span class="qt">JNI 的注册与调用机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D14</code> <code>L3</code></p>
+<ol>
+<li>静态注册：<code>Java_包名_类_方法</code> 命名，<code>JNIEnv-&gt;FindClass</code> + 符号查找（首次调用时绑定）</li>
+<li>动态注册：<code>JNI_OnLoad</code> 里 <code>RegisterNatives</code> 建立方法表（<code>JNINativeMethod</code>：名字/签名/函数指针）</li>
+<li>签名格式：<code>(参数描述符)返回描述符</code>，如 <code>(Ljava/lang/String;I)V</code></li>
+<li>调用开销：进入/退出 Java 有 JNIEnv 切换，频繁小调用不划算（批量接口更优）</li>
+<li><code>CheckJNI</code>（debug 默认）校验引用/类型/局部引用表，能提前暴露大量 bug</li>
+</ol>
+<blockquote>
+<p>追问：为什么"局部引用"会溢出？—— 每次 JNI 调用返回的本地引用（jobject）进入线程的局部引用表（默认上限约 512），循环里不 <code>DeleteLocalRef</code> 就会耗尽抛 <code>FatalError</code>。</p>
+</blockquote></div></details>
+<details class="q" id="native-崩溃捕获的信号处理链自研-sdk-视角"><summary><span class="qn">Q23</span><span class="qt">Native 崩溃捕获的信号处理链（自研 SDK 视角）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L3</code></p>
+<ol>
+<li><code>sigaction</code> 注册 <code>SIGSEGV/SIGABRT/SIGBUS/SIGFPE/SIGTRAP</code>；OC/Java 异常走各自 hook（<code>UncaughtExceptionHandler</code>/<code>NSException</code> 不适用，Android 用 <code>set_unexpected</code>/abort hook）</li>
+<li>handler 内<strong>只做 async-signal-safe</strong> 操作：<code>open/write</code> 写最小 tombstone（寄存器 + <code>unwinder</code> 栈）</li>
+<li>栈回溯：<code>unwind</code>（libunwind）或 ART 的 <code>StackVisitor</code>（需要恢复 ART 上下文才能拿 Java 帧）</li>
+<li>二次崩溃保护：handler 进入时置标志，再崩走默认处理</li>
+<li>完整解析推迟到<strong>下次启动</strong>：读 tombstone → 符号化（带符号 so）→ 上传</li>
+</ol>
+<blockquote>
+<p>追问：为什么崩溃 handler 里不能用 <code>malloc</code>？—— malloc 内部有锁，若崩溃恰发生在持锁状态，handler 里再 malloc 会死锁；所以只能用静态缓冲/直接 write。</p>
+</blockquote></div></details>
+<details class="q" id="mmkv-的实现mmap--crc"><summary><span class="qn">Q24</span><span class="qt">MMKV 的实现（mmap + CRC）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<ol>
+<li>文件 <code>mmap</code> 到内存，写入=写内存（内核异步刷盘），读=读内存，无序列化反序列化开销</li>
+<li>append-only 编码：每条记录 <code>key长度+key+value长度+value</code>，写入即追加</li>
+<li>空间不足 → 整体重构（full write back，读出有效 kv 重写新文件）</li>
+<li>一致性：每条记录带 CRC + 长度校验，崩溃后从"最后一条完整记录"恢复（掉的是最后几条，不是整文件）</li>
+<li>跨进程模式：文件锁 + mmap 共享，多进程可读写（写性能下降）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 MMKV 比 SharedPreferences 快一个量级？—— SP 是 XML 全量序列化 + fsync；MMKV 是二进制 append + mmap 免拷贝，且部分写入无需全量重写。</p>
+</blockquote></div></details>
+<details class="q" id="app-startup-与-contentprovider-初始化的源码机制"><summary><span class="qn">Q25</span><span class="qt">App Startup 与 ContentProvider 初始化的源码机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L3</code></p>
+<ol>
+<li><code>InitializationProvider</code> 是一个 <code>&lt;provider&gt;</code> 声明，AMS 在 <code>Application.onCreate</code> 前自动创建它</li>
+<li><code>onCreate</code> 里读取合并的 <code>startup.xml</code>（<code>merge</code> 工具把各库的 provider meta 声明合并），拓扑排序后依次 <code>Initializer.create</code></li>
+<li><code>dependencies()</code> 声明依赖，环会抛异常；无依赖的按声明顺序</li>
+<li>应用可 <code>removeInitializer</code> 跳过某库的自动初始化，改为手动 <code>initializeComponent</code></li>
+<li>多进程：每个进程的 provider 都会创建（包括推送/WebView 进程），要按进程过滤</li>
+</ol>
+<blockquote>
+<p>追问：为什么"provider 里的初始化"比 <code>Application.onCreate</code> 更早可用却更危险？—— 它在 Application attach 完成前执行，若抛异常会直接导致安装/启动失败，且无法被 try/catch 兜住；只放"必须最早"的轻逻辑。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-a--逐题源码解剖25-条"></a>附录 A · 逐题源码解剖（25 条）</h2>
+<div class="md"><blockquote>
+<p><strong>本附录的定位</strong>：L3 的答案要能落到"<strong>哪一层、哪个结构体/类、哪个函数、在 trace/日志里怎么验证</strong>"。<br>
+每条固定五段：<strong>分层定位 → 关键代码/结构 → 执行时序 → 证据（trace/日志/dumpsys）→ 追问链</strong>。<br>
+约定：<code>native</code> 指 <code>frameworks/native</code> 或 <code>frameworks/base/libs</code>，<code>art</code> 指 <code>art/runtime</code>，<code>kernel</code> 指 <code>drivers/android</code>。</p>
+</blockquote></div>
+<details class="q" id="a1-系统底层q01q10"><summary><span class="qt">A.1 系统底层（Q01~Q10）</span><span class="chev"></span></summary><div class="qb md"><h4 id="q01--zygote-的-fork-与-cow">Q01 · Zygote 的 fork 与 COW</h4>
+<p><strong>分层定位</strong>：<code>frameworks/base/cmds/app_process/app_main.cpp</code> → <code>ZygoteInit.java</code> → <code>com_android_internal_os_Zygote.cpp</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-cpp">// app_main.cpp：Zygote 进程入口
+if (strcmp(arg, &quot;--zygote&quot;) == 0) {
+    zygote = true;
+    niceName = ZYGOTE_NICE_NAME;
+}
+...
+if (zygote) {
+    runtime.start(&quot;com.android.internal.os.ZygoteInit&quot;, args, zygote);
+}
+
+// com_android_internal_os_Zygote.cpp：forkAndSpecializeCommon
+static jint forkAndSpecializeCommon(JNIEnv* env, uid_t uid, gid_t gid, ..., jint mountExternal, ...) {
+    ...
+    pid_t pid = fork();                       // ① 唯一的分叉点
+    if (pid == 0) {                           // 子进程
+        ...
+        if (selinux_android_setcontext(uid, is_system_server, seInfo, niceName) != 0) { ... }
+        ...
+        SetThreadName(niceName);
+        return 0;
+    } else {
+        return pid;
+    }
+}
+</code></pre>
+<p><strong>执行时序</strong></p>
+<pre><code>init → app_process（--zygote）
+ → ZygoteInit.main
+   → preloadClasses / preloadResources / preloadSharedLibraries   （预热）
+   → registerZygoteSocket(socketName)                              （/dev/socket/zygote）
+   → runSelectLoop → ZygoteConnection.processOneCommand
+     → forkAndSpecialize（fork + 设置 uid/gid/selinux/namespace）
+       → 子进程 handleChildProc → RuntimeInit.applicationInit → ActivityThread.main
+</code></pre>
+<p><strong>证据</strong></p>
+<ul>
+<li><code>ps -A -o PID,PPID,NAME | grep zygote</code>：所有应用进程的 PPID 都是 zygote（或 zygote64）。</li>
+<li><code>/proc/&lt;pid&gt;/status</code> 的 <code>VmRSS</code>：新进程初值小，随写入增长（COW）。</li>
+<li><code>dumpsys meminfo</code> 的 <code>Shared</code> 部分包含与 zygote 共享的预加载页。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"预加载的类在子进程里改不了父进程"？→ 预加载页是只读共享，写操作触发 COW 复制；各进程各一份副本，互不影响。</p>
+<h4 id="q02--systemserver-的服务启动顺序">Q02 · SystemServer 的服务启动顺序</h4>
+<p><strong>分层定位</strong>：<code>frameworks/base/services/java/com/android/server/SystemServer.java</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">public static void main(String[] args) {
+    new SystemServer().run();
+}
+
+private void run() {
+    ...
+    startBootstrapServices(t);      // ① 引导服务
+    startCoreServices(t);           // ② 核心服务
+    startOtherServices(t);          // ③ 其他服务
+    ...
+}
+
+private void startBootstrapServices(@NonNull SystemServiceManager m) {
+    ...
+    m.startService(new Installer(mSystemContext));                 // installd
+    m.startService(new ActivityManagerService(mSystemContext, mInstallLock, mInstaller));   // AMS
+    ...
+    m.startService(new PackageManagerService(mSystemContext, mInstallLock, mInstaller, ...)); // PMS
+    ...
+}
+
+private void startOtherServices(@NonNull SystemServiceManager m) {
+    ...
+    m.startService(new InputManagerService(mSystemContext));        // IMS
+    m.startService(new WindowManagerService(mSystemContext, mInputManager, ...));  // WMS
+    ...
+    mSystemServiceManager.startBootPhase(SystemService.PHASE_SYSTEM_SERVICES_READY);
+    ...
+    ActivityManagerService.systemReady(() -&gt; { ... }, mSystemContext);   // ④ 启动桌面
+}
+</code></pre>
+<p><strong>执行时序</strong></p>
+<pre><code>Zygote fork system_server → SystemServer.main
+  → startBootstrapServices（Installer/AMS/PMS/…）
+    → publishBinderService(name, binder)   （注册到 ServiceManager）
+  → startCoreServices（Battery/UsageStats/…）
+  → startOtherServices（IMS/WMS/…）
+    → PHASE_SYSTEM_SERVICES_READY
+      → AMS.systemReady → startHomeActivity（Launcher）
+</code></pre>
+<p><strong>证据</strong></p>
+<ul>
+<li><code>adb shell service list</code>：能看到所有已注册服务与接口描述符。</li>
+<li><code>adb shell dumpsys -l</code>：列出可 dump 的服务名。</li>
+<li>logcat 的 <code>SystemServer: Entered the Android system server!</code> 与各阶段耗时（<code>boot_progress_*</code> 事件）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"服务注册到 ServiceManager"就能被应用拿到？→ <code>publishBinderService</code> 把 <code>IBinder</code> 注册给 servicemanager 进程；应用通过 <code>getService(name)</code> 拿到句柄。</p>
+<h4 id="q03--binder_transaction-的拷贝与安全校验">Q03 · <code>binder_transaction</code> 的拷贝与安全校验</h4>
+<p><strong>分层定位</strong>：<code>drivers/android/binder.c</code> → <code>binder_transaction</code> / <code>binder_proc_transaction</code></p>
+<p><strong>关键结构</strong></p>
+<pre><code class="language-c">struct binder_transaction {
+    int debug_id;
+    struct binder_work work;
+    struct binder_thread *from;          // 发起线程
+    struct binder_transaction *from_parent;
+    struct binder_proc *to_proc;         // 目标进程
+    struct binder_thread *to_thread;     // 目标线程（可能为空，由池取）
+    struct binder_node *to_node;
+    struct binder_buffer *buffer;        // 数据缓冲（目标 proc 的 mmap 区）
+    unsigned int code;
+    unsigned int flags;                  // TF_ONE_WAY
+    long priority;
+    ...
+};
+</code></pre>
+<p><strong>关键代码（节选）</strong></p>
+<pre><code class="language-c">static void binder_transaction(struct binder_proc *proc, struct binder_thread *thread,
+                               struct binder_transaction_data *tr, int reply, ...) {
+    ...
+    if (reply) {
+        in_reply_to = thread-&gt;transaction_stack;
+        ...
+        target_thread = binder_get_txn_from_and_acq_inner(in_reply_to);
+        ...
+    } else {
+        if (tr-&gt;target.handle) {
+            struct binder_ref *ref;
+            ref = binder_get_ref_olocked(proc, tr-&gt;target.handle, true);   // ① handle → ref
+            target_node = binder_get_node_refs_for_txn(ref-&gt;node, &amp;target_proc, &amp;return_error);
+        } else {
+            target_node = context-&gt;binder_context_mgr_node;               // handle 0 = SM
+        }
+        ...
+        target_thread = binder_get_txn_from_and_acq_inner(...);
+    }
+    ...
+    t-&gt;buffer = binder_alloc_new_buf(&amp;target_proc-&gt;alloc, tr-&gt;data_size, tr-&gt;offsets_size, ...);
+    ...
+    if (copy_from_user(t-&gt;buffer-&gt;data, (const void __user *)(uintptr_t)tr-&gt;data.ptr.buffer, tr-&gt;data_size)) {
+        ...
+    }
+    if (copy_from_user(offp, (const void __user *)(uintptr_t)tr-&gt;data.ptr.offsets, tr-&gt;offsets_size)) {
+        ...
+    }
+    ...
+    // ② 平铺对象修正：binder → node/ref，fd → 目标进程 fd
+    for (; offp &lt; off_end; offp++) {
+        struct flat_binder_object *fp;
+        fp = (struct flat_binder_object *)(t-&gt;buffer-&gt;data + *offp);
+        switch (fp-&gt;hdr.type) {
+        case BINDER_TYPE_BINDER:
+        case BINDER_TYPE_WEAK_BINDER: {
+            struct binder_node *node = binder_get_node(proc, fp-&gt;binder);
+            ...
+        } break;
+        case BINDER_TYPE_FD: {
+            int target_fd = binder_translate_fd(fp-&gt;handle, t, thread, in_reply_to);
+            ...
+        } break;
+        }
+    }
+    ...
+    binder_proc_transaction(t, target_proc, target_thread);   // ③ 入队 + 唤醒
+}
+</code></pre>
+<p><strong>证据</strong></p>
+<ul>
+<li><code>/sys/kernel/debug/binder/proc/&lt;pid&gt;</code>（需 root）：看 <code>thread</code>/<code>node</code>/<code>ref</code>/<code>buffer</code> 状态。</li>
+<li>Perfetto <code>binder_driver</code> 事件：<code>binder_transaction</code> 的 <code>transaction_id</code> 与耗时。</li>
+<li>失败时 logcat 的 <code>binder: ... transaction failed</code>。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"Binder 传 fd 是复制文件描述符，而不是共享"？→ 驱动在目标进程创建新的 fd 指向同一 <code>struct file</code>（<code>binder_translate_fd</code>），所以两端各自 close，引用计数管理生命周期。</p>
+<h4 id="q04--surfaceflinger-的合成与-vsync">Q04 · SurfaceFlinger 的合成与 vsync</h4>
+<p><strong>分层定位</strong>：<code>frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp</code></p>
+<p><strong>关键代码（节选）</strong></p>
+<pre><code class="language-cpp">void SurfaceFlinger::onMessageInvalidate(nsecs_t expectedPresentTime) {
+    ...
+    if (updateLayerStateFromLayer(expectedPresentTime)) { ... }
+    ...
+    handleMessageRefresh();
+}
+
+void SurfaceFlinger::handleMessageRefresh() {
+    ATRACE_CALL();
+    ...
+    preComposition(refreshStartTime);
+    rebuildLayerStacks();
+    calculateCompositionType();
+    ...
+    doComposition();                 // ① 合成（HWC 或 GPU）
+    postComposition(refreshStartTime);
+}
+</code></pre>
+<pre><code class="language-cpp">void SurfaceFlinger::doComposition() {
+    ...
+    for (const auto&amp; display : mDisplays) {
+        ...
+        if (display-&gt;getCompositionType() == Composition::HWC2) {
+            // ② 交给 HWC（硬件合成器）
+        } else {
+            // ③ GPU 合成（RenderEngine）
+        }
+    }
+}
+</code></pre>
+<p><strong>执行时序</strong></p>
+<pre><code>应用 queueBuffer → SF 收到 onFrameAvailable
+  → vsync（SF 自己也是 vsync 驱动）
+    → onMessageInvalidate → handleMessageRefresh
+      → rebuildLayerStacks → calculateCompositionType
+        → doComposition（HWC 优先，GPU 兜底）
+          → present → 显示
+            → 分发 vsync 给应用 Choreographer（下一个 App 帧）
+</code></pre>
+<p><strong>证据</strong></p>
+<ul>
+<li><code>adb shell dumpsys SurfaceFlinger</code>：Layer 列表、composition type、buffer 状态。</li>
+<li><code>adb shell dumpsys SurfaceFlinger --latency &lt;layer&gt;</code>：每帧时间戳（判断丢帧）。</li>
+<li>Perfetto 的 <code>gfx</code>/<code>display</code> 轨道：<code>SF</code> 的 <code>handleMessageRefresh</code> 段。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"应用按时 queue 但仍掉帧"？→ SF 侧合成超时（GPU/HWC 忙）或 vsync 相位不匹配；看 SF 的 <code>doComposition</code> 段耗时。</p>
+<h4 id="q05--输入事件链路与-5s-超时">Q05 · 输入事件链路与 5s 超时</h4>
+<p><strong>分层定位</strong>：<code>frameworks/native/services/inputflinger/</code> → <code>InputDispatcher.cpp</code>；应用侧 <code>NativeInputEventReceiver.cpp</code></p>
+<p><strong>关键代码（节选）</strong></p>
+<pre><code class="language-cpp">// InputDispatcher：把事件写到目标窗口的 InputChannel
+int InputDispatcher::dispatchEventLocked(nsecs_t currentTime, std::shared_ptr&lt;InputEvent&gt; event,
+                                         const std::vector&lt;InputTarget&gt;&amp; inputTargets) {
+    for (const InputTarget&amp; inputTarget : inputTargets) {
+        ...
+        status = connection-&gt;inputPublisher.publishDispatchLocked(
+                inputTarget.inputChannel-&gt;getConnectionToken(), event, ...);   // ① 写 socket
+        ...
+    }
+}
+</code></pre>
+<pre><code class="language-cpp">// 应用侧：InputChannel 的 fd 被注册到主线程 Looper
+void NativeInputEventReceiver::consumeEvents(JNIEnv* env, bool consumeBatches, ...) {
+    for (;;) {
+        ...
+        status_t status = mInputConsumer.consume(&amp;mInputEventFactory, consumeBatches, frameTime, &amp;seq, &amp;inputEvent);
+        ...
+        env-&gt;CallVoidMethod(receiverObj.get(), gInputEventReceiverClassInfo.dispatchInputEvent, seq, inputEventObj);
+        ...
+    }
+}
+</code></pre>
+<p><strong>执行时序</strong></p>
+<pre><code>InputReader（读取 /dev/input）→ InputDispatcher（按焦点窗口路由）
+  → InputChannel（socketpair）→ 应用主线程 epoll
+    → NativeInputEventReceiver.consumeEvents → InputEventReceiver.dispatchInputEvent
+      → ViewRootImpl.WindowInputEventReceiver.onInputEvent
+        → doProcessInputEvents → deliverInputEvent
+          → Choreographer INPUT 阶段 → View.dispatchTouchEvent
+            → finishInputEvent（回写 ack）
+</code></pre>
+<p><strong>证据</strong></p>
+<ul>
+<li>ANR trace 的 <code>Reason: Input dispatching timed out</code>，并给出"目标窗口 + 事件类型 + 等待时长"。</li>
+<li><code>dumpsys input</code>：Connection 状态、<code>outboundQueue</code>、<code>waitQueue</code>。</li>
+<li>Perfetto 的 <code>input</code> 轨道：<code>deliverInputEvent</code> 段与 <code>finish</code> 时机。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"输入超时后 UI 还在动"？→ dispatcher 会丢弃该窗口后续事件直到 <code>finished</code>；界面渲染独立于输入通道，动画/vsync 不受影响。</p>
+<h4 id="q06--wms-与窗口层级">Q06 · WMS 与窗口层级</h4>
+<p><strong>分层定位</strong>：<code>frameworks/base/services/core/java/com/android/server/wm/WindowManagerService.java</code>、<code>WindowState.java</code>、<code>WindowStateAnimator.java</code></p>
+<p><strong>关键代码（节选）</strong></p>
+<pre><code class="language-java">// WMS.addWindow
+public int addWindow(Session session, IWindow client, int seq, LayoutParams attrs, ...) {
+    ...
+    WindowState win = new WindowState(this, session, client, token, parentWindow, appOp[0], seq, attrs, viewVisibility, session.mUid, ...);
+    ...
+    final int res = mPolicy.checkAddPermission(attrs, appOp, win);      // ① 权限校验
+    ...
+    win.mToken.addWindow(win);
+    ...
+    if (mWindowMap.put(client.asBinder(), win) != null) { ... }         // ② 全局 map
+    ...
+    win.applyAdjustForImeIfNeeded();
+    ...
+    return res;
+}
+
+// 焦点窗口计算
+WindowState getFocusedWindow() { ... }
+</code></pre>
+<p><strong>判据与证据</strong></p>
+<ul>
+<li><code>adb shell dumpsys window windows</code>：每个窗口的 <code>mAttrs</code>（type/flag）、<code>mViewVisibility</code>、<code>isOnScreen</code>、<code>mHasSurface</code>。</li>
+<li>焦点：<code>mCurrentFocus</code> / <code>mFocusedApp</code>（<code>dumpsys window</code>）。</li>
+<li>层级：<code>WindowManagerPolicy.getWindowLayer(WindowState)</code> 决定 Z 序；<code>TYPE_APPLICATION_OVERLAY</code> 在应用窗口之上。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"Toast/悬浮窗能被输入穿透"？→ 窗口的 <code>FLAG_NOT_TOUCHABLE</code>/<code>FLAG_NOT_FOCUSABLE</code> 让 dispatcher 跳过它，事件落到下层窗口。</p>
+<h4 id="q07--lmk-与-oom_score_adj">Q07 · LMK 与 <code>oom_score_adj</code></h4>
+<p><strong>分层定位</strong>：<code>frameworks/base/services/core/java/com/android/server/am/ProcessList.java</code>、<code>OomAdjuster.java</code>；<code>system/core/lmkd/</code></p>
+<p><strong>关键代码（节选）</strong></p>
+<pre><code class="language-java">// ProcessList：adj 常量（部分）
+static final int FOREGROUND_APP_ADJ = 0;
+static final int VISIBLE_APP_ADJ = 100;
+static final int PERCEPTIBLE_APP_ADJ = 200;
+static final int SERVICE_ADJ = 500;
+static final int CACHED_APP_MIN_ADJ = 900;
+static final int CACHED_APP_MAX_ADJ = 999;
+
+// OomAdjuster：写入内核
+static void applyOomAdjLSP(ProcessRecord app, ...) {
+    ...
+    if (app.curAdj != app.setAdj) {
+        ProcessList.setOomAdj(app.pid, app.uid, app.curAdj);      // ① 写 /proc/&lt;pid&gt;/oom_score_adj
+        ...
+    }
+}
+</code></pre>
+<p><strong>证据</strong></p>
+<ul>
+<li><code>adb shell dumpsys activity oom</code>：每个进程的 <code>adj</code>、<code>procState</code>、<code>setAdj</code>。</li>
+<li><code>adb shell cat /proc/&lt;pid&gt;/oom_score_adj</code>。</li>
+<li>logcat 的 <code>lowmemorykiller: Kill 'com.foo' (pid 1234), adj 950, to free 12345kB</code>。</li>
+<li><code>adb shell dumpsys activity lru</code>：LRU 列表与分组。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"前台服务被划掉通知后仍可能被杀"？→ 前台服务的 adj 会因通知移除而下降（<code>FOREGROUND_SERVICE</code> → <code>SERVICE</code>），在内存压力下仍可被杀。</p>
+<h4 id="q08--classlinker-与类加载">Q08 · <code>ClassLinker</code> 与类加载</h4>
+<p><strong>分层定位</strong>：<code>art/runtime/class_linker.cc</code>、<code>libcore/dalvik/src/main/java/dalvik/system/DexPathList.java</code></p>
+<p><strong>关键代码（节选）</strong></p>
+<pre><code class="language-cpp">// art/runtime/class_linker.cc
+mirror::Class* ClassLinker::FindClass(Thread* self, const char* descriptor, Handle&lt;mirror::ClassLoader&gt; class_loader) {
+    ...
+    mirror::Class* klass = LookupClass(self, descriptor, class_loader);
+    if (klass != nullptr) return klass;
+    ...
+    return DefineClass(descriptor, class_loader, *dex_file, class_def_index);
+}
+
+mirror::Class* ClassLinker::DefineClass(const char* descriptor, Handle&lt;mirror::ClassLoader&gt; class_loader,
+                                        const DexFile&amp; dex_file, dex::TypeIndex class_def_index) {
+    ...
+    // 读取 class_def，解析字段/方法/接口/父类
+    ...
+    if (!LinkClass(self, descriptor, new_class, &amp;dex_cache, &amp;dex_file_handles)) { ... }
+    ...
+}
+</code></pre>
+<pre><code class="language-java">// DexPathList.findClass（节选）
+public Class&lt;?&gt; findClass(String name, List&lt;Throwable&gt; suppressed) {
+    for (Element element : dexElements) {
+        Class&lt;?&gt; clazz = element.findClass(name, definingContext, suppressed);   // ① 逐个 dex
+        if (clazz != null) return clazz;
+    }
+    if (dexElementsSuppressedExceptions != null) { ... }
+    return null;
+}
+</code></pre>
+<p><strong>证据</strong></p>
+<ul>
+<li><code>adb shell dumpsys package &lt;pkg&gt;</code> 的 <code>codePath</code>/<code>legacyNativeLibraryDir</code>（dex 与 so 位置）。</li>
+<li><code>java.lang.ClassNotFoundException</code> 的 <code>Caused by</code> 里能看到尝试的 dex 列表。</li>
+<li><code>adb shell ls /data/app/&lt;pkg&gt;/oat/arm64/</code>：<code>base.odex</code>/<code>base.vdex</code>（AOT 产物）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"插件 dex 注入后还要清 <code>ClassLoader</code> 缓存"？→ <code>LookupClass</code> 有 per-ClassLoader 的缓存表；已查找失败的类可能被缓存为 negative，需重建 ClassLoader 或清缓存。</p>
+<h4 id="q09--cc-gc-的读屏障">Q09 · CC GC 的读屏障</h4>
+<p><strong>分层定位</strong>：<code>art/runtime/gc/collector/concurrent_copying.cc</code>、<code>art/runtime/read_barrier.h</code></p>
+<p><strong>关键代码（概念）</strong></p>
+<pre><code class="language-cpp">// 读屏障：每次从堆对象读取引用时插入
+template &lt;ReadBarrierOption kReadBarrierOption&gt;
+mirror::Object* Heap::GetReference(mirror::Object* obj, MemberOffset offset) {
+    mirror::Object* ref = obj-&gt;GetFieldObject&lt;mirror::Object&gt;(offset);
+    return ReadBarrier::Barrier&lt;kReadBarrierOption&gt;(obj, offset, ref);   // ① 检查是否被转发
+}
+
+// Barrier：若 ref 处于&quot;转发&quot;状态，更新引用并返回新地址
+template &lt;typename... Args&gt;
+static mirror::Object* Barrier(Args&amp;&amp;... args) {
+    ...
+    if (kUseReadBarrier &amp;&amp; !kUseBakerReadBarrier) { ... }
+    // Baker 屏障：检查对象头的标记位；已标记则取 forwarding address
+}
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li>CC 的核心是"<strong>并发复制</strong>"：标记与复制同时进行，应用线程读到"已复制"的对象时通过读屏障修正引用。</li>
+<li><code>-Xgc:concurrent</code> / <code>-Xgc:homogeneous</code> 等参数影响 collector（调试用）。</li>
+<li>复制后老空间可整块回收 → 碎片少、STW 短（通常 &lt; 5ms）。</li>
+<li>大对象走 <code>LargeObjectSpace</code>（<strong>不复制</strong>，只标记）。</li>
+<li>读屏障开销：解释器每条引用读取都要检查；JIT 会内联屏障代码。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li><code>adb logcat | grep "Background concurrent copying GC"</code>：能看到 GC 类型与 <code>freed</code>、<code>paused</code> 时间。</li>
+<li>Perfetto 的 <code>dalvik</code> 轨道：<code>GC</code> 段与 <code>Runnable</code> 线程的暂停。</li>
+<li><code>adb shell dumpsys meminfo</code> 的 <code>Java Heap</code> 与 <code>App Summary</code>。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"CC 下 <code>System.gc()</code> 仍然有明显停顿"？→ 显式 GC 走 Full GC（<code>MarkCompact</code>/<code>MarkSweep</code>），压缩要移动对象，STW 时间远长于 CC 的并发复制。</p>
+<h4 id="q10--jit-与-profile-协作">Q10 · JIT 与 Profile 协作</h4>
+<p><strong>分层定位</strong>：<code>art/runtime/jit/jit.cc</code>、<code>art/runtime/jit/profile_saver.cc</code>、<code>art/dex2oat/</code></p>
+<p><strong>关键代码（节选）</strong></p>
+<pre><code class="language-cpp">// jit.cc：方法热点触发编译
+void Jit::CompileMethod(ArtMethod* method, Thread* self, bool osr) {
+    ...
+    jit::JitCodeCache* code_cache = code_cache_;
+    ...
+    const void* code = compiler-&gt;CompileMethod(method, self, ...);   // ① 后台编译
+    ...
+    code_cache-&gt;CommitCode(self, method, osr, code, ...);
+}
+
+// profile_saver.cc：周期性保存热点
+bool ProfileSaver::ProcessProfilingInfo(bool force_save) {
+    ...
+    // ② 把 hot method / class 列表写入 profile 文件
+    //    路径：/data/misc/profiles/cur/&lt;user&gt;/&lt;package&gt;/primary.prof
+    ...
+}
+</code></pre>
+<pre><code class="language-bash"># 触发一次 speed-profile 的 AOT
+adb shell cmd package compile -m speed-profile -f com.foo.app
+# 看当前编译状态
+adb shell dumpsys package com.foo.app | grep -i &quot;compiler filter&quot;
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li>执行态三种：解释器 → JIT 代码 → AOT（oat）；<code>-Xint</code>/<code>-Xcomp</code> 可强制。</li>
+<li><code>ProfileSaver</code> 需要"应用空闲 + 有热点"才写盘；杀掉进程太早会丢 profile。</li>
+<li>Baseline Profile 在安装时提供热点列表（APK 内 <code>assets/dexopt/baseline.prof</code>），跳过运行时积累。</li>
+<li><code>code_cache</code> 有大小上限（可执行内存 + <code>W^X</code>），满了会清最冷的 JIT 代码。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li><code>adb shell dumpsys package &lt;pkg&gt; | grep -i "compiler filter"</code>：<code>verify</code>/<code>speed</code>/<code>speed-profile</code>。</li>
+<li><code>adb shell cmd package compile -m verify -f &lt;pkg&gt;</code> 反向验证（模拟"未 AOT"）。</li>
+<li>Perfetto <code>dalvik</code> 轨道：<code>JitCompile</code> 段。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"冷启动第一次比第二次慢很多"？→ 第一次走解释/JIT，第二次已有 oat/JIT 代码（或 profile 被用于 AOT）；<code>speed-profile</code> 介于两者之间。</p></div></details>
+<details class="q" id="a2-渲染与状态q11q14"><summary><span class="qt">A.2 渲染与状态（Q11~Q14）</span><span class="chev"></span></summary><div class="qb md"><h4 id="q11--compose-的-slottable">Q11 · Compose 的 <code>SlotTable</code></h4>
+<p><strong>分层定位</strong>：<code>androidx/compose/runtime/SlotTable.kt</code>、<code>SlotWriter.kt</code>、<code>SlotReader.kt</code></p>
+<p><strong>关键结构</strong></p>
+<pre><code class="language-kotlin">// SlotTable 的三块数据（简化）
+internal class SlotTable : CompositionData, Iterable&lt;CompositionGroup&gt; {
+    var groups = IntArray(0)          // 每个 group 的元信息（key、size、anchor 等）
+    var slots = Array&lt;Any?&gt;(0)        // 槽位值（remember 的值、RecomposeScope 等）
+    var anchors = IntArray(0)         // group 索引 → 插入锚点
+    var groupsSize = 0
+    var slotsSize = 0
+    var readers = 0
+    var writer = null as SlotWriter?
+}
+</code></pre>
+<p><strong>gap 机制</strong></p>
+<pre><code>初始：[g1][g2][g3][  gap  ][ ...空闲... ]
+插入 g4（在 g2 后）：移动 gap 到 g2 后，写入 g4
+  → [g1][g2][g4][g3][  gap  ]
+删除 g2：移动 gap 覆盖 g2
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li><code>SlotTable</code> 是"<strong>扁平数组 + gap buffer</strong>"：插入/删除只需移动 gap，不必整体搬移。</li>
+<li>每个 composable 对应一个 <code>group</code>，<code>key</code> 由编译器生成（<code>startRestartGroup(key)</code> 的参数）。</li>
+<li><code>remember</code> 的值存在 <code>slots</code> 里，按 group 顺序排列；<code>Composer</code> 是读写游标。</li>
+<li><code>RecomposeScope</code> 记录"哪个 group 需要重组"，状态变化只标记对应 scope。</li>
+<li>跳过的前提：参数"稳定"且未变化 + group 可跳过（不是所有 composable 都可跳过）。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li>Layout Inspector 的 Compose 视图：能看到 group 树与 recomposition 次数。</li>
+<li><code>ComposeView</code> 的 <code>Recomposer</code> 状态（Studio 的 recomposition highlighting）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"Compose 不需要虚拟 DOM diff"？→ 编译器在调用点生成位置信息（group key），运行时按位置定位并比较参数，不需要遍历树做 diff。</p>
+<h4 id="q12--分代-gc-与-cardtable">Q12 · 分代 GC 与 <code>CardTable</code></h4>
+<p><strong>分层定位</strong>：<code>art/runtime/gc/heap.cc</code>、<code>art/runtime/gc/accounting/card_table.h</code></p>
+<p><strong>关键代码（节选）</strong></p>
+<pre><code class="language-cpp">// card_table.h
+static constexpr size_t kCardShift = 7;                     // ① 128 字节一张卡
+static constexpr size_t kCardSize = 1u &lt;&lt; kCardShift;
+static constexpr uint8_t kCardClean = 0x0;
+static constexpr uint8_t kCardDirty = 0x1;
+
+void CardTable::MarkCard(ObjPtr&lt;mirror::Object&gt; obj) {
+    uint8_t* card = CardFromAddr(obj.Ptr());
+    if (*card != kCardDirty) *card = kCardDirty;             // ② 脏卡标记
+}
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li>分代：新生代用 <code>Semispace</code>（复制算法），老年代 <code>MarkSweep</code>/<code>MarkCompact</code>。</li>
+<li>YGC 只扫"脏卡"对应区域的老年代引用，避免全堆扫描。</li>
+<li>写屏障（write barrier）在引用赋值时标脏卡；CC 下另有读屏障。</li>
+<li>大对象直接分配在 <code>LOS</code>（避免复制）。</li>
+<li><code>-XX:HeapGrowthLimit</code> 等参数在 debug 下可调。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li>logcat 的 GC 日志：<code>young concurrent copying GC freed ...</code>、<code>pause ...</code>。</li>
+<li>Perfetto：<code>GC</code> 段与 <code>Heap::CollectGarbage</code> slice。</li>
+<li><code>dumpsys meminfo</code>：<code>Java Heap</code> 的 <code>allocated</code>/<code>free</code>。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"频繁 YGC 但老年代不涨"仍可能卡顿？→ 每次 YGC 都有 STW（虽短），高频触发会累积卡顿；根因是分配速率过高（临时对象）。</p>
+<h4 id="q13--快照的-staterecord">Q13 · 快照的 <code>StateRecord</code></h4>
+<p><strong>分层定位</strong>：<code>androidx/compose/runtime/snapshots/StateRecord.kt</code>、<code>SnapshotMutableStateImpl.kt</code></p>
+<p><strong>关键结构</strong></p>
+<pre><code class="language-kotlin">abstract class StateRecord(var snapshotId: Int) {
+    var next: StateRecord? = null        // ① 链表（同一快照版本的值）
+    abstract fun assign(value: StateRecord)
+    abstract fun create(): StateRecord
+}
+
+// 读：从当前快照 id 找可见记录
+fun readable(r: StateRecord, id: Int): StateRecord {
+    var current = r
+    var next = current.next
+    while (next != null &amp;&amp; next.snapshotId != id) { current = next; next = next.next }
+    return current
+}
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li>每个 <code>MutableState</code> 内部是"一个 <code>StateRecord</code> 链表"，写入时在头部插入新记录（<code>snapshotId</code> 标识）。</li>
+<li>读取时按当前快照 id 找"可见版本"；找不到则回退（<code>readable</code>）。</li>
+<li>全局快照 <code>apply()</code> 后新值对所有读取者可见；未 apply 的写入只对当前快照可见。</li>
+<li>废弃记录在快照释放后清理（<code>abandoned</code>），避免链无限增长。</li>
+<li>同一帧内多次写，读到的都是"最后一次写"（同快照内可见）。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li>调试：<code>Snapshot.current</code>/<code>Snapshot.global</code> 的 id；<code>mutableStateOf</code> 的 <code>policy</code>（<code>structuralEqualityPolicy</code>）。</li>
+<li>Compose 的 "state read/write" 追踪（Studio 的 recomposition 高亮）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"在 <code>LaunchedEffect</code> 里改 state 会触发重组"？→ 写入使 <code>RecomposeScope</code> 失效，<code>Recomposer</code> 在下一帧统一处理失效 scope。</p>
+<h4 id="q14--recomposer-与-choreographer">Q14 · <code>Recomposer</code> 与 <code>Choreographer</code></h4>
+<p><strong>分层定位</strong>：<code>androidx/compose/runtime/Recomposer.kt</code>、<code>androidx/compose/ui/platform/AndroidUiDispatcher.kt</code></p>
+<p><strong>关键代码（节选）</strong></p>
+<pre><code class="language-kotlin">// AndroidUiDispatcher：把帧回调挂到 Choreographer
+private val frameClock = object : MonotonicFrameClock {
+    override suspend fun &lt;R&gt; withFrameNanos(onFrame: (Long) -&gt; R): R =
+        suspendCancellableCoroutine { co -&gt;
+            val callback = ChoreographerFrameCallback { frameTimeNanos -&gt;
+                co.resume(onFrame(frameTimeNanos))
+            }
+            choreographer.postFrameCallback(callback)
+        }
+}
+
+// Recomposer：主循环
+suspend fun runRecomposeAndApplyChanges() {
+    ...
+    while (shouldKeepRecomposing) {
+        awaitWorkAvailable()                     // 等失效或帧
+        ...
+        withFrameNanos { frameTime -&gt;
+            ...
+            performRecompose(...)                // ① 处理失效 scope
+            ...
+        }
+        ...
+        snapshotNotApplied -&gt; applyAndCheck()    // ② 应用快照
+    }
+}
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li>重组发生在"帧回调"里，同一帧的多次状态变更合并成一次重组。</li>
+<li><code>applyChanges</code> 后再布局/绘制（<code>AndroidComposeView</code> 承接 measure/layout/draw）。</li>
+<li>多窗口/多 <code>ComposeView</code> 共享 <code>WindowRecomposerPolicy</code> 决定的 <code>Recomposer</code>（每个 Window 一个）。</li>
+<li><code>Recomposer</code> 的 <code>state</code> 有 <code>PendingWork</code>/<code>Idle</code>/<code>ShutDown</code> 等状态（可观测）。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li>Perfetto 的 <code>Choreographer#doFrame</code> 下能看到 <code>Recomposer</code>/<code>Recompose</code> 段（Compose 有 trace）。</li>
+<li>Studio 的 recomposition 计数。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"重组不影响布局"在 Compose 里不成立？→ 重组只更新 <code>LayoutNode</code> 的测量参数/内容；若尺寸变化，仍要走 measure/layout，只是由 Compose 自己的 <code>MeasurePolicy</code> 驱动。</p></div></details>
+<details class="q" id="a3-编译与字节码q15q19"><summary><span class="qt">A.3 编译与字节码（Q15~Q19）</span><span class="chev"></span></summary><div class="qb md"><h4 id="q15--kotlin-ir-插件">Q15 · Kotlin IR 插件</h4>
+<p><strong>分层定位</strong>：<code>compiler/ir/</code>（Kotlin 仓库）、<code>IrGenerationExtension</code></p>
+<p><strong>关键代码（插件骨架）</strong></p>
+<pre><code class="language-kotlin">class MyIrExtension : IrGenerationExtension {
+    override fun generate(moduleFragment: IrModuleFragment, pluginContext: IrPluginContext) {
+        moduleFragment.transform(MyTransformer(pluginContext), null)   // ① 遍历 IR 树
+    }
+}
+
+class MyTransformer(private val ctx: IrPluginContext) : IrElementTransformerVoid() {
+    override fun visitFunction(declaration: IrFunction): IrStatement {
+        if (!declaration.hasAnnotation(FancyFqName)) return super.visitFunction(declaration)
+        // ② 改写函数体（插入前后逻辑）
+        val builder = DeclarationIrBuilder(ctx, declaration.symbol)
+        val body = declaration.body ?: return super.visitFunction(declaration)
+        body.transformChildrenVoid(this)
+        declaration.body = builder.irBlockBody {
+            +irCall(...)          // 插入前置调用
+            +body.statements
+        }
+        return super.visitFunction(declaration)
+    }
+}
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li>两类扩展：前端（<code>FirExtensionRegistrar</code>，诊断/解析）与 IR（<code>IrGenerationExtension</code>，改写代码）。</li>
+<li>IR 是跨后端统一表示（JVM/JS/Native），插件在此层改，三个后端都生效。</li>
+<li>能力边界：可改方法体、加成员；不能改已编译的依赖（无源）。</li>
+<li>编译成本：IR 转换是编译期开销；插件越多，Kotlin 编译越慢。</li>
+<li>与 KSP/KAPT 的区别：IR 插件能<strong>就地改写</strong>现有类，注解处理器只能<strong>生成新文件</strong>。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li><code>kotlinc -Xplugin=...</code> 的编译日志；<code>javap</code> 看生成代码。</li>
+<li>插件可 <code>-P plugin:...:dump</code>（若插件支持）输出 IR。</li>
+</ul>
+<p><strong>追问链</strong>：为什么 <code>@Serializable</code> 必须用 IR 插件？→ 它要给已有类"加一个 serializer 字段/伴生对象方法"，注解处理器做不到（只能生成新类）。</p>
+<h4 id="q16--compose-编译器插件的改写">Q16 · Compose 编译器插件的改写</h4>
+<p><strong>分层定位</strong>：<code>plugins/compose/</code>（Kotlin 仓库）、<code>androidx/compose/runtime/Composer.kt</code></p>
+<p><strong>改写清单</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>改写</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>追加 <code>Composer</code> 参数</td>
+<td>每个 <code>@Composable</code> 函数签名加 <code>composer: Composer</code></td>
+</tr>
+<tr>
+<td>追加 <code>changed: Int</code>（+<code>changed<wbr>Defaults</code>）</td>
+<td>位掩码，标记参数是否变化</td>
+</tr>
+<tr>
+<td><code>start<wbr>Restart<wbr>Group(key)</code> / <code>end<wbr>Restart<wbr>Group()</code></td>
+<td>声明可重启的 group 边界</td>
+</tr>
+<tr>
+<td><code>composer.<wbr>changed(param)</code></td>
+<td>参数变化判断，决定是否跳过</td>
+</tr>
+<tr>
+<td><code>composer.<wbr>record<wbr>Read<wbr>Of(state)</code></td>
+<td>记录状态读取（用于失效追踪）</td>
+</tr>
+<tr>
+<td><code>Composable<wbr>Lambda</code></td>
+<td><code>@Composable</code> lambda 编译为带 key 的可缓存对象</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键代码（编译后示意）</strong></p>
+<pre><code class="language-java">public static final void Greeting(String name, Composer composer, int changed) {
+    composer.startRestartGroup(-1234567);
+    if ((changed &amp; 1) == 0 &amp;&amp; composer.getSkipping()) {
+        composer.skipToGroupEnd();                        // ① 跳过整个 group
+    } else {
+        Text(text = &quot;Hello &quot; + name, composer, 0);        // ② 子 composable 调用
+    }
+    ScopeUpdateScope scope = composer.endRestartGroup();
+    if (scope != null) {
+        scope.updateScope((c, i) -&gt; Greeting(name, c, i | 1));   // ③ 记录重启 lambda
+    }
+}
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li>① 跳过的条件是"参数位掩码未变" + <code>composer.getSkipping()</code>（父级允许跳过）。</li>
+<li>③ <code>endRestartGroup</code> 返回 <code>ScopeUpdateScope</code>，用于状态变化时精确重启该 group。</li>
+<li><code>changed</code> 的位含义由编译器分配（每个参数一位），默认参数另有 <code>changedDefaults</code>。</li>
+<li><code>ComposableLambda</code> 缓存避免每次重组创建新 lambda（否则会破坏跳过）。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li><code>javap -p</code> 看 <code>Composer</code> 参数与 <code>changed</code> 位；</li>
+<li>Layout Inspector 的 recomposition 计数验证"跳过是否生效"。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"给 composable 传 lambda 不加 <code>remember</code> 会导致重组变多"？→ 每次重组创建新 lambda 实例，<code>changed</code> 位判定为"变化"，子 group 无法跳过（编译器对 lambda 有 <code>remember</code> 优化，但捕获变量变化时仍会失效）。</p>
+<h4 id="q17--ksp-vs-kapt">Q17 · KSP vs KAPT</h4>
+<p><strong>分层定位</strong>：<code>com/google/devtools/ksp/</code>（KSP 仓库）、<code>kotlin-annotation-processing</code>（KAPT）</p>
+<p><strong>关键差异</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>KAPT</th>
+<th>KSP</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>前置</td>
+<td>生成 Java stub（<code>kapt<wbr>Generate<wbr>Stubs</code>）</td>
+<td>直接读 Kotlin 前端 AST</td>
+</tr>
+<tr>
+<td>速度</td>
+<td>慢（2~4 倍于 KSP）</td>
+<td>快</td>
+</tr>
+<tr>
+<td>模型</td>
+<td><code>Element</code>/<code>Type<wbr>Mirror</code>（javac）</td>
+<td><code>KSClass<wbr>Declaration</code> 等（Kotlin 语义）</td>
+</tr>
+<tr>
+<td>增量</td>
+<td>文件级</td>
+<td>符号级（<code>Dependencies</code>）</td>
+</tr>
+<tr>
+<td>能力</td>
+<td>只能生成新文件</td>
+<td>同（也不能改现有类）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键代码（处理器骨架）</strong></p>
+<pre><code class="language-kotlin">class MyProcessor(private val codeGenerator: CodeGenerator, private val logger: KSPLogger) : SymbolProcessor {
+    override fun process(resolver: Resolver): List&lt;KSAnnotated&gt; {
+        val symbols = resolver.getSymbolsWithAnnotation(&quot;com.foo.Fancy&quot;)
+        val ret = mutableListOf&lt;KSAnnotated&gt;()
+        symbols.filterIsInstance&lt;KSClassDeclaration&gt;().forEach { cls -&gt;
+            if (!cls.validate()) { ret += cls; return@forEach }      // ① 延后到下一轮
+            val file = codeGenerator.createNewFile(
+                Dependencies(true, cls.containingFile!!), &quot;com.foo.gen&quot;, &quot;${cls.simpleName}Impl&quot;
+            )
+            file.write(...)
+        }
+        return ret
+    }
+}
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li>① 返回的符号会在下一轮继续处理（多轮直到稳定）。</li>
+<li><code>Dependencies</code> 声明"生成文件依赖哪些源文件"，KSP 据此做增量失效。</li>
+<li>KSP 看不到字节码（不能读三方库内部实现），Java-only 库仍需 KAPT。</li>
+<li>KSP2 在 Kotlin 2.0 后重写实现（更贴近编译器前端）。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li>Gradle 任务：<code>kaptGenerateStubsDebugKotlin</code>（KAPT 有，KSP 无）。</li>
+<li><code>--info</code> 日志里的 <code>ksp</code> 任务耗时。</li>
+</ul>
+<p><strong>追问链</strong>：为什么 KSP 的增量更准？→ 它以"符号 + 依赖声明"为单位失效，而 KAPT 以"stub 文件"为单位，粒度粗。</p>
+<h4 id="q18--r8-优化管线">Q18 · R8 优化管线</h4>
+<p><strong>分层定位</strong>：<code>src/main/java/com/android/tools/r8/</code>（R8 仓库）</p>
+<p><strong>管线（顺序可能随版本调整）</strong></p>
+<pre><code>输入（class/dex + keep rules + library）
+  → 解析为 AppView（类/方法/字段图）
+  → Enqueuer（可达性分析，shrink）
+  → 优化：
+      ├─ 类合并（horizontal/vertical class merging）
+      ├─ 方法内联（MethodInliner）
+      ├─ 类内联（ClassInliner）
+      ├─ 去虚化（Devirtualizer）
+      ├─ 枚举反糖（EnumUnboxing）
+      ├─ 静态成员单例化 / 常量传播
+      ├─ 代码外提（Outliner）
+      └─ 字符串/资源处理
+  → 重命名（obfuscation）
+  → 写 dex（D8 后端）
+</code></pre>
+<p><strong>关键代码（规则诊断）</strong></p>
+<pre><code class="language-bash"># 谁让这个类被保留？
+java -cp r8.jar com.android.tools.r8.R8 --release \
+  --pg-conf proguard-rules.pro --pg-conf proguard-android-optimize.txt \
+  --whyareyoukeeping class com.foo.model.User \
+  --classfile --output /tmp/r8out app.jar
+
+# 哪些代码被删了
+cat app/build/outputs/mapping/release/usage.txt | head -50
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li><code>-whyareyoukeeping</code> 输出"保留链"（谁引用它 → 哪个 keep 规则）；是排查"为什么没瘦身"的关键。</li>
+<li><code>usage.txt</code> 列出被删的类/成员；<code>seeds.txt</code> 列出保留的。</li>
+<li><code>-outlining</code> 会合并重复代码为合成方法（减小体积，但栈更难看）。</li>
+<li>与 ProGuard 差异：R8 直接产 dex（无需 dx/d8 二次处理），优化更强，但规则语义有细微差异（如 <code>-keepnames</code> 行为）。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li><code>mapping.txt</code>/<code>usage.txt</code>/<code>seeds.txt</code> 三件套；</li>
+<li><code>apkanalyzer dex packages</code> 看包级体积。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"加了 <code>-keep</code> 反而更容易崩"？→ 保留类但没保留成员/注解（缺 <code>{ *; }</code> 或 <code>-keepattributes</code>），反射仍会失败；保留要成对。</p>
+<h4 id="q19--agp-artifact-api">Q19 · AGP Artifact API</h4>
+<p><strong>分层定位</strong>：<code>com.android.build.api.artifact.*</code>、<code>AndroidComponentsExtension</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-kotlin">androidComponents {
+    onVariants(selector().all()) { variant -&gt;
+        val taskProvider = tasks.register&lt;MyTask&gt;(&quot;myTask${variant.name}&quot;) { ... }
+        variant.artifacts.use(taskProvider)
+            .wiredWithDirectories(MyTask::inputDir, MyTask::outputDir)
+            .toTransform(SingleArtifact.APK)               // ① 变换 APK
+        // 或：.toAppendTo(ScopedArtifact.CLASSES)          // ② 追加 class
+    }
+}
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li><code>SingleArtifact</code>（单产物：APK、mapping、merged manifest）/<code>MultipleArtifact</code>（多文件）/<code>ScopedArtifact</code>（按 scope 分：CLASSES、JAVA_RESOURCES）。</li>
+<li>旧的 <code>variant.outputs[0].outputFile</code>（可变）已废弃 → 配置缓存下无法安全恢复。</li>
+<li><code>TaskProvider</code> 惰性创建；输入输出通过 <code>wiredWith*</code> 声明 → Gradle 自动推导依赖。</li>
+<li>插桩/字节码处理的标准姿势：<code>ScopedArtifact.CLASSES</code> + <code>toTransform</code>。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li><code>./gradlew :app:assembleDebug --dry-run</code> 看任务图；</li>
+<li><code>--scan</code> 看任务输入输出与缓存命中。</li>
+</ul>
+<p><strong>追问链</strong>：为什么 AGP 7 之后 <code>outputFile</code> 被移除？→ Configuration Cache 要求配置阶段可序列化；可变对象（<code>BaseVariantOutput</code>）无法安全反序列化，改为"契约式 Artifact"。</p></div></details>
+<details class="q" id="a4-运行时机制q20q25"><summary><span class="qt">A.4 运行时机制（Q20~Q25）</span><span class="chev"></span></summary><div class="qb md"><h4 id="q20--skia-渲染管线">Q20 · Skia 渲染管线</h4>
+<p><strong>分层定位</strong>：<code>frameworks/base/libs/hwui/</code>（HWUI）→ <code>external/skia/</code></p>
+<p><strong>关键链路</strong></p>
+<pre><code>View.draw(Canvas) → RecordingCanvas（录制）
+  → RenderThread: SkiaCanvas 回放
+    → SkCanvas::drawXxx
+      → GPU 后端：GrDirectContext（Ganesh/GL）或 SkiaVulkan
+        → 编译 Pipeline（shader program）
+          → 上传纹理/顶点缓冲 → GPU 执行
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li>首次绘制复杂效果（模糊/阴影/渐变）会触发 shader 编译（<code>SkiaPipeline</code> 缓存），表现为"第一次卡一下"。</li>
+<li><code>Canvas.saveLayer</code>（离屏）开销大（要分配 FBO）；<code>setLayerType</code> 类似。</li>
+<li>路径渲染：小路径可能三角剖分，复杂路径用距离场/stencil；文字走字形缓存（<code>SkStrike</code>）。</li>
+<li><code>debug.hwui.renderer</code> 可切换渲染后端（调试）。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li>Perfetto 的 <code>RenderThread</code> 轨道：<code>DrawFrame</code>/<code>Skia</code> 段。</li>
+<li><code>adb shell dumpsys gfxinfo &lt;pkg&gt;</code> 的 <code>Janky frames</code> 与阶段耗时。</li>
+<li>logcat 的 <code>OpenGLRenderer</code> 警告（<code>FontRenderer</code>/<code>Skia</code>）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"阴影/模糊在低端机上特别贵"？→ 需要离屏渲染 + 多次采样（高斯），且 shader 编译与纹理带宽都吃紧。</p>
+<h4 id="q21--strictmode--blockguard">Q21 · StrictMode / BlockGuard</h4>
+<p><strong>分层定位</strong>：<code>libcore/luni/src/main/java/libcore/io/BlockGuardOs.java</code>、<code>android/os/StrictMode.java</code></p>
+<p><strong>关键代码（节选）</strong></p>
+<pre><code class="language-java">// BlockGuardOs：包装所有文件/socket 系统调用
+@Override
+public FileDescriptor open(String path, int flags, int mode) throws ErrnoException {
+    BlockGuard.getThreadPolicy().onReadFromDisk();     // ① 策略回调
+    ...
+    return os.open(path, flags, mode);
+}
+
+@Override
+public int read(FileDescriptor fd, ByteBuffer buffer) throws ErrnoException {
+    BlockGuard.getThreadPolicy().onReadFromDisk();
+    return os.read(fd, buffer);
+}
+
+// StrictMode：策略实现
+public void onReadFromDisk() {
+    if ((mPolicyMask &amp; DETECT_DISK_READ) != 0) { ... }
+}
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li><code>setThreadPolicy</code> 设置的是 <code>ThreadLocal</code>，<strong>只对当前线程生效</strong>；主线程策略要在主线程设置。</li>
+<li><code>penaltyLog</code>/<code>penaltyDeath</code>/<code>penaltyDialog</code>/<code>penaltyDropBox</code> 决定违规后的动作；<code>penaltyDeath</code> 仅 debug 用。</li>
+<li>覆盖范围：Java 层 <code>Os</code> 调用；<strong>JNI/native 直接系统调用检测不到</strong>。</li>
+<li><code>VmPolicy</code> 的 <code>detectLeakedClosableObjects</code> 依赖 <code>CloseGuard</code> + GC，滞后且不确定。</li>
+<li>严格模式有开销（每次 IO 都检查 + 抓栈），只在 debug 开。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li>logcat 的 <code>StrictMode policy violation; ~duration=...</code>（含堆栈）。</li>
+<li><code>adb shell dumpsys dropbox --print data_app_strictmode</code>（若配了 dropbox）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"StrictMode 没报但主线程仍在做 IO"？→ 走了 native 实现（如 <code>MediaMetadataRetriever</code>）或三方库自己的 syscall；此时只能用 Perfetto 的 <code>ftrace</code>/<code>simpleperf</code> 看。</p>
+<h4 id="q22--jni-注册与调用">Q22 · JNI 注册与调用</h4>
+<p><strong>分层定位</strong>：<code>art/runtime/jni/jni_internal.cc</code>、<code>libnativehelper/</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-cpp">// 静态注册：符号名 = Java_包_类_方法
+extern &quot;C&quot; JNIEXPORT jstring JNICALL
+Java_com_foo_NativeHelper_greet(JNIEnv* env, jclass clazz, jstring name) {
+    const char* c = env-&gt;GetStringUTFChars(name, nullptr);
+    ...
+    env-&gt;ReleaseStringUTFChars(name, c);
+    return env-&gt;NewStringUTF(&quot;hi&quot;);
+}
+
+// 动态注册
+static const JNINativeMethod kMethods[] = {
+    {&quot;greet&quot;, &quot;(Ljava/lang/String;)Ljava/lang/String;&quot;, (void*) native_greet},
+};
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
+    JNIEnv* env = nullptr;
+    vm-&gt;GetEnv(reinterpret_cast&lt;void**&gt;(&amp;env), JNI_VERSION_1_6);
+    jclass clazz = env-&gt;FindClass(&quot;com/foo/NativeHelper&quot;);
+    env-&gt;RegisterNatives(clazz, kMethods, sizeof(kMethods) / sizeof(kMethods[0]));   // ①
+    return JNI_VERSION_1_6;
+}
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li>静态注册在<strong>首次调用</strong>时按符号查找（<code>dlsym</code>），失败抛 <code>UnsatisfiedLinkError</code>。</li>
+<li>动态注册在 <code>JNI_OnLoad</code> 建立方法表（名字/签名/函数指针），查找更快且可混淆（只要签名一致）。</li>
+<li>签名格式 <code>(参数)返回</code>：<code>I</code>=int、<code>J</code>=long、<code>Z</code>=boolean、<code>L...;</code>=对象、<code>[</code>=数组。</li>
+<li>局部引用表默认 512（每线程），循环里 <code>NewString</code> 不 <code>DeleteLocalRef</code> 会 <code>FatalError</code>。</li>
+<li><code>CheckJNI</code>（debug 默认）会校验引用类型/表溢出，性能下降但能提前暴露问题。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li><code>adb logcat | grep "JNI DETECTED ERROR"</code>。</li>
+<li><code>simpleperf</code> 采样能看到 native 函数符号（需带符号 so）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"跨线程使用 <code>JNIEnv</code>"会崩？→ <code>JNIEnv</code> 是线程私有的（绑定 <code>JavaVM</code> + 线程状态）；跨线程必须 <code>AttachCurrentThread</code> 拿自己的 Env。</p>
+<h4 id="q23--native-崩溃捕获">Q23 · Native 崩溃捕获</h4>
+<p><strong>分层定位</strong>：<code>bionic/linker/</code>、<code>debuggerd</code>、自研 SDK 的 <code>sigaction</code></p>
+<p><strong>关键代码（handler 骨架）</strong></p>
+<pre><code class="language-cpp">static void handler(int sig, siginfo_t* si, void* uc) {
+    // ① 只做 async-signal-safe 的事：write/open，不用 malloc/printf
+    int fd = open(kTombstonePath, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd &gt;= 0) {
+        write(fd, &amp;sig, sizeof(sig));
+        write(fd, si, sizeof(siginfo_t));
+        write(fd, uc, sizeof(ucontext_t));
+        // ② 栈回溯（unwind）写入固定缓冲
+        unw_backtrace(backtrace, kMaxFrames);
+        write(fd, backtrace, sizeof(backtrace));
+        close(fd);
+    }
+    // ③ 交还默认处理（或重新 raise）
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li>注册 <code>SIGSEGV/SIGABRT/SIGBUS/SIGFPE/SIGILL/SIGTRAP</code>；<code>sigaction</code> 带 <code>SA_SIGINFO</code>。</li>
+<li>handler 里<strong>不能</strong>用 <code>malloc/free</code>（可能死锁在堆锁）、不能用非可重入函数（<code>printf</code>、<code>std::string</code>）。</li>
+<li>二次崩溃保护：进入 handler 置标志，再次崩溃直接走默认（避免死循环）。</li>
+<li>Java 帧需要 ART 配合：<code>ScopedSuspendAll</code> + <code>StackVisitor</code>（多数 SDK 只采 native 栈 + Java 栈由 <code>Thread.getStackTrace</code> 在主线程外拿）。</li>
+<li>完整符号化在<strong>下次启动</strong>做（读 tombstone + 带符号 so）。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li><code>/data/tombstones/tombstone_00</code>（系统 debuggerd 生成的更完整）。</li>
+<li><code>adb logcat -b crash</code> 的 <code>signal 11</code> 段。</li>
+<li><code>ndk-stack</code> 还原后的业务帧。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"handler 里写日志偶尔丢"？→ 崩溃时寄存器/栈可能已损坏，<code>write</code> 也可能失败；要用预分配的静态缓冲 + 最小写入，且 flush 用 <code>fsync</code>（同样有风险，权衡）。</p>
+<h4 id="q24--mmkv-的实现">Q24 · MMKV 的实现</h4>
+<p><strong>分层定位</strong>：<code>Core/MMKV.cpp</code>、<code>Core/CodedInputData.cpp</code>、<code>Core/MemoryFile.cpp</code></p>
+<p><strong>关键机制</strong></p>
+<pre><code>文件布局：
+[meta（版本/序列号/actualSize 等）][kv1][kv2][kv3]...[未使用空间]
+                                    ↑ actualSize 指向有效末尾
+
+写入：
+  1. 计算编码长度（key 长度 + key + value 长度 + value）
+  2. 若剩余空间不足 → fullWriteBack（读出所有 kv，重写新文件）
+  3. 否则追加写入 + 更新 actualSize + msync（异步）
+读取：
+  按 actualSize 顺序解析，遇到不完整记录则截断
+</code></pre>
+<p><strong>关键代码（伪码）</strong></p>
+<pre><code class="language-cpp">bool MMKV::setString(const std::string&amp; value, MMKVKey_t key) {
+    ...
+    auto data = CodedOutputData(m_ptr + m_actualSize, m_outputSize - m_actualSize);
+    data.writeString(key);
+    data.writeString(value);
+    ...
+    m_actualSize += data.size();
+    memcpy(m_ptr + offsetOfActualSize, &amp;m_actualSize, sizeof(m_actualSize));   // ① 更新长度
+    msync(m_ptr, ...);                                                          // ② 异步刷盘
+    return true;
+}
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li><code>mmap</code> 让读写都是内存操作，内核负责刷盘；崩溃时最多丢最后几条（不是整文件）。</li>
+<li><code>fullWriteBack</code> 会重写整个文件（写放大），所以"频繁写大 key"性能会退化。</li>
+<li>多进程模式用文件锁（<code>flock</code>/<code>fcntl</code>）+ 共享 mmap；写性能下降但可跨进程。</li>
+<li>与 SP 对比：SP 是 XML 全量解析 + <code>fsync</code>；MMKV 是二进制追加 + <code>mmap</code>。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li>文件路径：<code>/data/data/&lt;pkg&gt;/files/mmkv/</code>（默认）。</li>
+<li><code>adb shell run-as &lt;pkg&gt; ls -l files/mmkv/</code> 看大小与增长。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"MMKV 写入后立刻杀进程，数据可能丢"？→ <code>msync</code> 是异步的（<code>MS_ASYNC</code>），内核页缓存未落盘；要强一致需 <code>MS_SYNC</code>（性能差）。</p>
+<h4 id="q25--app-startup-与-initializationprovider">Q25 · App Startup 与 <code>InitializationProvider</code></h4>
+<p><strong>分层定位</strong>：<code>androidx/startup/InitializationProvider.java</code>、<code>AppInitializer.java</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">public final class InitializationProvider extends ContentProvider {
+    @Override
+    public boolean onCreate() {
+        Context context = getContext();
+        if (context != null) {
+            AppInitializer.getInstance(context).discoverAndInitialize();   // ①
+        } else {
+            throw new IllegalStateException(&quot;Context cannot be null&quot;);
+        }
+        return true;
+    }
+}
+
+// discoverAndInitialize：读 manifest 里 InitializationProvider 的 meta-data
+void discoverAndInitialize() {
+    try {
+        ComponentName provider = new ComponentName(mContext.getPackageName(), InitializationProvider.class.getName());
+        ProviderInfo providerInfo = mContext.getPackageManager().getProviderInfo(provider, GET_META_DATA);
+        Bundle metadata = providerInfo.metaData;
+        ...
+        Set&lt;Class&lt;?&gt;&gt; initializers = new HashSet&lt;&gt;();
+        // ② 解析 &lt;meta-data android:name=&quot;androidx.startup&quot; android:value=&quot;...Initializer&quot;/&gt;
+        ...
+        doInitialize(initializers);
+    } catch (PackageManager.NameNotFoundException e) {
+        throw new RuntimeException(e);
+    }
+}
+
+private void doInitialize(Set&lt;Class&lt;?&gt;&gt; initializers) {
+    // ③ 拓扑排序（按 dependencies）
+    ...
+    for (Class&lt;?&gt; clazz : initializers) {
+        initializeComponent(clazz);
+    }
+}
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li><code>InitializationProvider</code> 是<strong>唯一的 ContentProvider</strong>，各库通过 manifest merger 把 meta-data 合并进来（<code>tools:node="merge"</code>）。</li>
+<li>执行时机：AMS <code>installContentProviders</code> → <code>Application.onCreate</code> <strong>之前</strong>。</li>
+<li><code>dependencies()</code> 声明依赖，形成 DAG；有环会抛异常。</li>
+<li><code>AppInitializer.getInstance(context).initializeComponent(XxxInitializer::class.java)</code> 可手动触发（配合 <code>tools:node="remove"</code> 关闭自动初始化）。</li>
+<li>多进程：每个进程都会创建 provider（包括 <code>:push</code>），必须按进程名过滤。</li>
+</ul>
+<p><strong>证据</strong></p>
+<ul>
+<li><code>adb shell dumpsys package &lt;pkg&gt; | grep -A20 "Providers"</code>：看 provider 与 authority。</li>
+<li>启动 trace：<code>ActivityThread.installContentProviders</code> 段耗时。</li>
+<li><code>adb shell dumpsys activity providers</code>。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"在 provider 里抛异常会导致启动失败"？→ <code>installContentProviders</code> 在 <code>bindApplication</code> 的早期，异常会 abort 整个应用启动（且没有 Java 层 try/catch 兜住）。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-b--系统层证据链怎么证明你说的那一层真的发生了"></a>附录 B · 系统层证据链（怎么证明你说的那一层真的发生了）</h2>
+<div class="md"><blockquote>
+<p>L3 的面试官常追问"你怎么知道是 Binder 慢而不是服务端慢"。答案不能是"我看代码"，而是"<strong>我在 trace 里看到这两段</strong>"。</p>
+</blockquote></div>
+<details class="q" id="b1-五类系统证据"><summary><span class="qt">B.1 五类系统证据</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>证据</th>
+<th>覆盖层</th>
+<th>采集方式</th>
+<th>能回答的问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Perfetto/atrace</td>
+<td>系统 + 应用</td>
+<td><code>perfetto</code> / <code>atrace</code></td>
+<td>谁在什么时候跑了多久</td>
+</tr>
+<tr>
+<td>ftrace</td>
+<td>内核</td>
+<td><code>/<wbr>sys/<wbr>kernel/<wbr>tracing</code></td>
+<td>调度延迟、LMK、binder 驱动</td>
+</tr>
+<tr>
+<td>dumpsys</td>
+<td>系统服务状态</td>
+<td><code>adb shell dumpsys &lt;svc&gt;</code></td>
+<td>当前状态（窗口/进程/内存）</td>
+</tr>
+<tr>
+<td>tombstone/ANR</td>
+<td>崩溃现场</td>
+<td><code>/<wbr>data/<wbr>tombstones</code>、<code>/<wbr>data/<wbr>anr</code></td>
+<td>死在哪一行</td>
+</tr>
+<tr>
+<td>计数器</td>
+<td>统计</td>
+<td><code>gfxinfo</code>/<code>meminfo</code>/<code>binder stats</code></td>
+<td>多少次、多大、命中率</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b2-perfetto一次抓全"><summary><span class="qt">B.2 Perfetto：一次抓全</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># 常用组合：调度 + Binder + 渲染 + 输入 + 内存
+adb shell perfetto -o /data/misc/perfetto-traces/t.pftrace -t 10s -b 64mb \
+  sched freq idle am wm gfx view binder_driver input dalvik res memory
+
+adb pull /data/misc/perfetto-traces/t.pftrace
+</code></pre>
+<p><strong>在 ui.perfetto.dev 里按顺序看</strong></p>
+<ol>
+<li><code>CPU</code> 轨道：目标线程是 <code>Runnable</code>（等 CPU）还是 <code>Running</code>（真在跑）。</li>
+<li><code>Binder</code> 轨道：client slice 与 server slice 的时间差 → 目标线程池是否忙。</li>
+<li><code>RenderThread</code>：<code>DrawFrame</code> 段是否超预算。</li>
+<li><code>SurfaceFlinger</code>：<code>handleMessageRefresh</code> 是否延迟。</li>
+<li><code>Input</code>：<code>deliverInputEvent</code> 到 <code>finish</code> 的间隔。</li>
+</ol>
+<p><strong>atrace 兼容写法（老设备）</strong></p>
+<pre><code class="language-bash">adb shell atrace -c -b 32768 -t 10 \
+  gfx view wm am sm binder_driver sched freq idle res dalvik input &gt; /tmp/trace.html
+</code></pre>
+<p><strong>类别含义速查</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类别</th>
+<th>覆盖</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sched</code></td>
+<td>线程调度（谁抢了 CPU）</td>
+</tr>
+<tr>
+<td><code>freq</code></td>
+<td>CPU 频率变化（降频导致变慢）</td>
+</tr>
+<tr>
+<td><code>idle</code></td>
+<td>空闲状态进出</td>
+</tr>
+<tr>
+<td><code>am</code></td>
+<td>ActivityManager（启动/生命周期）</td>
+</tr>
+<tr>
+<td><code>wm</code></td>
+<td>WindowManager（窗口/relayout）</td>
+</tr>
+<tr>
+<td><code>gfx</code></td>
+<td>渲染（DrawFrame/queueBuffer）</td>
+</tr>
+<tr>
+<td><code>view</code></td>
+<td>View 系统（measure/layout/draw）</td>
+</tr>
+<tr>
+<td><code>binder_<wbr>driver</code></td>
+<td>Binder 驱动（事务耗时）</td>
+</tr>
+<tr>
+<td><code>input</code></td>
+<td>输入分发</td>
+</tr>
+<tr>
+<td><code>dalvik</code></td>
+<td>ART（GC/JIT）</td>
+</tr>
+<tr>
+<td><code>res</code></td>
+<td>资源加载</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b3-ftrace--内核侧"><summary><span class="qt">B.3 ftrace / 内核侧</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># 需要 root；先看可用事件
+adb shell ls /sys/kernel/tracing/events | head -30
+
+# LMK 相关（部分内核有该 event）
+adb shell &quot;echo 1 &gt; /sys/kernel/tracing/events/lowmemorykiller/enable&quot;
+adb shell cat /sys/kernel/tracing/trace | tail -50
+
+# 调度延迟（谁在等 CPU）
+adb shell &quot;echo 1 &gt; /sys/kernel/tracing/events/sched/sched_switch/enable&quot;
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li><code>sched_switch</code> 里 <code>prev_state=R</code> 表示"可运行但没拿到 CPU" → 系统繁忙/被抢占。</li>
+<li><code>sched_wakeup</code> 到实际 <code>sched_switch</code> 的时间 = 调度延迟（&gt; 5ms 要警惕）。</li>
+<li>LMK 事件里的 <code>adj</code> 与释放内存量，可与 <code>am_kill</code> 的 reason 对照。</li>
+</ul></div></details>
+<details class="q" id="b4-binder-统计"><summary><span class="qt">B.4 Binder 统计</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># 内核 debugfs（需 root）
+adb shell cat /sys/kernel/debug/binder/stats | head -40
+adb shell ls /sys/kernel/debug/binder/proc/
+
+# 应用侧：看 Binder 线程数量与状态
+adb shell ps -T -p $(adb shell pidof com.foo.app) | grep -i binder
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li><code>proc/&lt;pid&gt;</code> 下线程数接近 16 说明池满（默认上限 15 + 主线程）。</li>
+<li>Perfetto 的 binder 事件带 <code>transaction_id</code>，client/server 两段能对上。</li>
+<li><code>TransactionTooLargeException</code> 的堆栈会指出超限的 Parcel（<code>dataSize</code>）。</li>
+</ul></div></details>
+<details class="q" id="b5-dumpsys-速查"><summary><span class="qt">B.5 dumpsys 速查</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># 进程与 adj
+adb shell dumpsys activity oom | head -40
+adb shell dumpsys activity processes | grep -A5 com.foo.app
+
+# 窗口与层级
+adb shell dumpsys window windows | grep -E &quot;Window\{|mHasSurface|isReadyForDisplay&quot;
+adb shell dumpsys window displays | head -30
+
+# SurfaceFlinger
+adb shell dumpsys SurfaceFlinger --list | head -20
+adb shell dumpsys SurfaceFlinger --latency &quot;&lt;layer name&gt;&quot;
+
+# 输入
+adb shell dumpsys input | head -60
+
+# ART 编译状态
+adb shell dumpsys package com.foo.app | grep -i &quot;compiler filter&quot;
+
+# 内存
+adb shell dumpsys meminfo com.foo.app
+adb shell dumpsys meminfo --unreachable com.foo.app   # 不可达对象（辅助找泄漏）
+</code></pre></div></details>
+<details class="q" id="b6-崩溃与-anr-现场"><summary><span class="qt">B.6 崩溃与 ANR 现场</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># ANR
+adb bugreport /tmp/br.zip
+adb shell dumpsys dropbox --print data_app_anr | head -120
+
+# Native 崩溃
+adb shell ls /data/tombstones/
+adb shell cat /data/tombstones/tombstone_00 &gt; /tmp/ts.txt
+
+# Java 崩溃
+adb logcat -b crash -v threadtime
+</code></pre>
+<p><strong>判读顺序</strong></p>
+<ol>
+<li><code>Reason:</code>（输入/广播/服务）→ 决定看哪个线程。</li>
+<li>主线程 <code>state</code>（<code>Blocked</code>/<code>Native</code>/<code>Runnable</code>）→ 锁、IO 还是计算。</li>
+<li><code>CPU usage from</code> 段 → 排除"别的进程抢占"。</li>
+<li><code>held mutexes</code>/<code>waiting to lock</code> → 找持锁者。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-c--版本演进与兼容系统层20-处"></a>附录 C · 版本演进与兼容（系统层，20 处）</h2>
+<div class="md"><blockquote>
+<p>L3 面试常问"这个行为从哪个版本开始变的"。下表给"变什么 + 对源码的影响 + 兼容做法"。</p>
+</blockquote>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>版本</th>
+<th>变更</th>
+<th>源码影响</th>
+<th>兼容做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>5.0</td>
+<td>RenderThread / RenderNode</td>
+<td>绘制从主线程分离</td>
+<td>不要依赖"draw 同步完成"</td>
+</tr>
+<tr>
+<td>2</td>
+<td>6.0</td>
+<td>运行时权限</td>
+<td><code>check<wbr>Self<wbr>Permission</code> 成为必经</td>
+<td>三态判断 + 引导设置</td>
+</tr>
+<tr>
+<td>3</td>
+<td>7.0</td>
+<td>JIT + ProfileSaver</td>
+<td>ART 引入 profile 驱动 AOT</td>
+<td>别频繁杀进程（丢 profile）</td>
+</tr>
+<tr>
+<td>4</td>
+<td>7.0</td>
+<td>FileUriExposedException</td>
+<td><code>file:<wbr>/<wbr>/</code> 禁止跨应用</td>
+<td>FileProvider</td>
+</tr>
+<tr>
+<td>5</td>
+<td>8.0</td>
+<td>后台执行限制</td>
+<td><code>start<wbr>Service</code> 受限</td>
+<td><code>start<wbr>Foreground<wbr>Service</code></td>
+</tr>
+<tr>
+<td>6</td>
+<td>8.0</td>
+<td>隐式广播限制</td>
+<td>静态注册大量失效</td>
+<td>动态注册/白名单</td>
+</tr>
+<tr>
+<td>7</td>
+<td>8.0</td>
+<td>CC GC 默认</td>
+<td>读屏障开销、停顿变短</td>
+<td>降低分配速率</td>
+</tr>
+<tr>
+<td>8</td>
+<td>8.0</td>
+<td>Treble（HAL 分离）</td>
+<td>相机/传感器路径变化</td>
+<td>用 Camera2/CameraX</td>
+</tr>
+<tr>
+<td>9</td>
+<td>9.0</td>
+<td>非 SDK 接口限制</td>
+<td>反射 hook 系统 API 受限</td>
+<td>白名单/替代 API</td>
+</tr>
+<tr>
+<td>10</td>
+<td>9.0</td>
+<td><code>oneway</code> 优先级继承</td>
+<td>后台 oneway 可能延迟</td>
+<td>关键调用改同步</td>
+</tr>
+<tr>
+<td>11</td>
+<td>10</td>
+<td>分区存储</td>
+<td>外部存储直读受限</td>
+<td>MediaStore/SAF</td>
+</tr>
+<tr>
+<td>12</td>
+<td>10</td>
+<td>后台启动 Activity 限制</td>
+<td>通知点击/浮窗跳转受限</td>
+<td>全屏 Intent/前台服务</td>
+</tr>
+<tr>
+<td>13</td>
+<td>10</td>
+<td>PSI + lmkd 重构</td>
+<td>LMK 判定从阈值转向压力</td>
+<td>关注 <code>on<wbr>Trim<wbr>Memory</code></td>
+</tr>
+<tr>
+<td>14</td>
+<td>11</td>
+<td>包可见性 <code>&lt;queries&gt;</code></td>
+<td><code>get<wbr>Installed<wbr>Packages</code> 受限</td>
+<td>声明 queries</td>
+</tr>
+<tr>
+<td>15</td>
+<td>11</td>
+<td>BLAST</td>
+<td>BufferQueue 与事务合并提交</td>
+<td>关注 <code>Surface<wbr>Control</code></td>
+</tr>
+<tr>
+<td>16</td>
+<td>12</td>
+<td><code>Splash<wbr>Screen</code> API</td>
+<td>启动画面系统化</td>
+<td>用 SplashScreen 主题</td>
+</tr>
+<tr>
+<td>17</td>
+<td>12</td>
+<td>精确闹钟权限</td>
+<td><code>set<wbr>Exact*</code> 需 <code>SCHEDULE_<wbr>EXACT_<wbr>ALARM</code></td>
+<td>申请或降级</td>
+</tr>
+<tr>
+<td>18</td>
+<td>13</td>
+<td>通知运行时权限</td>
+<td><code>POST_<wbr>NOTIFICATIONS</code></td>
+<td>动态申请</td>
+</tr>
+<tr>
+<td>19</td>
+<td>13</td>
+<td>前台服务类型</td>
+<td><code>foreground<wbr>Service<wbr>Type</code> 必填</td>
+<td>manifest 声明</td>
+</tr>
+<tr>
+<td>20</td>
+<td>14</td>
+<td>前台服务类型强校验 + 权限收紧</td>
+<td>不声明直接崩</td>
+<td>全量声明 + 审核</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>答题建议</strong></p>
+<ul>
+<li>说"从 Android X 开始"比说"最新版本"更专业；不确定时补一句"具体小版本可能微调"。</li>
+<li>涉及兼容给通用范式：<code>Build.VERSION.SDK_INT</code> 判断 + 能力探测 + 默认值兜底。</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-d--aosp-源码索引与阅读路线"></a>附录 D · AOSP 源码索引与阅读路线</h2>
+<details class="q" id="d1-模块地图按层"><summary><span class="qt">D.1 模块地图（按层）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>仓库/目录</th>
+<th>关键内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>内核</td>
+<td><code>kernel/<wbr>common</code>、<code>drivers/<wbr>android/<wbr>binder.<wbr>c</code></td>
+<td>Binder 驱动、LMK、调度</td>
+</tr>
+<tr>
+<td>Native 基础</td>
+<td><code>system/<wbr>core</code>、<code>bionic</code></td>
+<td>init、log、libutils（Looper）、linker</td>
+</tr>
+<tr>
+<td>Native 图形</td>
+<td><code>frameworks/<wbr>native/<wbr>services/<wbr>surfaceflinger</code>、<code>libs/<wbr>gui</code>、<code>libs/<wbr>hwui</code></td>
+<td>SF、BufferQueue、HWUI</td>
+</tr>
+<tr>
+<td>Native 输入</td>
+<td><code>frameworks/<wbr>native/<wbr>services/<wbr>inputflinger</code></td>
+<td>InputReader / InputDispatcher</td>
+</tr>
+<tr>
+<td>系统服务</td>
+<td><code>frameworks/<wbr>base/<wbr>services/<wbr>core/<wbr>java/<wbr>com/<wbr>android/<wbr>server/</code></td>
+<td>AMS/ATMS/WMS/PMS</td>
+</tr>
+<tr>
+<td>应用框架</td>
+<td><code>frameworks/<wbr>base/<wbr>core/<wbr>java/<wbr>android/</code></td>
+<td>ActivityThread、View、Handler</td>
+</tr>
+<tr>
+<td>运行时</td>
+<td><code>art/<wbr>runtime/</code></td>
+<td>GC、JIT、ClassLinker、JNI</td>
+</tr>
+<tr>
+<td>图形库</td>
+<td><code>external/<wbr>skia</code></td>
+<td>光栅化 / GPU 后端</td>
+</tr>
+<tr>
+<td>Jetpack</td>
+<td><code>androidx/<wbr>androidx</code>（GitHub）</td>
+<td>Compose、Room、Lifecycle、RecyclerView</td>
+</tr>
+<tr>
+<td>编译器</td>
+<td><code>kotlin</code>、<code>r8</code>、<code>agp</code></td>
+<td>IR 插件、优化、构建 API</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-建议阅读顺序按能立刻用上排序"><summary><span class="qt">D.2 建议阅读顺序（按&quot;能立刻用上&quot;排序）</span><span class="chev"></span></summary><div class="qb md"><p><strong>第 1 阶段：应用框架（2 周）</strong></p>
+<ol>
+<li><code>ActivityThread</code>：<code>main</code> → <code>handleBindApplication</code> → <code>performLaunchActivity</code> → <code>handleResumeActivity</code>。</li>
+<li><code>ViewRootImpl</code>：<code>setView</code> → <code>scheduleTraversals</code> → <code>performTraversals</code>。</li>
+<li><code>MessageQueue</code> / <code>Looper</code>：<code>next</code> → <code>enqueueMessage</code> → <code>loop</code>。</li>
+<li><code>View</code> / <code>ViewGroup</code>：<code>measure</code> / <code>layout</code> / <code>draw</code> / <code>dispatchTouchEvent</code>。</li>
+</ol>
+<p><strong>第 2 阶段：系统服务（3 周）</strong></p>
+<ol>
+<li><code>AMS</code> 的 <code>startProcessLocked</code> / <code>attachApplication</code>（应用启动的系统侧）。</li>
+<li><code>ATMS</code> 的 <code>startActivity</code>（任务栈与生命周期事务）。</li>
+<li><code>WMS</code> 的 <code>addWindow</code> / <code>relayoutWindow</code>（窗口与 Surface）。</li>
+<li><code>PMS</code> 的 <code>scanPackage</code>（安装路径与 dex 位置）。</li>
+</ol>
+<p><strong>第 3 阶段：Native 与内核（4 周）</strong></p>
+<ol>
+<li><code>binder.c</code>：<code>binder_transaction</code>、<code>binder_alloc</code>、<code>binder_proc_transaction</code>。</li>
+<li><code>IPCThreadState</code> / <code>ProcessState</code>：<code>talkWithDriver</code>、线程池。</li>
+<li><code>SurfaceFlinger</code>：<code>handleMessageRefresh</code>、<code>doComposition</code>。</li>
+<li><code>InputDispatcher</code>：<code>dispatchEventLocked</code>、<code>findFocusedWindowTargetsLocked</code>。</li>
+<li><code>lmkd</code>：<code>oom_score_adj</code> 与 PSI。</li>
+</ol>
+<p><strong>第 4 阶段：运行时与编译（4 周）</strong></p>
+<ol>
+<li><code>art/runtime/gc/</code>：<code>Heap::CollectGarbage</code>、<code>ConcurrentCopying</code>。</li>
+<li><code>art/runtime/jit/</code>：<code>Jit::CompileMethod</code>、<code>ProfileSaver</code>。</li>
+<li><code>art/runtime/class_linker.cc</code>：<code>FindClass</code> / <code>DefineClass</code>。</li>
+<li><code>kotlin/compiler/ir/</code>：<code>IrGenerationExtension</code>。</li>
+<li><code>r8/src/main/java/com/android/tools/r8/</code>：<code>Enqueuer</code> / 优化管线。</li>
+</ol></div></details>
+<details class="q" id="d3-高效读源码的三件外挂"><summary><span class="qt">D.3 高效读源码的三件&quot;外挂&quot;</span><span class="chev"></span></summary><div class="qb md"><p><strong>① 版本对比</strong></p>
+<pre><code class="language-bash"># 拉两个 tag 的同一文件做 diff
+git clone --depth 1 -b android-13.0.0_r1 https://android.googlesource.com/platform/frameworks/base fb13
+git clone --depth 1 -b android-14.0.0_r1 https://android.googlesource.com/platform/frameworks/base fb14
+diff -u fb13/core/java/android/app/ActivityThread.java \
+        fb14/core/java/android/app/ActivityThread.java | head -80
+</code></pre>
+<p><strong>② 调用图</strong></p>
+<ul>
+<li><code>cs.android.com</code> 的 "Find usages"（跨仓库）。</li>
+<li>本地 <code>cscope</code> / <code>ctags</code> / <code>clangd</code>（native 部分）。</li>
+</ul>
+<p><strong>③ 运行时验证</strong></p>
+<ul>
+<li>读 <code>MessageQueue</code> 的结论 → 用 Perfetto 的 Looper 段验证。</li>
+<li>读 <code>ViewRootImpl</code> 的结论 → 用 <code>dumpsys gfxinfo framestats</code> 的五阶段验证。</li>
+<li>读 GC 的结论 → 用 logcat 的 <code>GC</code> 日志验证。</li>
+</ul></div></details>
+<details class="q" id="d4-一份能过面试的源码笔记模板"><summary><span class="qt">D.4 一份&quot;能过面试&quot;的源码笔记模板</span><span class="chev"></span></summary><div class="qb md"><pre><code>【结论】一句话（可验证，带版本）
+   例：8.0+ 的 CC GC 用读屏障保证并发复制时引用一致。
+【位置】文件:行号（tag）
+   例：art/runtime/read_barrier.h:120（android-13.0.0_r1）
+【证据】trace/日志/命令能复现
+   例：logcat &quot;Background concurrent copying GC&quot;，Perfetto dalvik GC 段
+【代价】这个设计牺牲了什么
+   例：每次引用读取都要检查屏障，解释执行开销上升。
+【反例】什么情况下结论不成立
+   例：LOS 大对象不复制；Full GC 仍会 STW。
+</code></pre></div></details>
+<details class="q" id="d5-三个读源码读错的高发点"><summary><span class="qt">D.5 三个&quot;读源码读错&quot;的高发点</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>错误</th>
+<th>实际</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>"主线程 loop 是死循环所以占 CPU"</td>
+<td>无消息时阻塞在 <code>epoll_<wbr>wait</code></td>
+</tr>
+<tr>
+<td>"Binder 是零拷贝"</td>
+<td>一次拷贝（用户→内核），目标进程读 mmap</td>
+</tr>
+<tr>
+<td>"Zygote fork 后代码也各一份"</td>
+<td>代码段只读共享，数据 COW</td>
+</tr>
+<tr>
+<td>"GC 停顿都只有几毫秒"</td>
+<td>CC 短，Full GC（压缩）仍可能几十毫秒</td>
+</tr>
+<tr>
+<td>"Compose 用虚拟 DOM diff"</td>
+<td>编译期生成 group 位置，运行时按位置比较</td>
+</tr>
+<tr>
+<td>"KSP 能改现有类"</td>
+<td>不能，只能生成新文件（改写要靠 IR 插件）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-e--分层速查表类结构体--层--关键函数"></a>附录 E · 分层速查表（类/结构体 → 层 → 关键函数）</h2>
+<details class="q" id="e1-内核与-native"><summary><span class="qt">E.1 内核与 Native</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>结构/类</th>
+<th>层</th>
+<th>关键函数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>binder_<wbr>proc</code> / <code>binder_<wbr>node</code> / <code>binder_<wbr>ref</code></td>
+<td>kernel</td>
+<td><code>binder_<wbr>transaction</code> / <code>binder_<wbr>proc_<wbr>transaction</code></td>
+</tr>
+<tr>
+<td><code>binder_<wbr>buffer</code> / <code>binder_<wbr>alloc</code></td>
+<td>kernel</td>
+<td><code>binder_<wbr>alloc_<wbr>new_<wbr>buf</code> / <code>binder_<wbr>alloc_<wbr>free_<wbr>buf</code></td>
+</tr>
+<tr>
+<td><code>IPCThread<wbr>State</code></td>
+<td>native</td>
+<td><code>transact</code> / <code>talk<wbr>With<wbr>Driver</code> / <code>join<wbr>Thread<wbr>Pool</code></td>
+</tr>
+<tr>
+<td><code>Process<wbr>State</code></td>
+<td>native</td>
+<td><code>self</code> / <code>spawn<wbr>Pooled<wbr>Thread</code> / <code>set<wbr>Thread<wbr>Pool<wbr>Max<wbr>Thread<wbr>Count</code></td>
+</tr>
+<tr>
+<td><code>Looper</code>（libutils）</td>
+<td>native</td>
+<td><code>poll<wbr>Once</code> / <code>poll<wbr>Inner</code> / <code>add<wbr>Fd</code> / <code>wake</code></td>
+</tr>
+<tr>
+<td><code>Buffer<wbr>Queue<wbr>Producer</code></td>
+<td>native</td>
+<td><code>dequeue<wbr>Buffer</code> / <code>queue<wbr>Buffer</code></td>
+</tr>
+<tr>
+<td><code>Buffer<wbr>Queue<wbr>Consumer</code></td>
+<td>native</td>
+<td><code>acquire<wbr>Buffer</code> / <code>release<wbr>Buffer</code></td>
+</tr>
+<tr>
+<td><code>Surface<wbr>Flinger</code></td>
+<td>native</td>
+<td><code>on<wbr>Message<wbr>Invalidate</code> / <code>handle<wbr>Message<wbr>Refresh</code> / <code>do<wbr>Composition</code></td>
+</tr>
+<tr>
+<td><code>Input<wbr>Dispatcher</code></td>
+<td>native</td>
+<td><code>dispatch<wbr>Event<wbr>Locked</code> / <code>find<wbr>Focused<wbr>Window<wbr>Targets<wbr>Locked</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e2-系统服务java"><summary><span class="qt">E.2 系统服务（Java）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>类</th>
+<th>层</th>
+<th>关键函数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Activity<wbr>Manager<wbr>Service</code></td>
+<td>system_server</td>
+<td><code>start<wbr>Process<wbr>Locked</code> / <code>attach<wbr>Application</code> / <code>system<wbr>Ready</code></td>
+</tr>
+<tr>
+<td><code>Activity<wbr>Task<wbr>Manager<wbr>Service</code></td>
+<td>system_server</td>
+<td><code>start<wbr>Activity</code> / <code>finish<wbr>Activity</code></td>
+</tr>
+<tr>
+<td><code>Window<wbr>Manager<wbr>Service</code></td>
+<td>system_server</td>
+<td><code>add<wbr>Window</code> / <code>relayout<wbr>Window</code> / <code>remove<wbr>Window</code></td>
+</tr>
+<tr>
+<td><code>Package<wbr>Manager<wbr>Service</code></td>
+<td>system_server</td>
+<td><code>scan<wbr>Package<wbr>Traced<wbr>LI</code> / <code>install<wbr>Package<wbr>LI</code></td>
+</tr>
+<tr>
+<td><code>Process<wbr>List</code> / <code>Oom<wbr>Adjuster</code></td>
+<td>system_server</td>
+<td><code>set<wbr>Oom<wbr>Adj</code> / <code>apply<wbr>Oom<wbr>Adj<wbr>LSP</code></td>
+</tr>
+<tr>
+<td><code>Input<wbr>Manager<wbr>Service</code></td>
+<td>system_server</td>
+<td><code>start</code> / <code>monitor<wbr>Input</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e3-应用框架"><summary><span class="qt">E.3 应用框架</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>类</th>
+<th>层</th>
+<th>关键函数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Activity<wbr>Thread</code></td>
+<td>app</td>
+<td><code>main</code> / <code>handle<wbr>Bind<wbr>Application</code> / <code>perform<wbr>Launch<wbr>Activity</code></td>
+</tr>
+<tr>
+<td><code>Client<wbr>Transaction</code> / <code>Transaction<wbr>Executor</code></td>
+<td>app</td>
+<td><code>add<wbr>Callback</code> / <code>execute</code> / <code>cycle<wbr>To<wbr>Path</code></td>
+</tr>
+<tr>
+<td><code>View<wbr>Root<wbr>Impl</code></td>
+<td>app</td>
+<td><code>set<wbr>View</code> / <code>schedule<wbr>Traversals</code> / <code>perform<wbr>Traversals</code></td>
+</tr>
+<tr>
+<td><code>Message<wbr>Queue</code> / <code>Looper</code></td>
+<td>app</td>
+<td><code>next</code> / <code>enqueue<wbr>Message</code> / <code>post<wbr>Sync<wbr>Barrier</code> / <code>loop</code></td>
+</tr>
+<tr>
+<td><code>View</code> / <code>View<wbr>Group</code></td>
+<td>app</td>
+<td><code>measure</code> / <code>layout</code> / <code>draw</code> / <code>dispatch<wbr>Touch<wbr>Event</code></td>
+</tr>
+<tr>
+<td><code>Choreographer</code></td>
+<td>app</td>
+<td><code>post<wbr>Callback</code> / <code>do<wbr>Frame</code></td>
+</tr>
+<tr>
+<td><code>Threaded<wbr>Renderer</code></td>
+<td>app</td>
+<td><code>draw</code> / <code>n<wbr>Sync<wbr>And<wbr>Draw<wbr>Frame</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e4-运行时与编译"><summary><span class="qt">E.4 运行时与编译</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>类/文件</th>
+<th>层</th>
+<th>关键函数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Class<wbr>Linker</code></td>
+<td>ART</td>
+<td><code>Find<wbr>Class</code> / <code>Define<wbr>Class</code></td>
+</tr>
+<tr>
+<td><code>Heap</code> / <code>Concurrent<wbr>Copying</code></td>
+<td>ART</td>
+<td><code>Collect<wbr>Garbage</code> / <code>Marking<wbr>Phase</code> / <code>Copying<wbr>Phase</code></td>
+</tr>
+<tr>
+<td><code>Jit</code> / <code>Jit<wbr>Code<wbr>Cache</code></td>
+<td>ART</td>
+<td><code>Compile<wbr>Method</code> / <code>Commit<wbr>Code</code></td>
+</tr>
+<tr>
+<td><code>Profile<wbr>Saver</code></td>
+<td>ART</td>
+<td><code>Process<wbr>Profiling<wbr>Info</code></td>
+</tr>
+<tr>
+<td><code>Ir<wbr>Generation<wbr>Extension</code></td>
+<td>Kotlin</td>
+<td><code>generate</code> / <code>Ir<wbr>Element<wbr>Transformer<wbr>Void</code></td>
+</tr>
+<tr>
+<td><code>Composer</code>（Compose runtime）</td>
+<td>Compose</td>
+<td><code>start<wbr>Restart<wbr>Group</code> / <code>changed</code> / <code>record<wbr>Read<wbr>Of</code></td>
+</tr>
+<tr>
+<td><code>Slot<wbr>Table</code> / <code>Slot<wbr>Writer</code></td>
+<td>Compose</td>
+<td><code>read</code> / <code>write</code> / <code>begin<wbr>Insert</code></td>
+</tr>
+<tr>
+<td><code>Slot<wbr>Table</code> 的 <code>Snapshot</code></td>
+<td>Compose</td>
+<td><code>State<wbr>Record.<wbr>readable</code> / <code>Snapshot.<wbr>apply</code></td>
+</tr>
+<tr>
+<td><code>R8</code>（<code>Enqueuer</code>/<code>Optimizer</code>）</td>
+<td>构建</td>
+<td><code>trace</code> / <code>run</code> / <code>write<wbr>Dex</code></td>
+</tr>
+<tr>
+<td><code>Android<wbr>Components<wbr>Extension</code></td>
+<td>AGP</td>
+<td><code>on<wbr>Variants</code> / <code>artifacts.<wbr>use</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q10</td>
+<td>系统底层（Zygote/SystemServer/Binder 驱动/SurfaceFlinger/Input/WMS/LMK/ClassLinker/CC GC/JIT）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q11~Q14</td>
+<td>渲染与状态（SlotTable/Card Table/StateRecord/Recomposer 桥接）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q15~Q19</td>
+<td>编译与字节码（IR 插件/Compose 改写/KSP/R8/AGP Artifact）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q20~Q25</td>
+<td>运行时机制（Skia/StrictMode/JNI/崩溃捕获/MMKV/App Startup）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A</td>
+<td>逐题源码解剖（分层定位/结构体/时序/证据）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B</td>
+<td>系统层证据链（Perfetto/ftrace/Binder 统计/dumpsys）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C</td>
+<td>版本演进与兼容 20 处</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 D</td>
+<td>AOSP 模块地图与四阶段阅读路线</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 E</td>
+<td>分层速查表（内核/Native/系统服务/框架/运行时）</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s1-d02-f01.html">基础题库</a> ｜ <a href="s2-d02-f01.html">机制题库</a> ｜ <a href="s3-d02-f01.html">实战题库</a> ｜ <a href="../s4/index.html">源码题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s4-d02-f02.html"><i>上一篇</i><b>Android 中级</b></a><a class="home" href="../s4/index.html">目录</a><a href="s4-d03-f01.html" class="nx"><i>下一篇</i><b>鸿蒙 初级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

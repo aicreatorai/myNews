@@ -1,0 +1,2493 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>iOS 面试题库 · 跨端 · L2 中级（2 ~ 5 年） · 跨端题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s5/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">iOS 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s5-d01-f01.html">初级</a><a href="s5-d01-f03.html">高级</a><a href="s5-d01-readme.html">README</a></div>
+<h1 class="pt">iOS 面试题库 · 跨端 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">跨端题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题 + 附录 20 题</strong> ｜ 目标岗位：跨端开发 / 客户端架构<br>
+<strong>考察重点：</strong> 容器内部的运行时模型、跨端性能与一致性、版本与灰度、安全边界<br>
+<strong>配套：</strong> <a href="s5-d01-f01.html">L1 初级</a> ｜ <a href="s5-d01-f03.html">L3 高级</a> ｜ <a href="s1-d01-f02.html">基础题库 iOS</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 11 节 / 63 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、运行时模型</span><i>6</i></a><a href="#s3"><span>二、性能</span><i>6</i></a><a href="#s4"><span>三、一致性</span><i>6</i></a><a href="#s5"><span>四、灰度与发布</span><i>6</i></a><a href="#s6"><span>五、安全</span><i>6</i></a><a href="#s7"><span>附录 A · 线程、图层与跨边界成本拆解（对应 Q01~Q30）</span><i>5</i></a><a href="#s8"><span>附录 B · 补充深挖题 20 道（换问法专项）</span><i>20</i></a><a href="#s9"><span>附录 C · 度量与排查手册</span><i>4</i></a><a href="#s10"><span>附录 D · 归因模板与二刷路径</span><i>4</i></a><a href="#s11"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档判据：<strong>能说清"这段代码跑在哪个线程/哪个引擎/哪一层"</strong>，以及跨边界一次要付多少成本</li>
+<li>与基础题库的分工：基础题库讲 iOS 自身的线程与渲染；本档讲"多一个 JS 引擎/多一个 Flutter 引擎"之后的叠加效应</li>
+<li>通过线：30 题答对 21 题（70%），Q01、Q04 必须能画出线程/图层关系</li>
+<li><strong>附录 A</strong> 按「执行位置 / 成本构成 / 测量方式 / 优化边界」逐题拆解；<strong>附录 B</strong> 20 道深挖题；<strong>附录 C</strong> 度量与排查手册；<strong>附录 D</strong> 归因模板与二刷路径</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一运行时模型"></a>一、运行时模型</h2>
+<details class="q" id="rn-在-ios-上是怎么跑起来的出问题时怎么降级"><summary><span class="qn">Q01</span><span class="qt">RN 在 iOS 上是怎么跑起来的？出问题时怎么降级？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>老架构：<code>RCTBridge</code> + 异步 JSON 批量过桥 + <code>UIManager</code> 建视图</li>
+<li>新架构：JSI 直连 C++ 对象、Fabric 渲染、TurboModule（Codegen）</li>
+<li>线程：JS 线程（单）、UI 主线程、Native Modules 线程、Shadow 线程（新架构）</li>
+<li>降级四层：页面级（回落原生/H5）、容器级（关入口）、版本级（回滚 bundle）、兜底页</li>
+</ol>
+<blockquote>
+<p>追问：为什么"白屏但没崩"？—— JS 异常被 <code>ErrorUtils</code> 捕获后无视图渲染，或 bundle 下载失败；必须有首屏超时兜底。</p>
+</blockquote></div></details>
+<details class="q" id="小程序容器的双线程模型是什么setdata-为什么慢"><summary><span class="qn">Q02</span><span class="qt">小程序容器的双线程模型是什么？setData 为什么慢？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>逻辑层 JSCore（无 DOM）+ 渲染层 <code>WKWebView</code>，原生容器中转</li>
+<li><code>setData</code> 路径：JSON 序列化 → 跨线程 → <code>evaluateJavaScript</code> → diff → DOM</li>
+<li>慢的原因：数据量大、调用频繁、回调里再 <code>setData</code></li>
+<li>优化：只传变化字段、合并调用、虚拟列表、高频交互用 WXS/原生组件</li>
+</ol>
+<blockquote>
+<p>追问：为什么小程序不用"单线程 + DOM"？—— 双线程隔离业务 JS 与渲染，业务卡死至少还能滚动/显示 loading，也便于平台管控能力。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-多引擎flutterenginegroup解决了什么代价是什么"><summary><span class="qn">Q03</span><span class="qt">Flutter 多引擎（FlutterEngineGroup）解决了什么？代价是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>单引擎只能挂一个 VC；多业务页需要多引擎</li>
+<li><code>FlutterEngineGroup.makeEngine</code> 共享 isolate group snapshot，spawn 更快</li>
+<li>代价：每个引擎独立 isolate、独立 <code>ImageCache</code>、独立 channel，内存 +数 MB</li>
+<li>销毁要 <code>destroyContext()</code>；只 pop VC 不回收</li>
+</ol>
+<blockquote>
+<p>追问：为什么 release 下"第二个引擎起不来"？—— 入口函数被 tree-shaking 掉；必须标 <code>@pragma('vm:entry-point')</code>。</p>
+</blockquote></div></details>
+<details class="q" id="uikitviewplatformview为什么贵有哪些坑"><summary><span class="qn">Q04</span><span class="qt">UiKitView（PlatformView）为什么贵？有哪些坑？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>原生 view 放在 overlay 层，Flutter 图层"打洞"，由系统合成器叠加</li>
+<li>成本：图层混合、位置同步、触摸转发、内存不受 Flutter 管理</li>
+<li>坑：<code>Opacity</code>/<code>ClipRRect</code>/<code>Transform</code> 失效、列表滚动抖动、键盘不跟随、手势冲突</li>
+<li>替代：能用自绘就用；视频用 <code>Texture</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>Texture</code> 比 <code>UiKitView</code> 便宜？—— 纹理由 Flutter 管线合成，仍是一层；PlatformView 是两层独立图层。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-的线程模型与-isolate-边界"><summary><span class="qn">Q05</span><span class="qt">Flutter 的线程模型与 isolate 边界？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>四个线程：Platform（原生）、UI（Dart 执行）、Raster（GPU 提交）、IO</li>
+<li>Dart 代码默认在 UI isolate；<code>compute</code>/<code>Isolate.spawn</code> 起新 isolate</li>
+<li>isolate 间不共享内存，只能传消息（可传 <code>TransferableTypedData</code> 零拷贝）</li>
+<li>主 isolate 阻塞 → 掉帧；重计算必须放 isolate</li>
+</ol>
+<blockquote>
+<p>追问：为什么"在 Dart 里做图片解码"仍可能卡？—— <code>compute</code> 只是换 isolate，若仍在 UI isolate 解码就会占 UI 线程；要放后台 isolate 或用引擎的解码器。</p>
+</blockquote></div></details>
+<details class="q" id="rn-的-jsi-与-hermes-分别解决什么"><summary><span class="qn">Q06</span><span class="qt">RN 的 JSI 与 Hermes 分别解决什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>JSI：JS 与 C++ 直接互操作（HostObject/HostFunction），去掉 JSON 桥</li>
+<li>Hermes：为 RN 优化的 JS 引擎（预编译字节码、启动快、内存低）</li>
+<li>新架构下 Fabric 用 JSI 做同步渲染，减少一次异步跳转</li>
+<li>代价：原生模块需按 JSI 重写；调试链路变化</li>
+</ol>
+<blockquote>
+<p>追问：为什么 JSI 能"同步调用"？—— 它直接持有 C++ 对象引用并在 JS 线程调用，不需要跨桥的消息队列。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二性能"></a>二、性能</h2>
+<details class="q" id="跨端页面的性能开销怎么拆开归因"><summary><span class="qn">Q07</span><span class="qt">跨端页面的性能开销，怎么拆开归因？</span><span class="chev"></span></summary><div class="qb md"><p><code>D05</code> <code>D11</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>四段：容器启动、首屏渲染、交互响应、跨边界调用</li>
+<li>Flutter：<code>FrameTiming</code> 的 <code>buildDuration</code>/<code>rasterDuration</code>；RN：JS 帧与 UI 帧</li>
+<li>channel 成本 = 编解码 + 线程切换；高频小调用要合并</li>
+<li>归因要区分"冷启引擎"与"复用引擎"两组数据</li>
+</ol>
+<blockquote>
+<p>追问：为什么"Flutter 比原生慢 200ms"可能是误判？—— 把引擎启动/插件注册算进页面耗时；复用引擎后这段消失。</p>
+</blockquote></div></details>
+<details class="q" id="跨端首帧怎么优化"><summary><span class="qn">Q08</span><span class="qt">跨端首帧怎么优化？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>引擎预热：启动时创建/预跑引擎，进页面只挂 VC</li>
+<li>路由直出：首屏数据与页面参数在进页面前预取</li>
+<li>图片：缩略图先出、原图后到；占位与骨架屏</li>
+<li>减少首帧依赖：非关键 SDK/插件延后初始化</li>
+</ol>
+<blockquote>
+<p>追问：为什么"预热后首次仍慢"？—— 首次要跑 Dart 入口、注册插件、加载字体；预热只省了 VM 启动。</p>
+</blockquote></div></details>
+<details class="q" id="跨端图片与纹理怎么管"><summary><span class="qn">Q09</span><span class="qt">跨端图片与纹理怎么管？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Flutter 的 <code>ImageCache</code> 是引擎级（多引擎不共享）</li>
+<li>大图必须降采样（<code>cacheWidth</code>/<code>cacheHeight</code> 或原生侧裁剪）</li>
+<li>PlatformView/视频要走纹理，注意 <code>CVPixelBuffer</code> 释放</li>
+<li>内存警告时清各引擎缓存（需 Dart 侧配合）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"多引擎场景图片重复缓存"？—— 每个引擎独立 <code>ImageCache</code>，同一张图会各存一份；可下沉到原生图片库统一缓存。</p>
+</blockquote></div></details>
+<details class="q" id="跨端列表性能的关键点"><summary><span class="qn">Q10</span><span class="qt">跨端列表性能的关键点？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Flutter：<code>ListView.builder</code> 懒构建、<code>itemExtent</code> 固定高度、<code>RepaintBoundary</code></li>
+<li>RN：<code>FlatList</code> 的 <code>getItemLayout</code>、<code>removeClippedSubviews</code>、<code>windowSize</code></li>
+<li>通用：避免每次 build 重建 item、图片异步解码、key 稳定</li>
+<li>度量：滚动帧率、构建耗时、内存峰值</li>
+</ol>
+<blockquote>
+<p>追问：为什么"Flutter 列表卡在低端机"？—— raster 线程压力（阴影/裁剪/大图）与 UI 线程 build 过重；要分帧定位。</p>
+</blockquote></div></details>
+<details class="q" id="多引擎多-webview-的内存怎么治理"><summary><span class="qn">Q11</span><span class="qt">多引擎/多 WebView 的内存怎么治理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>引擎/WebView 都是重对象，按需创建、退出销毁</li>
+<li>限制同时存活的实例数（如最多 2 个引擎）</li>
+<li>图片/视频缓存设上限；后台时主动释放</li>
+<li>监控：<code>Dirty</code> 内存、实例数、OOM 率</li>
+</ol>
+<blockquote>
+<p>追问：为什么"页面 pop 了内存没降"？—— 引擎/WebView 未被销毁或被单例持有；必须显式释放引用并 <code>destroyContext</code>。</p>
+</blockquote></div></details>
+<details class="q" id="跨端与原生怎么对比启动包体积基线"><summary><span class="qn">Q12</span><span class="qt">跨端与原生怎么对比启动/包体积基线？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>启动：同设备、同网络、冷启动到首帧/可交互</li>
+<li>包体积：引擎/运行时 + 业务代码 + 资源，分开统计</li>
+<li>基线要固定用例与设备档位，否则数字不可比</li>
+<li>结论要写"增量是多少"，而不是"绝对值"</li>
+</ol>
+<blockquote>
+<p>追问：为什么"跨端页启动比原生慢"不一定是问题？—— 若增量在预算内（如 +150ms）且体验可接受，换来的多端一致性可能更划算。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三一致性"></a>三、一致性</h2>
+<details class="q" id="多端视觉一致性怎么保证"><summary><span class="qn">Q13</span><span class="qt">多端视觉一致性怎么保证？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Token（颜色/字号/间距）单一来源，生成各端常量</li>
+<li>组件按"语义一致、实现各异"落地</li>
+<li>已知差异：字体度量、阴影、圆角抗锯齿、滚动回弹</li>
+<li>验证：golden test / 截图 diff / 视觉走查</li>
+</ol>
+<blockquote>
+<p>追问：为什么"同样的 padding 看起来不一样"？—— 字体行高与基线不同，视觉重心偏移；要按"视觉重心"对齐而非绝对数值。</p>
+</blockquote></div></details>
+<details class="q" id="交互一致性怎么处理返回滚动手势"><summary><span class="qn">Q14</span><span class="qt">交互一致性怎么处理（返回、滚动、手势）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>返回：iOS 边缘滑动/导航栏，Android 物理键/预测性返回；跨端要各自适配</li>
+<li>滚动：iOS 回弹、Android 边缘光效；不要强行统一</li>
+<li>手势：跨端自绘手势与宿主手势会竞争，需明确优先级</li>
+<li>原则：核心流程一致，系统习惯保留</li>
+</ol>
+<blockquote>
+<p>追问：为什么"Flutter 页的右滑返回时好时坏"？—— 与内部横向滚动/轮播竞争；需 <code>PopScope</code> + 手势仲裁。</p>
+</blockquote></div></details>
+<details class="q" id="原生与-dartjs-的状态怎么同步"><summary><span class="qn">Q15</span><span class="qt">原生与 Dart/JS 的状态怎么同步？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>单向数据流：原生持有"真相"，跨端订阅；或反之，但必须单向</li>
+<li>事件通道（EventChannel/DeviceEventEmitter）+ 初始快照</li>
+<li>避免双向绑定（容易回环）</li>
+<li>生命周期：页面销毁要取消订阅</li>
+</ol>
+<blockquote>
+<p>追问：为什么"原生改了状态，跨端页没更新"？—— 只在进入页面时取了快照，没有订阅变更事件。</p>
+</blockquote></div></details>
+<details class="q" id="登录态在多端怎么保持一致"><summary><span class="qn">Q16</span><span class="qt">登录态在多端怎么保持一致？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>D11</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>单一存储：Keychain（原生）+ 共享容器给扩展</li>
+<li>跨端通过能力接口读取，不各自存一份</li>
+<li>刷新单飞；登出广播（原生事件 → 各容器清状态）</li>
+<li>多端互踢：服务端 token 版本 + 本地清理</li>
+</ol>
+<blockquote>
+<p>追问：为什么"网页端登出后 App 还登录着"？—— 没有服务端会话失效机制；需 token 版本/黑名单。</p>
+</blockquote></div></details>
+<details class="q" id="数据模型怎么在多端共享"><summary><span class="qn">Q17</span><span class="qt">数据模型怎么在多端共享？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>IDL/OpenAPI 生成各端模型，避免手写漂移</li>
+<li>可选性/默认值/枚举显式；未知字段容忍</li>
+<li>版本兼容：只加不删，废弃字段保留两版本</li>
+<li>生成物进版本库，便于 diff</li>
+</ol>
+<blockquote>
+<p>追问：为什么"生成的模型仍有差异"？—— 各端 codegen 对 <code>null</code>/默认值/日期格式处理不同；需要统一约定并加契约测试。</p>
+</blockquote></div></details>
+<details class="q" id="时区货币单位在多端怎么统一"><summary><span class="qn">Q18</span><span class="qt">时区、货币、单位在多端怎么统一？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>D11</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>时间统一存 UTC 时间戳，展示按用户时区</li>
+<li>货币用最小单位整数 + 币种，避免浮点</li>
+<li>单位（km/mile、kg/lb）按 locale 转换，存储用基准单位</li>
+<li>测试覆盖跨时区/夏令时</li>
+</ol>
+<blockquote>
+<p>追问：为什么"跨端显示的时间差 8 小时"？—— 一端把本地时间当 UTC 存；必须统一时间戳语义。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四灰度与发布"></a>四、灰度与发布</h2>
+<details class="q" id="跨端功能的灰度与降级怎么做"><summary><span class="qn">Q19</span><span class="qt">跨端功能的灰度与降级怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D11</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>维度：用户、版本、页面、平台</li>
+<li>跨端特有变量：容器版本、bundle 版本</li>
+<li>降级多级：跨端页 → 原生 → H5 → 错误页</li>
+<li>开关默认安全态；配置拉取失败用缓存</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Flutter 功能不能像 RN 那样下发？—— Dart 代码 AOT 编进二进制，不允许下发机器码。</p>
+</blockquote></div></details>
+<details class="q" id="bundle-版本怎么管理"><summary><span class="qn">Q20</span><span class="qt">bundle 版本怎么管理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>版本号 + 哈希 + 最小 App 版本</li>
+<li>下载 → 校验 → 解压到独立目录 → 原子切换</li>
+<li>双目录 A/B，保留上一版可回滚</li>
+<li>兼容：新 bundle 只能调用已存在的能力</li>
+</ol>
+<blockquote>
+<p>追问：为什么"新 bundle 在老版本 App 崩溃"？—— 调用了旧版没有的原生模块；必须能力协商。</p>
+</blockquote></div></details>
+<details class="q" id="容器能力协商capability怎么做"><summary><span class="qn">Q21</span><span class="qt">容器能力协商（capability）怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>原生上报"能力清单 + 版本"（<code>supports('camera.v2')</code>）</li>
+<li>跨端按能力降级，而不是按版本号猜</li>
+<li>能力目录集中维护，新增要走评审</li>
+<li>灰度期对比"能力缺失"的降级率</li>
+</ol>
+<blockquote>
+<p>追问：为什么"按 App 版本判断"不可靠？—— 同版本可能有不同的功能开关/热修复状态；能力探测才是真实可用性。</p>
+</blockquote></div></details>
+<details class="q" id="灰度分桶在多端怎么保持一致"><summary><span class="qn">Q22</span><span class="qt">灰度分桶在多端怎么保持一致？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D11</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>用 <code>hash(userId + salt + version)</code> 分桶，各端算法一致</li>
+<li>同一用户在多端应命中同一组（用 userId 而非设备 id）</li>
+<li>阈值调整即扩缩量；加盐区分实验</li>
+<li>校验：抽同一批用户对比各端命中结果</li>
+</ol>
+<blockquote>
+<p>追问：为什么"iOS 灰度 10%，Android 只有 3%"？—— 分桶键不同（一端用设备 id）或用户分布不同；需统一键与算法。</p>
+</blockquote></div></details>
+<details class="q" id="跨端功能出问题怎么回滚"><summary><span class="qn">Q23</span><span class="qt">跨端功能出问题怎么回滚？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>优先关开关（秒级），其次回滚 bundle，最后发版</li>
+<li>bundle 回滚要保留上一版目录，原子切换</li>
+<li>原生侧要有"强制走原生"的总开关</li>
+<li>回滚后验证指标（崩溃/白屏/转化）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"回滚 bundle 后仍报错"？—— 本地缓存/图片等残留状态未清；回滚要同时清相关缓存。</p>
+</blockquote></div></details>
+<details class="q" id="多端发布节奏怎么协同"><summary><span class="qn">Q24</span><span class="qt">多端发布节奏怎么协同？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D11</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>契约先行：接口与协议先冻结，再各端开发</li>
+<li>版本窗口：服务端兼容旧客户端至少 N 个版本</li>
+<li>bundle 可独立发布，但要声明最小 App 版本</li>
+<li>灰度窗口覆盖审核期（iOS）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"服务端先上，旧 App 崩了"？—— 接口做了破坏性变更；必须"只加不删 + 默认值"。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五安全"></a>五、安全</h2>
+<details class="q" id="jsbridge-的安全边界怎么划"><summary><span class="qn">Q25</span><span class="qt">JSBridge 的安全边界怎么划？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>D11</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>四道闸：来源校验、能力白名单、参数校验、权限校验</li>
+<li>不做通用反射调用（只暴露显式方法）</li>
+<li>敏感能力二次确认 + 登录态</li>
+<li>记录调用审计日志</li>
+</ol>
+<blockquote>
+<p>追问：为什么"暴露 <code>eval</code> 类接口"极危险？—— H5 被注入后可执行任意原生能力；必须禁用。</p>
+</blockquote></div></details>
+<details class="q" id="webview-的沙箱怎么加固"><summary><span class="qn">Q26</span><span class="qt">WebView 的沙箱怎么加固？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>D11</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>关闭 <code>allowFileAccessFromFileURLs</code>/<code>allowUniversalAccessFromFileURLs</code></li>
+<li>禁止 <code>file://</code> 加载远程内容；<code>loadFileURL</code> 限定目录</li>
+<li>注入 CSP，限制内联脚本与外部域</li>
+<li><code>WKContentRuleList</code> 做资源拦截</li>
+</ol>
+<blockquote>
+<p>追问：为什么"加载本地 HTML 也可能被攻击"？—— 若允许 file 域跨源访问，恶意页面可读取本地文件。</p>
+</blockquote></div></details>
+<details class="q" id="动态资源bundle离线包怎么做完整性校验"><summary><span class="qn">Q27</span><span class="qt">动态资源（bundle/离线包）怎么做完整性校验？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>D11</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>下载 → SHA-256 → 签名校验（服务端私钥、客户端内置公钥）→ 版本白名单 → 原子切换</li>
+<li>失败回滚上一版，不删除旧目录</li>
+<li>公钥编译进二进制 + 混淆</li>
+<li>校验失败要上报（可能是投毒）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 HTTPS 不足以保证 bundle 安全？—— 服务端被攻破/CDN 投毒时仍可下发恶意包；签名才能防伪造。</p>
+</blockquote></div></details>
+<details class="q" id="凭证在多端怎么存与传"><summary><span class="qn">Q28</span><span class="qt">凭证在多端怎么存与传？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>D11</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>凭证只存原生 Keychain，跨端按需读取（短期、最小权限）</li>
+<li>不通过 URL/日志/剪贴板传递</li>
+<li>页面级 token 可短时效、限接口</li>
+<li>泄露应急：服务端吊销 + 强制重登</li>
+</ol>
+<blockquote>
+<p>追问：为什么"把 token 传给 H5 存 localStorage"不好？—— H5 环境易被 XSS 读取；应通过原生代理请求或一次性票据。</p>
+</blockquote></div></details>
+<details class="q" id="越权与重放怎么防"><summary><span class="qn">Q29</span><span class="qt">越权与重放怎么防？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>D11</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>越权：服务端校验资源归属，客户端只做体验层拦截</li>
+<li>重放：一次性 nonce/时间戳 + 签名；0-RTT 只用于幂等请求</li>
+<li>跨端桥接同样要校验参数来源</li>
+<li>敏感操作二次认证</li>
+</ol>
+<blockquote>
+<p>追问：为什么"客户端藏入口"不算权限控制？—— 接口仍可被直接调用；权限必须在服务端。</p>
+</blockquote></div></details>
+<details class="q" id="跨端隐私合规差异在哪"><summary><span class="qn">Q30</span><span class="qt">跨端隐私合规差异在哪？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>D18</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>iOS：ATT（IDFA）、隐私清单、用途描述</li>
+<li>Android：权限分组、隐私政策弹窗、SDK 合规</li>
+<li>Web/小程序：Cookie 同意、平台审核</li>
+<li>跨端采集要统一"告知 + 同意 + 可撤回"</li>
+</ol>
+<blockquote>
+<p>追问：为什么"iOS 拒绝 ATT 后广告归因崩了"？—— IDFA 不可用；需降级到 SKAdNetwork/概率归因。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-a--线程图层与跨边界成本拆解对应-q01q30"></a>附录 A · 线程、图层与跨边界成本拆解（对应 Q01~Q30）</h2>
+<div class="md"><blockquote>
+<p>中级档的判据是"这段代码跑在哪个线程/哪一层、过一次边界多少钱"。本附录每题给：<strong>执行位置表 → 一次调用的成本构成 → 测量方法 → 优化边界</strong>。</p>
+</blockquote></div>
+<details class="q" id="a1-运行时模型q01q06"><summary><span class="qt">A.1 运行时模型（Q01~Q06）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--rn-的三条线程与四次过桥">A-Q01 · RN 的三条线程与四次过桥</h4>
+<p><strong>执行位置表（老架构）</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>工作</th>
+<th>线程/队列</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>JS 执行（业务代码、React 渲染）</td>
+<td><code>com.<wbr>facebook.<wbr>react.<wbr>Java<wbr>Script</code>（单线程）</td>
+</tr>
+<tr>
+<td>Shadow Tree 计算（布局）</td>
+<td><code>RCTGet<wbr>UIManager<wbr>Queue()</code>（串行后台队列）</td>
+</tr>
+<tr>
+<td>原生视图创建/更新</td>
+<td>主线程（<code>RCTUIManager.<wbr>method<wbr>Queue</code>）</td>
+</tr>
+<tr>
+<td>原生模块方法</td>
+<td>模块自己的 <code>method<wbr>Queue</code>（默认串行）</td>
+</tr>
+<tr>
+<td>网络</td>
+<td><code>RCTNetworking</code> 的 <code>method<wbr>Queue</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>一次 <code>setState</code> 的完整路径</strong>：</p>
+<pre><code>JS: setState → React 计算新树 → UIManager.createView/updateView（批量 JSON）
+  → ① 过桥（JS 线程 → Shadow 队列）
+  → Yoga 计算布局（Shadow 队列）
+  → ② 过桥（Shadow 队列 → 主线程）
+  → UIView 创建/设置 frame（主线程）
+  → ③ CoreAnimation 提交（下一帧）
+  → ④ 用户事件反过来再过一次桥（主线程 → JS 线程）
+</code></pre>
+<p><strong>新架构的变化</strong>：</p>
+<pre><code>JS → JSI（直接调 C++）→ Fabric ShadowTree（C++，可跨线程）
+   → MountingManager（主线程挂载）→ UIView
+</code></pre>
+<p>省掉的是 <strong>JSON 序列化与队列跳转</strong>；没省掉的是"必须在主线程改 UIView"这条硬约束。</p>
+<p><strong>降级的四层</strong>（从轻到重）：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>动作</th>
+<th>影响面</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>页面级</td>
+<td>当前页回落原生/H5</td>
+<td>单页面</td>
+</tr>
+<tr>
+<td>容器级</td>
+<td>关闭入口，不再新建 bridge</td>
+<td>新会话</td>
+</tr>
+<tr>
+<td>版本级</td>
+<td>回滚 bundle 到上一版</td>
+<td>全量使用该 bundle 的用户</td>
+</tr>
+<tr>
+<td>兜底页</td>
+<td>只显示静态错误页 + 重试</td>
+<td>最差情况</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>测量方式</strong>：</p>
+<pre><code class="language-bash"># 看 JS 线程与主线程的帧
+# Xcode Instruments → Time Profiler，过滤 com.facebook.react.JavaScript
+# RN 侧开 Systrace
+npx react-native profile-hermes
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>RCT_EXPORT_METHOD</code> 默认不在主线程，直接改 UI 会偶发崩溃。</li>
+<li>bridge 批量发送有"合并窗口"，同一帧内多次 <code>setState</code> 可能只过一次桥，但跨帧就会各过一次。</li>
+<li>新架构的同步渲染仍受主线程限制：主线程卡住，Fabric 也提交不了。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「老架构是三条线程：JS 单线程、Shadow 队列算 Yoga 布局、主线程建 UIView，一次交互至少过两次桥，事件回来再过一次。新架构用 JSI 直连 C++、Fabric 在 C++ 侧算树，省掉 JSON 和队列跳转，但改 UIView 仍必须主线程。降级分页面、容器、版本、兜底四层。」</p>
+</blockquote>
+<h4 id="a-q02--setdata-的成本公式">A-Q02 · <code>setData</code> 的成本公式</h4>
+<p><strong>一次 <code>setData</code> 的分解</strong>：</p>
+<pre><code>setData(payload)
+  → ① JS 侧序列化（JSON.stringify，payload 越大越慢）
+  → ② 跨线程投递（逻辑层 → 原生容器）
+  → ③ 原生再注入渲染层（evaluateJavaScript 或自定义桥）
+  → ④ 渲染层 diff（比对新旧虚拟树）
+  → ⑤ DOM 更新 + 样式重算 + 布局 + 绘制
+</code></pre>
+<p><strong>成本近似</strong>：</p>
+<pre><code>总耗时 ≈ 序列化(O(n)) + 传输(O(n)) + diff(O(变化节点)) + 渲染(O(受影响区域))
+</code></pre>
+<p>其中 <strong>n 是 payload 大小</strong>，不是变化量——这是"只改一个字段也卡"的原因。</p>
+<p><strong>三个放大因素</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>因素</th>
+<th>影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>payload 大（整表刷新）</td>
+<td>序列化 + 传输线性增长</td>
+</tr>
+<tr>
+<td>调用频繁（滚动回调里 <code>set<wbr>Data</code>）</td>
+<td>每次都要走完整链路，队列积压</td>
+</tr>
+<tr>
+<td>回调里再 <code>set<wbr>Data</code></td>
+<td>形成"setData → 渲染 → 回调 → setData"的循环</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>优化对照表</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>手段</th>
+<th>减少哪一段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>只传变化字段（路径式更新）</td>
+<td>① ② ③ 的 n</td>
+</tr>
+<tr>
+<td>合并同一帧内的多次调用</td>
+<td>② ③ 的次数</td>
+</tr>
+<tr>
+<td>虚拟列表（只渲染可视区）</td>
+<td>④ ⑤ 的节点数</td>
+</tr>
+<tr>
+<td>高频交互放 WXS/渲染层</td>
+<td>整条链路</td>
+</tr>
+<tr>
+<td>长列表用 <code>recycle-<wbr>view</code></td>
+<td>④ ⑤ 的节点复用</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>测量方式</strong>：</p>
+<pre><code class="language-js">const t0 = Date.now();
+this.setData({ list: newList }, () =&gt; {
+  console.log(&quot;setData callback&quot;, Date.now() - t0);   // 只覆盖到渲染完成回调
+});
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>setData</code> 的回调只表示"渲染层收到并完成"，不代表用户看到（还有一帧）。</li>
+<li>单次数据超 1MB 会直接报错，长列表必须分页/分区。</li>
+<li>在 <code>onPageScroll</code> 里 <code>setData</code> 会与滚动争抢渲染线程，表现为"越滚越卡"。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>setData</code> 是序列化 → 跨线程 → 注入渲染层 → diff → DOM 更新，成本跟 payload 大小线性相关，不是跟变化量相关。所以整表刷新最贵，要只传变化字段、合并调用、上虚拟列表；高频交互放渲染层（WXS）或原生组件。」</p>
+</blockquote>
+<h4 id="a-q03--flutterenginegroup-共享了什么没共享什么">A-Q03 · <code>FlutterEngineGroup</code> 共享了什么、没共享什么</h4>
+<p><strong>共享</strong>：</p>
+<pre><code>Dart VM（堆、GC、JIT/AOT 代码）
+Isolate Group（快照、全局对象初始化结果）
+</code></pre>
+<p><strong>不共享</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>资源</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Shell（UI/Raster/IO 线程）</td>
+<td>每个引擎一套</td>
+</tr>
+<tr>
+<td><code>Binary<wbr>Messenger</code> / channel</td>
+<td>每个引擎独立，插件要各自注册</td>
+</tr>
+<tr>
+<td><code>Image<wbr>Cache</code></td>
+<td>每引擎独立（默认 1000 张 / 100MB 上限）</td>
+</tr>
+<tr>
+<td><code>Flutter<wbr>View<wbr>Controller</code></td>
+<td>一个引擎同时只能挂一个</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>创建方式</strong>：</p>
+<pre><code class="language-objc">FlutterEngineGroup *group = [[FlutterEngineGroup alloc] initWithName:@&quot;biz&quot; project:nil];
+FlutterEngine *engine = [group makeEngineWithEntrypoint:@&quot;secondMain&quot;
+                                             libraryURI:nil];
+</code></pre>
+<p><code>secondMain</code> 必须标注：</p>
+<pre><code class="language-dart">@pragma('vm:entry-point')
+void secondMain() { runApp(const SecondApp()); }
+</code></pre>
+<p>否则 Release 下 AOT tree-shaking 会把入口删掉（Q03 追问）。</p>
+<p><strong>收益量化</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>单引擎新建</th>
+<th>EngineGroup 新建</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首帧</td>
+<td>300~800ms</td>
+<td>100~300ms</td>
+</tr>
+<tr>
+<td>增量内存</td>
+<td>30~60MB</td>
+<td>数 MB ~ 十几 MB</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>引擎之间不能直接共享 Dart 对象，只能走 channel/平台侧中转。</li>
+<li>每个引擎都要 <code>run</code> 并注册插件，漏一个就 <code>MissingPluginException</code>。</li>
+<li>引擎数量不受硬限制，但每个都有独立渲染线程，3 个以上要评估线程与内存。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「EngineGroup 共享 Dart VM 和 isolate group 快照，新引擎用 <code>spawn</code> 起 isolate，省掉 VM 初始化，所以首帧快、增量内存小。但 Shell 线程、channel、ImageCache 都是各自的，插件要分别注册；入口函数必须 <code>@pragma('vm:entry-point')</code>，否则 Release 被裁掉。」</p>
+</blockquote>
+<h4 id="a-q04--platformview-的两层结构与四次同步">A-Q04 · PlatformView 的两层结构与四次同步</h4>
+<p><strong>图层结构</strong>：</p>
+<pre><code>Flutter 渲染树
+  └─ 一个&quot;洞&quot;（clip 掉的透明区域）
+        ↑ 位置/尺寸要同步
+系统合成器
+  └─ overlay UIView（原生内容）
+</code></pre>
+<p><strong>一次布局的四次同步</strong>：</p>
+<pre><code>① Dart 侧确定位置 → PlatformViewsChannel.create/update（参数：宽高、位置、方向）
+② 原生创建/更新 UIView 的 frame
+③ 原生把结果回传（纹理 id 或成功标记）
+④ 触摸事件：原生 overlay 收到 → FlutterTouchInterceptingView 判断 → 转发给 Flutter 或自己处理
+</code></pre>
+<p><strong>成本构成</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>成本</th>
+<th>量级/说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>图层混合</td>
+<td>每帧多一层合成</td>
+</tr>
+<tr>
+<td>位置同步</td>
+<td>每次布局一次跨 channel 调用（0.1~1ms）</td>
+</tr>
+<tr>
+<td>触摸转发</td>
+<td>手势竞技场延迟一帧</td>
+</tr>
+<tr>
+<td>内存</td>
+<td>原生视图不受 Flutter 管理，容易双份</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>Opacity</code>/<code>ClipRRect</code>/<code>Transform</code> 作用在"洞"上，不作用在原生内容上。</li>
+<li>列表滚动时 PlatformView 的 frame 逐帧同步，低端机明显抖动。</li>
+<li>原生视图内的弹窗可能被 Flutter 的 overlay 盖住（层级在两棵树里）。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「PlatformView 是两层：Flutter 画一个洞，原生 UIView 放在 overlay，由系统合成器叠加。每次布局要跨界同步位置尺寸，触摸还要经过转发，所以有图层混合、同步延迟和内存双份三笔成本。Transform/Opacity 只作用于洞，不作用于原生内容。」</p>
+</blockquote>
+<h4 id="a-q05--flutter-四线程与帧流水线">A-Q05 · Flutter 四线程与帧流水线</h4>
+<p><strong>四个 TaskRunner</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>线程</th>
+<th>职责</th>
+<th>阻塞后果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Platform</td>
+<td>原生主线程，处理 channel、生命周期</td>
+<td>整个 App 卡死</td>
+</tr>
+<tr>
+<td>UI</td>
+<td>Dart 执行、build/layout/paint</td>
+<td>掉帧（build 阶段）</td>
+</tr>
+<tr>
+<td>Raster</td>
+<td>把 LayerTree 提交给 GPU</td>
+<td>掉帧（raster 阶段）</td>
+</tr>
+<tr>
+<td>IO</td>
+<td>图片解码、文件读写</td>
+<td>图片加载慢，不直接掉帧</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>一帧的流水线</strong>：</p>
+<pre><code>vsync
+ → Platform 线程收到 vsync 回调
+   → UI 线程：onBeginFrame → animations → build → layout → paint → LayerTree
+     → Raster 线程：LayerTree → Scene → GPU 提交
+       → 下一帧
+</code></pre>
+<p><strong><code>FrameTiming</code> 的两个关键字段</strong>：</p>
+<pre><code class="language-dart">SchedulerBinding.instance.addTimingsCallback((List&lt;FrameTiming&gt; timings) {
+  for (final t in timings) {
+    print('build ${t.buildDuration.inMicroseconds}us, '
+          'raster ${t.rasterDuration.inMicroseconds}us, '
+          'total ${t.totalSpan.inMicroseconds}us');
+  }
+});
+</code></pre>
+<ul>
+<li><code>buildDuration</code> 大 → UI 线程忙（setState 太多、布局太复杂）；</li>
+<li><code>rasterDuration</code> 大 → GPU/光栅化忙（阴影、模糊、大图）。</li>
+</ul>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>compute</code> 只是换 isolate，不解码图片仍是同步 API 时依旧占 UI 线程。</li>
+<li>Platform 线程被 channel handler 阻塞，会连带 UI 线程等 vsync 回调，表现为整体掉帧。</li>
+<li>IO 线程上的解码排队过长会让图片"晚几帧才出现"，不影响帧率但影响体感。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「Flutter 四个线程：Platform 跑原生、UI 跑 Dart 的 build/layout/paint、Raster 提交 GPU、IO 做解码与文件。一帧是 vsync → UI 产 LayerTree → Raster 提交。用 <code>FrameTiming</code> 分开看 <code>buildDuration</code> 和 <code>rasterDuration</code>，前者是 Dart 侧，后者是 GPU 侧，归因方向完全不同。」</p>
+</blockquote>
+<h4 id="a-q06--jsi-与-hermes-的分工">A-Q06 · JSI 与 Hermes 的分工</h4>
+<p><strong>JSI 解决"怎么调"</strong>：</p>
+<pre><code class="language-cpp">// JS 侧拿到的对象是 C++ HostObject 的代理
+class NativeCounter : public facebook::jsi::HostObject {
+public:
+  jsi::Value get(jsi::Runtime &amp;rt, const jsi::PropNameID &amp;name) override {
+    return jsi::Value(count_);          // 直接返回，无 JSON
+  }
+};
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Host<wbr>Object</code></td>
+<td>JS 对象属性直接映射到 C++ 方法</td>
+</tr>
+<tr>
+<td><code>Host<wbr>Function</code></td>
+<td>JS 函数调用直接进 C++</td>
+</tr>
+<tr>
+<td>同步调用</td>
+<td>在 JS 线程直接执行，无需消息队列</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Hermes 解决"跑得多快、多省"</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>特性</th>
+<th>收益</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>预编译字节码（<code>.<wbr>hbc</code>）</td>
+<td>省掉解析/编译，启动快</td>
+</tr>
+<tr>
+<td>无 JIT（iOS 限制）</td>
+<td>内存小、行为可预测</td>
+</tr>
+<tr>
+<td>Hades GC（分代）</td>
+<td>停顿短，适合交互</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>两者的组合</strong>：</p>
+<pre><code>Hermes 负责执行 JS（快启动、低内存）
+JSI 负责 JS ↔ C++ 的边界（零序列化、可同步）
+Fabric 用 JSI 把渲染指令直接交给 C++
+TurboModule 用 JSI 生成类型安全的原生调用
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>JSI 的同步调用会阻塞 JS 线程，长耗时操作仍要异步化。</li>
+<li>Hermes 不支持 <code>eval</code>/<code>new Function</code>（部分动态库会挂），接入前要验证依赖。</li>
+<li>原生模块改 JSI 后调试链路变化：断点要挂在 C++/JS 两端，不能再只靠 bridge 日志。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「JSI 是边界技术：JS 直接持有 C++ 的 HostObject/HostFunction，调用不序列化、可以同步；Hermes 是执行引擎：预编译字节码、无 JIT、Hades GC，启动快内存低。新架构就是 Hermes 跑 JS、JSI 连 C++、Fabric 用 JSI 做渲染、TurboModule 用 JSI 做原生调用。」</p>
+</blockquote></div></details>
+<details class="q" id="a2-性能q07q12"><summary><span class="qt">A.2 性能（Q07~Q12）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q07--四段归因法与测量口径">A-Q07 · 四段归因法与测量口径</h4>
+<p><strong>四段拆分</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>段</th>
+<th>起点</th>
+<th>终点</th>
+<th>主要成本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>容器启动</td>
+<td>创建引擎/bridge</td>
+<td><code>run</code> 完成</td>
+<td>VM 初始化、快照加载、插件注册</td>
+</tr>
+<tr>
+<td>首屏渲染</td>
+<td>路由生效</td>
+<td>首帧可见</td>
+<td>build/layout/paint、首屏数据</td>
+</tr>
+<tr>
+<td>交互响应</td>
+<td>用户点击</td>
+<td>视觉反馈</td>
+<td>事件过桥、setState、重建</td>
+</tr>
+<tr>
+<td>跨边界调用</td>
+<td>发起 channel</td>
+<td>回调返回</td>
+<td>序列化 + 线程切换</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Flutter 的测量</strong>：</p>
+<pre><code class="language-dart">// 首帧
+WidgetsBinding.instance.addPostFrameCallback((_) {
+  print('first frame ${DateTime.now().difference(start)}');
+});
+// 每帧
+SchedulerBinding.instance.addTimingsCallback((t) { /* build/raster */ });
+</code></pre>
+<p><strong>RN 的测量</strong>：</p>
+<pre><code class="language-js">// JS 侧首屏
+performance.mark('root_mount');
+// 原生侧
+[RCTPerformanceLogger markWithTag:RCTPLTTI];   // 老架构的 TTI 打点
+</code></pre>
+<p><strong>channel 往返的测量</strong>：</p>
+<pre><code class="language-objc">CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+[channel invokeMethod:@&quot;ping&quot; arguments:nil result:^(id r) {
+    NSLog(@&quot;rtt %.2fms&quot;, (CFAbsoluteTimeGetCurrent() - t0) * 1000);
+}];
+</code></pre>
+<p><strong>口径纪律</strong>：</p>
+<ul>
+<li>冷启与热启<strong>分开统计</strong>（复用引擎能把首帧从 500ms 降到 100ms）；</li>
+<li>至少 P50/P90 两个分位，不看平均值；</li>
+<li>低端机单独一组，不能与旗舰机混算。</li>
+</ul>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>把"引擎启动"算进"页面耗时"，会得出"跨端比原生慢 300ms"的错误结论。</li>
+<li>首帧回调触发 ≠ 用户可见（还有一帧合成与启动图移除）。</li>
+<li>在 Debug 包测性能没有意义（JIT + 断言），必须 Profile/Release。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「性能要拆四段：容器启动、首屏渲染、交互响应、跨边界调用。冷启和热启必须分开统计，因为复用引擎省掉的正是第一段。Flutter 用 <code>FrameTiming</code> 分 build/raster，RN 用 JS 的 mark 加原生 TTI 打点。把引擎启动算进页面耗时是最常见的误判。」</p>
+</blockquote>
+<h4 id="a-q08--首帧优化的六个动作">A-Q08 · 首帧优化的六个动作</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>动作</th>
+<th>收益</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>引擎预热（启动时 headless run）</td>
+<td>省 VM 启动 300~700ms</td>
+<td>常驻内存</td>
+</tr>
+<tr>
+<td>提前 <code>run</code> 再 push VC</td>
+<td>首帧只等 build</td>
+<td>需要管理引擎生命周期</td>
+</tr>
+<tr>
+<td><code>initial<wbr>Route</code> 直达（不走中转页）</td>
+<td>省一次 Dart 路由跳转</td>
+<td>参数要能序列化</td>
+</tr>
+<tr>
+<td>首屏数据预取（与引擎并行）</td>
+<td>省一次网络 RTT</td>
+<td>可能白取</td>
+</tr>
+<tr>
+<td>骨架屏/启动图</td>
+<td>感知快</td>
+<td>不减少真实耗时</td>
+</tr>
+<tr>
+<td>减少首屏 widget 层级</td>
+<td>降 build/paint</td>
+<td>需要设计配合</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>并行化是核心</strong>：</p>
+<pre><code>串行：创建引擎 → run → 建 VC → 请求数据 → 首帧         (800ms)
+并行：创建引擎 → run ┐
+      请求数据      ┴→ 建 VC → 首帧                    (450ms)
+</code></pre>
+<p><strong>RN 的首帧</strong>：</p>
+<ul>
+<li>bundle 预加载（启动时 <code>RCTBridge</code> 先起，页面只挂 <code>RCTRootView</code>）；</li>
+<li>Hermes 字节码（免解析）；</li>
+<li><code>initialProperties</code> 直接把首屏数据带进去，避免 JS 再请求；</li>
+<li><code>loadingView</code> 只做视觉兜底，不解决真实耗时。</li>
+</ul>
+<p><strong>WebView 的首帧</strong>：</p>
+<ul>
+<li>预热 <code>WKWebView</code>（池化）与 DNS/TLS（预连接）；</li>
+<li>首屏 HTML 内联关键 CSS，JS 延后；</li>
+<li>本地离线包优先于网络。</li>
+</ul>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>预热引擎在低端机上会与启动竞争 CPU，反而拖慢冷启动。</li>
+<li>首屏预取的数据可能因未登录而作废，要有取消机制。</li>
+<li>骨架屏停留过久会被用户感知为"卡"，需要设上限并降级到错误页。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「首帧优化的核心是并行：引擎启动与数据请求同时做，<code>run</code> 完再 push，<code>initialRoute</code> 直达，首屏数据用 <code>initialProperties</code>/参数带进去。RN 再加 Hermes 字节码和 bundle 预加载，WebView 加进程池和预连接。预热要评估低端机的 CPU 竞争。」</p>
+</blockquote>
+<h4 id="a-q09--图片与纹理的三层缓存">A-Q09 · 图片与纹理的三层缓存</h4>
+<p><strong>Flutter 的三层</strong>：</p>
+<pre><code>ImageProvider（网络/文件/内存）
+  → ImageCache（PaintingBinding.imageCache，默认 1000 张 / 100MB）
+  → GPU 纹理（由 Image 组件上传）
+</code></pre>
+<p><strong>降采样的正确方式</strong>：</p>
+<pre><code class="language-dart">Image.network(
+  url,
+  cacheWidth: (300 * MediaQuery.of(context).devicePixelRatio).round(),
+  // 或
+  // image: ResizeImage(NetworkImage(url), width: 900),
+)
+</code></pre>
+<p>解码时按目标尺寸解码，避免"先解 4K 再缩到 300pt"。</p>
+<p><strong>缓存的三个操作</strong>：</p>
+<pre><code class="language-dart">precacheImage(NetworkImage(url), context);          // 提前解码
+imageCache.evict(NetworkImage(url));                // 清单条
+imageCache.clear();                                 // 全清（页面退出时）
+imageCache.maximumSizeBytes = 50 &lt;&lt; 20;             // 调上限
+</code></pre>
+<p><strong>RN 的图片链路</strong>：</p>
+<pre><code>Image source → RCTImageLoader → 缓存（内存/磁盘）→ UIImageView
+</code></pre>
+<p>关键参数：<code>resizeMode</code>、<code>source={{uri, width, height}}</code>（预声明尺寸以便降采样）、<code>defaultSource</code>。</p>
+<p><strong>纹理（视频/相机）</strong>：</p>
+<ul>
+<li>Flutter：<code>Texture</code> widget + <code>FlutterTexture</code> 协议，原生把 <code>CVPixelBuffer</code> 交给引擎，<strong>一层</strong>合成；</li>
+<li>PlatformView：两层合成，成本高。</li>
+</ul>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>只设 <code>cacheWidth</code> 不设 <code>cacheHeight</code> 会按比例算，极端宽高比可能仍很大。</li>
+<li><code>imageCache</code> 是全局的，页面退出不清会挤掉其他页面图片。</li>
+<li>大图在 <code>precacheImage</code> 时会占双份内存（原始 + 解码后），低端机要谨慎。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「Flutter 图片三层：Provider、<code>ImageCache</code>（默认 1000 张/100MB）、GPU 纹理。优化关键是用 <code>cacheWidth</code> 在解码阶段降采样，而不是解码后再缩。RN 走 <code>RCTImageLoader</code>，用 source 里的 width/height 预声明尺寸。视频用 <code>Texture</code>，一层合成，比 PlatformView 便宜。」</p>
+</blockquote>
+<h4 id="a-q10--列表性能的四个杠杆">A-Q10 · 列表性能的四个杠杆</h4>
+<p><strong>Flutter</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>杠杆</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>懒构建</td>
+<td><code>List<wbr>View.<wbr>builder</code> / <code>Sliver<wbr>List</code>，不要 <code>Column(children: [.<wbr>.<wbr>.<wbr>])</code></td>
+</tr>
+<tr>
+<td>固定尺寸</td>
+<td><code>item<wbr>Extent</code>/<code>prototype<wbr>Item</code>，省掉逐项测量</td>
+</tr>
+<tr>
+<td>重绘隔离</td>
+<td>单项包 <code>Repaint<wbr>Boundary</code>，避免整屏重绘</td>
+</tr>
+<tr>
+<td>缓存范围</td>
+<td><code>cache<wbr>Extent</code> 调小（默认 250px），减少离屏构建</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>RN</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>杠杆</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>固定行高</td>
+<td><code>get<wbr>Item<wbr>Layout</code>，省掉异步测量</td>
+</tr>
+<tr>
+<td>窗口大小</td>
+<td><code>window<wbr>Size</code>、<code>initial<wbr>Num<wbr>To<wbr>Render</code>、<code>max<wbr>To<wbr>Render<wbr>Per<wbr>Batch</code></td>
+</tr>
+<tr>
+<td>裁剪</td>
+<td><code>remove<wbr>Clipped<wbr>Subviews</code>（有副作用，需验证）</td>
+</tr>
+<tr>
+<td>稳定 key</td>
+<td><code>key<wbr>Extractor</code> 用业务 id，不用下标</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>小程序</strong>：<code>recycle-view</code>（回收节点）、<code>setData</code> 只传可视区。</p>
+<p><strong>为什么"固定行高"收益最大</strong>：</p>
+<pre><code>不固定：滚动 → 逐项测量（可能跨线程）→ 内容高度变化 → 滚动位置修正 → 抖动
+固定：  滚动 → 直接按 index * height 定位 → 无测量、无修正
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>RepaintBoundary</code> 包太多会产生大量图层，反而增加合成开销。</li>
+<li><code>removeClippedSubviews</code> 在 iOS 上与某些动画/手势冲突，出现"内容消失"。</li>
+<li>key 用下标会让 diff 错位，表现为"图片串行/状态错乱"。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「列表四个杠杆：懒构建、固定行高、重绘隔离、缓存范围。固定行高收益最大，因为它免掉了逐项测量和滚动位置修正。RN 用 <code>getItemLayout</code> + 稳定 key，Flutter 用 <code>itemExtent</code> + <code>RepaintBoundary</code>，小程序用 <code>recycle-view</code> 和分区 <code>setData</code>。」</p>
+</blockquote>
+<h4 id="a-q11--多容器内存治理">A-Q11 · 多容器内存治理</h4>
+<p><strong>Flutter</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>治理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>引擎数量</td>
+<td>超过 2~3 个要评估；不用就 <code>destroy<wbr>Context</code></td>
+</tr>
+<tr>
+<td><code>Image<wbr>Cache</code></td>
+<td>退出页面 <code>clear()</code> 或调低上限</td>
+</tr>
+<tr>
+<td>未释放的 VC</td>
+<td>检查 <code>Flutter<wbr>Engine</code> 被谁持有（常见是单例/闭包）</td>
+</tr>
+<tr>
+<td>大对象</td>
+<td>用 <code>Weak<wbr>Reference</code>/<code>Finalizer</code> 观察生命周期</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>WebView</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>治理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>实例数</td>
+<td>一个业务模块复用一个，离开页面置空</td>
+</tr>
+<tr>
+<td>进程池</td>
+<td>谨慎共享，避免存储串味</td>
+</tr>
+<tr>
+<td>数据存储</td>
+<td>定期 <code>remove<wbr>Data(of<wbr>Types:<wbr>modified<wbr>Since:<wbr>)</code></td>
+</tr>
+<tr>
+<td>大图</td>
+<td><code>WKWeb<wbr>View</code> 内的图片由 WebContent 进程管，注意其 jetsam</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>RN</strong>：bridge 复用但不滥用；页面卸载时卸载 root view；Hermes 堆可用 <code>--gc</code> 观察。</p>
+<p><strong>测量方式</strong>：</p>
+<pre><code class="language-bash"># 物理 footprint（不是 virtual size）
+vmmap --summary YourApp | grep -i &quot;Physical footprint&quot;
+# 可用内存（iOS 13+）
+(lldb) expr -l objc++ -- (unsigned long long)os_proc_available_memory()
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>destroyContext</code> 后仍被闭包/单例持有，引擎对象在但 Dart 侧已销毁，再调用会崩。</li>
+<li><code>WKProcessPool</code> 共享会把多个业务的 WebContent 合成一个进程，一个页面 OOM 会带走全部。</li>
+<li>内存警告在扩展/Widget 里可能收不到，必须主动降级。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「多容器内存看三块：引擎数、ImageCache、WebView 实例。引擎不用就 <code>destroyContext</code>，但要注意还有谁持有它；<code>ImageCache</code> 退出页面清；WebView 一模块一个，进程池谨慎共享。测量用 <code>vmmap</code> 的 physical footprint 和 <code>os_proc_available_memory</code>，别看 virtual size。」</p>
+</blockquote>
+<h4 id="a-q12--基线的三个口径">A-Q12 · 基线的三个口径</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>定义</th>
+<th>采集</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>冷启动</td>
+<td>进程创建 → 首屏可交互</td>
+<td><code>os_<wbr>signpost</code> / MetricKit</td>
+</tr>
+<tr>
+<td>热启动</td>
+<td>进程存活 → 页面可见</td>
+<td>同上，单独分组</td>
+</tr>
+<tr>
+<td>首帧</td>
+<td>路由触发 → 第一帧提交</td>
+<td>Flutter <code>Frame<wbr>Timing</code> / RN 打点</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>基线表模板</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>P50</th>
+<th>P90</th>
+<th>预算</th>
+<th>低端机 P90</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>冷启（引擎预热）</td>
+<td>380ms</td>
+<td>620ms</td>
+<td>≤ 800ms</td>
+<td>≤ 1200ms</td>
+</tr>
+<tr>
+<td>热启</td>
+<td>90ms</td>
+<td>160ms</td>
+<td>≤ 300ms</td>
+<td>≤ 500ms</td>
+</tr>
+<tr>
+<td>首帧</td>
+<td>120ms</td>
+<td>260ms</td>
+<td>≤ 400ms</td>
+<td>≤ 700ms</td>
+</tr>
+<tr>
+<td>包体增量</td>
+<td>12MB</td>
+<td>—</td>
+<td>≤ 15MB</td>
+<td>—</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>回归门禁</strong>：</p>
+<pre><code>每次发版对比上一版基线：
+  首帧 P90 劣化 &gt; 10% → 阻断
+  包体增量 &gt; 1MB → 需要说明
+  崩溃率上升 &gt; 0.05% → 阻断
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>只在模拟器测：模拟器性能与真机差异大，尤其 GPU 与内存。</li>
+<li>只测旗舰机：低端机的首帧可能是旗舰机的 2~3 倍。</li>
+<li>只看平均值：一次 2s 的抖动会被平均值掩盖。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「基线三个口径：冷启、热启、首帧，各自 P50/P90，低端机单独一组。回归门禁用劣化百分比（首帧 P90 &gt; 10% 阻断），不用绝对值。测量必须在真机 Release/Profile 下做，模拟器和 Debug 包的数字没有参考价值。」</p>
+</blockquote></div></details>
+<details class="q" id="a3-一致性q13q18"><summary><span class="qt">A.3 一致性（Q13~Q18）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q13--视觉一致性的六个检查点">A-Q13 · 视觉一致性的六个检查点</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>检查点</th>
+<th>三端差异</th>
+<th>统一方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1px 边框</td>
+<td>dpr 不同导致物理像素数不同</td>
+<td>用 token 定义"逻辑 1px"，按 dpr 取整</td>
+</tr>
+<tr>
+<td>字体度量</td>
+<td>SF vs Roboto/系统字体，行高与字距不同</td>
+<td>统一 lineHeight 倍数，不写死像素</td>
+</tr>
+<tr>
+<td>安全区</td>
+<td>刘海/灵动岛/圆角</td>
+<td>统一 safeArea 语义，不硬编 top</td>
+</tr>
+<tr>
+<td>色域</td>
+<td>P3 vs sRGB</td>
+<td>设计稿标色域，代码统一 sRGB 或都开 P3</td>
+</tr>
+<tr>
+<td>阴影</td>
+<td>iOS 用 <code>shadow<wbr>Radius</code>，Flutter 用 elevation 近似</td>
+<td>用 token 给 blur/offset/opacity 三值，各端映射</td>
+</tr>
+<tr>
+<td>圆角</td>
+<td>连续曲率（iOS）vs 圆弧</td>
+<td>关键卡片统一圆弧，接受平台差异</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Token 的定义粒度</strong>：</p>
+<pre><code class="language-json">{
+  &quot;color.brand.primary&quot;: &quot;#0AADB8&quot;,
+  &quot;radius.card&quot;: 12,
+  &quot;border.hairline&quot;: { &quot;logical&quot;: 1, &quot;rule&quot;: &quot;round(dpr) / dpr&quot; },
+  &quot;font.body&quot;: { &quot;size&quot;: 16, &quot;lineHeight&quot;: 1.5, &quot;weight&quot;: 400 }
+}
+</code></pre>
+<p><strong>视觉回归</strong>：golden test（Flutter <code>matchesGoldenFile</code>）或截图对比，覆盖"浅色/深色/大字号"三组。</p>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>只对设计稿取色不做色域转换，P3 屏上会偏艳。</li>
+<li>用固定 <code>height</code> 而不是 <code>lineHeight</code>，大字号下文字被裁。</li>
+<li>iOS 的连续曲率圆角与 Flutter 的圆弧在 12pt 以上肉眼可见差异，必要时用贝塞尔近似。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「视觉一致性看六点：1px 边框、字体度量、安全区、色域、阴影、圆角。用 token 定义逻辑值，各端按 dpr 和平台能力映射；阴影给 blur/offset/opacity 三值而不是 elevation。关键图标和卡片接受平台差异，别为了像素级一致做出'不像 iOS'的界面。」</p>
+</blockquote>
+<h4 id="a-q14--交互一致性的四个冲突点">A-Q14 · 交互一致性的四个冲突点</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>冲突</th>
+<th>iOS 行为</th>
+<th>跨端默认行为</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>返回</td>
+<td>导航栏返回 + 左边缘侧滑</td>
+<td>Flutter 有自己的手势/RN 无</td>
+<td>原生手势优先，Dart 用 <code>Pop<wbr>Scope</code> 协商</td>
+</tr>
+<tr>
+<td>滚动</td>
+<td>橡皮筋 + 回弹</td>
+<td>Flutter 默认 <code>Clamping<wbr>Scroll<wbr>Physics</code>（Android 风格）</td>
+<td>在 iOS 上显式 <code>Bouncing<wbr>Scroll<wbr>Physics</code></td>
+</tr>
+<tr>
+<td>键盘</td>
+<td>自动避让、<code>keyboard<wbr>Will<wbr>Show</code></td>
+<td>Flutter 需 <code>resize<wbr>To<wbr>Avoid<wbr>Bottom<wbr>Inset</code> + <code>Media<wbr>Query</code></td>
+<td>统一安全区与键盘高度监听</td>
+</tr>
+<tr>
+<td>触感</td>
+<td><code>UIImpact<wbr>Feedback<wbr>Generator</code></td>
+<td>需原生/插件</td>
+<td>封装 <code>haptic(level)</code> 能力</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>滚动一致性示例</strong>：</p>
+<pre><code class="language-dart">ScrollConfiguration(
+  behavior: ScrollConfiguration.of(context).copyWith(
+    physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+    overscroll: false,   // 关掉 Android 风格的水波纹
+  ),
+  child: ListView(...),
+)
+</code></pre>
+<p><strong>点击热区的差异</strong>：iOS HIG 建议最小 44×44pt；Flutter/RN 的默认 <code>InkWell</code>/<code>TouchableOpacity</code> 不会自动扩展，需要显式设置。</p>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>全屏侧滑与 Flutter 内部 <code>Drawer</code> 手势冲突，表现为"想开抽屉却退页"。</li>
+<li>键盘避让在 PlatformView 上不生效（原生视图不在 Flutter 的 inset 体系里）。</li>
+<li>触感反馈在低端机/静音模式下可能无效，不能作为唯一反馈。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「交互一致性四个冲突：返回手势、滚动物理、键盘避让、触感。iOS 上要显式用 <code>BouncingScrollPhysics</code>，返回要原生手势与 <code>PopScope</code> 协商，键盘要监听高度而不是假设。热区按 44pt 规范显式设置。PlatformView 不参与 Flutter 的键盘 inset，这是常见坑。」</p>
+</blockquote>
+<h4 id="a-q15--状态同步的单向数据流">A-Q15 · 状态同步的单向数据流</h4>
+<p><strong>三种同步模式</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>模式</th>
+<th>说明</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>事件推送（event）</td>
+<td>原生发 <code>on<wbr>Login<wbr>Changed</code>，跨端更新本地状态</td>
+<td>丢事件就永久不一致</td>
+</tr>
+<tr>
+<td>状态拉取（state）</td>
+<td>跨端主动 <code>get<wbr>Login<wbr>State</code></td>
+<td>有延迟，需轮询/失效通知</td>
+</tr>
+<tr>
+<td>版本号对账</td>
+<td>每次事件带 <code>version</code>，落后就全量拉</td>
+<td>最稳，成本略高</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>推荐组合</strong>：事件 + 版本号 + 首次全量。</p>
+<pre><code>原生状态变化 → 事件 {type, payload, version}
+跨端收到 → version &gt; local ? 应用 : 丢弃
+跨端启动 → 全量拉一次 {state, version}
+</code></pre>
+<p><strong>Flutter 侧</strong>：</p>
+<pre><code class="language-dart">final _channel = const EventChannel('app/state');
+StreamSubscription _sub = _channel.receiveBroadcastStream().listen((e) {
+  if (e['version'] &gt; _version) { _apply(e); }
+});
+</code></pre>
+<p><strong>RN 侧</strong>：</p>
+<pre><code class="language-js">const emitter = new NativeEventEmitter(NativeModules.AppState);
+emitter.addListener('stateChanged', (e) =&gt; { /* 同样做版本判断 */ });
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>事件在引擎未就绪时发送会丢，必须"启动时全量拉 + 后续事件"。</li>
+<li>双向同步（Dart 改状态再通知原生）容易形成回环，要标记来源或加版本。</li>
+<li>事件里传大对象会放大 channel 成本，只传 id，详情走拉取。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「状态同步别只靠事件，事件会丢。用『首次全量 + 后续事件带版本号』：版本比本地新才应用，落后就重新拉。双向同步要防回环，给事件标来源。事件只传 id 和关键字段，大对象走拉取。」</p>
+</blockquote>
+<h4 id="a-q16--登录态在多端的四个同步点">A-Q16 · 登录态在多端的四个同步点</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>同步点</th>
+<th>内容</th>
+<th>机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>原生 → H5</td>
+<td>cookie</td>
+<td><code>WKHTTPCookie<wbr>Store</code> 注入</td>
+</tr>
+<tr>
+<td>原生 → Flutter/RN</td>
+<td>token + 用户信息</td>
+<td>channel/事件 + Keychain</td>
+</tr>
+<tr>
+<td>跨端 → 原生</td>
+<td>登录成功/登出</td>
+<td>回调原生写 Keychain</td>
+</tr>
+<tr>
+<td>多设备</td>
+<td>会话失效</td>
+<td>服务端 token 版本</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Cookie 注入的时机</strong>：</p>
+<pre><code class="language-objc">[store setCookie:cookie completionHandler:^{
+    [webView loadRequest:request];   // 必须等设置完成
+}];
+</code></pre>
+<p><strong>登出的完整清理</strong>（少一步就会"登出后又自动登录"）：</p>
+<pre><code>① Keychain 删 token
+② UserDefaults/内存态清用户信息
+③ WKWebsiteDataStore 清 cookie + localStorage
+④ 通知所有容器（Flutter/RN/H5）重置状态
+⑤ 取消所有挂起请求/刷新任务
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>只清原生不清 WebView，H5 页面仍带着旧 cookie 访问。</li>
+<li>只清内存不清 Keychain，杀进程重启又"登录"了。</li>
+<li>多端登出广播用本地通知，跨进程（扩展）收不到。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「登录态四个同步点：cookie 注入 H5、token 走 channel 给 Flutter/RN、跨端登录回调原生写 Keychain、多设备靠服务端 token 版本。登出要清五处：Keychain、内存态、WebView 存储、通知各容器、取消挂起请求，少一步就会出现『登出后又自动登录』。」</p>
+</blockquote>
+<h4 id="a-q17--数据模型的三端生成链路">A-Q17 · 数据模型的三端生成链路</h4>
+<pre><code>IDL / OpenAPI / JSON Schema
+   → 代码生成（Swift Codable / Dart json_serializable / TS 类型）
+      → 各端解析（同一份字段定义）
+</code></pre>
+<p><strong>五个必须显式定义的语义</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>语义</th>
+<th>不定义的后果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>可选 vs 必填</td>
+<td>一端当必填崩，另一端当可选显示空</td>
+</tr>
+<tr>
+<td>默认值</td>
+<td>三端各自实现，展示不一致</td>
+</tr>
+<tr>
+<td>枚举未知值</td>
+<td>新枚举导致旧端崩/显示空白</td>
+</tr>
+<tr>
+<td>金额单位</td>
+<td>分/元混用，差 100 倍</td>
+</tr>
+<tr>
+<td>时间格式</td>
+<td>时区/精度错乱</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>示例（Dart 侧）</strong>：</p>
+<pre><code class="language-dart">@JsonSerializable(fieldRename: FieldRename.snake)
+class Order {
+  final String id;
+  final OrderStatus status;
+  final int amountCents;          // 明确单位
+  final DateTime createdAt;       // 统一 UTC
+  factory Order.fromJson(Map&lt;String, dynamic&gt; json) =&gt; _$OrderFromJson(json);
+}
+</code></pre>
+<p><strong>未知枚举的兜底</strong>：</p>
+<pre><code class="language-dart">OrderStatus parseStatus(String? raw) =&gt;
+    OrderStatus.values.firstWhere((e) =&gt; e.name == raw, orElse: () =&gt; OrderStatus.unknown);
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>服务端把 <code>int</code> 改成 <code>string</code>（或反之）是破坏性变更，生成代码也救不了。</li>
+<li><code>null</code> 与"字段缺失"在不同语言的解码器里语义可能不同，要约定。</li>
+<li>浮点数表示金额会有精度问题，必须用整数最小单位或 decimal 字符串。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「模型从 IDL/OpenAPI 生成三端代码，关键是显式定义五件事：可选性、默认值、枚举未知值、金额单位、时间格式。枚举必须有 <code>unknown</code> 兜底，金额用最小单位整数，时间统一 UTC。类型变更（int↔string）是破坏性的，生成代码也挡不住。」</p>
+</blockquote>
+<h4 id="a-q18--时区货币与单位的统一口径">A-Q18 · 时区、货币与单位的统一口径</h4>
+<p><strong>时间的三层</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>存什么</th>
+<th>展示</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>服务端/存储</td>
+<td>UTC 时间戳（毫秒或 ISO8601）</td>
+<td>—</td>
+</tr>
+<tr>
+<td>传输</td>
+<td>ISO8601 带 <code>Z</code> 或偏移</td>
+<td>—</td>
+</tr>
+<tr>
+<td>展示</td>
+<td><code>Date<wbr>Formatter</code> + 用户时区/locale</td>
+<td>相对时间（"3 分钟前"）需固定基准</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>时区用 IANA ID</strong>（<code>Asia/Shanghai</code>），不要用 <code>GMT+8</code>——夏令时会错。</p>
+<p><strong>货币</strong>：</p>
+<pre><code class="language-dart">// 存整数最小单位（分），避免浮点误差
+final int amountCents;
+// 展示用 Intl
+NumberFormat.currency(locale: 'zh_CN', symbol: '¥').format(amountCents / 100);
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>坑</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>浮点</td>
+<td><code>0.<wbr>1 + 0.<wbr>2 != 0.<wbr>3</code>，金额必须整数/decimal</td>
+</tr>
+<tr>
+<td>四舍五入</td>
+<td>各端默认策略不同（half-up / half-even），要统一</td>
+</tr>
+<tr>
+<td>货币符号位置</td>
+<td>依赖 locale，不要硬拼 <code>¥</code> + 数字</td>
+</tr>
+<tr>
+<td>千分位</td>
+<td>部分 locale 用空格/点号</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>单位</strong>：距离/重量按 locale 选择公制/英制，但<strong>存储统一 SI</strong>，展示层转换。</p>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>服务端返回本地时间字符串（无时区），跨时区用户会看到错误时间。</li>
+<li>相对时间用设备时间计算，设备时间不准会显示"未来 3 分钟"。</li>
+<li>货币换算用实时汇率缓存，跨端缓存时间不同会显示不同价格。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「时间存 UTC，传输用 ISO8601，展示按时区和 locale；时区用 IANA ID 不用 GMT+8。金额存最小单位整数，展示用 Intl，四舍五入策略要统一。单位存储用 SI，展示层按 locale 转。相对时间要用服务端校准的时间基准。」</p>
+</blockquote></div></details>
+<details class="q" id="a4-灰度与发布q19q24"><summary><span class="qt">A.4 灰度与发布（Q19~Q24）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q19--灰度的四要素">A-Q19 · 灰度的四要素</h4>
+<pre><code>① 分桶（谁进来）
+② 开关（进来后走哪条路）
+③ 观测（进来后表现如何）
+④ 回退（表现不好怎么办）
+</code></pre>
+<p><strong>分桶的三种维度</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>优点</th>
+<th>缺点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>设备 ID hash</td>
+<td>稳定、可复现</td>
+<td>换设备就换桶</td>
+</tr>
+<tr>
+<td>用户 ID hash</td>
+<td>跨设备一致</td>
+<td>未登录用户无法分</td>
+</tr>
+<tr>
+<td>服务端下发</td>
+<td>可控、可定向</td>
+<td>依赖网络，需本地缓存</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>开关的取值优先级</strong>：</p>
+<pre><code>强制覆盖（调试） &gt; 服务端定向 &gt; 服务端全量 &gt; 本地缓存 &gt; 硬编码安全默认
+</code></pre>
+<p><strong>观测指标</strong>（每个灰度必须带）：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>阈值示例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>启动失败率</td>
+<td>&gt; 1% 回滚</td>
+</tr>
+<tr>
+<td>首帧 P90</td>
+<td>&gt; 基线 1.5 倍回滚</td>
+</tr>
+<tr>
+<td>JS/Dart 异常率</td>
+<td>&gt; 0.5% 回滚</td>
+</tr>
+<tr>
+<td>页面崩溃率</td>
+<td>&gt; 0.1% 回滚</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>分桶不 sticky，用户会在实验组/对照组之间跳，数据不可用。</li>
+<li>只灰度"开关"不灰度"参数"，出问题只能全关。</li>
+<li>回滚没有自动化，等人工发现时已经放量到 50%。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「灰度四要素：分桶、开关、观测、回退。分桶要 sticky（同一设备/用户始终同组），开关按『强制 &gt; 定向 &gt; 全量 &gt; 缓存 &gt; 安全默认』取值，每个灰度必须带四个观测指标和自动回滚阈值。只灰度开关不灰度参数，等于没有灰度。」</p>
+</blockquote>
+<h4 id="a-q20--bundle-版本的清单与原子切换">A-Q20 · bundle 版本的清单与原子切换</h4>
+<p><strong>清单字段</strong>：</p>
+<pre><code class="language-json">{
+  &quot;bundle_id&quot;: &quot;shop&quot;,
+  &quot;version&quot;: &quot;1.4.7&quot;,
+  &quot;build&quot;: 47,
+  &quot;min_app_version&quot;: &quot;1.2.0&quot;,
+  &quot;min_container_version&quot;: &quot;2.0.0&quot;,
+  &quot;hash&quot;: &quot;sha256:...&quot;,
+  &quot;signature&quot;: &quot;base64...&quot;,
+  &quot;url&quot;: &quot;https://cdn.example.com/shop-1.4.7.zip&quot;,
+  &quot;size&quot;: 1834200,
+  &quot;rollout&quot;: 20
+}
+</code></pre>
+<p><strong>更新流程（原子切换）</strong>：</p>
+<pre><code>① 下载到临时目录（断点续传）
+② 校验 hash + 签名
+③ 解压到 versions/1.4.7/
+④ 写 manifest（标记 current=1.4.7）
+⑤ 下次启动读 manifest，加载新目录
+⑥ 旧版本保留 N 个，用于回滚
+</code></pre>
+<p><strong>为什么用"目录 + 指针"而不是覆盖</strong>：覆盖过程中被杀会留下半个 bundle；指针切换是原子的，失败最多回到旧版本。</p>
+<p><strong>差量更新</strong>：只下发 diff（bsdiff），本地合成后仍需完整 hash 校验。</p>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>校验放在加载时而不是下载后，损坏的 bundle 会一直被加载。</li>
+<li>只校验 hash 不校验签名，CDN 被篡改时挡不住。</li>
+<li>版本号允许回退（服务端下发旧版本），会被攻击者利用降级到有漏洞的版本。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「bundle 清单要带 version、min_app_version、min_container_version、hash、签名、rollout。更新走『下载临时目录 → 校验 hash 和签名 → 解压到新目录 → 原子改指针』，旧版本保留用于回滚。差量更新也要做完整校验。版本号必须单调，防降级攻击。」</p>
+</blockquote>
+<h4 id="a-q21--能力协商的两层判定">A-Q21 · 能力协商的两层判定</h4>
+<p><strong>第一层：版本下界</strong></p>
+<pre><code class="language-json">{ &quot;capabilities&quot;: { &quot;camera&quot;: &quot;&gt;=1.2.0&quot;, &quot;payment&quot;: &quot;&gt;=1.5.0&quot; } }
+</code></pre>
+<p><strong>第二层：运行时探测</strong></p>
+<pre><code class="language-dart">// Dart 侧
+final supported = await channel.invokeMethod&lt;bool&gt;('supportsFeature', {'name': 'camera'});
+</code></pre>
+<pre><code class="language-objc">// 原生侧实现
+- (NSNumber *)supportsFeature:(NSString *)name {
+    if ([name isEqualToString:@&quot;camera&quot;]) {
+        return @([UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]);
+    }
+    return @NO;
+}
+</code></pre>
+<p><strong>为什么要两层</strong>：版本号只说明"代码里有这个 API"，不说明"这台设备/这个配置下可用"（无相机、权限被禁、企业配置关闭）。</p>
+<p><strong>降级矩阵</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>能力缺失</th>
+<th>降级</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>相机不可用</td>
+<td>只允许从相册选</td>
+</tr>
+<tr>
+<td>支付 SDK 缺失</td>
+<td>隐藏支付入口</td>
+</tr>
+<tr>
+<td>生物识别不可用</td>
+<td>走密码</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>只看版本号：企业定制包里 API 存在但被配置关闭，调用直接失败。</li>
+<li>只做运行时探测：探测本身是异步的，首屏渲染前拿不到结果，会闪一下。</li>
+<li>能力探测接口本身没做权限控制，可能被页面用来探测设备指纹。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「能力协商两层：版本号给下界（有没有这个 API），运行时探测给事实（这台设备这个配置能不能用）。bundle 清单里声明 capabilities，客户端启动时批量探测一次并缓存。缺失能力要有明确降级，比如没相机就只允许相册。」</p>
+</blockquote>
+<h4 id="a-q22--分桶算法的一致性">A-Q22 · 分桶算法的一致性</h4>
+<p><strong>推荐算法</strong>：</p>
+<pre><code>bucket = hash(unit_id + &quot;:&quot; + experiment_salt) % 100
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>要素</th>
+<th>要求</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>unit_<wbr>id</code></td>
+<td>设备 ID 或用户 ID，三端同一来源</td>
+</tr>
+<tr>
+<td><code>experiment_<wbr>salt</code></td>
+<td>每个实验唯一且固定，不能复用</td>
+</tr>
+<tr>
+<td>hash</td>
+<td>三端实现必须一致（如 Murmur3/CRC32，不用语言内置 hash）</td>
+</tr>
+<tr>
+<td>结果</td>
+<td>0~99 的整数，落桶后再按区间分配组</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>为什么不用语言内置 hash</strong>：Swift <code>hashValue</code>、Dart <code>hashCode</code>、JS 的字符串 hash 都<strong>不保证跨进程/跨版本稳定</strong>，同一设备在不同端会落到不同桶。</p>
+<p><strong>服务端分桶优先</strong>：客户端只上报 <code>unit_id</code>，服务端返回分组并缓存；这样调整比例、开新实验都不需要发版。</p>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>salt 复用导致两个实验互相污染（同一批用户总是一起进组）。</li>
+<li>分桶结果没缓存，实验中途改算法导致用户跳组。</li>
+<li>用"随机数"分桶，每次启动都变，数据完全不可用。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「分桶用 <code>hash(unit_id + salt) % 100</code>，hash 必须三端同一实现（Murmur3 之类），不能用语言内置的 <code>hashCode</code>，因为不保证跨端稳定。salt 每个实验唯一且固定。最好服务端分桶 + 客户端缓存，这样调比例不用发版。」</p>
+</blockquote>
+<h4 id="a-q23--回滚的四条路径">A-Q23 · 回滚的四条路径</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>路径</th>
+<th>生效时间</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>服务端 kill switch</td>
+<td>秒级（下次拉配置）</td>
+<td>功能级问题</td>
+</tr>
+<tr>
+<td>bundle 指针回退</td>
+<td>下次启动</td>
+<td>新 bundle 引入的问题</td>
+</tr>
+<tr>
+<td>App 版本回滚</td>
+<td>不可行（App Store 不支持）</td>
+<td>只能发新版本修复</td>
+</tr>
+<tr>
+<td>远程配置关闭入口</td>
+<td>秒级</td>
+<td>最常用的止血手段</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>bundle 回滚的实现</strong>：</p>
+<pre><code class="language-objc">// manifest 里保留 last_known_good，加载失败时自动回退
+if (![self verifyBundle:current]) {
+    [self activateBundle:lastKnownGood];
+}
+</code></pre>
+<p><strong>回滚必须考虑数据兼容</strong>：</p>
+<ul>
+<li>新 bundle 写了新格式的本地缓存，回滚到旧 bundle 可能读不懂 → 缓存加版本号，读不懂就丢弃；</li>
+<li>新 bundle 做过数据迁移（如本地数据库升级），回滚后旧代码可能崩 → 迁移必须可逆或前后兼容。</li>
+</ul>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>只回滚 bundle 不回滚配置，旧 bundle 读到新配置仍会崩。</li>
+<li>回滚后没有清理新 bundle 的缓存，占空间且可能被误读。</li>
+<li>kill switch 依赖配置拉取，断网时失效——要有本地"上次配置"兜底。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「回滚四条路：服务端 kill switch（秒级）、bundle 指针回退（下次启动）、远程关闭入口（最快止血）、App 只能发新版本。bundle 回滚要考虑数据兼容：本地缓存加版本号、迁移可逆。kill switch 在断网时要靠本地缓存兜底。」</p>
+</blockquote>
+<h4 id="a-q24--多端发布节奏的协同">A-Q24 · 多端发布节奏的协同</h4>
+<p><strong>三种发布单元</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>单元</th>
+<th>节奏</th>
+<th>约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>App</td>
+<td>双周/月度，需审核</td>
+<td>不可回滚，只能发新版</td>
+</tr>
+<tr>
+<td>容器 SDK</td>
+<td>跟随 App</td>
+<td>与 App 版本绑定</td>
+</tr>
+<tr>
+<td>业务 bundle</td>
+<td>随时（受审核规则约束）</td>
+<td>必须兼容 N-2 个 App 版本</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>兼容窗口</strong>：</p>
+<pre><code>当前 App 版本：1.5（覆盖率 60%）
+N-1：1.4（30%）
+N-2：1.3（8%）
+更老：1.2 及以下（2%，只保证不崩）
+</code></pre>
+<p>新 bundle 必须在这四档上都验证过（Q24 的核心）。</p>
+<p><strong>发布冻结期</strong>：大促/节假日前冻结 App 发布，但 bundle 可灰度（需更严格的回滚演练）。</p>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>只保证"最新 App + 最新 bundle"，长尾用户升级后白屏。</li>
+<li>bundle 发布不与 App 发布解耦，一个紧急修复要等两周审核。</li>
+<li>冻结期强行发版，出问题没有窗口修复。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「三个发布单元：App、容器 SDK、业务 bundle。App 不可回滚，bundle 可以，所以 bundle 必须兼容 N-2 个 App 版本，灰度要覆盖『旧 App + 新 bundle』。大促前冻结 App 发布，但 bundle 可以灰度，前提是回滚演练做过。」</p>
+</blockquote></div></details>
+<details class="q" id="a5-安全q25q30"><summary><span class="qt">A.5 安全（Q25~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q25--jsbridge-的五道校验">A-Q25 · JSBridge 的五道校验</h4>
+<pre><code>① 来源校验：message.frameInfo.isMainFrame + 域名白名单
+② 方法白名单：只暴露注册过的方法，不做通用 invoke
+③ 参数校验：类型、长度、范围、枚举
+④ 敏感操作二次确认/签名
+⑤ 返回值最小化：不返回 token、内部路径、设备信息
+</code></pre>
+<p><strong>来源校验的代码位置</strong>：</p>
+<pre><code class="language-objc">- (void)userContentController:(WKUserContentController *)ucc
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+    if (!message.frameInfo.isMainFrame) return;                 // ① 拒绝 iframe
+    NSString *host = message.frameInfo.request.URL.host;
+    if (![self.allowedHosts containsObject:host]) return;       // ② 域名白名单
+    ...
+}
+</code></pre>
+<p><strong>不要拼接 JS 字符串</strong>：</p>
+<pre><code class="language-objc">// 危险：参数里带引号/换行即可注入
+[webView evaluateJavaScript:[NSString stringWithFormat:@&quot;onData('%@')&quot;, json] completionHandler:nil];
+
+// 安全：参数对象化（iOS 14+）
+[webView callAsyncJavaScript:@&quot;return onData(payload)&quot;
+                   arguments:@{@&quot;payload&quot;: json}
+                     inFrame:nil
+              inContentWorld:WKContentWorld.pageWorld
+           completionHandler:nil];
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>只校验 <code>message.name</code> 不校验 <code>frameInfo</code>，第三方 iframe 可调用任意方法。</li>
+<li>白名单用"前缀匹配"（<code>hasPrefix:@"get"</code>），<code>getToken</code> 也被放出去。</li>
+<li>把原生错误对象整个序列化返回，泄露内部路径与堆栈。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「JSBridge 五道校验：来源（主 frame + 域名白名单）、方法白名单、参数校验、敏感操作二次确认、返回值最小化。最容易出事的是用字符串拼接 <code>evaluateJavaScript</code>，参数里带引号就能注入；iOS 14 用 <code>callAsyncJavaScript</code> 参数对象化。白名单别用前缀匹配。」</p>
+</blockquote>
+<h4 id="a-q26--webview-沙箱的六个开关">A-Q26 · WebView 沙箱的六个开关</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>开关</th>
+<th>设置</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>limits<wbr>Navigations<wbr>To<wbr>App<wbr>Bound<wbr>Domains</code></td>
+<td><code>YES</code> + <code>WKApp<wbr>Bound<wbr>Domains</code></td>
+<td>限制只能访问声明过的域名</td>
+</tr>
+<tr>
+<td><code>allows<wbr>Content<wbr>Java<wbr>Script</code></td>
+<td>按需关闭</td>
+<td>纯展示页禁用 JS</td>
+</tr>
+<tr>
+<td><code>WKWebsite<wbr>Data<wbr>Store</code></td>
+<td><code>.<wbr>non<wbr>Persistent()</code></td>
+<td>无持久 cookie/存储</td>
+</tr>
+<tr>
+<td><code>java<wbr>Script<wbr>Can<wbr>Open<wbr>Windows<wbr>Automatically</code></td>
+<td><code>NO</code></td>
+<td>禁止自动弹窗</td>
+</tr>
+<tr>
+<td><code>media<wbr>Types<wbr>Requiring<wbr>User<wbr>Action<wbr>For<wbr>Playback</code></td>
+<td><code>.<wbr>all</code></td>
+<td>禁止自动播放</td>
+</tr>
+<tr>
+<td><code>preferences.<wbr>is<wbr>Fraudulent<wbr>Website<wbr>Warning<wbr>Enabled</code></td>
+<td><code>YES</code>（默认）</td>
+<td>欺诈网站警告</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>App-Bound Domains 的配置</strong>：</p>
+<pre><code class="language-xml">&lt;key&gt;WKAppBoundDomains&lt;/key&gt;
+&lt;array&gt;
+    &lt;string&gt;example.com&lt;/string&gt;
+    &lt;string&gt;cdn.example.com&lt;/string&gt;
+&lt;/array&gt;
+</code></pre>
+<p>开启后，未声明的域名在 <code>WKWebView</code> 里的部分能力（如调用 <code>window.webkit.messageHandlers</code>）会被限制。</p>
+<p><strong>内容安全策略（CSP）</strong>：</p>
+<pre><code>Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.example.com;
+                         object-src 'none'; base-uri 'none'; frame-ancestors 'none'
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>开了 App-Bound Domains 后，OAuth 跳转到第三方域名会失败，要提前列出所有域名。</li>
+<li>只禁用 JS 不限制导航，页面仍可跳到外部浏览器。</li>
+<li><code>nonPersistent</code> 只影响存储，不影响内存中的 cookie（会话内仍共享）。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「WebView 六个开关：App-Bound Domains 限制域名、按需禁用 JS、非持久化存储、禁止自动弹窗、禁止自动播放、保留欺诈警告。再配 CSP 限制脚本来源。开 App-Bound Domains 要提前把所有 OAuth/CDN 域名列全，否则跳转直接失败。」</p>
+</blockquote>
+<h4 id="a-q27--动态资源的完整性与防降级">A-Q27 · 动态资源的完整性与防降级</h4>
+<p><strong>校验链</strong>：</p>
+<pre><code>① 传输：HTTPS + 证书校验（可选 pinning）
+② 完整性：SHA-256（清单里给出）
+③ 真实性：签名（私钥在服务端，公钥内置在 App）
+④ 新鲜性：版本号单调递增 + 时间戳
+⑤ 加载前：解压后再校验一次（防 zip 炸弹/半包）
+</code></pre>
+<p><strong>签名验证的伪码</strong>：</p>
+<pre><code>data = manifest_bytes
+sig  = manifest.signature
+ok   = ECDSA_verify(publicKey, data, sig)
+// 签名覆盖 version + hash + url，防止只改 url 指向恶意包
+</code></pre>
+<p><strong>防降级的三个手段</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>手段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>版本单调</td>
+<td>客户端记录已见最大版本，拒绝更低版本</td>
+</tr>
+<tr>
+<td>时间戳</td>
+<td>拒绝过期清单（防重放旧清单）</td>
+</tr>
+<tr>
+<td>服务端一致性</td>
+<td>清单版本与 CDN 上的包版本必须匹配</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>只校验包的 hash 不校验清单签名，攻击者可以同时改 hash 和包。</li>
+<li>校验通过后把包解压到可写目录，加载前不再校验，仍可被本地替换（越狱设备）。</li>
+<li>版本号允许回退，攻击者可降级到有已知漏洞的版本。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「完整性五步：HTTPS、SHA-256、签名、版本单调、加载前再校验一次。签名要覆盖 version + hash + url，否则只改 url 就能指向恶意包。防降级靠版本单调 + 时间戳 + 服务端一致性。越狱设备上本地文件可被替换，敏感场景要加壳或加密。」</p>
+</blockquote>
+<h4 id="a-q28--凭证在多端的存放边界">A-Q28 · 凭证在多端的存放边界</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>位置</th>
+<th>能放什么</th>
+<th>不能放什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Keychain</td>
+<td>access/refresh token、设备密钥</td>
+<td>大量业务数据</td>
+</tr>
+<tr>
+<td>原生内存</td>
+<td>当前会话 token</td>
+<td>长期凭证</td>
+</tr>
+<tr>
+<td>Flutter/RN 状态</td>
+<td>用户信息、短期 token</td>
+<td>refresh token</td>
+</tr>
+<tr>
+<td>WebView localStorage</td>
+<td>页面级短期凭证</td>
+<td>长期 token</td>
+</tr>
+<tr>
+<td>Cookie（HttpOnly）</td>
+<td>会话 cookie</td>
+<td>需要 JS 读取的内容</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>给 WebView 的正确做法</strong>：</p>
+<pre><code>① 原生用短时效 token 换一个一次性 ticket
+② ticket 通过 URL 参数/首请求头传给 H5
+③ H5 用 ticket 换自己的会话 cookie（HttpOnly + Secure）
+④ 原生不把 refresh token 暴露给 WebView
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>把 refresh token 注入 WebView，XSS 一次就全丢。</li>
+<li>Cookie 不设 <code>HttpOnly</code>/<code>Secure</code>，JS 可读、明文传输。</li>
+<li>token 写进 URL query，会进日志/Referer/浏览器历史。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「凭证分层：refresh token 只在 Keychain，跨端只拿短期 token，WebView 用一次性 ticket 换 HttpOnly cookie。绝对不要把 refresh token 注入 WebView 或写进 URL。Cookie 必须 HttpOnly + Secure。」</p>
+</blockquote>
+<h4 id="a-q29--越权与重放的两道防线">A-Q29 · 越权与重放的两道防线</h4>
+<p><strong>重放防护的三元组</strong>：</p>
+<pre><code>nonce（一次性随机数） + timestamp（±5 分钟窗口） + signature（覆盖三者 + 参数）
+服务端缓存 nonce（窗口期内），重复即拒绝
+</code></pre>
+<p><strong>越权防护</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>措施</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>客户端</td>
+<td>按钮级权限（只影响体验，不是安全边界）</td>
+</tr>
+<tr>
+<td>网关</td>
+<td>登录态校验、频率限制</td>
+</tr>
+<tr>
+<td>服务端</td>
+<td>每个接口做资源归属校验（user_id 与资源 owner 比对）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Bridge 的最小权限</strong>：暴露给 H5 的方法按页面/域名分配，不给"万能 invoke"。</p>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>只在客户端隐藏按钮，直接构造请求仍能越权。</li>
+<li>nonce 只生成不校验，等于没有。</li>
+<li>时间窗口设太大（如 1 小时），重放窗口随之变大。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「重放防护是 nonce + 时间戳 + 签名三件套，服务端缓存 nonce 做一次性校验。越权防护必须在服务端做资源归属校验，客户端隐藏按钮只是体验。Bridge 方法按域名/页面分配权限，不要给通用 invoke。」</p>
+</blockquote>
+<h4 id="a-q30--隐私合规的四个落点">A-Q30 · 隐私合规的四个落点</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>落点</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>授权时机</td>
+<td>用户触发功能时再申请，不在启动时批量弹</td>
+</tr>
+<tr>
+<td>数据最小化</td>
+<td>只采集业务必需字段，能本地处理就不上传</td>
+</tr>
+<tr>
+<td>透明度</td>
+<td>隐私政策、SDK 清单、权限用途说明</td>
+</tr>
+<tr>
+<td>可撤回</td>
+<td>提供关闭个性化/删除数据的入口</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>iOS 的两个硬要求</strong>：</p>
+<pre><code class="language-xml">&lt;!-- 追踪需要 ATT --&gt;
+&lt;key&gt;NSUserTrackingUsageDescription&lt;/key&gt;
+&lt;string&gt;用于提供个性化推荐&lt;/string&gt;
+</code></pre>
+<ul>
+<li>iOS 17+ 第三方 SDK 需提供 <code>PrivacyInfo.xcprivacy</code>（声明所用 API 与数据收集）；</li>
+<li><code>NSUserTrackingUsageDescription</code> 缺失时 <code>ATTrackingManager</code> 直接返回 denied。</li>
+</ul>
+<p><strong>跨端的特殊问题</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>问题</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>H5 的 cookie/埋点</td>
+<td>归属到宿主 App 的隐私政策，必须同步告知</td>
+</tr>
+<tr>
+<td>Flutter/RN 插件</td>
+<td>第三方插件的采集行为不受宿主控制，要审计</td>
+</tr>
+<tr>
+<td>设备标识</td>
+<td>IDFA/IDFV/OAID 各端不同，不能混用</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>启动即申请 ATT/定位/通知，被拒后无法再次弹窗（只能引导去设置）。</li>
+<li>只更新原生隐私政策，H5 页面仍用旧的埋点 SDK。</li>
+<li>插件在后台采集，宿主完全不知情（要做依赖审计）。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「隐私四个落点：授权时机（用户触发时申请）、数据最小化、透明度（政策 + SDK 清单）、可撤回。iOS 上 ATT 的描述缺失会直接 denied，iOS 17 还要隐私清单。跨端要特别注意 H5 的 cookie 与第三方插件采集，它们都算在宿主头上。」</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-b--补充深挖题-20-道换问法专项"></a>附录 B · 补充深挖题 20 道（换问法专项）</h2>
+<details class="q" id="b-q01-fabric-的-shadowtree-在哪个线程算"><summary><span class="qt">B-Q01. Fabric 的 ShadowTree 在哪个线程算？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：C++ 层的 <code>RCTScheduler</code> 驱动，通常在 JS 线程同步提交后由 Fabric 的 <code>ShadowTree</code> 在后台线程计算；挂载（<code>MountingManager</code>）必须回主线程。<br>
+<strong>依据</strong>：<code>RCTSurfacePresenter</code> + <code>RCTMountingManager</code> 的线程约定。<br>
+<strong>边界</strong>：主线程卡住时，ShadowTree 算完了也挂不上去，表现为"逻辑已更新但界面不动"。</p></div></details>
+<details class="q" id="b-q02-runtimescheduler-解决什么问题"><summary><span class="qt">B-Q02. RuntimeScheduler 解决什么问题？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：给 JS 任务分优先级并可中断/让路（用户输入 &gt; 渲染 &gt; 低优任务），避免长任务霸占 JS 线程导致交互卡顿。<br>
+<strong>依据</strong>：RN 0.74+ 的 <code>RuntimeScheduler</code>（替代部分 <code>MessageQueue</code> 行为）。<br>
+<strong>边界</strong>：它只调度 JS 任务，不解决单次任务本身太长的问题（仍要拆分）。</p></div></details>
+<details class="q" id="b-q03-turbomodule-的-codegen-输入输出是什么"><summary><span class="qt">B-Q03. TurboModule 的 codegen 输入输出是什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：输入是 TS 的 spec 文件（<code>NativeXxx.ts</code>，<code>TurboModuleRegistry.getEnforcing</code>），输出是各平台的接口与胶水代码（iOS 的 <code>RCTNativeXxxSpec</code>、C++ 的 <code>NativeXxxSpec</code>）。<br>
+<strong>依据</strong>：<code>react-native-codegen</code>。<br>
+<strong>边界</strong>：spec 改了要重新 codegen + 重编，热重载不会自动生成。</p></div></details>
+<details class="q" id="b-q04-hermes-的-hbc-与-js-bundle-是什么关系"><summary><span class="qt">B-Q04. Hermes 的 .hbc 与 JS bundle 是什么关系？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>.hbc</code> 是 Hermes 字节码，是 JS bundle 预编译后的产物；RN 打包时把 <code>index.bundle</code> 编译成 <code>main.jsbundle</code>（HBC），运行时免解析。<br>
+<strong>依据</strong>：<code>hermesc -emit-binary</code>。<br>
+<strong>边界</strong>：HBC 与 Hermes 版本绑定，换引擎版本要重新编译，否则加载失败。</p></div></details>
+<details class="q" id="b-q05-platformview-的触摸转发为什么延迟一帧"><summary><span class="qt">B-Q05. PlatformView 的触摸转发为什么延迟一帧？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：触摸先由原生 overlay 的 <code>FlutterTouchInterceptingView</code> 接收，判断是给自己还是给 Flutter，再转发给 Flutter 的手势竞技场；判断发生在下一次布局/事件循环，所以晚一帧。<br>
+<strong>依据</strong>：iOS 的 <code>FlutterPlatformViewsController</code> 触摸拦截逻辑。<br>
+<strong>边界</strong>：快速滑动/双击时这种延迟会导致"点不中"，交互密集区域避免用 PlatformView。</p></div></details>
+<details class="q" id="b-q06-flutter-的-texture-怎么拿到-cvpixelbuffer"><summary><span class="qt">B-Q06. Flutter 的 Texture 怎么拿到 CVPixelBuffer？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：原生实现 <code>FlutterTexture</code> 协议的 <code>copyPixelBuffer</code>，把视频/相机输出的 <code>CVPixelBuffer</code> 返回给引擎；引擎把它当纹理合成，只有一层。<br>
+<strong>依据</strong>：<code>FlutterTexture</code> 协议 + <code>registerTexture</code>。<br>
+<strong>边界</strong>：<code>copyPixelBuffer</code> 在主线程/Raster 线程被调用，不能做耗时操作，且要管理 buffer 生命周期。</p></div></details>
+<details class="q" id="b-q07-setdata-为什么在-onpagescroll-里会雪崩"><summary><span class="qt">B-Q07. setData 为什么在 onPageScroll 里会雪崩？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：滚动事件频率高（60/s），每次 <code>setData</code> 都走序列化 + 跨线程 + diff + 渲染，队列积压后渲染层来不及消费，滚动越来越卡。<br>
+<strong>依据</strong>：<code>setData</code> 的异步链路。<br>
+<strong>边界</strong>：滚动驱动的内容用 WXS 在渲染层算，或改用 <code>IntersectionObserver</code> 只在进入视口时更新。</p></div></details>
+<details class="q" id="b-q08-repaintboundary-什么时候反而变慢"><summary><span class="qt">B-Q08. RepaintBoundary 什么时候反而变慢？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：包得太细会生成大量图层，合成阶段的开销超过重绘节省；且每个图层都有内存成本。<br>
+<strong>依据</strong>：Flutter 的 <code>RepaintBoundary</code> 会创建 <code>OffsetLayer</code>。<br>
+<strong>边界</strong>：只给"频繁变化且局部"的子树加，别给整个列表项都加。</p></div></details>
+<details class="q" id="b-q09-flutter-imagecache-的-key-是什么"><summary><span class="qt">B-Q09. Flutter ImageCache 的 key 是什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>ImageProvider</code> 的 <code>operator ==</code> + <code>hashCode</code>（如 <code>NetworkImage</code> 的 url + scale + headers），不同 key 不共享缓存。<br>
+<strong>依据</strong>：<code>ImageCache.putIfAbsent(key, ...)</code>。<br>
+<strong>边界</strong>：URL 带随机参数（时间戳）会让缓存永远不命中，等于没有缓存。</p></div></details>
+<details class="q" id="b-q10-为什么-js-的字符串-hash-不能用于分桶"><summary><span class="qt">B-Q10. 为什么 JS 的字符串 hash 不能用于分桶？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：不同引擎/版本的字符串 hash 实现不同，同一 <code>device_id</code> 在 iOS/Android/服务端会得到不同结果，导致同一用户落到不同桶。<br>
+<strong>依据</strong>：ECMAScript 不规定 <code>hashCode</code> 算法（JS 本身没有内置字符串 hash，库实现各异）。<br>
+<strong>边界</strong>：统一用 Murmur3/CRC32 的固定实现，并在三端做交叉验证。</p></div></details>
+<details class="q" id="b-q11-wkhttpcookiestore-与-nshttpcookiestorage-是双向同步的吗"><summary><span class="qt">B-Q11. WKHTTPCookieStore 与 NSHTTPCookieStorage 是双向同步的吗？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：不是。历史上 WebKit 会单向镜像部分 cookie，但不可靠；正确做法是显式双向同步（写入后等 completion，监听 <code>WKHTTPCookieStoreObserver</code> 回写）。<br>
+<strong>依据</strong>：<code>WKWebsiteDataStore.httpCookieStore</code> 的 API 设计。<br>
+<strong>边界</strong>：只同步 <code>name/path/domain</code> 匹配的 cookie，HttpOnly 的仍可设置但 JS 读不到。</p></div></details>
+<details class="q" id="b-q12-开了-app-bound-domains-后-oauth-怎么办"><summary><span class="qt">B-Q12. 开了 App-Bound Domains 后 OAuth 怎么办？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：必须把 OAuth 授权域名、回调域名、CDN 全部加入 <code>WKAppBoundDomains</code>；跨域跳转若不在列表内会失败。<br>
+<strong>依据</strong>：<code>limitsNavigationsToAppBoundDomains</code> 的限制。<br>
+<strong>边界</strong>：第三方登录常跳到不确定的域名，评估后再决定是否为该页面单独开一个 WebView 实例（不开限制）。</p></div></details>
+<details class="q" id="b-q13-bundle-的差量更新怎么做校验"><summary><span class="qt">B-Q13. bundle 的差量更新怎么做校验？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：差量包只能用于传输优化，合成后的完整包仍要按清单的 SHA-256 与签名校验；差量包本身也要签名。<br>
+<strong>依据</strong>：bsdiff/patch 的输出不可信。<br>
+<strong>边界</strong>：只校验差量包不校验合成结果，中间的 patch 错误会导致加载崩溃。</p></div></details>
+<details class="q" id="b-q14-kill-switch-断网时怎么生效"><summary><span class="qt">B-Q14. kill switch 断网时怎么生效？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：配置中心的值要落盘（上次已知良好），启动时先用本地值；断网时继续用缓存，联网后拉取并覆盖。<br>
+<strong>依据</strong>：配置 SDK 的本地缓存机制。<br>
+<strong>边界</strong>：缓存也要有版本与过期策略，否则会永远停在旧的错误配置上。</p></div></details>
+<details class="q" id="b-q15-eventchannel-的事件在引擎未就绪时会丢吗"><summary><span class="qt">B-Q15. EventChannel 的事件在引擎未就绪时会丢吗？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：会。<code>EventChannel</code> 基于 <code>BinaryMessenger</code>，没有接收方时消息直接丢弃（不像 <code>MethodChannel</code> 有 reply 可报错）。<br>
+<strong>依据</strong>：<code>EventChannel</code> 是单向流，无 ack。<br>
+<strong>边界</strong>：关键状态用"启动时全量拉 + 事件增量"兜底。</p></div></details>
+<details class="q" id="b-q16-methodchannel-能传多大的数据"><summary><span class="qt">B-Q16. MethodChannel 能传多大的数据？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：没有硬上限，但走标准编解码会整份拷贝到内存；几 MB 的图片就会明显卡顿甚至 OOM。<br>
+<strong>依据</strong>：<code>StandardMessageCodec</code> 的编码方式。<br>
+<strong>边界</strong>：大文件用 <code>FlutterStandardTypedData</code>/临时文件路径，不要 base64。</p></div></details>
+<details class="q" id="b-q17-rn-的-nativeeventemitter-在-ios-上需要什么"><summary><span class="qt">B-Q17. RN 的 NativeEventEmitter 在 iOS 上需要什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：原生模块要实现 <code>RCTEventEmitter</code> 子类并调用 <code>sendEventWithName:body:</code>，JS 侧 <code>new NativeEventEmitter(NativeModules.Xxx)</code> 才能收到。<br>
+<strong>依据</strong>：<code>RCTEventEmitter</code>。<br>
+<strong>边界</strong>：新架构下事件走 <code>EventEmitter</code> codegen（<code>EventEmitter&lt;T&gt;</code>），老写法可能不生效。</p></div></details>
+<details class="q" id="b-q18-webview-的-localstorage-与原生存储哪个先失效"><summary><span class="qt">B-Q18. WebView 的 localStorage 与原生存储哪个先失效？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>localStorage</code> 受 <code>WKWebsiteDataStore</code> 策略控制（可能被系统清理），原生 Keychain 最持久；不要把"登录态"只放在 <code>localStorage</code>。<br>
+<strong>依据</strong>：WebKit 的存储清理策略。<br>
+<strong>边界</strong>：iOS 可能因存储压力清理 WebView 数据，表现为"用户莫名退出登录"。</p></div></details>
+<details class="q" id="b-q19-为什么只在客户端隐藏按钮不算权限控制"><summary><span class="qt">B-Q19. 为什么&quot;只在客户端隐藏按钮&quot;不算权限控制？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：接口仍可被直接构造请求调用；权限必须在服务端按资源归属校验。<br>
+<strong>依据</strong>：客户端不可信原则。<br>
+<strong>边界</strong>： Bridge 层也要做方法白名单，避免 H5 调到未授权能力。</p></div></details>
+<details class="q" id="b-q20-privacyinfoxcprivacy-要声明什么"><summary><span class="qt">B-Q20. PrivacyInfo.xcprivacy 要声明什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：两类：① 使用的"需声明 API"（如文件时间戳、UserDefaults、磁盘空间）；② 收集的数据类型与用途（含第三方 SDK 的隐私清单合并）。<br>
+<strong>依据</strong>：Apple 的隐私清单要求（iOS 17+）。<br>
+<strong>边界</strong>：只声明自己的不够，依赖的 SDK 也要带清单，否则审核会被问。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-c--度量与排查手册"></a>附录 C · 度量与排查手册</h2>
+<details class="q" id="c1-四类指标与采集点"><summary><span class="qt">C.1 四类指标与采集点</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>类别</th>
+<th>指标</th>
+<th>采集方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>帧</td>
+<td>build/raster 耗时、掉帧率</td>
+<td>Flutter <code>Frame<wbr>Timing</code>、RN <code>Systrace</code></td>
+</tr>
+<tr>
+<td>内存</td>
+<td>footprint、ImageCache 命中率</td>
+<td><code>vmmap</code>、<code>Image<wbr>Cache.<wbr>current<wbr>Size</code></td>
+</tr>
+<tr>
+<td>网络</td>
+<td>首字节、总耗时、失败率</td>
+<td><code>URLSession<wbr>Task<wbr>Metrics</code>、代理抓包</td>
+</tr>
+<tr>
+<td>桥</td>
+<td>调用次数、P50/P99 往返</td>
+<td>channel 埋点 + <code>os_<wbr>signpost</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-归因决策表"><summary><span class="qt">C.2 归因决策表</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>先看</th>
+<th>再看</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首屏慢</td>
+<td>引擎启动 vs 数据等待</td>
+<td>分段打点</td>
+</tr>
+<tr>
+<td>滑动卡</td>
+<td>build 还是 raster</td>
+<td><code>Frame<wbr>Timing</code> 两字段</td>
+</tr>
+<tr>
+<td>点击无响应</td>
+<td>主线程栈</td>
+<td>Time Profiler</td>
+</tr>
+<tr>
+<td>内存涨</td>
+<td>引擎数、ImageCache、WebView</td>
+<td>Memory Graph</td>
+</tr>
+<tr>
+<td>白屏</td>
+<td>容器启动、bundle、JS 异常</td>
+<td>三层日志</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c3-量级参考"><summary><span class="qt">C.3 量级参考</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>量级</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Flutter build 一帧（中等页面）</td>
+<td>4~8ms</td>
+</tr>
+<tr>
+<td>Flutter raster 一帧</td>
+<td>3~10ms</td>
+</tr>
+<tr>
+<td>RN 一次 setState 过桥</td>
+<td>1~5ms</td>
+</tr>
+<tr>
+<td><code>set<wbr>Data</code> 10KB</td>
+<td>5~15ms</td>
+</tr>
+<tr>
+<td>WKWebView 首字节（本地）</td>
+<td>20~80ms</td>
+</tr>
+<tr>
+<td>MethodChannel 往返</td>
+<td>0.1~1ms</td>
+</tr>
+<tr>
+<td>图片解码 1024×1024</td>
+<td>3~8ms</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c4-三条纪律"><summary><span class="qt">C.4 三条纪律</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li><strong>分段打点</strong>：任何"慢"都要拆成至少三段，否则无法归因。</li>
+<li><strong>同口径对比</strong>：冷/热、低端/高端、Debug/Release 必须分组。</li>
+<li><strong>先证伪</strong>：怀疑某个原因时，先做一次"去掉它"的实验，而不是只加日志。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-d--归因模板与二刷路径"></a>附录 D · 归因模板与二刷路径</h2>
+<details class="q" id="d1-性能归因模板90-秒"><summary><span class="qt">D.1 性能归因模板（90 秒）</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 现象：哪个页面、哪个操作、什么分位（P50/P90）
+② 分段：容器/首屏/交互/桥，各段耗时
+③ 定位：build 还是 raster，JS 还是原生
+④ 验证：改一个变量后的对比数据
+</code></pre></div></details>
+<details class="q" id="d2-一致性方案模板60-秒"><summary><span class="qt">D.2 一致性方案模板（60 秒）</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 一致的范围：信息架构/品牌/流程
+② 允许的差异：控件外观/动效/返回手势
+③ 落地：Token + 组件接口 + golden test
+④ 验收：三端截图对比 + 交互走查
+</code></pre></div></details>
+<details class="q" id="d3-三轮复习"><summary><span class="qt">D.3 三轮复习</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>轮次</th>
+<th>目标</th>
+<th>自检</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>一轮</td>
+<td>每题能说"跑在哪个线程/哪一层"</td>
+<td>画 RN 三线程、Flutter 四线程</td>
+</tr>
+<tr>
+<td>二轮</td>
+<td>每題能给一个成本量级</td>
+<td>说出 5 个 ms 级数字</td>
+</tr>
+<tr>
+<td>三轮</td>
+<td>能设计一次归因实验</td>
+<td>给出"分段 + 对比"的方案</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d4-必背五张图"><summary><span class="qt">D.4 必背五张图</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>组</th>
+<th>必背</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q06</td>
+<td>RN 三线程、Flutter 四线程、PlatformView 两层</td>
+</tr>
+<tr>
+<td>Q07~Q12</td>
+<td>四段归因、首帧并行、图片三层缓存</td>
+</tr>
+<tr>
+<td>Q13~Q18</td>
+<td>Token 六检查点、状态同步版本号、时区三层</td>
+</tr>
+<tr>
+<td>Q19~Q24</td>
+<td>灰度四要素、bundle 原子切换、能力两层</td>
+</tr>
+<tr>
+<td>Q25~Q30</td>
+<td>Bridge 五校验、WebView 六开关、校验五步</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q06</td>
+<td>运行时模型</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q07~Q12</td>
+<td>性能</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q13~Q18</td>
+<td>一致性</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q19~Q24</td>
+<td>灰度与发布</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q25~Q30</td>
+<td>安全</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>A-Q01~A-Q30</td>
+<td>线程/图层/成本拆解</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>B-Q01~B-Q20</td>
+<td>补充深挖题</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>C.1~C.4</td>
+<td>度量与排查手册</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>D.1~D.4</td>
+<td>归因模板与二刷路径</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s5-d01-f01.html">L1 初级</a> ｜ <a href="s5-d01-f03.html">L3 高级</a> ｜ <a href="s1-d01-f02.html">基础题库 iOS</a> ｜ <a href="../s5/index.html">跨端题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s5-d01-f01.html"><i>上一篇</i><b>iOS 初级</b></a><a class="home" href="../s5/index.html">目录</a><a href="s5-d01-f03.html" class="nx"><i>下一篇</i><b>iOS 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

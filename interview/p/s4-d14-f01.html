@@ -1,0 +1,3085 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>源码题库 · 音视频与图形 · L1 初级（0~2 年） · 源码题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s4/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">音视频与图形 初级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s4-d14-f02.html">中级</a><a href="s4-d14-f03.html">高级</a></div>
+<h1 class="pt">源码题库 · 音视频与图形 · L1 初级（0~2 年）</h1>
+<div class="meta">源码题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 维度 <code>D15</code> ｜ 目标：认识主流音视频框架的模块划分、核心类与数据流<br>
+<strong>核心判据：</strong> 能说出"这个框架由哪些模块组成、入口类是谁、数据从哪来到哪去"，而不是只会调 API<br>
+<strong>配套：</strong> <a href="s4-d14-f02.html">L2 中级</a> ｜ <a href="s4-d14-f03.html">L3 高级</a> ｜ <a href="s1-dx-f00.html">分级标准</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 13 节 / 50 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、框架总览与源码结构</span><i>6</i></a><a href="#s3"><span>二、解封装与解码</span><i>6</i></a><a href="#s4"><span>三、音频通路</span><i>5</i></a><a href="#s5"><span>四、渲染入门</span><i>5</i></a><a href="#s6"><span>五、状态机与生命周期</span><i>4</i></a><a href="#s7"><span>六、源码阅读与改造入门</span><i>4</i></a><a href="#s8"><span>附录 A · 逐题源码坐标与精读卡（A-Q01 ~ A-Q30）</span><i>1</i></a><a href="#s9"><span>附录 B · 源码地图专题（B.1 ~ B.6）</span><i>6</i></a><a href="#s10"><span>附录 C · 速查、实验与自测（C.1 ~ C.7）</span><i>7</i></a><a href="#s11"><span>附录 D · 配套精读速练（D.1 ~ D.4）</span><i>4</i></a><a href="#s12"><span>附录 E · 术语中英对照与文件索引</span><i>2</i></a><a href="#s13"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档考"源码地图"：模块怎么分、关键类/文件叫什么、prepare/play 的内部顺序</li>
+<li>提到的源码结构必须真实可信（ijkplayer 的 <code>ff_ffplay.c</code>、ExoPlayer 的 <code>SimpleExoPlayer</code>、FFmpeg 的 <code>avformat_open_input</code>），说错文件名比说错概念更减分</li>
+<li>通过线：30 题中 22 题能说清"模块划分 + 数据流向"（≈75%）</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一框架总览与源码结构"></a>一、框架总览与源码结构</h2>
+<details class="q" id="ijkplayer-的工程结构是怎样的核心文件有哪些"><summary><span class="qn">Q01</span><span class="qt">ijkplayer 的工程结构是怎样的？核心文件有哪些？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>目录结构</strong>（Bilibili 开源）<br>
+<code>ijkmedia/
+    ijkplayer/   ← 播放器核心（C 语言，基于 ffplay 改造）
+      ff_ffplay.c        ← 播放器主逻辑（读线程/解码/渲染/同步全在这）
+      ff_ffplay.h        ← 内部接口
+      ijkplayer.c        ← 对外 C 接口层（ijkmp_xxx 系列）
+      ff_ffplay_options.h← option 定义
+      android/、ios/     ← 平台胶水层
+    ijksdl/      ← 移植的 SDL（音视频输出抽象）
+  android/ijkplayer/ijkplayer_java/ ← JNI 层（IjkMediaPlayer.java）
+  ios/IJKMediaPlayer/              ← iOS 封装（IJKFFMoviePlayerController）</code></p>
+</li>
+<li>
+<p><strong>数据流</strong>：<code>read_thread</code>（读包）→ <code>PacketQueue</code> → <code>video_thread/audio_thread</code>（解码）→ <code>FrameQueue</code> → 渲染/播放</p>
+</li>
+<li><strong>关键类（iOS）</strong>：<code>IJKFFMoviePlayerController</code>（对外入口）→ <code>IJKFFMoviePlayerDef</code>（C 结构封装）→ <code>ijkmp_prepare_async</code></li>
+<li><strong>特点</strong>：单一大文件 <code>ff_ffplay.c</code>（4000+ 行）承载核心逻辑，改源码基本都在这个文件</li>
+</ul>
+<blockquote>
+<p>追问：ijkplayer 和 ffplay 什么关系？—— ijkplayer 是把 ffplay.c 重构成"可嵌入 App 的播放器库"，保留了 ffplay 的线程模型与队列结构，替换了输出层（SDL → ijksdl，接 AudioTrack/OpenSL/AudioUnit 与 GL 渲染）。</p>
+</blockquote></div></details>
+<details class="q" id="exoplayer-的模块划分与核心类"><summary><span class="qn">Q02</span><span class="qt">ExoPlayer 的模块划分与核心类？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>核心组件</strong>（androidx.media3.exoplayer）</li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>组件</th>
+<th>职责</th>
+<th>典型实现</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Simple<wbr>Exo<wbr>Player</code> / <code>Exo<wbr>Player<wbr>Impl</code></td>
+<td>对外门面，组装各组件</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>Media<wbr>Source</code></td>
+<td>描述"播什么"，负责加载与窗口</td>
+<td><code>Progressive<wbr>Media<wbr>Source</code>、<code>Hls<wbr>Media<wbr>Source</code>、<code>Dash<wbr>Media<wbr>Source</code></td>
+</tr>
+<tr>
+<td><code>Renderer</code></td>
+<td>消费 Sample、输出渲染</td>
+<td><code>Media<wbr>Codec<wbr>Video<wbr>Renderer</code>、<code>Media<wbr>Codec<wbr>Audio<wbr>Renderer</code></td>
+</tr>
+<tr>
+<td><code>Extractor</code></td>
+<td>解封装（拆轨道）</td>
+<td><code>Mp4<wbr>Extractor</code>、<code>Ts<wbr>Extractor</code>、<code>Flv<wbr>Extractor</code></td>
+</tr>
+<tr>
+<td><code>Data<wbr>Source</code></td>
+<td>读数据（网络/文件）</td>
+<td><code>Default<wbr>Http<wbr>Data<wbr>Source</code>、<code>File<wbr>Data<wbr>Source</code></td>
+</tr>
+<tr>
+<td><code>Load<wbr>Control</code></td>
+<td>缓冲策略</td>
+<td><code>Default<wbr>Load<wbr>Control</code></td>
+</tr>
+<tr>
+<td><code>Track<wbr>Selector</code></td>
+<td>轨道/码率选择</td>
+<td><code>Default<wbr>Track<wbr>Selector</code>、<code>Adaptive<wbr>Track<wbr>Selection</code></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>数据流</strong>：<code>MediaSource</code> 产出 <code>MediaPeriod</code> → <code>MediaPeriod</code> 提供 <code>SampleStream</code> → <code>Renderer</code> 从 <code>SampleStream</code> 读样本 → 交给 <code>MediaCodec</code> → 渲染到 <code>Surface</code>/<code>AudioTrack</code></li>
+<li><strong>装配点</strong>：<code>RenderersFactory</code>、<code>DataSource.Factory</code>、<code>LoadControl</code> 都在 <code>ExoPlayer.Builder</code> 构造时注入——这是它"可拼装"设计的关键</li>
+</ul>
+<blockquote>
+<p>追问：<code>SimpleExoPlayer</code> 和 <code>ExoPlayerImpl</code> 什么关系？—— <code>SimpleExoPlayer</code> 是对外门面，内部把调用转发到 <code>ExoPlayerImpl</code>；后者运行在应用线程，通过 <code>ExoPlayerImplInternal</code> 在内部播放线程驱动整个状态机。</p>
+</blockquote></div></details>
+<details class="q" id="avplayer-的类族是怎么分层的"><summary><span class="qn">Q03</span><span class="qt">AVPlayer 的类族是怎么分层的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>核心类族</strong>（AVFoundation，封闭源码，靠头文件推断职责）</li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AVAsset</code> / <code>AVURLAsset</code></td>
+<td>媒体资源的"描述"（轨道信息、时长），本身不播放</td>
+</tr>
+<tr>
+<td><code>AVPlayer<wbr>Item</code></td>
+<td>播放会话的状态载体（status/timeControlStatus/loadedTimeRanges）</td>
+</tr>
+<tr>
+<td><code>AVPlayer</code></td>
+<td>时间轴控制（play/pause/seek/rate）</td>
+</tr>
+<tr>
+<td><code>AVPlayer<wbr>Layer</code></td>
+<td>渲染层（CALayer 子类）</td>
+</tr>
+<tr>
+<td><code>AVPlayer<wbr>Item<wbr>Video<wbr>Output</code></td>
+<td>主动取帧（<code>copy<wbr>Pixel<wbr>Buffer<wbr>For<wbr>Item<wbr>Time</code>），自渲染必备</td>
+</tr>
+<tr>
+<td><code>AVPlayer<wbr>Item<wbr>Track</code></td>
+<td>单条轨道（可 enabled/disabled）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>与开源框架的对应</strong>：<code>AVAsset≈Extractor+元数据</code>、<code>AVPlayerItem≈MediaSource</code>、<code>AVPlayer≈SimpleExoPlayer</code></li>
+<li><strong>特点</strong>：缓冲、ABR、音画同步全部系统内实现，可调参数极少；深定制只能靠 <code>AVSampleBufferDisplayLayer</code> 自己喂数据</li>
+</ul>
+<blockquote>
+<p>追问：为什么"取帧自渲染"要用 <code>AVPlayerItemVideoOutput</code> 而不是截 <code>AVPlayerLayer</code>？—— Layer 是系统合成层，拿不到像素；<code>VideoOutput</code> 在 CVPixelBuffer 层面按时间取帧（<code>copyPixelBufferForItemTime</code>），可直接送 Metal/GL，是 SKVideoNode 类自绘方案的基础。</p>
+</blockquote></div></details>
+<details class="q" id="ffmpeg-由哪些库组成各自负责什么"><summary><span class="qn">Q04</span><span class="qt">FFmpeg 由哪些库组成？各自负责什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>常用库划分</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>库</th>
+<th>职责</th>
+<th>代表函数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>libavformat</code></td>
+<td>解封装/封装、协议（IO）</td>
+<td><code>avformat_<wbr>open_<wbr>input</code>、<code>av_<wbr>read_<wbr>frame</code>、<code>avformat_<wbr>find_<wbr>stream_<wbr>info</code></td>
+</tr>
+<tr>
+<td><code>libavcodec</code></td>
+<td>编解码框架 + 各解码器</td>
+<td><code>avcodec_<wbr>open2</code>、<code>avcodec_<wbr>send_<wbr>packet</code>、<code>avcodec_<wbr>receive_<wbr>frame</code></td>
+</tr>
+<tr>
+<td><code>libavutil</code></td>
+<td>工具（内存/时间基/AVRational/日志）</td>
+<td><code>av_<wbr>malloc</code>、<code>av_<wbr>rescale_<wbr>q</code></td>
+</tr>
+<tr>
+<td><code>libswscale</code></td>
+<td>图像缩放与像素格式转换</td>
+<td><code>sws_<wbr>get<wbr>Context</code>、<code>sws_<wbr>scale</code></td>
+</tr>
+<tr>
+<td><code>libswresample</code></td>
+<td>音频重采样与格式转换</td>
+<td><code>swr_<wbr>convert</code></td>
+</tr>
+<tr>
+<td><code>libavfilter</code></td>
+<td>滤镜图</td>
+<td><code>avfilter_<wbr>graph_<wbr>alloc</code></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>
+<p><strong>一次播放的最小调用序</strong><br>
+<code>avformat_open_input → avformat_find_stream_info
+    → 找到视频/音频流索引 stream_index
+    → avcodec_find_decoder → avcodec_open2
+    → 循环 av_read_frame → avcodec_send_packet / avcodec_receive_frame</code></p>
+</li>
+<li>
+<p><strong>理解点</strong>：<code>AVFormatContext</code> 管"文件"，<code>AVCodecContext</code> 管"解码器"，两者通过 <code>AVStream</code> 关联</p>
+</li>
+</ul>
+<blockquote>
+<p>追问：<code>avformat_open_input</code> 之后为什么通常还要 <code>avformat_find_stream_info</code>？—— 前者只读文件头，很多格式（TS 流、部分 MP4）头部不含完整编码参数（SPS/PPS、真实码率），后者会"试读若干包 + 试解码"把流信息补全，这一步往往才是起播耗时大头。</p>
+</blockquote></div></details>
+<details class="q" id="mediacodec-的状态机是怎样的"><summary><span class="qn">Q05</span><span class="qt">MediaCodec 的状态机是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>官方状态机</strong><br>
+<code>Uninitialized → Configured → Executing ⇄ (flushed / running / end-of-stream)
+        ↑                              ↓
+        └────────── Released ←── Error</code></p>
+</li>
+<li>
+<p><strong>关键转换对应的方法</strong></p>
+<ol>
+<li><code>createDecoderByType</code> → Uninitialized</li>
+<li><code>configure(format, surface, crypto, flags)</code> → Configured</li>
+<li><code>start()</code> → Executing（先进入 flushed 子态）</li>
+<li><code>dequeueInputBuffer</code>/<code>dequeueOutputBuffer</code> 开始工作 → running</li>
+<li><code>flush()</code> → 回 flushed；<code>stop()</code> → Uninitialized；<code>release()</code> → Released</li>
+</ol>
+</li>
+<li><strong>Executing 期间的重要事件</strong>：<code>dequeueOutputBuffer</code> 返回 <code>INFO_OUTPUT_FORMAT_CHANGED</code>（在这里拿 SPS/PPS 与真实输出格式）、<code>INFO_TRY_AGAIN_LATER</code>（暂时没输出）</li>
+<li><strong>规则</strong>：configure/start/stop/release 必须串行调用；Error 态必须 <code>release</code> 后重建，不能继续用</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>INFO_OUTPUT_FORMAT_CHANGED</code> 是拿 SPS/PPS 的地方？—— 硬解器解析码流后才确定真实输出参数（分辨率、色彩格式、SPS/PPS），通过 format-changed 事件对外发布；这时再 <code>getBufferInfo</code> 前读 <code>outputFormat</code> 才完整。</p>
+</blockquote></div></details>
+<details class="q" id="开源播放器的-prepare-流程做了什么ijkplayer-为例"><summary><span class="qn">Q06</span><span class="qt">开源播放器的 prepare 流程做了什么？（ijkplayer 为例）</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>调用链</strong><br>
+<code>[IJKFFMoviePlayerController prepareToPlay]
+    → ijkmp_prepare_async (ijkplayer.c)
+    → mp-&gt;ffplayer-&gt;msg_queue 激活
+    → 新起 read_thread (ff_ffplay.c)
+       ├ avformat_open_input（开流/打开文件）
+       ├ avformat_find_stream_info（探测流信息）
+       ├ stream_component_open（逐轨：建解码器、起解码线程、开音频输出）
+       └ 进入读包循环 av_read_frame → 入 PacketQueue</code></p>
+</li>
+<li>
+<p><strong>prepare 阶段完成的四件事</strong>：建 AVFormatContext、探测轨道、初始化解码器、启动音频输出（AudioTrack/AudioUnit 的创建也在此时）</p>
+</li>
+<li><strong>完成后通知</strong>：通过 <code>ffp_notify_msg</code> 发 <code>MEDIA_PREPARED</code>，JNI/OC 层转成回调（<code>IJKMPMoviePrepareToPlayObserversNotification</code>）</li>
+<li><strong>对应 ExoPlayer</strong>：<code>player.prepare(mediaSource)</code> → <code>ExoPlayerImplInternal.prepare</code> → <code>MediaSource.prepareSource</code> → 建 <code>MediaPeriod</code>、加载首个 chunk</li>
+</ul>
+<blockquote>
+<p>追问：为什么 prepare 是异步的？—— 网络打开、流探测、解码器初始化都是秒级耗时，必须放后台线程；同步调用会卡 UI 线程，且状态机要求调用方能随时 <code>stop</code>（异步才能中断 prepare）。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二解封装与解码"></a>二、解封装与解码</h2>
+<details class="q" id="avformat_open_input-内部大致做了什么"><summary><span class="qn">Q07</span><span class="qt">avformat_open_input 内部大致做了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>大致流程</strong><ol>
+<li>分配 <code>AVFormatContext</code>，套用 <code>AVDictionary</code> options（自定义 IO 也在此时挂 <code>AVIOContext</code>）</li>
+<li>协议层：根据 URL scheme 选择 <code>URLProtocol</code>（http/file/rtmp…），建立 <code>AVIOContext</code> 读通道</li>
+<li>探测格式：读头部若干字节（默认 <code>PROBE_BUF_MIN</code>），逐个调 <code>AVInputFormat.read_probe</code> 匹配</li>
+<li>调 <code>AVInputFormat.read_header</code>（MP4 就是解析 moov，TS 是解析 PAT/PMT）</li>
+<li>填充 <code>nb_streams</code> 与各 <code>AVStream</code> 的基本参数</li>
+</ol>
+</li>
+<li><strong>可注入点</strong>：<code>AVIOContext</code> 的 <code>read_packet</code> 回调可完全替换 IO（做自定义缓存、解密）</li>
+<li><strong>实时传输协议背景</strong>：RTP 走 UDP 传媒体（序列号/时间戳），RTCP 做反馈（RR 丢包率、NACK 重传、PLI 请求关键帧、REMB 带宽估计）——FFmpeg 的 rtp 协议实现就在协议层这一环</li>
+<li><strong>失败表现</strong>：<code>Invalid data found when processing input</code> 通常是"协议层没打开"或"格式不识别"</li>
+</ul>
+<blockquote>
+<p>追问：URL 带 <code>?sign=xxx</code> 的防盗链地址为什么有时打不开？—— 部分协议实现（如老 http 协议处理）对 query 的处理或 header 透传不完整，需通过 option（如 <code>headers</code>）显式传 Referer/User-Agent，或换自定义 <code>AVIOContext</code>。</p>
+</blockquote></div></details>
+<details class="q" id="avformat_find_stream_info-为什么慢"><summary><span class="qn">Q08</span><span class="qt">avformat_find_stream_info 为什么慢？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>它做的事</strong>：循环调用 <code>read_frame_internal</code> 读包 + 用各流的 parser 补信息 + "试解码"几个包，直到每条流的 codec 参数完整或达到探测上限</li>
+<li><strong>慢的原因</strong><ol>
+<li>TS/裸流头部没有完整参数，必须解码到拿到 SPS/PPS（H.264 可能要读到第一个关键帧）</li>
+<li>默认探测上限较大（<code>max_analyze_duration</code>、帧数上限），网络流上就是多下载数据</li>
+<li>试解码会占用解码器时间</li>
+</ol>
+</li>
+<li><strong>优化手段</strong><ul>
+<li>网络流设置 <code>ffp-&gt;find_stream_info = 0</code>（ijkplayer 有对应 option），直接用容器头信息</li>
+<li>缩短 <code>analyzeduration</code>/<code>probesize</code>（option：<code>probesize</code>、<code>analyzeduration</code>）</li>
+<li>MP4 等"自描述"格式可跳过探测，收益最大</li>
+</ul>
+</li>
+<li><strong>代价</strong>：跳过探测后，遇到非标流可能出现分辨率/音轨判断错误</li>
+</ul>
+<blockquote>
+<p>追问：为什么起播耗时的打点里"find_stream_info"经常占 50% 以上？—— 它是首个"既要下载又要解码"的阶段，网络 RTT 与解码初始化叠加；秒开优化的第一刀通常就是砍它的探测量。</p>
+</blockquote></div></details>
+<details class="q" id="avpacket-和-avframe-的区别"><summary><span class="qn">Q09</span><span class="qt">AVPacket 和 AVFrame 的区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>AVPacket</strong>：压缩数据单元（一个 NAL 组成的访问单元，H.264 一帧、AAC 一帧 1024 采样）<ul>
+<li>关键字段：<code>data</code>/<code>size</code>、<code>pts</code>/<code>dts</code>、<code>time_base</code>、<code>flags</code>（<code>AV_PKT_FLAG_KEY</code> 标关键帧）</li>
+</ul>
+</li>
+<li><strong>AVFrame</strong>：解码后的原始数据<ul>
+<li>视频字段：<code>data[8]</code>（Y/UV 平面）、<code>linesize</code>（每行字节数，注意 stride ≥ width）、<code>width/height</code>、<code>format</code>（YUV420P 等）</li>
+<li>音频字段：<code>data[0]</code>（planar 时多平面）、<code>nb_samples</code>、<code>sample_rate</code>、<code>channels</code></li>
+</ul>
+</li>
+<li><strong>内存规则</strong>：都是引用计数（<code>av_packet_ref/unref</code>、<code>av_frame_ref/unref</code>），解封装/解码后必须 <code>unref</code> 归还，否则泄漏</li>
+<li><strong>数据流中的位置</strong>：<code>read_frame</code> 产 Packet → <code>send_packet/receive_frame</code> 得 Frame</li>
+<li><strong>帧类型背景</strong>（理解 Packet/Frame 的基础）：H.264 帧内预测用同帧相邻块（9 种模式），帧间预测靠运动估计+运动补偿（残差编码）；I/P/B 帧的解码依赖关系决定了 Packet 的参考价值差异（P/B 帧丢了参考就花屏）</li>
+</ul>
+<blockquote>
+<p>追问：<code>linesize</code> 为什么可能大于 <code>width</code>？—— 对齐要求（SIMD/硬件通常要求 16/32/64 字节对齐），解码器输出可能带 padding；访问像素必须按 <code>linesize</code> 步进，直接用 width 会出现花屏/错位——这是源码级排障的常见坑。</p>
+</blockquote></div></details>
+<details class="q" id="exoplayer-的-extractor-体系是怎么组织的"><summary><span class="qn">Q10</span><span class="qt">ExoPlayer 的 Extractor 体系是怎么组织的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>接口核心方法</strong><br>
+<code>java
+  interface Extractor {
+    boolean sniff(ExtractorInput input);   // 探测格式
+    void init(ExtractorOutput output);     // 挂轨道输出
+    int read(ExtractorInput input, PositionHolder seekPosition); // 读样本
+    void seek(long position, long timeUs);
+  }</code></p>
+</li>
+<li>
+<p><strong>常见实现</strong>：<code>Mp4Extractor</code>（解析 moov/moof）、<code>FragmentedMp4Extractor</code>（fMP4）、<code>TsExtractor</code>（HLS）、<code>FlvExtractor</code>、<code>MatroskaExtractor</code></p>
+</li>
+<li><strong>选择机制</strong>：<code>DefaultExtractorsFactory</code> 按顺序对数据流 <code>sniff()</code>，命中即用（MP4 → fMP4 → FMP4 → TS → …）</li>
+<li><strong>输出路径</strong>：<code>init</code> 传入 <code>ExtractorOutput</code>，Extractor 调 <code>trackOutput.sampleData/sampleMetadata</code> 把样本写给轨道，再由 <code>ProgressiveMediaPeriod</code> 转交给 Renderer 的 <code>SampleStream</code></li>
+<li><strong>理解点</strong>：<code>sniff + read + seek</code> 三件套对应"探测、解封装、seek"三大能力，自定义封装格式只需实现一个 Extractor</li>
+</ul>
+<blockquote>
+<p>追问：怎么让 ExoPlayer 支持私有封装格式？—— 实现自定义 <code>Extractor</code>（sniff 匹配魔数、read 解析自己的 box/帧结构），再用 <code>DefaultExtractorsFactory.addExtractorsFactory</code> 或自定义 <code>MediaSource</code> 注入；数据源侧配合 <code>DataSource</code> 即可，Renderer 层无需改动。</p>
+</blockquote></div></details>
+<details class="q" id="mediacodec-同步模式的基本使用流程"><summary><span class="qn">Q11</span><span class="qt">MediaCodec 同步模式的基本使用流程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>循环骨架</strong><br>
+<code>java
+  int inIdx = codec.dequeueInputBuffer(timeoutUs);
+  if (inIdx &gt;= 0) {
+      codec.getInputBuffer(inIdx).put(packet.data);
+      codec.queueInputBuffer(inIdx, 0, size, ptsUs, flags); // BUFFER_FLAG_KEY_FRAME...
+  }
+  int outIdx = codec.dequeueOutputBuffer(info, timeoutUs);
+  if (outIdx &gt;= 0) {
+      codec.releaseOutputBuffer(outIdx, true); // true = render 到 Surface
+  } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+      MediaFormat f = codec.getOutputFormat(); // SPS/PPS、真实宽高
+  }</code></p>
+</li>
+<li>
+<p><strong>要点</strong></p>
+<ol>
+<li>输入输出是<strong>两组独立索引池</strong>，ID 复用前必须 release/queue</li>
+<li><code>timeoutUs</code> 设 0 即"轮询模式"，播放器里常配独立线程</li>
+<li>EOS 用 <code>BUFFER_FLAG_END_OF_STREAM</code> 标记最后一个输入</li>
+<li><code>releaseOutputBuffer(idx, renderTimestampNs)</code> 可指定渲染时间（配合 VSYNC）</li>
+</ol>
+</li>
+<li><strong>与 ijkplayer 的关系</strong>：ijkplayer 的 Android 硬解模块（<code>ff_ffplay.c</code> 之外的 <code>ijkmediadatasource</code>/vd_<code>mediacodec</code> 系列）就是把这套循环包成 C 接口给 FFmpeg 的 mediacodec wrapper 用</li>
+</ul>
+<blockquote>
+<p>追问：<code>dequeueInputBuffer</code> 一直返回 -1 说明什么？—— 输入缓冲池被占满（解码慢或没及时 queue），上层应等待或反压（停止读包）；ijkplayer 的 PacketQueue 水位控制就是干这个的。</p>
+</blockquote></div></details>
+<details class="q" id="videotoolbox-硬解的基本调用流程"><summary><span class="qn">Q12</span><span class="qt">VideoToolbox 硬解的基本调用流程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>iOS 解码链</strong><br>
+<code>c
+  // 1. 创建会话
+  VTDecompressionSessionCreate(allocator, &amp;desc /*CMVideoFormatDescription*/,
+        NULL, &amp;callbackRecord, &amp;params, &amp;session);
+  // 2. 喂数据：把 Packet + SPS/PPS 组装成 CMSampleBuffer
+  CMSampleBufferCreateForDataBuffer(..., &amp;sampleBuffer);
+  VTDecompressionSessionDecodeFrame(session, sampleBuffer, flags, &amp;info);
+  // 3. 异步回调拿解码结果
+  void decodeCallback(void *ref, void *attrs, OSStatus status,
+        VTDecodeInfoFlags flags, CVPixelBufferRef pixelBuffer, ...);</code></p>
+</li>
+<li>
+<p><strong>关键点</strong></p>
+<ol>
+<li>SPS/PPS 要先经 <code>CMVideoFormatDescriptionCreateFromHEVCParameterSets</code>（或 AVC 版）生成 <code>CMVideoFormatDescription</code></li>
+<li>输入的 NALU 是 <strong>AVCC 格式</strong>（长度前缀），从 TS/Annex-B 解出来的要转换</li>
+<li>回调里拿 <code>CVPixelBufferRef</code>，可直接上传 Metal/GL 纹理（零拷贝）</li>
+<li><code>VTDecodeInfoFlags_FrameDropped</code>/<code>kVTVideoDecoderMalfunctionErr</code> 要处理（重建会话）</li>
+</ol>
+</li>
+<li><strong>ijkplayer 中的位置</strong>：<code>ijkmedia/ijkplayer/ios/</code> 下的 videotoolbox 模块 + FFmpeg hevc/h264 解码器 hook</li>
+</ul>
+<blockquote>
+<p>追问：为什么硬解输出的是 <code>CVPixelBuffer</code> 而不是裸 YUV？—— 硬解结果常驻 GPU（IOSurface 支撑），<code>CVPixelBuffer</code> 是它的 CPU 侧句柄；<code>CVPixelBufferLockBaseAddress</code> 才落地 CPU 拷贝，不锁直接转纹理就是零拷贝路径。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三音频通路"></a>三、音频通路</h2>
+<details class="q" id="audiotrack-的两种写数据模式是什么"><summary><span class="qn">Q13</span><span class="qt">AudioTrack 的两种写数据模式是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>MODE_STREAM</strong>（播放器通用）<ol>
+<li>构造：<code>AudioTrack(attrs, format, bufferSizeInBytes, MODE_STREAM, sessionId)</code></li>
+<li><code>bufferSizeInBytes</code> ≥ <code>getMinBufferSize()</code>（通常取 2~4 倍）</li>
+<li>独立线程循环 <code>write(pcm, offset, size, WRITE_BLOCKING)</code></li>
+<li><code>play()</code> 开始消费；写不满 → underrun（咔哒声）</li>
+</ol>
+</li>
+<li><strong>MODE_STATIC</strong>：一次性 <code>write</code> 全量短音频（按键音、提示音），无实时写入压力</li>
+<li><strong>ExoPlayer 的用法</strong>：<code>DefaultAudioSink</code> 内部持 <code>AudioTrack</code>，用 <code>WRITE_NON_BLOCKING</code>（API 21+）+ 自己的缓冲调度，underrun 时计数并通过 <code>AnalyticsListener.onAudioUnderrun</code> 上报</li>
+<li><strong>ijkplayer 的用法</strong>：ijksdl 的 android 音频输出层封装 AudioTrack/OpenSL ES 双通道，<code>SDL_AudioCallback</code> 模型对外</li>
+</ul>
+<blockquote>
+<p>追问：为什么推荐 <code>WRITE_BLOCKING</code>/<code>WRITE_NON_BLOCKING</code> 而不是旧 <code>write()</code>？—— 旧 write 是同步阻塞全量写，线程被拖死且不好控制水位；新 API 明确返回"写了多少"，播放器可据此调度解码与反压。</p>
+</blockquote></div></details>
+<details class="q" id="ijkplayer-的音频输出是怎么组织的sdl_audiocallback-模型"><summary><span class="qn">Q14</span><span class="qt">ijkplayer 的音频输出是怎么组织的？（SDL_AudioCallback 模型）</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>分层</strong><br>
+<code>ff_ffplay.c（解码出 PCM → FrameQueue.sampleq）
+    ↓ SDL_OpenAudio(device, &amp;spec)  ← ijkmedia/ijksdl
+  ijksdl_aout 抽象层
+    ├ android: SDL_OpenAudio → audiotrack / opensl 实现
+    └ ios:     SDL_OpenAudio → AudioUnit(RemoteIO) 实现</code></p>
+</li>
+<li>
+<p><strong>回调模型</strong>：系统音频线程缺数据时回调 <code>SDL_AudioCallback</code>（对应 ff_ffplay.c 的 <code>sdl_audio_callback</code>），回调内从 <code>sampleq</code> 取 PCM、做时间戳推进与音量处理</p>
+</li>
+<li><strong>为什么音频是"主时钟"</strong>：回调由硬件节拍驱动（<code>AudioUnit</code> render / AudioTrack 消费位置），天然稳定；视频围绕它对齐</li>
+<li><strong>首帧链路</strong>：<code>stream_component_open</code> 中 <code>audio_open</code> → 创建输出设备 → 回调开始拉数据 → <code>MEDIA_FIRST_FRAME</code> 类事件</li>
+</ul>
+<blockquote>
+<p>追问：音频回调里为什么不能做耗时操作（比如重采样放大循环里）？—— 回调运行在系统实时音频线程，超时会 underrun（爆音/卡顿）；重采样要用 <code>swr_convert</code> 在解码线程提前算好，回调只做"取数 + 拷贝"。</p>
+</blockquote></div></details>
+<details class="q" id="ios-用-audiounit-播放-pcm-的最小流程"><summary><span class="qn">Q15</span><span class="qt">iOS 用 AudioUnit 播放 PCM 的最小流程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>RemoteIO（kAudioUnitSubType_RemoteIO）最小流程</strong><ol>
+<li><code>AVAudioSession</code> 设置 category（<code>playback</code>/<code>playAndRecord</code>）</li>
+<li><code>AudioComponentInstanceNew</code>（描述 RemoteIO）→ <code>AudioUnitInitialize</code></li>
+<li>设置回调 <code>kAudioUnitProperty_SetRenderCallback</code></li>
+<li>回调签名：<br>
+<code>c
+ OSStatus render(void *ref, AudioUnitRenderActionFlags *flags,
+       const AudioTimeStamp *ts, UInt32 bus, UInt32 frames,
+       AudioBufferList *data);</code><br>
+ 在 <code>data-&gt;mBuffers[0].mData</code> 填 <code>frames × 声道 × sizeof(Float32)</code> 的交错 PCM</li>
+<li><code>AudioOutputUnitStart</code></li>
+</ol>
+</li>
+<li><strong>格式</strong>：iOS 回调一般要求 Float32、非交错按声道排（或用 <code>kAudioUnitProperty_StreamFormat</code> 协商）</li>
+<li><strong>与上层打通</strong>：AAC 解码出 16bit PCM 后要转 Float32（<code>AVAudioConverter</code> 或手动）</li>
+<li><strong>AAC 编码背景</strong>：时域经 MDCT 变到频域，心理声学模型决定量化精度（人耳不敏感频段粗量化省码率），再霍夫曼编码；同码率下优于 MP3——解码端对应"反量化 + IMDCT"</li>
+<li><strong>ijkplayer 的 iOS 实现</strong>就在这一层（ijksdl 的 aout_audio_unit 模块）</li>
+</ul>
+<blockquote>
+<p>追问：为什么回调里给的 frames 数会变？—— 系统按硬件节拍要数据（常见 512/1024 帧，蓝牙路由下会变），上层必须按需供给而不是按固定批次推；这也是为什么音频要用环形缓冲而非固定双缓冲。</p>
+</blockquote></div></details>
+<details class="q" id="android-有哪些音频输出-api播放器一般选哪个"><summary><span class="qn">Q16</span><span class="qt">Android 有哪些音频输出 API？播放器一般选哪个？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>API</th>
+<th>层级</th>
+<th>延迟</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Audio<wbr>Track</code></td>
+<td>Java/NDK</td>
+<td>中</td>
+<td>通用播放、实现简单</td>
+</tr>
+<tr>
+<td><code>Open<wbr>SL ES</code></td>
+<td>NDK（旧）</td>
+<td>低</td>
+<td>播放器/低延迟（Android 7 以下）</td>
+</tr>
+<tr>
+<td><code>AAudio</code></td>
+<td>NDK（8.0+）</td>
+<td>最低（MMAP 通路）</td>
+<td>专业音频、新播放器</td>
+</tr>
+<tr>
+<td><code>Sound<wbr>Pool</code></td>
+<td>Java</td>
+<td>—</td>
+<td>短音效</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>播放器实践</strong>：ijkplayer/ExoPlayer 都是 <strong>AudioTrack 为主 + OpenSL/AAudio 可选</strong>；ExoPlayer 通过 <code>AudioSink</code> 抽象层支持替换实现（<code>DefaultAudioSink</code>、<code>AAudioSink</code>）</li>
+<li><strong>选择依据</strong>：延迟需求（连麦选 AAudio/AAudio MMAP）、机型兼容（旧系统回退 OpenSL）、维护成本（AudioTrack 最稳）</li>
+<li><strong>共性</strong>：都要处理 underrun、焦点打断、路由变化（蓝牙延迟剧变）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>AudioSink</code> 抽象值得存在？—— 输出实现差异大且随系统演进（OpenSL → AAudio），把"消费 PCM + 时钟"与"怎么出声"解耦后，换后端不影响 Renderer 逻辑；这也是读 ExoPlayer 源码时理解音频模块的主轴。</p>
+</blockquote></div></details>
+<details class="q" id="ijkplayer-的音画同步是怎么对齐的基础版"><summary><span class="qn">Q17</span><span class="qt">ijkplayer 的音画同步是怎么对齐的？（基础版）</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>策略</strong>：以音频为主时钟（<code>AV_SYNC_AUDIO_MASTER</code>），视频渲染前比 PTS</li>
+<li>
+<p><strong>核心逻辑</strong>（<code>ff_ffplay.c</code> → <code>video_refresh</code> / <code>synchronize_video</code>）<br>
+<code>diff = vp-&gt;pts - get_master_clock()   // 视频相对主时钟的偏差
+  diff &lt; -阈值   → 视频落后：丢帧，直接显示下一帧
+  diff &gt;  阈值   → 视频超前：延迟刷新（compute_target_delay 控制节奏）</code></p>
+</li>
+<li>
+<p><strong>音频时钟来源</strong>：回调消费的采样数换算（<code>audio_clock = pts + 已播时长</code>）</p>
+</li>
+<li><strong>三档同步模式</strong>：audio master / video master / external clock，默认音频 master</li>
+<li><strong>阈值直觉</strong>：±40ms 内不动，超过才纠正；每次纠正幅度有限，避免画面抖动</li>
+</ul>
+<blockquote>
+<p>追问：没有音频轨（静音视频）时以什么为主时钟？—— 退化为 video master 或 external clock，用系统时间推进；这正是 <code>get_master_sync_type()</code> 里做分支判断的原因。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四渲染入门"></a>四、渲染入门</h2>
+<details class="q" id="skvideonode-有哪两种创建方式数据通路有何不同"><summary><span class="qn">Q18</span><span class="qt">SKVideoNode 有哪两种创建方式？数据通路有何不同？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>方式一：<code>SKVideoNode(avPlayer:)</code></strong><ul>
+<li>内部包一个 <code>AVPlayer</code> + 私有 layer，SpriteKit 自动把 layer 内容作为纹理</li>
+<li>优点：一行接入；缺点：拿不到帧数据、seek/循环受系统行为影响、纹理不可控</li>
+</ul>
+</li>
+<li><strong>方式二：<code>SKVideoNode(videoFormat:completionHandler:)</code>（AVSampleBufferDisplayLayer 驱动）</strong><ul>
+<li>系统给你一个内部 <code>AVSampleBufferDisplayLayer</code>，你自己把 <code>CMSampleBuffer</code> 塞给它（<code>enqueue</code>）</li>
+<li>数据流：解封装 → 解码（VideoToolbox）→ <code>CMSampleBuffer(CVPixelBuffer)</code> → <code>enqueue</code> → SpriteKit 合成</li>
+<li>优点：逐帧可控（自研解码/滤镜/加密流）、时序自己掌握</li>
+</ul>
+</li>
+<li><strong>自研播放器（ijkplayer 等）接入 SpriteKit 的正确姿势</strong>：走方式二或 <code>AVPlayerItemVideoOutput</code> 按时间取 <code>CVPixelBuffer</code> 再上传纹理</li>
+</ul>
+<blockquote>
+<p>追问：为什么自研播放器不直接用 <code>SKVideoNode(avPlayer:)</code>？—— 它绑死 AVPlayer，自定义解码（DRM 私有流、软解、逐帧处理）都无法插入；而且音画同步要与自己的时钟对齐，必须掌握"喂帧"的主动权。</p>
+</blockquote></div></details>
+<details class="q" id="android-里解码输出到-surfacetexture-后怎么变成可绘制纹理"><summary><span class="qn">Q19</span><span class="qt">Android 里解码输出到 SurfaceTexture 后怎么变成可绘制纹理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>通路</strong><br>
+<code>MediaCodec.configure(surface=Surface(surfaceTexture))
+    → 解码直写（GPU 缓冲，零拷贝）
+    → GL 线程 surfaceTexture.updateTexImage()   // 最新帧绑到 OES 纹理
+    → shader 采样 sampler2D(EXTERNAL_OES) 绘制</code></p>
+</li>
+<li>
+<p><strong>关键点</strong></p>
+<ol>
+<li><code>EXTERNAL_OES</code> 纹理：只能在 GL 里采，CPU 不可读</li>
+<li><code>surfaceTexture.setOnFrameAvailableListener</code> 通知有新帧</li>
+<li><code>updateTexImage</code> 必须在持有纹理的 GL 上下文线程调用</li>
+<li><code>getTimestamp()</code>（纳秒）可代替 PTS 做同步</li>
+</ol>
+</li>
+<li><strong>这是"解码直出渲染"零拷贝的标准路径</strong>；TextureView 内部也是 <code>SurfaceTexture</code> + View 合成</li>
+</ul>
+<blockquote>
+<p>追问：为什么要 <code>EXTERNAL_OES</code> 而不是普通 2D 纹理？—— OES 纹理由生产者（解码器/相机）直接写入私有缓冲，消费者只能绑定采样；它绕开了"GPU → CPU → GPU"的拷贝，是 Android 媒体管线的零拷贝基石。</p>
+</blockquote></div></details>
+<details class="q" id="ijkplayer-的视频渲染线程在做什么"><summary><span class="qn">Q20</span><span class="qt">ijkplayer 的视频渲染线程在做什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>渲染路径</strong><br>
+<code>video_thread（解码）→ FrameQueue.pictq
+  事件循环（ffplay 模型）：refresh_loop_wait_event
+     → video_refresh → 判断同步 → video_display
+        → 平台渲染：SDL_VoutDisplayYUVOverlay
+           ├ android: 直接 ANativeWindow / 或 GL（ijk_gles2）
+           └ ios:     SDL_VoutDisplay → 层级展示（CVDisplayLink 相关）</code></p>
+</li>
+<li>
+<p><strong>要点</strong></p>
+<ol>
+<li>解码线程与显示节拍解耦：解码尽量快，显示按主时钟节拍</li>
+<li><code>pictq</code> 容量小（默认 3 左右），起反压作用</li>
+<li>丢帧逻辑在 <code>video_refresh</code>：落后太多直接跳帧，保证"追上时钟"</li>
+<li>iOS 上最终把 <code>CVPixelBuffer</code> 交给展示层（有 VideoToolbox 时是 IOSurface 直通）</li>
+</ol>
+</li>
+<li><strong>改造点</strong>：想加滤镜/自绘，把 <code>video_display</code> 换成自己的纹理上传即可，队列结构不用动</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>pictq</code> 故意做得很小？—— 小队列 = 强反压：显示跟不上时解码线程被阻塞，防止内存膨胀；这与 ExoPlayer 用 LoadControl 控制缓冲是同一思想的两种实现。</p>
+</blockquote></div></details>
+<details class="q" id="cvpixelbuffer-怎么上传成-metalgl-纹理"><summary><span class="qn">Q21</span><span class="qt">CVPixelBuffer 怎么上传成 Metal/GL 纹理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>Metal（零拷贝首选）</strong><br>
+<code>objc
+  CVMetalTextureCacheCreate(...)               // 建缓存池
+  CVMetalTextureCacheCreateTextureFromImage(cache, pixelBuffer, ..., &amp;tex);
+  // 拿 id&lt;MTLTexture&gt; 直接采样，无需 CPU 拷贝</code></p>
+</li>
+<li>
+<p><strong>OpenGL ES</strong><br>
+<code>objc
+  CVOpenGLESTextureCacheCreateTextureFromImage(...)
+  // 得到 CVOpenGLESTextureRef → GL_TEXTURE_2D 句柄</code></p>
+</li>
+<li>
+<p><strong>CPU 路径（慢）</strong>：<code>CVPixelBufferLockBaseAddress</code> → <code>glTexImage2D</code> 手动上传 → 解锁；每帧多一次 CPU 拷贝 + 带宽</p>
+</li>
+<li><strong>注意</strong><ol>
+<li>YUV 帧可生成"双平面纹理"（Y 一张 + UV 一张），shader 里做 YUV→RGB</li>
+<li>缓存池要复用（对应解码器的 <code>CVPixelBufferPool</code>），反复 create 会分配风暴</li>
+<li>非对齐/特殊色彩格式可能强制走 CPU 路径，需实测</li>
+</ol>
+</li>
+</ul>
+<blockquote>
+<p>追问：为什么"每帧 create 纹理"是反模式？—— 上传 = 分配大块显存 + 总线传输，反复做会触发显存回收与驱动同步（掉帧、耗电）；正确姿势是池化复用 + 零拷贝映射。</p>
+</blockquote></div></details>
+<details class="q" id="用-shader-渲染-yuv-的基本写法是什么"><summary><span class="qn">Q22</span><span class="qt">用 shader 渲染 YUV 的基本写法是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>数据侧</strong>：YUV420P/NV12 出两张纹理（Y：R8/Luminance；UV：RG8/双通道）</li>
+<li>
+<p><strong>片元 shader（GLSL，NV12 示例）</strong><br>
+<code>glsl
+  uniform sampler2D yTex; uniform sampler2D uvTex;
+  void main() {
+      float y = texture2D(yTex, vUV).r;
+      vec2 uv = texture2D(uvTex, vUV).rg - 0.5;
+      vec3 rgb;
+      rgb.r = y + 1.402 * uv.y;
+      rgb.g = y - 0.344 * uv.x - 0.714 * uv.y;
+      rgb.b = y + 1.772 * uv.x;
+      gl_FragColor = vec4(rgb, 1.0);
+  }</code></p>
+</li>
+<li>
+<p><strong>要点</strong></p>
+<ol>
+<li>系数（BT.601/709）要与视频的色彩空间匹配，否则偏色</li>
+<li>全范围（full range）与视频范围（limited range，Y∈[16,235]）要先转换</li>
+<li>ijkplayer 的 <code>ijk_gles2</code> 模块（<code>renderer_yuv420p.c</code>/<code>renderer_nv12.c</code>）就是按此组织的，每个格式一个 renderer 实现</li>
+</ol>
+</li>
+</ul>
+<blockquote>
+<p>追问：颜色发灰/发白通常是什么原因？—— range 处理错：limited range 的数据按 full range 解释会发灰；其次是 601/709 系数用错导致色相偏移。源码级排查先看 renderer 里选的转换矩阵。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五状态机与生命周期"></a>五、状态机与生命周期</h2>
+<details class="q" id="ijkplayer-内部状态机与消息通知是怎么设计的"><summary><span class="qn">Q23</span><span class="qt">ijkplayer 内部状态机与消息通知是怎么设计的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>状态定义</strong>（<code>ff_ffplay_def.h</code> 的 <code>MPSTATE</code>）<br>
+<code>MP_STATE_IDLE → INITIALIZED → ASYNC_PREPARING → PREPARED → STARTED ⇄ PAUSED
+                                    ↓
+                             COMPLETED / ERROR / STOPPED</code></p>
+</li>
+<li>
+<p><strong>消息机制</strong>：<code>ffp_notify_msg</code>（<code>ff_ffplay.c</code> 的 <code>ffp_notify_msg1/msg2/msg3</code>）把内部事件（<code>MEDIA_PREPARED</code>、<code>MEDIA_BUFFERING_UPDATE</code>、<code>MEDIA_SEEK_COMPLETE</code>、<code>MEDIA_ERROR</code>）投递到 <code>msg_queue</code>，平台层（JNI/OC）取出转成回调/通知</p>
+</li>
+<li><strong>平台映射（iOS）</strong>：<code>IJKFFMoviePlayerController</code> 把消息转成 <code>IJKFFMoviePlayerXXXNotification</code></li>
+<li><strong>设计价值</strong>：内部多线程与外部单线程解耦，外部只见"有序状态 + 事件流"</li>
+</ul>
+<blockquote>
+<p>追问：为什么"缓冲进度"用独立消息高频上报？—— <code>MEDIA_BUFFERING_UPDATE</code> 由读线程每次入队时触发，携带百分比；它是 UI 上加载环的数据源，也常被用来做"卡顿率"埋点（buffering 频繁 = 卡）。</p>
+</blockquote></div></details>
+<details class="q" id="exoplayer-的播放状态常量有哪些转换规则是什么"><summary><span class="qn">Q24</span><span class="qt">ExoPlayer 的播放状态常量有哪些？转换规则是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>常量</strong>（<code>Player</code> 接口）</li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>状态</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>STATE_<wbr>IDLE</code></td>
+<td>未 prepare 或已 stop</td>
+</tr>
+<tr>
+<td><code>STATE_<wbr>BUFFERING</code></td>
+<td>有数据没到位（不能立即渲染）</td>
+</tr>
+<tr>
+<td><code>STATE_<wbr>READY</code></td>
+<td>可立即播放（<code>play<wbr>When<wbr>Ready</code> 决定是否真播）</td>
+</tr>
+<tr>
+<td><code>STATE_<wbr>ENDED</code></td>
+<td>播放完成</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>两个独立维度</strong>：<code>playbackState</code>（数据/渲染能力）与 <code>playWhenReady</code>（用户意图），监听 <code>onPlaybackStateChanged</code> + <code>onPlayWhenReadyChanged</code> 才能拼出 UI 状态（如"暂停但缓冲完"）</li>
+<li><strong>典型序列</strong>：<code>prepare → IDLE→BUFFERING→READY(playWhenReady=true) →(播完)ENDED</code></li>
+<li><strong>错误</strong>：<code>onPlayerError</code> 独立回调，部分错误后 player 仍可用（重新 prepare）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"用户点暂停"不改变 playbackState？—— 暂停只改 <code>playWhenReady</code>；数据与解码能力（READY）不变。把两个维度混为一个状态是新手封装播放器最常见的错误。</p>
+</blockquote></div></details>
+<details class="q" id="avplayeritem-的-status-有哪些值怎么监听"><summary><span class="qn">Q25</span><span class="qt">AVPlayerItem 的 status 有哪些值？怎么监听？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>取值</strong>：<code>.unknown</code>（初始/加载中）、<code>.readyToPlay</code>（可播）、<code>.failed</code>（出错，看 <code>error</code> 属性）</li>
+<li><strong>监听</strong>：KVO 监听 <code>status</code> 与 <code>loadedTimeRanges</code>（缓冲进度）、<code>timeControlStatus</code>（<code>.playing/.paused/.waitingToPlayAtSpecifiedRate</code>，iOS 10+，比 status 更细）</li>
+<li><strong>常见失败原因</strong>：格式不支持（<code>AVErrorItemNotPlayable</code>）、网络证书、DRM 缺 license、<code>AVURLAsset</code> 被 <code>isPlayable</code> 拦下</li>
+<li><strong>对应开源</strong>：<code>.readyToPlay ≈ ExoPlayer STATE_READY ≈ ijkplayer MEDIA_PREPARED</code></li>
+<li><strong>释放</strong>：KVO 必须成对 remove（<code>AVPlayerItem</code> 的 observer 生命周期），重复 add 会崩</li>
+</ul>
+<blockquote>
+<p>追问：为什么有时 <code>status == readyToPlay</code> 但画面还是黑的？—— ready 表示"有能力播"，首帧渲染还差最后一步（如 <code>AVPlayerLayer</code> 未 attach 到窗口、VideoOutput 未请求帧）；起播埋点应记到"第一帧可见"而不是 ready。</p>
+</blockquote></div></details>
+<details class="q" id="播放器-release-的正确顺序是什么ijkplayer-为例"><summary><span class="qn">Q26</span><span class="qt">播放器 release 的正确顺序是什么？（ijkplayer 为例）</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>标准顺序</strong><ol>
+<li>停 UI 相关（timer、KVO、通知移除）</li>
+<li><code>pause()</code>/<code>shutdown()</code>（iOS：<code>IJKFFMoviePlayerController.shutdown</code>；ijkmp_shutdown：置退出标志、唤醒所有等待）</li>
+<li>等 read_thread/video_thread/audio_thread 退出（消息队列 <code>MESSAGE_QUEUE</code> 收尾）</li>
+<li>释放解码器（<code>avcodec_close</code>）、关闭 <code>AVFormatContext</code></li>
+<li>释放音频输出（AudioTrack.stop+release / AudioUnit stop+uninitialize）</li>
+<li>最后释放 native 对象（<code>ijkmp_dec_ref</code>）</li>
+</ol>
+</li>
+<li><strong>反面案例</strong>：直接 release 播放器对象 → 后台线程还在用它 → native crash</li>
+<li><strong>ExoPlayer 对应</strong>：<code>stop()</code>（保留实例可重用）→ <code>release()</code>（释放 Renderer/codec/线程）；<code>onPlayerReleased</code> 事件收尾</li>
+</ul>
+<blockquote>
+<p>追问：为什么 release 要"先停线程再释放资源"？—— 解码/读线程持有 codec、format context 的指针；先释放资源等于"在别人脚下抽椅子"。ijkplayer 用退出标志 + 条件变量唤醒线程 orderly 退出，就是为这个顺序。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="六源码阅读与改造入门"></a>六、源码阅读与改造入门</h2>
+<details class="q" id="怎么把-ijkplayer-源码编译起来"><summary><span class="qn">Q27</span><span class="qt">怎么把 ijkplayer 源码编译起来？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>iOS 流程</strong><br>
+<code>bash
+  git clone https://github.com/bilibili/ijkplayer
+  cd ijkplayer
+  ./init-ios.sh                 # 拉取并打补丁 ffmpeg
+  cd ios
+  ./compile-ffmpeg.sh all       # 编译各架构 ffmpeg（或 clean/all）
+  # Xcode 打开 IJKMediaPlayer.xcodeproj，跑 demo</code></p>
+</li>
+<li>
+<p><strong>Android 流程</strong>：<code>init-android.sh</code> → <code>compile-ffmpeg.sh</code> → <code>compile-ijk.sh</code> → Gradle 引入 <code>ijkplayer-java/ijkplayer-arm64</code></p>
+</li>
+<li><strong>两个脚本的作用</strong><ul>
+<li><code>init-*.sh</code>：克隆 ffmpeg + 应用 <code>ijkpatches</code>（ijkplayer 对 ffmpeg 的改动，如 mediacodec/videotoolbox 解码接入）</li>
+<li><code>compile-ffmpeg.sh</code>：可用 <code>--enable-x264</code> 等开关定制编解码器集合</li>
+</ul>
+</li>
+<li><strong>裁剪</strong>：<code>module-lite.sh</code>（裁组件减小包体积）在 configure 前导入</li>
+</ul>
+<blockquote>
+<p>追问：为什么要给 FFmpeg 打补丁而不是改配置？—— ijkplayer 需要 FFmpeg 在解码环节"回调"外部硬解（mediacodec/videotoolbox wrapper），这改的是解码器行为，只能补丁进源码；configure 开关只能选装已有模块。</p>
+</blockquote></div></details>
+<details class="q" id="ijkplayer-的-option-体系是怎么工作的"><summary><span class="qn">Q28</span><span class="qt">ijkplayer 的 option 体系是怎么工作的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>定义处</strong>：<code>ff_ffplay_options.h</code>，每项一个 <code>FFOption</code>（如 <code>packet-buffering</code>、<code>fast</code>、<code>framedrop</code>、<code>max-buffer-size</code>、<code>start-on-prepared</code>）</li>
+<li>
+<p><strong>传递链</strong><br>
+<code>[IJKFFOptions byOption:...setValue:...]（iOS）
+  / IjkMediaPlayer.setOption（Android）
+    → ijkmp_set_option（ijkplayer.c）
+      → ffp_set_option → AVDictionary（format_opts/codec_opts/sws_dict…）
+        → avformat_open_input / avcodec_open2 时生效</code></p>
+</li>
+<li>
+<p><strong>三类 option</strong></p>
+<ol>
+<li>ffplay 自身选项（<code>ffp-&gt;xxx</code>，如 <code>framedrop</code>、<code>start-on-prepared</code>）</li>
+<li>FFmpeg format 层（<code>probesize</code>、<code>analyzeduration</code>、<code>reconnect</code>）</li>
+<li>FFmpeg codec 层（<code>threads</code>、<code>skip_loop_filter</code>）</li>
+</ol>
+</li>
+<li><strong>常用入门组合</strong>：<code>probesize/analyzeduration</code> 调小（秒开）、<code>packet-buffering</code> 控制缓冲上报、<code>framedrop</code> 防累积延迟</li>
+</ul>
+<blockquote>
+<p>追问：<code>-fast</code> 这类 option 为什么用字符串传递？—— 沿用 FFmpeg 的 AVOption 机制（名字→字段反射），跨平台统一且不用为每个选项定义接口；代价是拼错名字只得到静默忽略，需要日志确认生效。</p>
+</blockquote></div></details>
+<details class="q" id="阅读一个播放器源码的推荐路径是什么"><summary><span class="qn">Q29</span><span class="qt">阅读一个播放器源码的推荐路径是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>四步路径（以 ijkplayer 为例）</strong><ol>
+<li><strong>找入口</strong>：<code>IJKFFMoviePlayerController.prepareToPlay</code> → <code>ijkmp_prepare_async</code>，确认调用链到 <code>read_thread</code></li>
+<li><strong>画数据流</strong>：标出 3 条线程（read → decode → render）与 3 组队列（PacketQueue ×2、FrameQueue ×3），标注锁</li>
+<li><strong>跟一条消息</strong>：从 <code>av_read_frame</code> 返回追到 <code>MEDIA_BUFFERING_UPDATE</code> 到达 UI，理解事件如何跨线程</li>
+<li><strong>改一个点验证</strong>：改个 option（如 <code>framedrop</code>）或加一条日志，编译运行观察行为</li>
+</ol>
+</li>
+<li><strong>通用心法</strong>：先"图"后"码"；先主线（prepare/seek/play）后支线（字幕、切轨）；用日志/断点验证猜想而不是死读</li>
+<li><strong>对照学习</strong>：ijkplayer ↔ ffplay 同源，FFmpeg 文档（examples 目录 demuxing_decoding.c）是解码循环的官方参考</li>
+</ul>
+<blockquote>
+<p>追问：为什么建议从"线程模型"入手而不是从 UI 入口？—— 播放器的一切行为（卡顿、seek、同步）都由线程与队列的交互决定；线程图画对，后面读任何函数都知道它"属于谁、何时被调"。</p>
+</blockquote></div></details>
+<details class="q" id="怎么给-ijkffmovieplayercontroller-加一个自定义事件回调"><summary><span class="qn">Q30</span><span class="qt">怎么给 IJKFFMoviePlayerController 加一个自定义事件回调？</span><span class="chev"></span></summary><div class="qb md"><p><code>D15</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>思路（三层各改一点）</strong><ol>
+<li><strong>C 层</strong>：<code>ff_ffplay.c</code> 在需要的点调用 <code>ffp_notify_msg2(ffp, 自定义 msg, arg)</code>（先在 <code>ff_ffmsg.h</code> 的消息枚举里登记）</li>
+<li><strong>OC 桥接层</strong>：<code>IJKFFMoviePlayerController</code> 的事件泵（内部 <code>ijkmp_get_msg</code> 循环）里为该 msg 发一个自定义 <code>NSNotification</code></li>
+<li><strong>业务层</strong>：订阅该通知</li>
+</ol>
+</li>
+<li><strong>注意</strong><ol>
+<li>消息频率要控制（高频消息建议节流），否则 msg_queue 压力大</li>
+<li>Android 侧对称：<code>ffp_notify_msg</code> → JNI <code>postEventFromNative</code> → <code>IjkMediaPlayer.EventHandler</code></li>
+<li>升级版本时此改动在 merge diff 中显式可见，建议集中在一个文件减少冲突</li>
+</ol>
+</li>
+<li><strong>典型用途</strong>：自定义"关键帧已渲染"事件、私有协议状态事件、埋点事件</li>
+</ul>
+<blockquote>
+<p>追问：为什么不在解码线程直接发通知？—— 通知回调在订阅者线程执行，若订阅者做耗时操作会反压内部线程；消息队列把"产生事件"与"分发事件"解耦，分发可统一控速——这也是它保留 msg_queue 而非直接回调的原因。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-a--逐题源码坐标与精读卡a-q01--a-q30"></a>附录 A · 逐题源码坐标与精读卡（A-Q01 ~ A-Q30）</h2>
+<div class="md"><blockquote>
+<p><strong>用法</strong>：主文 Q01~Q30 回答"是什么"，本附录回答"在源码哪里、哪个符号、属于哪条线程、怎么验证"。<br>
+<strong>取材</strong>：路径与符号取自 bilibili/ijkplayer、androidx/media3、FFmpeg 的公开源码，以及 Apple/Android 的公开头文件；AVFoundation 等闭源部分只写头文件可确认的接口与运行时可观测面，不臆造内部实现。<br>
+<strong>建议</strong>：先按主文口述答题，再用本卡逐条核对"文件名 + 函数名 + 线程归属"；源码岗面试里，把 <code>ff_ffplay.c</code> 说成 <code>ffplay.c</code>、把 <code>ExoPlayerImplInternal</code> 说成 <code>SimpleExoPlayer</code> 内部，扣分比讲错概念更重。</p>
+</blockquote></div>
+<details class="q" id="a0-读卡约定"><summary><span class="qt">A.0 读卡约定</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>标记</th>
+<th>含义</th>
+<th>为什么重要</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>定位</td>
+<td>机制在仓库中的真实文件/目录</td>
+<td>决定你能否在 30 秒内把源码翻到那一页</td>
+</tr>
+<tr>
+<td>符号</td>
+<td>下断点、加日志、grep 用的函数/类/字段名</td>
+<td>决定你能否把"概念"落成"可验证的证据"</td>
+</tr>
+<tr>
+<td>线程</td>
+<td>代码运行在哪条线程</td>
+<td>决定加锁、反压、生命周期的判断</td>
+</tr>
+<tr>
+<td>验证</td>
+<td>断点/日志/命令/demo 的实操手段</td>
+<td>决定你说的是"读过"还是"跑过"</td>
+</tr>
+<tr>
+<td>坑</td>
+<td>源码级排障最常见的误判</td>
+<td>决定遇到线上问题能否少走弯路</td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="a-q01--ijkplayer-工程结构与核心文件">A-Q01 · ijkplayer 工程结构与核心文件</h4>
+<ul>
+<li><strong>定位</strong>：<code>ijkmedia/ijkplayer/</code>（C 核心）、<code>ijkmedia/ijksdl/</code>（SDL 移植层）、<code>android/ijkplayer/ijkplayer-java/</code>（Java API）、<code>ios/IJKMediaPlayer/</code>（OC 封装）、<code>config/</code>（编译裁剪脚本）、<code>ijkpatches/</code>（FFmpeg 补丁）。</li>
+<li><strong>符号</strong>：<code>ff_ffplay.c</code>（主逻辑，单文件数千行）、<code>ff_ffplay_def.h</code>（<code>VideoState</code>/<code>PacketQueue</code>/<code>FrameQueue</code>/<code>Clock</code>/<code>Decoder</code> 等结构定义）、<code>ff_ffmsg.h</code>（<code>FFP_MSG_*</code> 消息枚举）、<code>ff_ffplay_options.h</code>（option 表）、<code>ijkplayer.c</code>（<code>ijkmp_*</code> 对外接口）。</li>
+<li><strong>线程</strong>：<code>ff_ffplay.c</code> 里 <code>read_thread</code>、<code>video_thread</code>、<code>audio_thread</code>、<code>subtitle_thread</code> 与事件循环分属不同线程；<code>ijkplayer.c</code> 是外部调用线程（UI/JNI）。</li>
+<li><strong>验证</strong>：<code>grep -n "read_thread\|video_refresh\|packet_queue_put" ijkmedia/ijkplayer/ff_ffplay.c</code>；再看 <code>ff_ffplay_def.h</code> 里 <code>VideoState</code> 的字段清单，能一眼看出"3 组队列 + 3 个时钟 + 3 个 Decoder"。</li>
+<li><strong>坑</strong>：把 <code>ijksdl</code> 当成"音频库"——它同时管音频输出（<code>ijksdl_aout*</code>）、视频输出（<code>ijksdl_vout*</code>）、线程/锁/定时器（<code>ijksdl_thread.c</code>、<code>ijksdl_mutex.c</code>、<code>ijksdl_timer.c</code>），是跨平台胶水层而非单一模块。</li>
+<li><strong>记忆锚点</strong>：一句话串起目录——"<code>ijkplayer</code> 管播放逻辑，<code>ijksdl</code> 管平台输出，平台目录管 API 封装，<code>ijkpatches</code> 管 FFmpeg 改造"。</li>
+</ul>
+<h4 id="a-q02--exoplayer-模块划分与核心类">A-Q02 · ExoPlayer 模块划分与核心类</h4>
+<ul>
+<li><strong>定位</strong>：media3 仓库 <code>libraries/exoplayer/src/main/java/androidx/media3/exoplayer/</code>（核心）、<code>libraries/exoplayer/src/main/java/androidx/media3/exoplayer/source/</code>（MediaSource/MediaPeriod）、<code>.../mediacodec/</code>（Renderer 与 Adapter）、<code>.../audio/</code>（AudioSink/AudioProcessor）、<code>.../upstream/</code>（DataSource/LoadControl 相关）、<code>libraries/extractor/src/main/java/androidx/media3/extractor/</code>（Extractor）。</li>
+<li><strong>符号</strong>：<code>ExoPlayer.Builder</code>、<code>ExoPlayerImpl</code>、<code>ExoPlayerImplInternal</code>、<code>BaseMediaSource</code>、<code>ProgressiveMediaSource</code>、<code>HlsMediaSource</code>、<code>DashMediaSource</code>、<code>BaseRenderer</code>、<code>MediaCodecVideoRenderer</code>、<code>MediaCodecAudioRenderer</code>、<code>DefaultLoadControl</code>、<code>DefaultTrackSelector</code>、<code>DefaultHttpDataSource</code>。</li>
+<li><strong>版本差异（高频加分点）</strong>：ExoPlayer 2.x 的门面是 <code>SimpleExoPlayer</code>（内部转发到 <code>ExoPlayerImpl</code>）；media3 中 <code>SimpleExoPlayer</code> 已移除，<code>ExoPlayer.Builder.build()</code> 直接产出 <code>ExoPlayerImpl</code>。答题时说清"哪个版本"比含糊说"SimpleExoPlayer"更稳。</li>
+<li><strong>线程</strong>：<code>ExoPlayerImpl</code> 跑在应用线程并只做转发；<code>ExoPlayerImplInternal</code> 跑在内部 <code>HandlerThread</code>，是状态变更的唯一入口；<code>Loader</code> 另起线程做网络加载。</li>
+<li><strong>验证</strong>：在 <code>ExoPlayer.Builder</code> 构造处下断点，跟踪 <code>RenderersFactory</code>、<code>DataSource.Factory</code>、<code>LoadControl</code>、<code>TrackSelector</code> 四个注入点，即可画出"可拼装"装配图。</li>
+<li><strong>坑</strong>：把 <code>MediaSource</code> 当"数据源"——它描述的是"播什么 + 时间窗口"，真正读字节的是 <code>DataSource</code>，拆轨的是 <code>Extractor</code>，三者职责不可混。</li>
+</ul>
+<h4 id="a-q03--avplayer-类族分层">A-Q03 · AVPlayer 类族分层</h4>
+<ul>
+<li><strong>定位</strong>：闭源框架，可确认的只有 <code>AVFoundation/AVAsset.h</code>、<code>AVPlayer.h</code>、<code>AVPlayerItem.h</code>、<code>AVPlayerLayer.h</code>、<code>AVPlayerItemOutput.h</code>、<code>CoreMedia/CMTime.h</code>、<code>CoreVideo/CVPixelBuffer.h</code> 等公开头文件。</li>
+<li><strong>符号</strong>：<code>AVAsset</code>/<code>AVURLAsset</code>（<code>loadValuesAsynchronouslyForKeys:</code>、<code>tracks</code>、<code>duration</code>）、<code>AVPlayerItem</code>（<code>status</code>、<code>loadedTimeRanges</code>、<code>timeControlStatus</code>、<code>playbackLikelyToKeepUp</code>）、<code>AVPlayer</code>（<code>play</code>/<code>pause</code>/<code>seekToTime:</code>/<code>rate</code>）、<code>AVPlayerLayer</code>、<code>AVPlayerItemVideoOutput</code>（<code>hasNewPixelBufferForItemTime:</code>、<code>copyPixelBufferForItemTime:itemTimeForDisplay:</code>）。</li>
+<li><strong>线程</strong>：KVO/通知来自系统内部线程，必须自行 hop 到主线程更新 UI；<code>copyPixelBufferForItemTime</code> 一般在自己控制的渲染节拍（如 <code>CADisplayLink</code>/<code>CVDisplayLink</code>/Metal 渲染循环）里调用。</li>
+<li><strong>验证</strong>：KVO 全量监听 <code>status</code>/<code>loadedTimeRanges</code>/<code>timeControlStatus</code>/<code>playbackBufferEmpty</code>，加时间戳日志，就能还原"prepare → buffering → ready → playing"的迁移；Instruments 的 Time Profiler 可看到 <code>AVFMessageHandler</code> 一类系统线程名。</li>
+<li><strong>坑</strong>：<code>status == .readyToPlay</code> 不等于"用户看到画面"——起播埋点必须打到首帧渲染（<code>onRenderedFirstFrame</code> 的等价时刻，或 <code>AVPlayerLayer</code> 已 attach 且首帧被请求）。</li>
+<li><strong>对应表</strong>：<code>AVAsset ≈ Extractor + 元数据</code>、<code>AVPlayerItem ≈ MediaSource/MediaPeriod</code>、<code>AVPlayer ≈ ExoPlayerImpl</code>、<code>AVPlayerLayer ≈ Surface 合成层</code>——用开源框架反推闭源职责是最有效的记忆法。</li>
+</ul>
+<h4 id="a-q04--ffmpeg-库组成与最小调用序">A-Q04 · FFmpeg 库组成与最小调用序</h4>
+<ul>
+<li><strong>定位</strong>：<code>libavformat/</code>（demux/mux/协议）、<code>libavcodec/</code>（解码框架 + 各 codec）、<code>libavutil/</code>（内存/时间基/日志/像素格式）、<code>libswscale/</code>、<code>libswresample/</code>、<code>libavfilter/</code>，另有 <code>libavdevice/</code>（采集）、<code>libpostproc/</code>（后处理，旧）。</li>
+<li><strong>符号</strong>：<code>avformat_open_input</code>、<code>avformat_find_stream_info</code>、<code>av_find_best_stream</code>、<code>av_read_frame</code>、<code>avcodec_find_decoder</code>、<code>avcodec_alloc_context3</code>、<code>avcodec_parameters_to_context</code>、<code>avcodec_open2</code>、<code>avcodec_send_packet</code>、<code>avcodec_receive_frame</code>、<code>av_packet_unref</code>、<code>av_frame_unref</code>。</li>
+<li><strong>验证</strong>：<code>doc/examples/demuxing_decoding.c</code> 是官方最小解码循环；配套 <code>av_dump_format(ic, 0, url, 0)</code> 可直接打印流信息；<code>ffmpeg -v trace -i xxx</code> 能看到协议/格式层的调用链日志。</li>
+<li><strong>版本差异</strong>：FFmpeg 4.x 起 <code>AVStream.codec</code> 被 <code>AVStream.codecpar</code>（<code>AVCodecParameters</code>）取代；5.1 起 <code>AVFrame.channels</code> 逐步由 <code>AVFrame.ch_layout</code> 取代。老博客里的 <code>avcodec_decode_video2</code> 属已废弃 API，面试时要主动说明"新 API 是 send/receive 模型"。</li>
+<li><strong>坑</strong>：<code>avformat_open_input</code> 只建立"读通道 + 文件头"，并不保证 <code>streams[i]-&gt;codecpar</code> 已完整；跳过 <code>find_stream_info</code> 拿到的宽高/采样率可能是 0。</li>
+</ul>
+<h4 id="a-q05--mediacodec-状态机">A-Q05 · MediaCodec 状态机</h4>
+<ul>
+<li><strong>定位</strong>：Android SDK <code>android.media.MediaCodec</code>（Java 层是框架封装，实现经 JNI 到 <code>libstagefright</code>/<code>MediaCodecService</code>，HAL 侧由厂商 OMX/Codec2 实现）。</li>
+<li><strong>符号</strong>：<code>createDecoderByType</code> → <code>configure(MediaFormat, Surface, MediaCrypto, flags)</code> → <code>start()</code> → <code>dequeueInputBuffer</code> / <code>queueInputBuffer</code> / <code>dequeueOutputBuffer(BufferInfo, timeoutUs)</code> / <code>releaseOutputBuffer</code> → <code>flush()</code> / <code>stop()</code> / <code>release()</code>；异步模式 <code>setCallback(MediaCodec.Callback)</code>。</li>
+<li><strong>事件常量</strong>：<code>INFO_TRY_AGAIN_LATER</code>（-1）、<code>INFO_OUTPUT_FORMAT_CHANGED</code>（-2）、<code>INFO_OUTPUT_BUFFERS_CHANGED</code>（-3，旧版）；<code>BufferInfo</code> 的 <code>offset</code>、<code>size</code>、<code>presentationTimeUs</code>、<code>flags</code>；<code>BUFFER_FLAG_END_OF_STREAM</code>。</li>
+<li><strong>线程</strong>：配置类方法必须串行调用；<code>dequeue*</code> 可在自持的解码线程或异步回调线程执行，两者不可混用。</li>
+<li><strong>验证</strong>：<code>dumpsys media.codec</code>（部分机型可用）看 codec 实例；<code>MediaCodec.CodecException.isRecoverable()/isTransient()/getDiagnosticInfo()</code> 决定"flush 重试"还是"release 重建"。</li>
+<li><strong>坑</strong>：<code>INFO_OUTPUT_FORMAT_CHANGED</code> 常被当成异常跳过——SPS/PPS、真实宽高、<code>crop-*</code>、<code>stride</code>、<code>slice-height</code>、<code>color-format</code> 都在这一刻才有效，<code>getOutputFormat()</code> 必须在这里重新取。</li>
+</ul>
+<h4 id="a-q06--prepare-流程ijkplayer">A-Q06 · prepare 流程（ijkplayer）</h4>
+<ul>
+<li><strong>定位</strong>：<code>ios/IJKMediaPlayer/.../IJKFFMoviePlayerController.m</code>（<code>prepareToPlay</code>）→ <code>ijkmedia/ijkplayer/ijkplayer.c</code>（<code>ijkmp_prepare_async</code>）→ <code>ff_ffplay.c</code>（<code>read_thread</code>）。</li>
+<li><strong>符号</strong>：<code>ijkmp_prepare_async</code>、<code>ffp_prepare_async_l</code>、<code>read_thread</code>、<code>avformat_open_input</code>、<code>avformat_find_stream_info</code>、<code>stream_component_open</code>、<code>ffp_notify_msg1(ffp, FFP_MSG_PREPARED)</code>。</li>
+<li><strong>线程</strong>：<code>prepare</code> 在外部线程发起，<code>read_thread</code> 新建后台线程承担网络/探测/解码器初始化；<code>MEDIA_PREPARED</code> 经 <code>msg_queue</code> 回到平台层。</li>
+<li><strong>验证</strong>：在 <code>read_thread</code> 入口与 <code>ffp_notify_msg1(..., FFP_MSG_PREPARED)</code> 各打一条 <code>av_log</code>/自定义日志，量出"prepare 开始 → prepared"的分段耗时；再细分到 <code>open_input</code>/<code>find_stream_info</code>/<code>stream_component_open</code>。</li>
+<li><strong>坑</strong>：把 <code>MEDIA_PREPARED</code> 当作"首帧已出"——它只代表解码器与队列就绪，首帧还要经过 <code>avcodec_receive_frame</code> → <code>queue_picture</code> → <code>video_display</code>。</li>
+<li><strong>对照</strong>：ExoPlayer 的 <code>player.prepare()</code> 是投递 <code>MSG_PREPARE</code> 到内部线程，由 <code>ExoPlayerImplInternal</code> 建 <code>MediaPeriod</code> 并加载首个 chunk；二者都是"异步 + 消息化"，只是消息载体不同（msg_queue vs Handler）。</li>
+</ul>
+<h4 id="a-q07--avformat_open_input-内部">A-Q07 · <code>avformat_open_input</code> 内部</h4>
+<ul>
+<li><strong>定位</strong>：<code>libavformat/demux.c</code>（新版）/ <code>libavformat/utils.c</code>（旧版）中的 <code>avformat_open_input</code>；协议层 <code>libavformat/avio.c</code>、<code>libavformat/avio_internal.h</code>；具体 demuxer 如 <code>libavformat/mov.c</code>、<code>mpegts.c</code>、<code>hls.c</code>。</li>
+<li><strong>符号</strong>：<code>AVFormatContext</code>、<code>AVIOContext</code>、<code>AVInputFormat.read_probe</code> / <code>read_header</code>、<code>ffio_init_context</code>、<code>ffurl_open</code> 系列、<code>AVDictionary **options</code>。</li>
+<li><strong>流程要点</strong>：分配 <code>AVFormatContext</code> → 应用 <code>AVDictionary</code> options → 按 URL scheme 建 <code>AVIOContext</code> → 读探测缓冲（<code>probesize</code> 相关）→ 逐个 <code>read_probe</code> 打分 → 命中 demuxer 的 <code>read_header</code> → 填 <code>nb_streams</code>/<code>AVStream</code>。</li>
+<li><strong>验证</strong>：<code>ffmpeg -v trace -i &lt;url&gt; 2&gt;&amp;1 | grep -i "probe\|header\|format"</code>；自定义 IO 时断 <code>read_packet</code> 回调看数据从哪里来。</li>
+<li><strong>坑</strong>：<code>Invalid data found when processing input</code> 绝大多数是"协议层根本没读到数据"或"头部探测不匹配"，先查 HTTP 状态/Referer/重定向，再怀疑格式本身。</li>
+<li><strong>可注入点</strong>：<code>avio_alloc_context(read_cb, write_cb, seek_cb, opaque, ...)</code> 后赋给 <code>ic-&gt;pb</code>，即可接管全部 IO（缓存、解密、边下边播）；ijkplayer 的 <code>ijkio</code>/本地代理就走这一层。</li>
+</ul>
+<h4 id="a-q08--avformat_find_stream_info-为什么慢">A-Q08 · <code>avformat_find_stream_info</code> 为什么慢</h4>
+<ul>
+<li><strong>定位</strong>：<code>libavformat/demux.c</code> 的 <code>avformat_find_stream_info</code>（旧版在 <code>utils.c</code>）；内部会调 <code>read_frame_internal</code>、parser（<code>av_parser_parse2</code>）、必要时试解码（<code>avcodec_send_packet/receive_frame</code>）。</li>
+<li><strong>符号</strong>：<code>probesize</code>、<code>analyzeduration</code>、<code>max_analyze_duration</code>、<code>AVFMT_FLAG_NOBUFFER</code>、<code>AVStream.codecpar</code>、<code>AV_CODEC_ID_*</code>、ijkplayer 的 <code>ffp-&gt;find_stream_info</code> 开关。</li>
+<li><strong>耗时构成</strong>：网络 RTT（多读若干 KB~MB） + parser 扫描 + 试解码初始化；TS/裸流要读到关键帧拿到 SPS/PPS 才敢确定参数。</li>
+<li><strong>验证</strong>：<code>ffmpeg -v trace -i &lt;url&gt;</code> 观察探测阶段读包数；固定同一 URL 对比 <code>analyzeduration 0</code> 与默认值下的起播耗时（必须记录"是否出现参数错误"作为代价）。</li>
+<li><strong>坑</strong>：一刀切 <code>find_stream_info=0</code> 会让非标流（无 moov 头信息、TS 里参数后置）出现分辨率/音轨判断错误，正确做法是"按域名/封装白名单跳过"，而不是全局关闭。</li>
+<li><strong>量化口径</strong>：起播分段打点里这一项常占 50% 以上，因为它同时叠加"下载"与"解码"两类开销。</li>
+</ul>
+<h4 id="a-q09--avpacket-与-avframe">A-Q09 · <code>AVPacket</code> 与 <code>AVFrame</code></h4>
+<ul>
+<li><strong>定位</strong>：<code>libavcodec/packet.h</code>（<code>AVPacket</code>）、<code>libavutil/frame.h</code>（<code>AVFrame</code>）、<code>libavutil/pixfmt.h</code>（<code>AVPixelFormat</code>）、<code>libavutil/samplefmt.h</code>（<code>AVSampleFormat</code>）。</li>
+<li><strong>符号（Packet）</strong>：<code>buf</code>、<code>data</code>、<code>size</code>、<code>pts</code>、<code>dts</code>、<code>stream_index</code>、<code>flags</code>（<code>AV_PKT_FLAG_KEY</code>）、<code>duration</code>、<code>side_data</code>；<code>av_packet_ref</code> / <code>av_packet_unref</code> / <code>av_packet_move_ref</code> / <code>av_packet_alloc</code>。</li>
+<li><strong>符号（Frame）</strong>：<code>data[8]</code>、<code>linesize[8]</code>、<code>width/height</code>、<code>format</code>、<code>pts</code>、<code>pkt_dts</code>、<code>best_effort_timestamp</code>、<code>nb_samples</code>、<code>sample_rate</code>、<code>ch_layout</code>（或旧 <code>channels</code>）、<code>buf[]</code>、<code>opaque</code>。</li>
+<li><strong>线程/所有权</strong>：Packet 由 demux 线程产出、经 <code>av_packet_ref</code> 入队；Frame 由解码线程产出、经 <code>av_frame_ref</code> 或 <code>av_frame_move_ref</code> 交给渲染；引用计数决定谁负责 <code>unref</code>。</li>
+<li><strong>验证</strong>：打印 <code>linesize[0]</code> 与 <code>width</code>，在 1080p 硬解输出上常见 <code>linesize &gt; width</code>；用 <code>av_frame_get_buffer</code> 分配的帧与解码器内部帧要区分所有权。</li>
+<li><strong>坑</strong>：按 <code>width</code> 逐行拷贝 YUV（而不是按 <code>linesize</code>）会花屏/错位；忽略 <code>unref</code> 会造成引用计数内存泄漏，长时间播放内存单调上涨。</li>
+</ul>
+<h4 id="a-q10--exoplayer-extractor-体系">A-Q10 · ExoPlayer Extractor 体系</h4>
+<ul>
+<li><strong>定位</strong>：<code>libraries/extractor/src/main/java/androidx/media3/extractor/Extractor.java</code>；实现如 <code>mp4/Mp4Extractor.java</code>、<code>mp4/FragmentedMp4Extractor.java</code>、<code>ts/TsExtractor.java</code>、<code>flv/FlvExtractor.java</code>、<code>mkv/MatroskaExtractor.java</code>；选择逻辑在 <code>DefaultExtractorsFactory</code>。</li>
+<li><strong>符号</strong>：<code>Extractor.sniff(ExtractorInput)</code>、<code>init(ExtractorOutput)</code>、<code>read(ExtractorInput, PositionHolder)</code>、<code>seek(long, long)</code>；<code>ExtractorOutput.track(...)</code> → <code>TrackOutput.sampleData(...)</code> / <code>sampleMetadata(...)</code>。</li>
+<li><strong>线程</strong>：<code>read</code> 由 <code>ProgressiveMediaPeriod</code> 的 <code>Loader</code> 线程驱动，样本写入 <code>SampleQueue</code>，<code>Renderer</code> 在内部播放线程从 <code>SampleStream</code> 读。</li>
+<li><strong>验证</strong>：在 <code>DefaultExtractorsFactory.createExtractors()</code> 下断点看返回的数组顺序；自定义封装时实现 <code>sniff</code> 匹配魔数即可验证命中路径。</li>
+<li><strong>坑</strong>：<code>sniff</code> 只读少量字节且不能改变输入位置语义，写错会导致"格式识别成别的 Extractor"；<code>read</code> 返回 <code>RESULT_SEEK</code> 时要配合 <code>PositionHolder</code> 给新位置，否则死循环。</li>
+<li><strong>对照</strong>：FFmpeg 的 <code>AVInputFormat.read_probe</code> ≈ <code>sniff</code>，<code>read_packet</code> ≈ <code>read</code>；两套框架在"探测 → 拆轨 → 输出样本"上同构。</li>
+</ul>
+<h4 id="a-q11--mediacodec-同步模式循环">A-Q11 · MediaCodec 同步模式循环</h4>
+<ul>
+<li><strong>定位</strong>：应用侧循环（无框架源码）；Android 文档 <code>MediaCodec</code> 的 synchronous processing 段落；ijkplayer 侧对应 FFmpeg 的 mediacodec wrapper（<code>ijkpatches</code> 中）。</li>
+<li><strong>符号</strong>：<code>getInputBuffer(index)</code>、<code>queueInputBuffer(index, offset, size, presentationTimeUs, flags)</code>、<code>dequeueOutputBuffer(info, timeoutUs)</code>、<code>getOutputBuffer(index)</code>、<code>releaseOutputBuffer(index, render)</code> / <code>releaseOutputBuffer(index, renderTimestampNs)</code>。</li>
+<li><strong>线程</strong>：解码线程独立；<code>timeoutUs=0</code> 为轮询，非 0 为限时等待；Surface 模式下输出 buffer 通常为 null（数据直达 GraphicBuffer）。</li>
+<li><strong>验证</strong>：打 <code>inIdx/outIdx</code> 日志统计 <code>INFO_TRY_AGAIN_LATER</code> 占比；连续 -1 说明输入池被占满，需要反压上游 <code>PacketQueue</code>。</li>
+<li><strong>坑</strong>：输入与输出是两组独立索引池，<code>queue</code>/<code>release</code> 前不能复用；EOS 标志只能打在最后一个输入，之后继续 queue 会抛 <code>IllegalStateException</code>。</li>
+<li><strong>对照</strong>：iOS VideoToolbox 是"提交 + 异步回调"，MediaCodec 同步模式是"主动轮询"——这是两边播放器代码形态不同的根因。</li>
+</ul>
+<h4 id="a-q12--videotoolbox-硬解链路">A-Q12 · VideoToolbox 硬解链路</h4>
+<ul>
+<li><strong>定位</strong>：<code>VideoToolbox/VTDecompressionSession.h</code>、<code>CoreMedia/CMSampleBuffer.h</code>、<code>CoreMedia/CMFormatDescription.h</code>、<code>CoreVideo/CVPixelBuffer.h</code>；ijkplayer 的 videotoolbox 接入在 <code>ijkmedia/ijkplayer/ios/</code> 与 <code>ijkpatches</code> 的解码器补丁中。</li>
+<li><strong>符号</strong>：<code>CMVideoFormatDescriptionCreateFromH264ParameterSets</code> / <code>...HEVCParameterSets</code>、<code>VTDecompressionSessionCreate</code>、<code>VTDecompressionSessionDecodeFrame</code>、<code>CMBlockBufferCreateWithMemoryBlock</code> + <code>CMSampleTimingInfo</code> + <code>CMSampleBufferCreate</code>、<code>VTDecompressionOutputCallbackRecord</code>、<code>VTDecompressionSessionInvalidate</code>。</li>
+<li><strong>构造细节</strong>：从 Annex-B（起始码 <code>00 00 00 01</code>）转 AVCC（4 字节长度前缀）是喂入前的必备步骤；VPS/SPS/PPS 走 parameter sets 生成 <code>CMVideoFormatDescription</code>，不进普通 sample。</li>
+<li><strong>回调字段</strong>：<code>CVPixelBufferRef imageBuffer</code>、<code>OSStatus status</code>、<code>VTDecodeInfoFlags</code>（如 <code>kVTDecodeInfo_FrameDropped</code>）、<code>CMTime presentationTimeStamp</code>；错误码 <code>kVTVideoDecoderMalfunctionErr</code>、<code>kVTVideoDecoderNotAvailableNowErr</code> 要触发会话重建。</li>
+<li><strong>验证</strong>：<code>CVPixelBufferGetPixelFormatType</code> 打印输出格式（常见 <code>kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange</code>），再 <code>CVPixelBufferGetPlaneCount</code> 看是否双平面。</li>
+<li><strong>坑</strong>：主文示例里的 <code>CMSampleBufferCreateForDataBuffer</code> 属于示意写法；实际工程的稳定路径是 <code>CMBlockBuffer</code> + <code>CMSampleTimingInfo</code> + <code>CMSampleBufferCreate</code>/<code>CMSampleBufferCreateReady</code>，或由 <code>AVSampleBufferDisplayLayer</code> 直接吃 <code>CMSampleBuffer</code>。</li>
+</ul>
+<h4 id="a-q13--audiotrack-两种写模式">A-Q13 · AudioTrack 两种写模式</h4>
+<ul>
+<li><strong>定位</strong>：<code>android.media.AudioTrack</code>（Java）与 native <code>libaudioclient</code>/<code>AudioFlinger</code>；ExoPlayer 侧 <code>libraries/exoplayer/src/main/java/androidx/media3/exoplayer/audio/DefaultAudioSink.java</code>。</li>
+<li><strong>符号</strong>：<code>AudioTrack.getMinBufferSize(sampleRate, channelConfig, audioFormat)</code>、<code>MODE_STREAM</code> / <code>MODE_STATIC</code>、<code>write(byte[]/ByteBuffer, size, writeMode)</code>、<code>WRITE_BLOCKING</code> / <code>WRITE_NON_BLOCKING</code>、<code>play()</code>、<code>pause()</code>、<code>flush()</code>、<code>release()</code>、<code>setVolume()</code>、<code>getPlaybackHeadPosition()</code>、<code>getUnderrunCount()</code>（隐藏 API）。</li>
+<li><strong>线程</strong>：播放器有独立写线程；<code>WRITE_NON_BLOCKING</code> 返回实际写入量，上层据此调度，避免一次 write 拖死线程。</li>
+<li><strong>验证</strong>：<code>getPlaybackHeadPosition</code> 与写入总量对比，推算"已写未播"水位；<code>getUnderrunCount</code> 在部分机型可反射读取，用来量化爆音。</li>
+<li><strong>坑</strong>：<code>MODE_STATIC</code> 的 <code>write</code> 必须在 <code>play()</code> 之前完成一次性写入；<code>MODE_STREAM</code> 缓冲取 <code>getMinBufferSize()</code> 恰好值会频繁 underrun，一般取 2~4 倍。</li>
+<li><strong>对照</strong>：<code>DefaultAudioSink</code> 用 <code>WRITE_NON_BLOCKING</code> + 内部 <code>AudioTrackPositionTracker</code> 统一封装播放头与延迟估算，这正是"不裸用 AudioTrack"的理由。</li>
+</ul>
+<h4 id="a-q14--ijksdl-的-sdl_audiocallback-模型">A-Q14 · ijksdl 的 SDL_AudioCallback 模型</h4>
+<ul>
+<li><strong>定位</strong>：<code>ff_ffplay.c</code> 的 <code>sdl_audio_callback</code>；<code>ijkmedia/ijksdl/ijksdl_aout.c</code>（抽象接口）、<code>ijkmedia/ijksdl/android/</code>（<code>audiotrack</code>/<code>opensl</code> 实现）、<code>ijkmedia/ijksdl/ios/</code>（<code>audio_unit</code> 实现）。</li>
+<li><strong>符号</strong>：<code>SDL_AudioSpec</code>（<code>freq</code>/<code>channels</code>/<code>silence</code>/<code>samples</code>/<code>callback</code>）、<code>SDL_OpenAudio</code> / <code>SDL_OpenAudioDevice</code>、<code>SDL_AudioCallback</code>、<code>aout_open_audio</code> / <code>aout_pause_audio</code> / <code>aout_flush_audio</code> / <code>aout_set_volume</code>。</li>
+<li><strong>线程</strong>：回调运行在系统实时音频线程（Android 侧由 ijksdl 的写线程整形，iOS 侧是 RemoteIO render 线程），是整条管线的节拍源。</li>
+<li><strong>验证</strong>：在 <code>sdl_audio_callback</code> 里打印"取到/未取到"次数，即可直接观测 underrun；配合 <code>sampleq</code> 水位日志定位是解码慢还是回调太急。</li>
+<li><strong>坑</strong>：回调里做重采样、日志 IO、锁等待都会导致实时线程违约；重采样应在解码线程用 <code>swr_convert</code> 提前完成。</li>
+<li><strong>pull → push 整形</strong>：SDL 是"系统来拉"，AudioTrack 是"应用去推"，Android 实现里有一层线程把两者转换——这是理解 ijksdl 音频层最关键的源码细节。</li>
+</ul>
+<h4 id="a-q15--audiounitremoteio播放-pcm">A-Q15 · AudioUnit（RemoteIO）播放 PCM</h4>
+<ul>
+<li><strong>定位</strong>：<code>AudioToolbox/AudioUnit.h</code>、<code>AudioUnit/AUComponent.h</code>、<code>AVFoundation/AVAudioSession.h</code>、<code>CoreAudioTypes/CoreAudioBaseTypes.h</code>。</li>
+<li><strong>符号</strong>：<code>AudioComponentFindNext</code> + <code>AudioComponentDescription</code>（<code>kAudioUnitType_Output</code>/<code>kAudioUnitSubType_RemoteIO</code>）、<code>AudioComponentInstanceNew</code>、<code>AudioUnitSetProperty</code>（<code>kAudioUnitProperty_StreamFormat</code>、<code>kAudioUnitProperty_SetRenderCallback</code>）、<code>AURenderCallbackStruct</code>、<code>AudioUnitInitialize</code>、<code>AudioOutputUnitStart/Stop</code>、<code>AudioUnitUninitialize</code>、<code>AudioComponentInstanceDispose</code>。</li>
+<li><strong>回调签名</strong>：<code>OSStatus (*)(void *inRefCon, AudioUnitRenderActionFlags *ioActionFlags, const AudioTimeStamp *inTimeStamp, UInt32 inBusNumber, UInt32 inNumberFrames, AudioBufferList *ioData)</code>；按 <code>inNumberFrames × channels × sizeof(Float32)</code> 填 <code>ioData-&gt;mBuffers[0].mData</code>。</li>
+<li><strong>线程</strong>：实时音频线程；<code>AVAudioSession</code> 的 <code>setPreferredIOBufferDuration</code> 决定 <code>inNumberFrames</code> 的典型大小（如 512/1024 帧），蓝牙路由下会变。</li>
+<li><strong>验证</strong>：打印每次回调的 <code>inNumberFrames</code>，插拔耳机/切换蓝牙观察其变化；环形缓冲的读写指针差值即水位。</li>
+<li><strong>坑</strong>：格式协商失败常见原因是 <code>AudioStreamBasicDescription</code> 的 <code>mFormatFlags</code>（Float32/NonInterleaved）与回调填充方式不一致，表现为纯噪声或无声。</li>
+</ul>
+<h4 id="a-q16--android-音频输出-api-选择">A-Q16 · Android 音频输出 API 选择</h4>
+<ul>
+<li><strong>定位</strong>：<code>AudioTrack</code>（Java/NDK）、<code>OpenSL ES</code>（<code>SLES/OpenSLES.h</code>、<code>SLAndroidSimpleBufferQueueItf</code>）、<code>AAudio</code>（<code>aaudio/AAudio.h</code>，8.0+）、<code>SoundPool</code>/<code>MediaPlayer</code>（高层）。</li>
+<li><strong>符号</strong>：<code>AAudioStreamBuilder_setPerformanceMode(AAUDIO_PERFORMANCE_MODE_LOW_LATENCY)</code>、<code>AAudioStreamBuilder_setDataCallback</code>、<code>AAudioStream_getFramesPerBurst</code>、<code>AAudioStream_getXRunCount</code>、<code>AAudioStream_getTimestamp</code>、<code>AAudioStream_requestStart</code>、<code>AAudioStream_close</code>。</li>
+<li><strong>线程</strong>：AAudio/OpenSL 用数据回调（实时线程），AudioTrack 用应用写线程；回调模型天然把"缺数据"暴露成 xrun/underrun 计数。</li>
+<li><strong>验证</strong>：同一段 PCM 分别走 AudioTrack 与 AAudio，测 <code>getXRunCount</code> 与端到端延迟；<code>AAudioStream_isMMAPUsed</code>（视 API 版本）判断 MMAP 是否生效。</li>
+<li><strong>坑</strong>：AAudio MMAP 需要设备支持，不支持会静默退化到传统通路；以为"用了 AAudio 就一定低延迟"是常见误判。</li>
+<li><strong>抽象价值</strong>：ExoPlayer 的 <code>AudioSink</code> 接口让 <code>DefaultAudioSink</code>（AudioTrack）与 <code>AAudioSink</code> 可替换，Renderer 层零改动——这是读源码时理解音频模块的主轴。</li>
+</ul>
+<h4 id="a-q17--音画同步基础audio-master">A-Q17 · 音画同步基础（audio master）</h4>
+<ul>
+<li><strong>定位</strong>：<code>ff_ffplay.c</code> 的 <code>get_master_sync_type</code>、<code>get_master_clock</code>、<code>video_refresh</code>、<code>compute_target_delay</code>、<code>synchronize_video</code>；时钟结构在 <code>ff_ffplay_def.h</code> 的 <code>Clock</code>。</li>
+<li><strong>符号</strong>：<code>Clock.pts</code>、<code>pts_drift</code>、<code>last_updated</code>、<code>serial</code>、<code>paused</code>；<code>set_clock_at</code> / <code>set_clock</code> / <code>get_clock</code>；<code>AV_SYNC_AUDIO_MASTER</code> / <code>AV_SYNC_VIDEO_MASTER</code> / <code>AV_SYNC_EXTERNAL_CLOCK</code>。</li>
+<li><strong>线程</strong>：音频时钟在音频回调里更新（<code>audio_clock</code>），视频在刷新/事件循环线程读取；时钟是跨线程共享读写的少数几个结构之一。</li>
+<li><strong>公式直觉</strong>：<code>clock = pts + (now - last_updated)</code>（pts_drift 形式），<code>diff = vp-&gt;pts - get_master_clock()</code>；<code>diff &lt; -threshold</code> 丢帧，<code>diff &gt; threshold</code> 延长本帧显示时长。</li>
+<li><strong>验证</strong>：加日志打印 <code>diff</code>/<code>delay</code>/丢帧决策，用 <code>ffmpeg -f lavfi -i testsrc</code> 生成固定帧率源观察收敛过程。</li>
+<li><strong>坑</strong>：无音轨时主时钟退化为 video/external（系统时间），此时仍按 audio master 的口径解释现象会完全跑偏。</li>
+</ul>
+<h4 id="a-q18--skvideonode-与自绘通路">A-Q18 · SKVideoNode 与自绘通路</h4>
+<ul>
+<li><strong>定位</strong>：<code>SpriteKit/SKVideoNode.h</code>、<code>AVFoundation/AVPlayer.h</code>、<code>AVFoundation/AVPlayerItemOutput.h</code>、<code>QuartzCore/AVSampleBufferDisplayLayer.h</code>；Metal 侧 <code>CoreVideo/CVMetalTextureCache.h</code>。</li>
+<li><strong>符号</strong>：<code>SKVideoNode(avPlayer:)</code>、<code>SKVideoNode(url:)</code>、<code>play()</code>/<code>pause()</code>、<code>SKShader</code>/<code>SKUniform</code>；<code>AVPlayerItemVideoOutput</code>（<code>hasNewPixelBufferForItemTime:</code>、<code>copyPixelBufferForItemTime:itemTimeForDisplay:</code>）；<code>AVSampleBufferDisplayLayer</code>（<code>enqueueSampleBuffer:</code>、<code>requestMediaDataWhenReadyOnQueue:usingBlock:</code>、<code>readyForMoreMediaData</code>、<code>flush</code>、<code>controlTimebase</code>）。</li>
+<li><strong>线程</strong>：<code>AVPlayerItemVideoOutput</code> 取帧应在自己的渲染节拍线程；<code>requestMediaDataWhenReady</code> 的 block 在指定队列执行，需自己保证顺序。</li>
+<li><strong>验证</strong>：用 <code>CVPixelBufferGetPixelFormatType</code> 打印每次取到的像素格式；把 <code>CADisplayLink</code> 时间戳换成 itemTime 观察是否重复取同一帧。</li>
+<li><strong>坑</strong>：逐帧把 <code>CVPixelBuffer</code> 转 <code>CGImage</code> 再生成 <code>SKTexture</code> 是 CPU 密集路径，1080p 下极易掉帧；自绘应走 <code>CVMetalTextureCache</code> 零拷贝。</li>
+<li><strong>结论</strong>：<code>SKVideoNode(avPlayer:)</code> 是"系统托管"，<code>AVSampleBufferDisplayLayer</code>/<code>VideoOutput</code> + 自定义纹理是"自控帧"；自研播放器要的是后者。</li>
+</ul>
+<h4 id="a-q19--surfacetexture--oes-纹理">A-Q19 · SurfaceTexture → OES 纹理</h4>
+<ul>
+<li><strong>定位</strong>：<code>android.graphics.SurfaceTexture</code>、<code>android.opengl.GLES11Ext</code>（<code>GL_TEXTURE_EXTERNAL_OES</code>）、<code>android.view.Surface</code> / <code>TextureView</code> / <code>SurfaceView</code>；Native 侧 <code>EGLSurface</code>/<code>BufferQueue</code>/<code>SurfaceFlinger</code>。</li>
+<li><strong>符号</strong>：<code>SurfaceTexture.setOnFrameAvailableListener</code>、<code>updateTexImage()</code>、<code>getTransformMatrix(float[16])</code>、<code>getTimestamp()</code>、<code>GL_TEXTURE_EXTERNAL_OES</code>、<code>glBindTexture</code>/<code>glTexParameteri</code>、片元着色器 <code>#extension GL_OES_EGL_image_external : require</code> 与 <code>samplerExternalOES</code>。</li>
+<li><strong>线程</strong>：<code>updateTexImage</code> 必须在创建/绑定该纹理的 GL 上下文所在线程调用；<code>onFrameAvailable</code> 只是通知，不能在其中直接做 GL 调用。</li>
+<li><strong>验证</strong>：打印 <code>getTimestamp()</code> 与 MediaCodec 输出的 <code>presentationTimeUs</code> 对比，可判断渲染是否按 PTS 上屏。</li>
+<li><strong>坑</strong>：忘记变换矩阵会把画面上下颠倒；把 OES 当普通 <code>GL_TEXTURE_2D</code> 采样会黑屏；一个 <code>SurfaceTexture</code> 只绑定一个纹理名，多纹理需多个实例。</li>
+<li><strong>零拷贝本质</strong>：生产者（解码器/相机）直写 GraphicBuffer，消费者以 OES 纹理采样，绕开"GPU→CPU→GPU"。</li>
+</ul>
+<h4 id="a-q20--ijkplayer-视频渲染线程">A-Q20 · ijkplayer 视频渲染线程</h4>
+<ul>
+<li><strong>定位</strong>：<code>ff_ffplay.c</code> 的 <code>video_thread</code>、<code>queue_picture</code>、<code>refresh_loop_wait_event</code>、<code>video_refresh</code>、<code>video_display</code>；平台输出 <code>ijkmedia/ijksdl/ijksdl_vout*</code> 与 GL renderer（<code>ijksdl/gles2/</code> 下的 renderer 实现）。</li>
+<li><strong>符号</strong>：<code>FrameQueue</code>（<code>pictq</code>）、<code>frame_queue_peek</code> / <code>peek_readable</code> / <code>peek_writable</code> / <code>push</code> / <code>next</code>、<code>frame_timer</code>、<code>vp_duration</code>、<code>SDL_VoutDisplayYUVOverlay</code>。</li>
+<li><strong>线程</strong>：<code>video_thread</code> 解码并推 <code>pictq</code>；<code>refresh_loop_wait_event</code>（事件循环线程）按主时钟取帧并触发显示；两线程通过小容量 <code>pictq</code> 形成反压。</li>
+<li><strong>验证</strong>：打印 <code>pictq</code> 的 <code>size</code>/<code>rindex</code>/<code>windex</code>，解码快于显示时能看到队列打满、<code>frame_queue_peek_writable</code> 阻塞。</li>
+<li><strong>坑</strong>：把"丢帧"只理解成显示层逻辑——<code>video_refresh</code> 丢的是"还没显示的帧"，解码层还有 <code>skip_frame</code> 级别的丢法，两者作用点不同。</li>
+<li><strong>改造点</strong>：滤镜注入选 <code>queue_picture</code> 之前（逐帧处理）或 <code>video_display</code> 替换（纹理上传），不要动线程与队列结构。</li>
+</ul>
+<h4 id="a-q21--cvpixelbuffer--metalgl-纹理">A-Q21 · CVPixelBuffer → Metal/GL 纹理</h4>
+<ul>
+<li><strong>定位</strong>：<code>CoreVideo/CVMetalTextureCache.h</code>、<code>CoreVideo/CVOpenGLESTextureCache.h</code>、<code>CoreVideo/CVPixelBufferPool.h</code>、<code>Metal/MTLTexture.h</code>、<code>OpenGLES/ES2/gl.h</code>；IOSurface 相关 <code>IOSurface/IOSurface.h</code>。</li>
+<li><strong>符号</strong>：<code>CVMetalTextureCacheCreate</code>、<code>CVMetalTextureCacheCreateTextureFromImage</code>、<code>CVMetalTextureGetTexture</code>、<code>CVOpenGLESTextureCacheCreateTextureFromImage</code>、<code>CVOpenGLESTextureGetName</code>、<code>CVPixelBufferLockBaseAddress(kCVPixelBufferLock_ReadOnly)</code>、<code>CVPixelBufferGetBaseAddressOfPlane</code>、<code>CVPixelBufferGetBytesPerRowOfPlane</code>、<code>CVPixelBufferPoolCreatePixelBuffer</code>。</li>
+<li><strong>线程</strong>：纹理缓存与纹理对象必须在使用它们的渲染线程/设备上创建；<code>CVPixelBuffer</code> 的生命周期靠 <code>CVPixelBufferLock/Unlock</code> 与引用持有，缓存对象要及时 <code>Flush</code>（<code>CVMetalTextureCacheFlush</code>）。</li>
+<li><strong>验证</strong>：对比"每帧 <code>CVMetalTextureCacheCreateTextureFromImage</code> + 池化复用"与"每帧 <code>glTexImage2D</code> 走 CPU 上传"的 GPU 帧耗时与内存峰值。</li>
+<li><strong>坑</strong>：非对齐宽高、<code>kCVPixelFormatType_32BGRA</code> 与 BiPlanar 混用、未区分 VideoRange/FullRange，都会造成偏色或强制 CPU 回退。</li>
+<li><strong>零拷贝前提</strong>：<code>CVPixelBuffer</code> 由 IOSurface 支撑且未被 <code>LockBaseAddress</code> 落地到 CPU；一旦读取基地址，就退化为 CPU 路径。</li>
+</ul>
+<h4 id="a-q22--yuv--rgb-shader">A-Q22 · YUV → RGB shader</h4>
+<ul>
+<li><strong>定位</strong>：ijkplayer 的 GL renderer（<code>renderer_yuv420p.c</code>、<code>renderer_nv12.c</code> 等，按像素格式一个实现）、<code>libswscale</code>（CPU 侧 <code>sws_scale</code>）、<code>libyuv</code>（CPU 侧转换）、<code>libavutil/pixfmt.h</code>（<code>AV_PIX_FMT_YUV420P</code>/<code>NV12</code>/<code>YUV420SP</code>）。</li>
+<li><strong>符号</strong>：<code>glUniform1i</code>（纹理单元）、<code>glVertexAttribPointer</code>（顶点/纹理坐标）、<code>sampler2D</code>；NV12 下 Y 取 <code>.r</code>、UV 取 <code>.rg</code>。</li>
+<li>
+<p><strong>limited range（BT.601）常用系数</strong>（归一化后）：<br>
+<code>y = 1.164 * (Y - 0.0625)
+  R = y + 1.596 * (V - 0.5)
+  G = y - 0.391 * (U - 0.5) - 0.813 * (V - 0.5)
+  B = y + 2.018 * (U - 0.5)</code><br>
+  BT.709 对应约 <code>1.793 / -0.213 / -0.533 / 2.112</code>，BT.2020 对应约 <code>1.678 / -0.187 / -0.650 / 2.123</code>。</p>
+</li>
+<li>
+<p><strong>线程/状态</strong>：shader 编译与纹理单元绑定都在 GL 线程；切换像素格式要换 renderer/program，不能在片元里用 if 硬扛所有格式。</p>
+</li>
+<li><strong>验证</strong>：用纯红/纯蓝测试图（bars 图）对比输出；<code>AVFrame.color_range</code> / <code>color_primaries</code> / <code>color_trc</code> / <code>colorspace</code> 与所选矩阵逐项核对。</li>
+<li><strong>坑</strong>：发灰多半是 limited 数据按 full 解释（或反之）；偏色多半是 601/709 用错；绿边/错位多半是 <code>linesize</code> 与 stride 处理错。</li>
+</ul>
+<h4 id="a-q23--ijkplayer-状态机与消息">A-Q23 · ijkplayer 状态机与消息</h4>
+<ul>
+<li><strong>定位</strong>：<code>ijkmedia/ijkplayer/ff_ffplay_def.h</code>（<code>MPSTATE</code> 枚举）、<code>ff_ffmsg.h</code>（<code>FFP_MSG_*</code>/<code>FFP_REQ_*</code>）、<code>ff_ffplay.c</code>（<code>ffp_notify_msg1/2/3</code>）、<code>ijkplayer.c</code>（<code>ijkmp_get_msg</code>）、iOS/Java 层的消息泵。</li>
+<li><strong>符号</strong>：<code>MP_STATE_IDLE / INITIALIZED / ASYNC_PREPARING / PREPARED / STARTED / PAUSED / COMPLETED / STOPPED / ERROR / END</code>；<code>FFP_MSG_PREPARED</code>、<code>FFP_MSG_COMPLETED</code>、<code>FFP_MSG_SEEK_COMPLETE</code>、<code>FFP_MSG_BUFFERING_START/END</code>、<code>FFP_MSG_ERROR</code>、<code>FFP_REQ_SEEK/PAUSE/START</code>。</li>
+<li><strong>线程</strong>：<code>ffp_notify_msg</code> 由内部任意线程投递到 <code>msg_queue</code>（互斥锁 + 条件变量），平台层单线程/主线程 <code>ijkmp_get_msg</code> 取出并转成 Notification/Event。</li>
+<li><strong>验证</strong>：在 <code>ffp_notify_msg1</code> 打日志并打印 <code>msg</code>、<code>arg1</code>、<code>arg2</code>、线程 id，即可还原事件产生与分发的时差。</li>
+<li><strong>坑</strong>：<code>MEDIA_BUFFERING_UPDATE</code> 属于高频消息，逐条做 UI 刷新/日志 IO 会反压读线程；源码里对这类消息要节流。</li>
+<li><strong>设计价值</strong>：状态机对外只暴露"有序状态 + 事件流"，内部多线程的竞态被队列吸收——这也是自研播放器最值得抄的一段结构。</li>
+</ul>
+<h4 id="a-q24--exoplayer-播放状态常量">A-Q24 · ExoPlayer 播放状态常量</h4>
+<ul>
+<li><strong>定位</strong>：<code>libraries/common/src/main/java/androidx/media3/common/Player.java</code>（<code>STATE_IDLE/BUFFERING/READY/ENDED</code> 与 <code>playWhenReady</code>）、<code>ExoPlayerImplInternal</code>（<code>PlaybackInfo</code>）。</li>
+<li><strong>符号</strong>：<code>Player.Listener.onPlaybackStateChanged</code>、<code>onPlayWhenReadyChanged</code>、<code>onIsPlayingChanged</code>、<code>onPlayerError</code>、<code>Player.getPlaybackState()</code>、<code>Player.getPlayWhenReady()</code>。</li>
+<li><strong>线程</strong>：状态由内部线程计算，<code>PlaybackInfo</code> 以不可变快照形式回传应用线程；监听器回调默认在创建 player 的 Looper 上执行（<code>setLooper</code>/<code>ApplicationLooper</code>）。</li>
+<li><strong>验证</strong>：监听三个回调并打印时间戳，验证"点暂停只改 playWhenReady、playbackState 仍 READY"；再断网观察 <code>READY → BUFFERING → READY</code>。</li>
+<li><strong>坑</strong>：用 <code>getPlaybackState()==STATE_READY</code> 判断"正在播"是错的，必须 <code>playWhenReady &amp;&amp; READY &amp;&amp; !isPlaying 异常</code> 综合判断（或直接用 <code>isPlaying()</code>）。</li>
+<li><strong>对照</strong>：<code>STATE_READY ≈ AVPlayerItem.readyToPlay ≈ ijk MEDIA_PREPARED</code>，但三者"首帧是否可见"的语义边界并不完全一致。</li>
+</ul>
+<h4 id="a-q25--avplayeritemstatus-与监听">A-Q25 · AVPlayerItem.status 与监听</h4>
+<ul>
+<li><strong>定位</strong>：<code>AVFoundation/AVPlayerItem.h</code>、<code>AVPlayer.h</code>；KVO 相关键路径字符串常量（部分以 <code>NSStringFromSelector</code> 形式使用）。</li>
+<li><strong>符号</strong>：<code>AVPlayerItemStatusUnknown / ReadyToPlay / Failed</code>、<code>AVPlayerItem.error</code>、<code>loadedTimeRanges</code>、<code>playbackBufferEmpty</code>、<code>playbackBufferFull</code>、<code>playbackLikelyToKeepUp</code>、<code>AVPlayerTimeControlStatus</code>（<code>paused / waitingToPlayAtSpecifiedRate / playing</code>）、<code>AVPlayerItemPlaybackStalledNotification</code>、<code>AVPlayerItemDidPlayToEndTimeNotification</code>。</li>
+<li><strong>线程</strong>：KVO 回调线程由系统决定，必须显式 dispatch 到主线程；<code>addObserver</code> 与 <code>removeObserver</code> 必须严格配对（iOS 11+ 的 <code>NSKeyValueObservation</code> 可自动失效）。</li>
+<li><strong>验证</strong>：配合 Network Link Conditioner 弱网，观察 <code>timeControlStatus</code> 变成 <code>waitingToPlayAtSpecifiedRate</code> 与 <code>playbackBufferEmpty</code> 的先后顺序。</li>
+<li><strong>坑</strong>：<code>AVPlayerItem</code> 被替换（切集/换源）时旧 item 的 observer 未移除会崩；<code>status == failed</code> 时 <code>error</code> 才有效，别在 unknown 阶段读。</li>
+<li><strong>可控边界</strong>：缓冲水位不可配（对比 ExoPlayer <code>DefaultLoadControl</code>），需要控制就得换 <code>AVSampleBufferDisplayLayer</code> 自建管线。</li>
+</ul>
+<h4 id="a-q26--播放器-release-顺序">A-Q26 · 播放器 release 顺序</h4>
+<ul>
+<li><strong>定位</strong>：<code>ijkplayer.c</code> 的 <code>ijkmp_shutdown</code> / <code>ijkmp_dec_ref</code>；<code>ff_ffplay.c</code> 的 <code>stream_component_close</code>、<code>packet_queue_abort</code>、<code>frame_queue_destory</code>（ffplay 原拼写）、<code>read_thread</code> 退出逻辑；iOS 侧 <code>IJKFFMoviePlayerController.shutdown</code>。</li>
+<li><strong>符号</strong>：<code>abort_request</code>、<code>SDL_WaitThread</code>、<code>SDL_CloseAudio</code>/<code>aout_close</code>、<code>avcodec_free_context</code>、<code>avformat_close_input</code>、<code>ijkmp_destroy</code>、<code>msg_queue</code> 收尾。</li>
+<li><strong>线程</strong>：外部线程置退出标志并唤醒条件变量 → read/decode/render 线程 orderly 退出 → 外部线程再释放资源。</li>
+<li><strong>验证</strong>：在 <code>shutdown</code> 前后打印各线程 id 与资源指针，用 Address Sanitizer / <code>malloc</code> 钩子检测 use-after-free；连续 100 次 create/play/shutdown 看 native 内存是否回落。</li>
+<li><strong>坑</strong>：直接把播放器对象置空（Java/OC 引用释放）而 native 线程仍持有 <code>FFPlayer*</code> → 典型 native crash；<code>release</code> 与 <code>shutdown</code> 顺序颠倒也会 double free。</li>
+<li><strong>对照</strong>：ExoPlayer 的 <code>stop()</code>（保留实例可重用）与 <code>release()</code>（释放 Renderer/codec/线程）也是"先停后放"的同一原则。</li>
+</ul>
+<h4 id="a-q27--编译-ijkplayer">A-Q27 · 编译 ijkplayer</h4>
+<ul>
+<li><strong>定位</strong>：仓库根 <code>init-ios.sh</code> / <code>init-android.sh</code>；<code>config/module-lite.sh</code>、<code>module-default.sh</code>；iOS 侧 <code>ios/compile-ffmpeg.sh</code>、<code>ios/compile-openssl.sh</code>、<code>ios/IJKMediaDemo</code>；Android 侧 <code>android/contrib/compile-ffmpeg.sh</code>、<code>android/compile-ijk.sh</code>；补丁目录 <code>ijkpatches/</code>。</li>
+<li>
+<p><strong>符号/命令</strong>：<br>
+<code>bash
+  ./init-ios.sh                      # 拉 FFmpeg + 打补丁
+  cd ios &amp;&amp; ./compile-ffmpeg.sh clean &amp;&amp; ./compile-ffmpeg.sh all
+  # Android：
+  ./init-android.sh
+  cd android/contrib &amp;&amp; ./compile-ffmpeg.sh clean &amp;&amp; ./compile-ffmpeg.sh all
+  cd .. &amp;&amp; ./compile-ijk.sh all</code></p>
+</li>
+<li>
+<p><strong>裁剪机制</strong>：<code>module-lite.sh</code> 通过 <code>export COMMON_FF_CFG_FLAGS</code> 控制 configure 开关（启用/禁用 demuxer、decoder、protocol），产物体积差异主要来自这里。</p>
+</li>
+<li><strong>验证</strong>：<code>nm -gU &lt;lib&gt;.a | grep avformat_open_input</code> 确认符号存在；<code>lipo -info</code> 看架构切片；<code>./compile-ffmpeg.sh</code> 日志里搜 <code>ERROR: xxx not found</code> 定位依赖缺件。</li>
+<li><strong>坑</strong>：NDK 版本与脚本预期不匹配是编译失败首因；iOS 侧还要处理 bitcode/最低系统版本与签名设置。</li>
+<li><strong>为什么要补丁</strong>：硬解接入需要 FFmpeg 在解码环节回调平台 API，这改的是解码器行为，configure 开关只能"选装已有模块"，无法凭空生成 wrapper。</li>
+</ul>
+<h4 id="a-q28--option-体系">A-Q28 · option 体系</h4>
+<ul>
+<li><strong>定位</strong>：<code>ijkmedia/ijkplayer/ff_ffplay_options.h</code>（<code>FFOption</code> 表）、<code>ijkplayer.c</code>（<code>ijkmp_set_option</code> / <code>ffp_set_option</code>）、平台层 <code>IJKFFOptions</code>（iOS）/<code>IjkMediaPlayer.setOption</code>（Android）。</li>
+<li><strong>符号</strong>：<code>ffp_set_option_int</code> / <code>ffp_set_option</code>；<code>format_opts</code>、<code>codec_opts</code>、<code>sws_dict</code>、<code>player_opts</code>（<code>AVDictionary</code> 分类）；<code>av_opt_set_defaults</code> / <code>av_opt_set</code> 反射机制。</li>
+<li><strong>传递链</strong>：<code>setOption(category, name, value)</code> → <code>ijkmp_set_option</code> → <code>ffp_set_option</code> → 按 category 写入对应 <code>AVDictionary</code> → <code>avformat_open_input</code> / <code>avcodec_open2</code> 时生效；另一类直接写 <code>FFPlayer</code> 字段（如 <code>framedrop</code>、<code>packet-buffering</code>、<code>start-on-prepared</code>、<code>max-buffer-size</code>、<code>min-frames</code>、<code>find_stream_info</code>）。</li>
+<li><strong>验证</strong>：<code>av_log</code> 打开 debug 后看 option 是否被消费；对 FFmpeg 层 option 用 <code>ffmpeg -h demuxer=xxx</code> / <code>ffmpeg -h decoder=xxx</code> 查真实名字与取值域。</li>
+<li><strong>坑</strong>：字符串 key 拼错会被静默忽略（AVOption 反射找不到就跳过），"设了没生效"必须先确认日志；category 填错（把 player option 填进 format 类）同样无效。</li>
+<li><strong>入门组合</strong>：<code>probesize</code> / <code>analyzeduration</code>（起播）、<code>packet-buffering</code> / <code>max-buffer-size</code>（缓冲水位）、<code>framedrop</code>（追帧）、<code>mediacodec</code> / <code>videotoolbox</code>（硬解开关）。</li>
+</ul>
+<h4 id="a-q29--源码阅读路径">A-Q29 · 源码阅读路径</h4>
+<ul>
+<li><strong>定位</strong>：ijkplayer <code>ff_ffplay.c</code> 与 ffplay（<code>fftools/ffplay.c</code>）、FFmpeg <code>doc/examples/</code>；ExoPlayer <code>ExoPlayerImplInternal.java</code> 与 <code>MediaCodecRenderer.java</code>。</li>
+<li><strong>推荐主线</strong>：<code>prepareToPlay → ijkmp_prepare_async → read_thread → av_read_frame → packet_queue_put → decoder_decode_frame → queue_picture → video_refresh → video_display</code>；音频支路 <code>sdl_audio_callback → sampleq → audio_clock</code>。</li>
+<li><strong>工具</strong>：<code>grep -n</code> 找符号、<code>lldb breakpoint set -n av_read_frame</code> / <code>breakpoint set -n video_refresh</code> 看调用栈、<code>ffmpeg -v trace</code> 看格式层日志、<code>ffprobe -show_packets/-show_frames</code> 看时间戳、<code>Perfetto/systrace</code> 看线程时序。</li>
+<li><strong>先图后码</strong>：先画出 3 线程（read/decode/render）+ 音频回调 + 3 组 PacketQueue/FrameQueue，再读任何函数都能回答"它属于谁、何时被调"。</li>
+<li><strong>改一处验证一处</strong>：改 <code>framedrop</code> 观察丢帧日志、改 <code>probesize</code> 观察起播耗时、加一条 <code>ffp_notify_msg</code> 观察消息泵——验证过的理解才记得住。</li>
+<li><strong>对照学习</strong>：ijkplayer ↔ ffplay 同源；FFmpeg 官方 <code>demuxing_decoding.c</code> 是解码循环的权威参考；ExoPlayer 的 <code>PlaybackInfo</code> 快照是"内部多线程、外部单线程"的另一范式。</li>
+</ul>
+<h4 id="a-q30--自定义事件回调">A-Q30 · 自定义事件回调</h4>
+<ul>
+<li><strong>定位</strong>：<code>ff_ffmsg.h</code>（消息枚举）、<code>ff_ffplay.c</code>（<code>ffp_notify_msg*</code> 调用点）、<code>ijkplayer.c</code>（<code>ijkmp_get_msg</code>）、iOS <code>IJKFFMoviePlayerController.m</code>（事件泵转 <code>NSNotification</code>）、Android <code>IjkMediaPlayer.java</code> 的 <code>EventHandler</code> + JNI <code>postEventFromNative</code>。</li>
+<li><strong>符号</strong>：<code>FFP_MSG_*</code> 自定义常量、<code>ffp_notify_msg2(ffp, msg, arg1, arg2)</code>、<code>message_queue_put</code> / <code>ijkmp_get_msg</code>、<code>postEventFromNative</code>、<code>IjkMediaPlayer.OnNativeInvokeListener</code>（扩展钩子）。</li>
+<li><strong>线程</strong>：产生在内部线程（如解码/渲染线程），分发在平台事件泵线程；高频事件必须在产生侧节流。</li>
+<li><strong>验证</strong>：先加一条低频事件（"首个关键帧已渲染"），在业务层订阅并打印时间戳，确认跨线程顺序与主线程投递正确，再逐步提高频率。</li>
+<li><strong>坑</strong>：在解码线程直接调用外部回调，回调里做耗时操作会反压内部线程；消息结构里带指针（<code>void*</code>）跨队列传递必须明确所有权，否则野指针。</li>
+<li><strong>升级友好</strong>：自定义代码集中在一个文件 + 一个 patch commit，FFmpeg/ijkplayer 升级时 diff 面可控、可重放、可二分定位。</li>
+</ul>
+<blockquote>
+<p>附录 A 结束。下面用附录 B 把散落的符号串成"模块地图"，再用附录 C 做速查与动手实验。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-b--源码地图专题b1--b6"></a>附录 B · 源码地图专题（B.1 ~ B.6）</h2>
+<div class="md"><blockquote>
+<p>附录 A 是"逐题定位"，附录 B 是"把符号串成地图"。六个专题分别覆盖：线程与队列、函数索引、装配链、结构体字段、平台 API 对照、像素与渲染。读懂这六张图，再回头看主文 30 题，所有答案都有源码落点。</p>
+</blockquote></div>
+<details class="q" id="b1-ijkplayer-线程与队列全景"><summary><span class="qt">B.1 ijkplayer 线程与队列全景</span><span class="chev"></span></summary><div class="qb md"><pre><code>[外部/UI 线程]
+  prepareToPlay ─▶ ijkmp_prepare_async ─▶ ffp_prepare_async_l
+                                             │ 创建
+                                             ▼
+[read_thread]  avformat_open_input → avformat_find_stream_info → stream_component_open
+      │  av_read_frame(&amp;pkt) 打上 serial
+      ├──────────────▶ PacketQueue videoq     ─▶ [video_thread]    ─▶ FrameQueue pictq   ─┐
+      ├──────────────▶ PacketQueue audioq     ─▶ [audio_thread]    ─▶ FrameQueue sampleq ─┤
+      └──────────────▶ PacketQueue subtitleq  ─▶ [subtitle_thread] ─▶ FrameQueue subpq   ─┤
+                                                                                        │
+[音频实时线程] SDL_AudioCallback ◀──────── 取 sampleq ───────────────────────────────────┤
+      └── 更新 audio_clock（主时钟）                                                     │
+                                                                                        ▼
+[事件循环线程] refresh_loop_wait_event → video_refresh → compute_target_delay → video_display
+                                                                              └▶ SDL_Vout / GL
+[消息出口] 任意内部线程 ─▶ ffp_notify_msg ─▶ msg_queue ─▶ ijkmp_get_msg ─▶ Notification/Event
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>定义处</th>
+<th>容量直觉</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Packet<wbr>Queue</code> ×3</td>
+<td><code>ff_<wbr>ffplay_<wbr>def.<wbr>h</code></td>
+<td>按字节/帧数水位（<code>max_<wbr>buffer_<wbr>size</code>、<code>min_<wbr>frames</code>）</td>
+<td>存压缩数据，反压 read_thread</td>
+</tr>
+<tr>
+<td><code>Frame<wbr>Queue</code> ×3</td>
+<td><code>ff_<wbr>ffplay_<wbr>def.<wbr>h</code></td>
+<td><code>pictq</code> 约 3 帧、<code>sampleq</code> 稍大</td>
+<td>存解码后原始数据，反压解码线程</td>
+</tr>
+<tr>
+<td><code>Clock</code> ×3</td>
+<td><code>ff_<wbr>ffplay_<wbr>def.<wbr>h</code></td>
+<td>—</td>
+<td>audclk / vidclk / extclk，<code>serial</code> 绑定代际</td>
+</tr>
+<tr>
+<td><code>Decoder</code> ×3</td>
+<td><code>ff_<wbr>ffplay_<wbr>def.<wbr>h</code></td>
+<td>—</td>
+<td>每条轨一个解码上下文 + 包队列指针</td>
+</tr>
+<tr>
+<td><code>Video<wbr>State</code></td>
+<td><code>ff_<wbr>ffplay_<wbr>def.<wbr>h</code></td>
+<td>单例（一次播放会话）</td>
+<td>汇总以上全部 + <code>abort_<wbr>request</code>/<code>seek_<wbr>req</code> 等标志</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>三条读法</strong>：① 数据从上到下流动（压缩 → 解码 → 原始 → 上屏）；② 反压从下到上传递（显示慢 → pictq 满 → video_thread 阻塞 → videoq 满 → read_thread 限速）；③ 消息从任意线程向右侧 <code>msg_queue</code> 汇聚。</li>
+<li><strong>主时钟为什么是音频</strong>：<code>SDL_AudioCallback</code> 由硬件节拍驱动，回调一次就推进一次 <code>audio_clock</code>；视频侧的 <code>video_refresh</code> 只是"按这个时钟决定何时显示下一帧"。</li>
+<li><strong>源码验证</strong>：在 <code>packet_queue_put</code> 与 <code>frame_queue_push</code> 打日志，播放 1080p 高码率片源，能看到 <code>videoq</code> 先满、<code>video_thread</code> 阻塞在 <code>frame_queue_peek_writable</code>，最后 <code>read_thread</code> 因水位进入 <code>av_usleep</code> 限速。</li>
+</ul></div></details>
+<details class="q" id="b2-ff_ffplayc-核心函数索引读码导航"><summary><span class="qt">B.2 ff_ffplay.c 核心函数索引（读码导航）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>函数 / 符号</th>
+<th>所在层</th>
+<th>线程归属</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ijkmp_<wbr>prepare_<wbr>async</code></td>
+<td><code>ijkplayer.<wbr>c</code></td>
+<td>外部线程</td>
+<td>prepare 入口，建消息队列与线程</td>
+</tr>
+<tr>
+<td><code>ijkmp_<wbr>seek_<wbr>to_<wbr>l</code></td>
+<td><code>ijkplayer.<wbr>c</code></td>
+<td>外部线程</td>
+<td>加锁写 <code>seek_<wbr>req</code>/<code>seek_<wbr>pos</code></td>
+</tr>
+<tr>
+<td><code>ijkmp_<wbr>shutdown</code></td>
+<td><code>ijkplayer.<wbr>c</code></td>
+<td>外部线程</td>
+<td>置退出标志、唤醒等待、回收</td>
+</tr>
+<tr>
+<td><code>ijkmp_<wbr>get_<wbr>msg</code></td>
+<td><code>ijkplayer.<wbr>c</code></td>
+<td>平台事件泵</td>
+<td>从 <code>msg_<wbr>queue</code> 取消息</td>
+</tr>
+<tr>
+<td><code>ffp_<wbr>prepare_<wbr>async_<wbr>l</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>外部线程</td>
+<td>初始化 FFPlayer 并起 read_thread</td>
+</tr>
+<tr>
+<td><code>read_<wbr>thread</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>read 线程</td>
+<td>打开流、探测、逐轨打开、读包循环</td>
+</tr>
+<tr>
+<td><code>stream_<wbr>component_<wbr>open/<wbr>close</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>read 线程</td>
+<td>建解码器、起解码线程、开音频输出</td>
+</tr>
+<tr>
+<td><code>packet_<wbr>queue_<wbr>init/<wbr>put/<wbr>get</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>多线程</td>
+<td>包队列初始化、入队、出队（含 serial 检查）</td>
+</tr>
+<tr>
+<td><code>packet_<wbr>queue_<wbr>flush/<wbr>abort</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>read 线程</td>
+<td>seek/退出时清队、递增 serial</td>
+</tr>
+<tr>
+<td><code>packet_<wbr>queue_<wbr>put_<wbr>nullpacket</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>read 线程</td>
+<td>插 flush/EOS 标记</td>
+</tr>
+<tr>
+<td><code>frame_<wbr>queue_<wbr>init/<wbr>peek/<wbr>next</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>解码+显示</td>
+<td>帧队列窗口（lastvp/vp/nextvp）</td>
+</tr>
+<tr>
+<td><code>frame_<wbr>queue_<wbr>peek_<wbr>writable</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>解码线程</td>
+<td>满队列时阻塞 → 反压解码</td>
+</tr>
+<tr>
+<td><code>decoder_<wbr>init/<wbr>start/<wbr>abort</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>多线程</td>
+<td>解码器状态与线程启停</td>
+</tr>
+<tr>
+<td><code>decoder_<wbr>decode_<wbr>frame</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>解码线程</td>
+<td>统一 send_packet/receive_frame 循环</td>
+</tr>
+<tr>
+<td><code>video_<wbr>thread</code> / <code>audio_<wbr>thread</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>解码线程</td>
+<td>各轨解码主循环</td>
+</tr>
+<tr>
+<td><code>queue_<wbr>picture</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>解码线程</td>
+<td>计算 pts、帧池复用、推 pictq</td>
+</tr>
+<tr>
+<td><code>sdl_<wbr>audio_<wbr>callback</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>音频实时线程</td>
+<td>取 PCM、推进音频时钟、音量</td>
+</tr>
+<tr>
+<td><code>audio_<wbr>open</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>read 线程</td>
+<td>协商采样率/声道并建输出设备</td>
+</tr>
+<tr>
+<td><code>refresh_<wbr>loop_<wbr>wait_<wbr>event</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>事件循环</td>
+<td>按 remaining_time 休眠，避免空转</td>
+</tr>
+<tr>
+<td><code>video_<wbr>refresh</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>事件循环</td>
+<td>三帧窗口 + 丢帧决策</td>
+</tr>
+<tr>
+<td><code>compute_<wbr>target_<wbr>delay</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>事件循环</td>
+<td>按 A/V diff 调本帧显示时长</td>
+</tr>
+<tr>
+<td><code>update_<wbr>video_<wbr>pts</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>事件循环</td>
+<td>推进 <code>frame_<wbr>timer</code> 与 vidclk</td>
+</tr>
+<tr>
+<td><code>video_<wbr>display</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>事件循环</td>
+<td>交给 <code>SDL_<wbr>Vout</code> 上屏</td>
+</tr>
+<tr>
+<td><code>set_<wbr>clock_<wbr>at/<wbr>get_<wbr>clock</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>多线程</td>
+<td>时钟读写（含 serial 复位）</td>
+</tr>
+<tr>
+<td><code>get_<wbr>master_<wbr>sync_<wbr>type</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>事件循环</td>
+<td>决定 audio/video/external 主时钟</td>
+</tr>
+<tr>
+<td><code>ffp_<wbr>notify_<wbr>msg1/<wbr>2/<wbr>3</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>任意内部线程</td>
+<td>投递消息到 msg_queue</td>
+</tr>
+<tr>
+<td><code>ffp_<wbr>set_<wbr>option</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>外部线程</td>
+<td>option → AVDictionary / FFPlayer 字段</td>
+</tr>
+<tr>
+<td><code>ffp_<wbr>seek_<wbr>to_<wbr>l</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>read 线程</td>
+<td><code>avformat_<wbr>seek_<wbr>file</code> + flush 队列</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>用法</strong>：面试被问"某个行为在哪实现"时，先报线程（read/decode/render/音频回调），再报函数，最后报文件；三个层次答全，基本不会被继续追"你到底读没读过"。</p>
+</blockquote></div></details>
+<details class="q" id="b3-exoplayer-装配链与包结构"><summary><span class="qt">B.3 ExoPlayer 装配链与包结构</span><span class="chev"></span></summary><div class="qb md"><pre><code>ExoPlayer.Builder(context)
+   ├ setRenderersFactory(...)      → Renderer[]（MediaCodecVideoRenderer / MediaCodecAudioRenderer / TextRenderer …）
+   ├ setMediaSourceFactory(...)    → MediaSource（Progressive / Hls / Dash / Concatenating）
+   ├ setLoadControl(...)           → DefaultLoadControl（缓冲水位）
+   ├ setTrackSelector(...)         → DefaultTrackSelector（轨道/码率）
+   └ build() → ExoPlayerImpl ─▶ ExoPlayerImplInternal（内部 HandlerThread）
+                                  │
+   MediaSource.prepareSource ─▶ MediaPeriod ─▶ SampleStream ─▶ Renderer.render
+                                  │
+   DataSource / Extractor / Loader / SampleQueue（source 与 extractor 包）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>包路径（media3）</th>
+<th>关键内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>libraries/<wbr>exoplayer/<wbr>.<wbr>.<wbr>.<wbr>/<wbr>exoplayer/</code></td>
+<td><code>Exo<wbr>Player<wbr>Impl</code>、<code>Exo<wbr>Player<wbr>Impl<wbr>Internal</code>、<code>Playback<wbr>Info</code></td>
+</tr>
+<tr>
+<td><code>.<wbr>.<wbr>.<wbr>/<wbr>exoplayer/<wbr>source/</code></td>
+<td><code>Media<wbr>Source</code>、<code>Media<wbr>Period</code>、<code>Sample<wbr>Stream</code>、<code>Progressive<wbr>Media<wbr>Period</code></td>
+</tr>
+<tr>
+<td><code>.<wbr>.<wbr>.<wbr>/<wbr>exoplayer/<wbr>source/<wbr>chunk/</code></td>
+<td><code>Chunk<wbr>Sample<wbr>Stream</code>、<code>Chunk<wbr>Source</code></td>
+</tr>
+<tr>
+<td><code>.<wbr>.<wbr>.<wbr>/<wbr>exoplayer/<wbr>mediacodec/</code></td>
+<td><code>Media<wbr>Codec<wbr>Renderer</code>、<code>Media<wbr>Codec<wbr>Video<wbr>Renderer</code>、<code>Media<wbr>Codec<wbr>Adapter</code></td>
+</tr>
+<tr>
+<td><code>.<wbr>.<wbr>.<wbr>/<wbr>exoplayer/<wbr>audio/</code></td>
+<td><code>Audio<wbr>Sink</code>、<code>Default<wbr>Audio<wbr>Sink</code>、<code>Audio<wbr>Processor</code>、<code>Sonic<wbr>Audio<wbr>Processor</code></td>
+</tr>
+<tr>
+<td><code>.<wbr>.<wbr>.<wbr>/<wbr>exoplayer/<wbr>trackselection/</code></td>
+<td><code>Default<wbr>Track<wbr>Selector</code>、<code>Adaptive<wbr>Track<wbr>Selection</code></td>
+</tr>
+<tr>
+<td><code>.<wbr>.<wbr>.<wbr>/<wbr>exoplayer/<wbr>upstream/</code></td>
+<td><code>Loader</code>、<code>Default<wbr>Load<wbr>Control</code>、<code>Allocator</code></td>
+</tr>
+<tr>
+<td><code>libraries/<wbr>datasource/<wbr>.<wbr>.<wbr>.<wbr>/</code></td>
+<td><code>Data<wbr>Source</code>、<code>Default<wbr>Http<wbr>Data<wbr>Source</code>、<code>File<wbr>Data<wbr>Source</code></td>
+</tr>
+<tr>
+<td><code>libraries/<wbr>extractor/<wbr>.<wbr>.<wbr>.<wbr>/</code></td>
+<td><code>Extractor</code>、<code>Default<wbr>Extractors<wbr>Factory</code>、<code>Mp4<wbr>Extractor</code>、<code>Ts<wbr>Extractor</code></td>
+</tr>
+<tr>
+<td><code>libraries/<wbr>common/<wbr>.<wbr>.<wbr>.<wbr>/</code></td>
+<td><code>Player</code>、<code>Media<wbr>Item</code>、<code>Timeline</code>、<code>Format</code>、<code>C</code></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>装配点就是改造点</strong>：换解码行为改 <code>RenderersFactory</code>/<code>MediaCodecSelector</code>，换缓冲策略改 <code>LoadControl</code>，换协议改 <code>DataSource.Factory</code>，换封装改 <code>ExtractorsFactory</code>——四者互不干扰，这是它比"单文件大内核"易维护的根本原因。</li>
+<li><strong>对照 ijkplayer</strong>：ExoPlayer 的"可拼装"是 Java 层依赖注入；ijkplayer 的"可改造"是 C 层 option + 补丁。面试谈"扩展性"时，把两种路子的成本（升级冲突 vs 抽象层开销）一起讲才完整。</li>
+<li><strong>验证</strong>：<code>ExoPlayer.Builder</code> 处下断点，打印四个 Factory 的实现类名；再 <code>setMediaSourceFactory</code> 自定义一个，观察 <code>prepareSource</code> 是否被调用。</li>
+</ul></div></details>
+<details class="q" id="b4-ffmpeg-核心结构体字段速查"><summary><span class="qt">B.4 FFmpeg 核心结构体字段速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>结构体</th>
+<th>头文件</th>
+<th>关键字段</th>
+<th>一句话职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AVFormat<wbr>Context</code></td>
+<td><code>libavformat/<wbr>avformat.<wbr>h</code></td>
+<td><code>iformat/<wbr>oformat</code>、<code>pb</code>（<code>AVIOContext*</code>）、<code>nb_<wbr>streams</code>、<code>streams[]</code>、<code>duration</code>、<code>start_<wbr>time</code>、<code>bit_<wbr>rate</code>、<code>flags</code>、<code>metadata</code></td>
+<td>管"文件/流"整体</td>
+</tr>
+<tr>
+<td><code>AVStream</code></td>
+<td>同上</td>
+<td><code>index</code>、<code>codecpar</code>（<code>AVCodec<wbr>Parameters*</code>）、<code>time_<wbr>base</code>、<code>duration</code>、<code>nb_<wbr>frames</code>、<code>avg_<wbr>frame_<wbr>rate</code>、<code>attached_<wbr>pic</code>、<code>discard</code></td>
+<td>管"一条轨道"</td>
+</tr>
+<tr>
+<td><code>AVCodec<wbr>Parameters</code></td>
+<td><code>libavcodec/<wbr>codec_<wbr>par.<wbr>h</code></td>
+<td><code>codec_<wbr>type</code>、<code>codec_<wbr>id</code>、<code>width/<wbr>height</code>、<code>format</code>、<code>sample_<wbr>rate</code>、<code>ch_<wbr>layout</code>、<code>extradata/<wbr>extradata_<wbr>size</code>、<code>bit_<wbr>rate</code></td>
+<td>解码器参数（不依赖解码器实例）</td>
+</tr>
+<tr>
+<td><code>AVCodec<wbr>Context</code></td>
+<td><code>libavcodec/<wbr>avcodec.<wbr>h</code></td>
+<td><code>codec</code>、<code>width/<wbr>height</code>、<code>pix_<wbr>fmt</code>、<code>time_<wbr>base</code>、<code>pkt_<wbr>timebase</code>、<code>thread_<wbr>count/<wbr>thread_<wbr>type</code>、<code>skip_<wbr>frame</code>、<code>err_<wbr>recognition</code>、<code>extradata</code>、<code>delay</code></td>
+<td>管"解码器实例"</td>
+</tr>
+<tr>
+<td><code>AVPacket</code></td>
+<td><code>libavcodec/<wbr>packet.<wbr>h</code></td>
+<td><code>buf</code>、<code>data/<wbr>size</code>、<code>pts/<wbr>dts</code>、<code>duration</code>、<code>stream_<wbr>index</code>、<code>flags</code>、<code>side_<wbr>data</code>、<code>time_<wbr>base</code></td>
+<td>压缩数据单元</td>
+</tr>
+<tr>
+<td><code>AVFrame</code></td>
+<td><code>libavutil/<wbr>frame.<wbr>h</code></td>
+<td><code>data[8]</code>、<code>linesize[8]</code>、<code>width/<wbr>height</code>、<code>format</code>、<code>pts</code>、<code>best_<wbr>effort_<wbr>timestamp</code>、<code>nb_<wbr>samples</code>、<code>sample_<wbr>rate</code>、<code>ch_<wbr>layout</code>、<code>color_<wbr>range/<wbr>colorspace</code></td>
+<td>解码后原始数据</td>
+</tr>
+<tr>
+<td><code>AVIOContext</code></td>
+<td><code>libavformat/<wbr>avio.<wbr>h</code></td>
+<td><code>buffer/<wbr>buffer_<wbr>size</code>、<code>buf_<wbr>ptr/<wbr>buf_<wbr>end</code>、<code>read_<wbr>packet/<wbr>write_<wbr>packet/<wbr>seek</code>、<code>opaque</code>、<code>seekable</code>、<code>eof_<wbr>reached</code></td>
+<td>IO 通道（可注入）</td>
+</tr>
+<tr>
+<td><code>AVRational</code></td>
+<td><code>libavutil/<wbr>rational.<wbr>h</code></td>
+<td><code>num/<wbr>den</code></td>
+<td>时间基；<code>av_<wbr>rescale_<wbr>q</code> 跨时间基换算</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>时间基三兄弟</strong>：<code>AVStream.time_base</code>（容器）、<code>AVCodecContext.pkt_timebase</code>（解码输入）、<code>AVFrame.pts</code>（帧）；<code>av_rescale_q(pts, in_tb, out_tb)</code> 是唯一正确的换算姿势，手动乘除几乎必错。</li>
+<li><strong>所有权</strong>：<code>AVPacket</code>/<code>AVFrame</code> 都是引用计数。入队用 <code>av_packet_ref</code>，转移用 <code>av_packet_move_ref</code>，用完 <code>av_packet_unref</code>/<code>av_frame_unref</code>；漏一次，长播内存单调上涨。</li>
+<li><strong>版本坑</strong>：4.x 前用 <code>AVStream.codec</code>（<code>AVCodecContext*</code>），之后必须用 <code>codecpar</code> + <code>avcodec_parameters_to_context</code>；照抄老代码会在新 FFmpeg 上编译失败。</li>
+<li><strong>验证</strong>：<code>av_dump_format(ic, 0, url, 0)</code> + <code>ffprobe -show_streams -show_format</code> 双对照，能快速确认"框架拿到的参数"与"文件真实参数"是否一致。</li>
+</ul></div></details>
+<details class="q" id="b5-平台-api-对照表创建--输入--输出--释放--典型错误"><summary><span class="qt">B.5 平台 API 对照表（创建 / 输入 / 输出 / 释放 / 典型错误）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>平台能力</th>
+<th>创建</th>
+<th>送入数据</th>
+<th>取结果</th>
+<th>释放</th>
+<th>典型错误</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MediaCodec（Android 解码）</td>
+<td><code>create<wbr>Decoder<wbr>By<wbr>Type</code> + <code>configure</code> + <code>start</code></td>
+<td><code>dequeue<wbr>Input<wbr>Buffer</code> → <code>queue<wbr>Input<wbr>Buffer</code></td>
+<td><code>dequeue<wbr>Output<wbr>Buffer</code> → <code>release<wbr>Output<wbr>Buffer</code></td>
+<td><code>stop</code> + <code>release</code></td>
+<td><code>Illegal<wbr>State<wbr>Exception</code>（状态机错序）、<code>Codec<wbr>Exception</code>（厂商实现）</td>
+</tr>
+<tr>
+<td>VideoToolbox（iOS 解码）</td>
+<td><code>VTDecompression<wbr>Session<wbr>Create</code></td>
+<td><code>VTDecompression<wbr>Session<wbr>Decode<wbr>Frame</code></td>
+<td>异步回调拿 <code>CVPixel<wbr>Buffer<wbr>Ref</code></td>
+<td><code>VTDecompression<wbr>Session<wbr>Invalidate</code></td>
+<td><code>k<wbr>VTVideo<wbr>Decoder<wbr>Malfunction<wbr>Err</code>（参数集/并发超限）</td>
+</tr>
+<tr>
+<td>AudioTrack（Android 播放）</td>
+<td>构造 + <code>play()</code></td>
+<td><code>write(.<wbr>.<wbr>.<wbr>, WRITE_<wbr>NON_<wbr>BLOCKING)</code></td>
+<td><code>get<wbr>Playback<wbr>Head<wbr>Position</code> / <code>get<wbr>Timestamp</code></td>
+<td><code>stop</code> + <code>release</code></td>
+<td>underrun（写太慢）、<code>get<wbr>Min<wbr>Buffer<wbr>Size</code> 取太小</td>
+</tr>
+<tr>
+<td>AudioUnit RemoteIO（iOS 播放）</td>
+<td><code>Audio<wbr>Component<wbr>Instance<wbr>New</code> + <code>Audio<wbr>Unit<wbr>Initialize</code></td>
+<td>render 回调填 <code>Audio<wbr>Buffer<wbr>List</code></td>
+<td>回调参数 <code>in<wbr>Number<wbr>Frames</code></td>
+<td><code>Audio<wbr>Output<wbr>Unit<wbr>Stop</code> + <code>Dispose</code></td>
+<td>格式协商不一致 → 噪声/无声</td>
+</tr>
+<tr>
+<td>AAudio（Android 低延迟）</td>
+<td><code>AAudio<wbr>Stream<wbr>Builder_<wbr>open<wbr>Stream</code></td>
+<td>data callback 写</td>
+<td><code>AAudio<wbr>Stream_<wbr>get<wbr>Timestamp</code></td>
+<td><code>AAudio<wbr>Stream_<wbr>close</code></td>
+<td><code>get<wbr>XRun<wbr>Count</code> 增长</td>
+</tr>
+<tr>
+<td>SurfaceTexture（Android 渲染）</td>
+<td>绑定 OES 纹理名</td>
+<td>解码器直写 Surface</td>
+<td><code>update<wbr>Tex<wbr>Image</code> + <code>get<wbr>Timestamp</code></td>
+<td><code>release</code></td>
+<td>在非 GL 线程调用 → 黑屏</td>
+</tr>
+<tr>
+<td>CVPixelBuffer → 纹理（iOS）</td>
+<td><code>CVMetal<wbr>Texture<wbr>Cache<wbr>Create</code></td>
+<td><code>CVPixel<wbr>Buffer</code> 来自解码</td>
+<td><code>CVMetal<wbr>Texture<wbr>Get<wbr>Texture</code></td>
+<td><code>CVMetal<wbr>Texture<wbr>Cache<wbr>Flush</code></td>
+<td>每帧新建纹理 → 显存抖动</td>
+</tr>
+<tr>
+<td>AVSampleBufferDisplayLayer</td>
+<td><code>init</code> + 设 <code>control<wbr>Timebase</code></td>
+<td><code>enqueue<wbr>Sample<wbr>Buffer</code></td>
+<td>系统合成显示</td>
+<td><code>flush</code> / <code>stop<wbr>Requesting<wbr>Media<wbr>Data</code></td>
+<td><code>ready<wbr>For<wbr>More<wbr>Media<wbr>Data=false</code> 仍强塞</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>共同模式</strong>："创建会话 → 提交压缩/原始数据 → 异步取结果 → 显式释放"，四步缺一都对应一类线上问题（黑屏、无声、内存泄漏、native crash）。</li>
+<li><strong>共同陷阱</strong>：结果回调都在高优先级线程，回调里只能"取数/入队"，不能做 IO、锁等待、UI 操作。</li>
+<li><strong>零拷贝共性</strong>：MediaCodec Surface 模式、VideoToolbox <code>CVPixelBuffer</code>、OES 纹理、CVMetalTexture 本质都是"句柄传递"，一旦调用 <code>LockBaseAddress</code>/<code>getOutputBuffer</code> 读字节就退回 CPU 路径。</li>
+</ul></div></details>
+<details class="q" id="b6-像素格式色彩空间与渲染管线"><summary><span class="qt">B.6 像素格式、色彩空间与渲染管线</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>格式</th>
+<th>平面</th>
+<th>常见来源</th>
+<th>渲染要点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AV_<wbr>PIX_<wbr>FMT_<wbr>YUV420<wbr>P</code> (I420)</td>
+<td>Y/U/V 三平面</td>
+<td>软解输出、FFmpeg 默认</td>
+<td>三张纹理或一个纹理三次采样</td>
+</tr>
+<tr>
+<td><code>AV_<wbr>PIX_<wbr>FMT_<wbr>NV12</code></td>
+<td>Y + 交错 UV</td>
+<td>VideoToolbox / 硬解常见</td>
+<td>双纹理，UV 取 <code>.<wbr>rg</code></td>
+</tr>
+<tr>
+<td><code>AV_<wbr>PIX_<wbr>FMT_<wbr>NV21</code></td>
+<td>Y + 交错 VU</td>
+<td>Android Camera 预览</td>
+<td>UV 通道顺序与 NV12 相反</td>
+</tr>
+<tr>
+<td><code>k<wbr>CVPixel<wbr>Format<wbr>Type_<wbr>420<wbr>Yp<wbr>Cb<wbr>Cr8<wbr>Bi<wbr>Planar<wbr>Video<wbr>Range</code></td>
+<td>Y + UV</td>
+<td>iOS 硬解 / 采集</td>
+<td>注意 VideoRange（limited）</td>
+</tr>
+<tr>
+<td><code>k<wbr>CVPixel<wbr>Format<wbr>Type_<wbr>32<wbr>BGRA</code></td>
+<td>单平面</td>
+<td>截图 / 处理后帧</td>
+<td>直接 RGB，无需矩阵</td>
+</tr>
+<tr>
+<td><code>COLOR_<wbr>Format<wbr>YUV420<wbr>Flexible</code></td>
+<td>变体</td>
+<td>MediaCodec Buffer 模式</td>
+<td>必须读 <code>stride</code>/<code>slice-<wbr>height</code></td>
+</tr>
+<tr>
+<td><code>AV_<wbr>PIX_<wbr>FMT_<wbr>P010<wbr>LE</code></td>
+<td>10bit 双平面</td>
+<td>HDR / HEVC 10bit</td>
+<td>需 10bit→8bit 或 HDR 管线</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>range 与矩阵对照</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>limited / video range</th>
+<th>full / JPEG range</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Y 有效区间</td>
+<td>16~235</td>
+<td>0~255</td>
+</tr>
+<tr>
+<td>UV 有效区间</td>
+<td>16~240</td>
+<td>0~255</td>
+</tr>
+<tr>
+<td>误用表现</td>
+<td>按 full 解释 → 画面发灰、对比度低</td>
+<td>按 limited 解释 → 高光/暗部削顶</td>
+</tr>
+<tr>
+<td>判定依据</td>
+<td><code>AVFrame.<wbr>color_<wbr>range</code>、<code>CVPixel<wbr>Buffer</code> 的 <code>.<wbr>.<wbr>.<wbr>Video<wbr>Range</code> 后缀、码流 VUI</td>
+<td><code>AV_<wbr>COL_<wbr>RANGE_<wbr>JPEG</code>、后缀 <code>.<wbr>.<wbr>.<wbr>Full<wbr>Range</code></td>
+</tr>
+</tbody>
+</table></div>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>色彩标准</th>
+<th>R 的 V 系数</th>
+<th>G 的 U/V 系数</th>
+<th>B 的 U 系数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>BT.601</td>
+<td>1.596</td>
+<td>-0.391 / -0.813</td>
+<td>2.018</td>
+</tr>
+<tr>
+<td>BT.709</td>
+<td>1.793</td>
+<td>-0.213 / -0.533</td>
+<td>2.112</td>
+</tr>
+<tr>
+<td>BT.2020</td>
+<td>1.678</td>
+<td>-0.187 / -0.650</td>
+<td>2.123</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code>解码输出（YUV/NV12/CVPixelBuffer）
+   ├ CPU 路径：sws_scale / libyuv → RGB → glTexImage2D（每帧 CPU 拷贝，慢）
+   └ GPU 路径：CVMetalTextureCache / CVOpenGLESTextureCache / OES
+                 → shader 做 YUV→RGB（按 range + 矩阵选 program）
+                 → MTLRenderPipelineState / GLES program 绘制到 CAMetalLayer / EGLSurface
+                 → VSYNC 合成上屏
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>优先排查的源码点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>发灰/发白</td>
+<td>shader 的 range 处理与 <code>AVFrame.<wbr>color_<wbr>range</code></td>
+</tr>
+<tr>
+<td>偏色（肤色发青）</td>
+<td>601/709 矩阵与 <code>colorspace</code>/VUI 不匹配</td>
+</tr>
+<tr>
+<td>花屏/错位</td>
+<td><code>linesize</code>、<code>stride</code>、<code>slice-<wbr>height</code>、crop 未处理</td>
+</tr>
+<tr>
+<td>绿边</td>
+<td>宽高非 16 对齐时按 width 拷贝</td>
+</tr>
+<tr>
+<td>上下颠倒</td>
+<td>OES 漏 <code>get<wbr>Transform<wbr>Matrix</code>，或纹理坐标 V 方向反了</td>
+</tr>
+<tr>
+<td>黑屏但有声音</td>
+<td>纹理未绑定 / Surface 未 attach / <code>update<wbr>Tex<wbr>Image</code> 线程错</td>
+</tr>
+<tr>
+<td>偏色随机型变化</td>
+<td>厂商 <code>color-<wbr>format</code> 与 stride 差异，需按机型归一化</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-c--速查实验与自测c1--c7"></a>附录 C · 速查、实验与自测（C.1 ~ C.7）</h2>
+<details class="q" id="c1-源码符号速查按模块"><summary><span class="qt">C.1 源码符号速查（按模块）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>符号</th>
+<th>所在模块/文件</th>
+<th>一句话</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Video<wbr>State</code></td>
+<td><code>ff_<wbr>ffplay_<wbr>def.<wbr>h</code></td>
+<td>一次播放会话的全部状态汇总</td>
+</tr>
+<tr>
+<td><code>Packet<wbr>Queue</code> / <code>My<wbr>AVPacket<wbr>List</code></td>
+<td><code>ff_<wbr>ffplay_<wbr>def.<wbr>h</code></td>
+<td>压缩包队列 + 水位/serial</td>
+</tr>
+<tr>
+<td><code>Frame<wbr>Queue</code></td>
+<td><code>ff_<wbr>ffplay_<wbr>def.<wbr>h</code></td>
+<td>解码帧环形窗口</td>
+</tr>
+<tr>
+<td><code>Clock</code></td>
+<td><code>ff_<wbr>ffplay_<wbr>def.<wbr>h</code></td>
+<td><code>pts/<wbr>pts_<wbr>drift/<wbr>last_<wbr>updated/<wbr>serial</code></td>
+</tr>
+<tr>
+<td><code>Decoder</code></td>
+<td><code>ff_<wbr>ffplay_<wbr>def.<wbr>h</code></td>
+<td>解码器上下文 + 所属队列</td>
+</tr>
+<tr>
+<td><code>MPSTATE</code></td>
+<td><code>ff_<wbr>ffplay_<wbr>def.<wbr>h</code></td>
+<td>IDLE→…→PREPARED→STARTED 状态枚举</td>
+</tr>
+<tr>
+<td><code>FFP_<wbr>MSG_<wbr>*</code> / <code>FFP_<wbr>REQ_<wbr>*</code></td>
+<td><code>ff_<wbr>ffmsg.<wbr>h</code></td>
+<td>消息与请求枚举</td>
+</tr>
+<tr>
+<td><code>FFOption</code></td>
+<td><code>ff_<wbr>ffplay_<wbr>options.<wbr>h</code></td>
+<td>option 名→字段的反射表项</td>
+</tr>
+<tr>
+<td><code>ijkmp_<wbr>prepare_<wbr>async</code></td>
+<td><code>ijkplayer.<wbr>c</code></td>
+<td>prepare 入口</td>
+</tr>
+<tr>
+<td><code>ijkmp_<wbr>seek_<wbr>to_<wbr>l</code></td>
+<td><code>ijkplayer.<wbr>c</code></td>
+<td>seek 请求写入点</td>
+</tr>
+<tr>
+<td><code>ijkmp_<wbr>shutdown</code></td>
+<td><code>ijkplayer.<wbr>c</code></td>
+<td>orderly 停机</td>
+</tr>
+<tr>
+<td><code>ijkmp_<wbr>get_<wbr>msg</code></td>
+<td><code>ijkplayer.<wbr>c</code></td>
+<td>平台层取消息</td>
+</tr>
+<tr>
+<td><code>read_<wbr>thread</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>打开流、探测、读包循环</td>
+</tr>
+<tr>
+<td><code>stream_<wbr>component_<wbr>open</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>逐轨建解码器与输出</td>
+</tr>
+<tr>
+<td><code>video_<wbr>refresh</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>三帧窗口 + 丢帧决策</td>
+</tr>
+<tr>
+<td><code>sdl_<wbr>audio_<wbr>callback</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>音频实时回调、推进主时钟</td>
+</tr>
+<tr>
+<td><code>ffp_<wbr>notify_<wbr>msg1/<wbr>2/<wbr>3</code></td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code></td>
+<td>内部事件投递</td>
+</tr>
+<tr>
+<td><code>SDL_<wbr>Aout</code> / <code>SDL_<wbr>Vout</code></td>
+<td><code>ijksdl</code></td>
+<td>音频/视频输出抽象接口</td>
+</tr>
+<tr>
+<td><code>SDL_<wbr>Audio<wbr>Spec</code> / <code>SDL_<wbr>Audio<wbr>Callback</code></td>
+<td><code>ijksdl/<wbr>ijksdl_<wbr>audio*.<wbr>h</code></td>
+<td>pull 模型音频规格与回调</td>
+</tr>
+<tr>
+<td><code>aout_<wbr>open_<wbr>audio</code> / <code>aout_<wbr>flush_<wbr>audio</code></td>
+<td><code>ijksdl/<wbr>ijksdl_<wbr>aout*.<wbr>c</code></td>
+<td>输出开关与 seek 清缓冲</td>
+</tr>
+<tr>
+<td><code>ijksdl_<wbr>thread.<wbr>c</code> / <code>ijksdl_<wbr>mutex.<wbr>c</code></td>
+<td><code>ijksdl</code></td>
+<td>线程/锁/条件变量封装</td>
+</tr>
+<tr>
+<td><code>ijk_<wbr>gles2</code> renderer</td>
+<td><code>ijksdl/<wbr>gles2/</code></td>
+<td>按像素格式一个 YUV renderer</td>
+</tr>
+<tr>
+<td><code>AVFormat<wbr>Context</code></td>
+<td><code>libavformat/<wbr>avformat.<wbr>h</code></td>
+<td>文件/流整体上下文</td>
+</tr>
+<tr>
+<td><code>AVStream</code> / <code>AVCodec<wbr>Parameters</code></td>
+<td><code>libavformat</code> / <code>codec_<wbr>par.<wbr>h</code></td>
+<td>轨道与编码参数</td>
+</tr>
+<tr>
+<td><code>AVIOContext</code></td>
+<td><code>libavformat/<wbr>avio.<wbr>h</code></td>
+<td>可注入的 IO 通道</td>
+</tr>
+<tr>
+<td><code>AVInput<wbr>Format</code></td>
+<td><code>libavformat</code></td>
+<td><code>read_<wbr>probe/<wbr>read_<wbr>header/<wbr>read_<wbr>packet</code></td>
+</tr>
+<tr>
+<td><code>avformat_<wbr>open_<wbr>input</code></td>
+<td><code>libavformat/<wbr>demux.<wbr>c</code></td>
+<td>打开 + 探测格式</td>
+</tr>
+<tr>
+<td><code>avformat_<wbr>find_<wbr>stream_<wbr>info</code></td>
+<td><code>libavformat/<wbr>demux.<wbr>c</code></td>
+<td>补流参数（试读 + 试解码）</td>
+</tr>
+<tr>
+<td><code>av_<wbr>read_<wbr>frame</code></td>
+<td><code>libavformat</code></td>
+<td>产出一个 AVPacket</td>
+</tr>
+<tr>
+<td><code>av_<wbr>dump_<wbr>format</code></td>
+<td><code>libavformat/<wbr>dump.<wbr>c</code></td>
+<td>打印流信息</td>
+</tr>
+<tr>
+<td><code>mov.<wbr>c</code> / <code>mpegts.<wbr>c</code> / <code>hls.<wbr>c</code></td>
+<td><code>libavformat</code></td>
+<td>MP4 / TS / HLS demuxer</td>
+</tr>
+<tr>
+<td><code>avio.<wbr>c</code> / <code>avio_<wbr>internal.<wbr>h</code></td>
+<td><code>libavformat</code></td>
+<td>协议层与缓冲 IO</td>
+</tr>
+<tr>
+<td><code>AVCodec<wbr>Context</code></td>
+<td><code>libavcodec/<wbr>avcodec.<wbr>h</code></td>
+<td>解码器实例</td>
+</tr>
+<tr>
+<td><code>AVPacket</code></td>
+<td><code>libavcodec/<wbr>packet.<wbr>h</code></td>
+<td>压缩数据单元</td>
+</tr>
+<tr>
+<td><code>AVFrame</code></td>
+<td><code>libavutil/<wbr>frame.<wbr>h</code></td>
+<td>解码后原始数据</td>
+</tr>
+<tr>
+<td><code>avcodec_<wbr>send_<wbr>packet</code> / <code>avcodec_<wbr>receive_<wbr>frame</code></td>
+<td><code>libavcodec/<wbr>decode.<wbr>c</code></td>
+<td>新解码循环</td>
+</tr>
+<tr>
+<td><code>avcodec_<wbr>flush_<wbr>buffers</code></td>
+<td><code>libavcodec</code></td>
+<td>seek 后清解码器缓存</td>
+</tr>
+<tr>
+<td><code>AVCodec<wbr>Parser<wbr>Context</code> / <code>av_<wbr>parser_<wbr>parse2</code></td>
+<td><code>libavcodec/<wbr>parser.<wbr>c</code></td>
+<td>裸流切帧与补参数</td>
+</tr>
+<tr>
+<td><code>decode.<wbr>c</code> / <code>h264dec.<wbr>c</code> / <code>mov.<wbr>c</code></td>
+<td><code>libavcodec</code> / <code>libavformat</code></td>
+<td>FFmpeg 阅读主线</td>
+</tr>
+<tr>
+<td><code>sws_<wbr>scale</code></td>
+<td><code>libswscale</code></td>
+<td>缩放/像素格式转换</td>
+</tr>
+<tr>
+<td><code>swr_<wbr>convert</code></td>
+<td><code>libswresample</code></td>
+<td>重采样/声道与格式转换</td>
+</tr>
+<tr>
+<td><code>AVRational</code> / <code>av_<wbr>rescale_<wbr>q</code></td>
+<td><code>libavutil</code></td>
+<td>时间基与时间戳换算</td>
+</tr>
+<tr>
+<td><code>AVDictionary</code> / <code>AVOption</code></td>
+<td><code>libavutil</code></td>
+<td>option 反射机制</td>
+</tr>
+<tr>
+<td><code>av_<wbr>log_<wbr>set_<wbr>level</code> / <code>av_<wbr>log</code></td>
+<td><code>libavutil/<wbr>log.<wbr>c</code></td>
+<td>日志级别与回调</td>
+</tr>
+<tr>
+<td><code>Exo<wbr>Player.<wbr>Builder</code></td>
+<td><code>media3 exoplayer</code></td>
+<td>四个 Factory 注入点</td>
+</tr>
+<tr>
+<td><code>Exo<wbr>Player<wbr>Impl</code></td>
+<td><code>media3 exoplayer</code></td>
+<td>应用线程门面</td>
+</tr>
+<tr>
+<td><code>Exo<wbr>Player<wbr>Impl<wbr>Internal</code></td>
+<td><code>media3 exoplayer</code></td>
+<td>内部播放线程状态机</td>
+</tr>
+<tr>
+<td><code>Playback<wbr>Info</code></td>
+<td><code>media3 exoplayer</code></td>
+<td>不可变状态快照</td>
+</tr>
+<tr>
+<td><code>Media<wbr>Source</code> / <code>Media<wbr>Period</code> / <code>Sample<wbr>Stream</code></td>
+<td><code>media3 source</code></td>
+<td>播什么 / 一段窗口 / 样本句柄</td>
+</tr>
+<tr>
+<td><code>Progressive<wbr>Media<wbr>Period</code></td>
+<td><code>media3 source</code></td>
+<td>点播加载实现</td>
+</tr>
+<tr>
+<td><code>Base<wbr>Renderer</code> / <code>Media<wbr>Codec<wbr>Renderer</code></td>
+<td><code>media3 mediacodec</code></td>
+<td>Renderer 骨架与循环</td>
+</tr>
+<tr>
+<td><code>Media<wbr>Codec<wbr>Video<wbr>Renderer</code></td>
+<td><code>media3 mediacodec</code></td>
+<td>视频 PTS 决策与丢帧</td>
+</tr>
+<tr>
+<td><code>Default<wbr>Audio<wbr>Sink</code> / <code>Audio<wbr>Processor</code></td>
+<td><code>media3 audio</code></td>
+<td>PCM 消费与音频时钟</td>
+</tr>
+<tr>
+<td><code>Default<wbr>Load<wbr>Control</code></td>
+<td><code>media3 upstream</code></td>
+<td>缓冲水位策略</td>
+</tr>
+<tr>
+<td><code>Default<wbr>Track<wbr>Selector</code></td>
+<td><code>media3 trackselection</code></td>
+<td>轨道/码率选择</td>
+</tr>
+<tr>
+<td><code>Default<wbr>Extractors<wbr>Factory</code></td>
+<td><code>media3 extractor</code></td>
+<td>sniff 顺序与 Extractor 数组</td>
+</tr>
+<tr>
+<td><code>Mp4<wbr>Extractor</code> / <code>Ts<wbr>Extractor</code></td>
+<td><code>media3 extractor</code></td>
+<td>具体解封装实现</td>
+</tr>
+<tr>
+<td><code>Player.<wbr>STATE_<wbr>*</code></td>
+<td><code>media3 common</code></td>
+<td>IDLE/BUFFERING/READY/ENDED</td>
+</tr>
+<tr>
+<td><code>Media<wbr>Codec</code> / <code>Media<wbr>Format</code> / <code>Buffer<wbr>Info</code></td>
+<td>Android SDK</td>
+<td>硬解状态机与缓冲描述</td>
+</tr>
+<tr>
+<td><code>INFO_<wbr>OUTPUT_<wbr>FORMAT_<wbr>CHANGED</code></td>
+<td>Android SDK</td>
+<td>拿 SPS/PPS 与真实宽高</td>
+</tr>
+<tr>
+<td><code>Surface<wbr>Texture.<wbr>update<wbr>Tex<wbr>Image</code></td>
+<td>Android SDK</td>
+<td>绑定 OES 纹理</td>
+</tr>
+<tr>
+<td><code>Audio<wbr>Track.<wbr>get<wbr>Min<wbr>Buffer<wbr>Size</code></td>
+<td>Android SDK</td>
+<td>音频缓冲下限</td>
+</tr>
+<tr>
+<td><code>AAudio<wbr>Stream_<wbr>get<wbr>Frames<wbr>Per<wbr>Burst</code></td>
+<td>Android NDK</td>
+<td>低延迟写入粒度</td>
+</tr>
+<tr>
+<td><code>AVPlayer<wbr>Item</code> / <code>AVPlayer</code> / <code>AVPlayer<wbr>Layer</code></td>
+<td>AVFoundation</td>
+<td>状态载体 / 时间轴 / 合成层</td>
+</tr>
+<tr>
+<td><code>AVPlayer<wbr>Item<wbr>Video<wbr>Output</code></td>
+<td>AVFoundation</td>
+<td>按时间取 CVPixelBuffer</td>
+</tr>
+<tr>
+<td><code>AVSample<wbr>Buffer<wbr>Display<wbr>Layer</code></td>
+<td>AVFoundation/QuartzCore</td>
+<td>自喂 CMSampleBuffer 显示</td>
+</tr>
+<tr>
+<td><code>VTDecompression<wbr>Session<wbr>Create</code></td>
+<td>VideoToolbox</td>
+<td>硬解会话</td>
+</tr>
+<tr>
+<td><code>CMVideo<wbr>Format<wbr>Description<wbr>Create<wbr>From*</code></td>
+<td>CoreMedia</td>
+<td>由参数集生成格式描述</td>
+</tr>
+<tr>
+<td><code>CVPixel<wbr>Buffer</code> / <code>CVPixel<wbr>Buffer<wbr>Pool</code></td>
+<td>CoreVideo</td>
+<td>像素缓冲与池</td>
+</tr>
+<tr>
+<td><code>CVMetal<wbr>Texture<wbr>Cache*</code></td>
+<td>CoreVideo</td>
+<td>零拷贝 Metal 纹理映射</td>
+</tr>
+<tr>
+<td><code>CVOpen<wbr>GLESTexture<wbr>Cache*</code></td>
+<td>CoreVideo</td>
+<td>零拷贝 GLES 纹理映射</td>
+</tr>
+<tr>
+<td><code>k<wbr>Audio<wbr>Unit<wbr>Sub<wbr>Type_<wbr>Remote<wbr>IO</code></td>
+<td>AudioToolbox</td>
+<td>iOS 最底层 PCM 输出</td>
+</tr>
+<tr>
+<td><code>AVAudio<wbr>Session</code></td>
+<td>AVFoundation</td>
+<td>类别、采样率、IO 缓冲、路由</td>
+</tr>
+<tr>
+<td><code>SKVideo<wbr>Node</code> / <code>SKShader</code></td>
+<td>SpriteKit</td>
+<td>视频节点与自定义 shader</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-常见现象--源码排查点"><summary><span class="qt">C.2 常见现象 → 源码排查点</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>优先看的源码点</th>
+<th>验证动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Invalid data found when processing input</code></td>
+<td><code>avformat_<wbr>open_<wbr>input</code> 的协议层与 <code>read_<wbr>probe</code></td>
+<td><code>ffmpeg -<wbr>v trace -<wbr>i</code> 看是否读到头部</td>
+</tr>
+<tr>
+<td>起播慢，日志停在探测</td>
+<td><code>avformat_<wbr>find_<wbr>stream_<wbr>info</code></td>
+<td>分段打点 + 调小 <code>probesize/<wbr>analyzeduration</code> 对比</td>
+</tr>
+<tr>
+<td>宽高为 0 / 音轨判断错</td>
+<td><code>AVStream.<wbr>codecpar</code> 是否被补齐</td>
+<td><code>av_<wbr>dump_<wbr>format</code> 与 <code>ffprobe -<wbr>show_<wbr>streams</code> 对比</td>
+</tr>
+<tr>
+<td>花屏/错位</td>
+<td><code>AVFrame.<wbr>linesize</code>、MediaCodec <code>stride</code>/<code>slice-<wbr>height</code></td>
+<td>打印 linesize 与 width 的差值</td>
+</tr>
+<tr>
+<td>发灰/发白</td>
+<td>shader 的 range 处理</td>
+<td>检查 <code>color_<wbr>range</code> 与 Y 偏移常量</td>
+</tr>
+<tr>
+<td>偏色</td>
+<td>shader 的 601/709 矩阵</td>
+<td>用彩条测试图核对</td>
+</tr>
+<tr>
+<td>绿边</td>
+<td>非对齐宽高按 width 拷贝</td>
+<td>用非 16 倍数宽高片源复现</td>
+</tr>
+<tr>
+<td>画面上下颠倒</td>
+<td><code>Surface<wbr>Texture.<wbr>get<wbr>Transform<wbr>Matrix</code></td>
+<td>打印 4×4 矩阵</td>
+</tr>
+<tr>
+<td>黑屏有声音</td>
+<td>Surface/纹理未 attach、<code>update<wbr>Tex<wbr>Image</code> 线程错</td>
+<td>打印 GL 线程 id 与纹理名</td>
+</tr>
+<tr>
+<td>seek 后花屏</td>
+<td><code>avcodec_<wbr>flush_<wbr>buffers</code>、<code>AVSEEK_<wbr>FLAG_<wbr>BACKWARD</code></td>
+<td>检查落点是否 IDR</td>
+</tr>
+<tr>
+<td>seek 后先播旧音频</td>
+<td><code>aout_<wbr>flush_<wbr>audio</code> 未调用</td>
+<td>在 seek 分支打 flush 日志</td>
+</tr>
+<tr>
+<td>爆音/断续</td>
+<td><code>sdl_<wbr>audio_<wbr>callback</code> 取不到数据次数</td>
+<td>打印回调"取空"计数</td>
+</tr>
+<tr>
+<td>音频回调线程超时</td>
+<td>回调里做了重采样/日志/锁等待</td>
+<td>用 Time Profiler 看实时线程栈</td>
+</tr>
+<tr>
+<td><code>dequeue<wbr>Input<wbr>Buffer</code> 持续 -1</td>
+<td>输入池满、上游无反压</td>
+<td>打印 <code>videoq</code> 水位</td>
+</tr>
+<tr>
+<td>队列内存单调上涨</td>
+<td><code>av_<wbr>packet_<wbr>unref</code> / <code>av_<wbr>frame_<wbr>unref</code> 漏调</td>
+<td>native heap 曲线 + 引用计数日志</td>
+</tr>
+<tr>
+<td><code>Codec<wbr>Exception</code> 后卡死</td>
+<td>状态机未走 release 重建</td>
+<td>读 <code>is<wbr>Recoverable/<wbr>is<wbr>Transient</code></td>
+</tr>
+<tr>
+<td><code>status==ready<wbr>To<wbr>Play</code> 仍黑屏</td>
+<td><code>AVPlayer<wbr>Layer</code> 未 attach / 未请求帧</td>
+<td>打首帧渲染埋点</td>
+</tr>
+<tr>
+<td><code>STATE_<wbr>READY</code> 但没在播</td>
+<td><code>play<wbr>When<wbr>Ready</code> 为 false</td>
+<td>同时监听两个回调</td>
+</tr>
+<tr>
+<td>option 设了没生效</td>
+<td><code>ffp_<wbr>set_<wbr>option</code> 的 category/名字</td>
+<td>打开 FFmpeg debug 日志确认消费</td>
+</tr>
+<tr>
+<td>退出时 native crash</td>
+<td><code>ijkmp_<wbr>shutdown</code> 顺序</td>
+<td>Address Sanitizer + 线程退出日志</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c3-编译与调试实验清单照做即可复现结论"><summary><span class="qt">C.3 编译与调试实验清单（照做即可复现结论）</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li><strong>起播分段打点</strong>：<code>read_thread</code> 入口、<code>avformat_open_input</code> 前后、<code>avformat_find_stream_info</code> 前后、<code>stream_component_open</code> 前后各打一条日志 → 得到四段耗时占比。</li>
+<li><strong>跳过探测的代价</strong>：同一 URL 分别用默认与 <code>analyzeduration 0</code> 播放，记录起播耗时 + 分辨率/音轨是否正确，验证"白名单化跳过"的必要性。</li>
+<li><strong>队列水位可视化</strong>：在 <code>packet_queue_put/get</code> 打 <code>size/duration/nb_packets</code>，导出时间序列，观察 <code>videoq</code> 打满 → 解码阻塞 → read 限速的反压链。</li>
+<li><strong>丢帧决策可视化</strong>：在 <code>video_refresh</code> 打印 <code>diff/delay/是否丢帧</code>，用 <code>ffmpeg -f lavfi -i testsrc=size=1280x720:rate=30</code> 生成固定帧率源。</li>
+<li><strong>音频 underrun 计数</strong>：在 <code>sdl_audio_callback</code> 统计"取空"次数，弱网/低电量/后台切换三种条件下对比。</li>
+<li><strong>格式层日志</strong>：<code>ffmpeg -v trace -i &lt;url&gt; 2&gt;&amp;1 | grep -i 'probe\|header\|stream'</code>，观察 <code>read_probe</code> 打分与 demuxer 选择。</li>
+<li><strong>流参数核对</strong>：<code>ffprobe -show_streams -show_format -of json &lt;url&gt;</code>，对照 <code>AVStream.codecpar</code> 打印值。</li>
+<li><strong>包/帧时间戳</strong>：<code>ffprobe -show_packets -select_streams v:0 | head</code>、<code>ffprobe -show_frames | grep best_effort_timestamp</code>，理解 pts/dts 与 B 帧重排。</li>
+<li><strong>解码器能力</strong>：<code>ffmpeg -decoders | grep -i 264</code>、<code>ffmpeg -h decoder=h264</code> 看 option 与能力；Android 侧 <code>MediaCodecList.getCodecInfos()</code> 打印 codec 名与 <code>CodecCapabilities</code>。</li>
+<li><strong>MediaCodec 状态机</strong>：故意在 <code>releaseOutputBuffer</code> 后再 <code>queueInputBuffer</code>，复现 <code>IllegalStateException</code>，记住错误态必须 <code>release</code> 重建。</li>
+<li><strong>纹理零拷贝对照</strong>：同一 CVPixelBuffer 分别走 <code>CVMetalTextureCacheCreateTextureFromImage</code> 与 <code>CVPixelBufferLockBaseAddress + glTexImage2D</code>，对比 GPU 帧耗时。</li>
+<li><strong>OES 线程验证</strong>：在非 GL 线程调用 <code>updateTexImage</code>，复现黑屏/GL error，再用 <code>setOnFrameAvailableListener</code> + GL 队列修正。</li>
+<li><strong>编译裁剪</strong>：<code>./init-ios.sh</code> → 修改 <code>config/module-lite.sh</code> 关闭若干 decoder → <code>./compile-ffmpeg.sh all</code> → <code>nm -gU &lt;lib&gt;.a | grep avcodec</code> 确认符号裁剪生效。</li>
+<li><strong>补丁重放</strong>：<code>git format-patch</code> 导出 <code>ijkpatches</code> 中的一个硬解补丁，在升级后的 FFmpeg 分支 <code>git am</code> 重放，观察冲突点。</li>
+<li><strong>release 压力测试</strong>：循环 100 次 <code>create → prepare → play(1s) → shutdown</code>，用 native heap 曲线与 ASan 报告验证"先停线程再释放资源"。</li>
+</ol></div></details>
+<details class="q" id="c4-扩展基础题自测用每题给出要点方向"><summary><span class="qt">C.4 扩展基础题（自测用，每题给出要点方向）</span><span class="chev"></span></summary><div class="qb md"><p><strong>C-Q01.</strong> <code>AVStream.time_base</code> 与 <code>AVCodecContext.time_base</code> 有什么区别？</p>
+<blockquote>
+<p>前者属容器（如 MP4 常 1/90000、TS 1/90000），后者属解码器输入；跨层时间戳必须 <code>av_rescale_q</code>，不可直接赋值。</p>
+</blockquote>
+<p><strong>C-Q02.</strong> 为什么 <code>best_effort_timestamp</code> 比 <code>pkt-&gt;pts</code> 更适合做显示时间？</p>
+<blockquote>
+<p>裸流/TS 常缺 pts，解码器会依据 dts、重排缓冲推算一个"最佳努力"时间戳；ffplay 的 <code>queue_picture</code> 正是用它。</p>
+</blockquote>
+<p><strong>C-Q03.</strong> <code>extradata</code> 里通常放什么？什么时候需要它？</p>
+<blockquote>
+<p>H.264 的 SPS/PPS（AVCC）、AAC 的 AudioSpecificConfig；硬解 configure 的 <code>csd-0/csd-1</code> 与 VideoToolbox 的 parameter sets 都来源于此。</p>
+</blockquote>
+<p><strong>C-Q04.</strong> Annex-B 与 AVCC 的差异在源码里怎么处理？</p>
+<blockquote>
+<p>Annex-B 用起始码分隔 NALU，AVCC 用长度前缀；MP4 解出的是 AVCC，TS/裸流是 Annex-B，喂硬解前必须按目标 API 转换。</p>
+</blockquote>
+<p><strong>C-Q05.</strong> <code>av_packet_ref</code> 与 <code>av_packet_move_ref</code> 的差别？</p>
+<blockquote>
+<p>ref 增加引用计数（两份都有效、都要 unref），move 转移所有权（源被置空）；队列入队通常用 ref/move 组合避免拷贝。</p>
+</blockquote>
+<p><strong>C-Q06.</strong> 为什么 <code>FrameQueue</code> 用环形数组而 <code>PacketQueue</code> 用链表？</p>
+<blockquote>
+<p>帧数量小且固定容量（窗口语义 lastvp/vp/nextvp），数组访问快；包数量与字节数波动大，链表便于按水位动态增删。</p>
+</blockquote>
+<p><strong>C-Q07.</strong> <code>abort_request</code> 与 <code>paused</code> 两个标志的区别？</p>
+<blockquote>
+<p><code>abort_request</code> 表示"永久停机"（线程要退出），<code>paused</code> 表示"暂停但资源保留"；release 与 pause 走的路径完全不同。</p>
+</blockquote>
+<p><strong>C-Q08.</strong> <code>msg_queue</code> 为什么不用直接回调？</p>
+<blockquote>
+<p>内部线程高优先级且不可被业务阻塞；队列把"产生"与"分发"解耦，还能节流与携带 arg。</p>
+</blockquote>
+<p><strong>C-Q09.</strong> <code>DefaultExtractorsFactory</code> 的 <code>sniff</code> 失败会怎样？</p>
+<blockquote>
+<p>所有 Extractor 都不命中时抛 <code>UnrecognizedInputFormatException</code>；私有封装需自定义 Extractor 并注入。</p>
+</blockquote>
+<p><strong>C-Q10.</strong> <code>SampleQueue</code> 与 ijkplayer 的 <code>PacketQueue</code> 是同一层吗？</p>
+<blockquote>
+<p>是同一层（压缩样本缓冲），但 ExoPlayer 按轨道组织并附带格式信息（<code>FormatHolder</code>），ijkplayer 按媒体类型分三条队列。</p>
+</blockquote>
+<p><strong>C-Q11.</strong> <code>AVPlayerItem</code> 的 <code>loadedTimeRanges</code> 能换算成缓冲字节数吗？</p>
+<blockquote>
+<p>只能得到时间区间；要估字节需再乘码率（且 ABR 下码率变化），因此它只适合做"缓冲时长"指标。</p>
+</blockquote>
+<p><strong>C-Q12.</strong> <code>getMinBufferSize()</code> 为什么不是最优缓冲大小？</p>
+<blockquote>
+<p>它只保证"不 underrun 的下限"，抗抖动与延迟是一对矛盾；播放器一般取 2~4 倍并按场景调。</p>
+</blockquote>
+<p><strong>C-Q13.</strong> <code>SKVideoNode(avPlayer:)</code> 为什么拿不到像素？</p>
+<blockquote>
+<p>内容由系统合成层直接展示，SpriteKit 只把它当纹理源；要像素必须走 <code>AVPlayerItemVideoOutput</code> 或自建 <code>AVSampleBufferDisplayLayer</code>。</p>
+</blockquote>
+<p><strong>C-Q14.</strong> <code>releaseOutputBuffer(idx, renderTimestampNs)</code> 的时间戳单位是什么？</p>
+<blockquote>
+<p>纳秒，且与 VSYNC/显示时刻对齐；传 0 或省略时由系统尽快显示，容易破坏音画同步。</p>
+</blockquote>
+<p><strong>C-Q15.</strong> 为什么 <code>video_display</code> 是滤镜改造的最小侵入点？</p>
+<blockquote>
+<p>它位于"解码完成、上屏之前"的数据流单点，替换纹理上传不改变线程模型与队列结构，且容易回退。</p>
+</blockquote></div></details>
+<details class="q" id="c5-面试速答模板60-秒版"><summary><span class="qt">C.5 面试速答模板（60 秒版）</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li><strong>"这个框架由哪些模块组成"</strong> → 先报目录/包（ijkplayer/ijksdl/平台层，或 exoplayer/source/mediacodec/audio/extractor），再报入口类，最后报数据流一句话。</li>
+<li><strong>"数据从哪来到哪去"</strong> → <code>DataSource/AVIO → demux → PacketQueue → decoder → FrameQueue → 渲染/音频输出</code>，补一句"反压方向相反"。</li>
+<li><strong>"这个行为在哪个线程"</strong> → 报线程名 + 函数名 + 同步原语（互斥锁/条件变量/Handler）。</li>
+<li><strong>"为什么这样设计"</strong> → 用"解耦/免锁/零拷贝/可替换"四个词之一，再给一个反例代价。</li>
+<li><strong>"怎么改"</strong> → 指出单点注入位置、需要改的文件数、升级时的 diff 面、回退方式。</li>
+<li><strong>"怎么验证"</strong> → 断点/日志/命令/对照实验四选二，并说明期望观察到的现象。</li>
+<li><strong>"遇到 X 问题怎么排查"</strong> → 先分层（协议/封装/解码/渲染/输出），再报该层的关键符号，最后给验证动作。</li>
+<li><strong>"闭源框架怎么研究"</strong> → KVO/通知 + Instruments + 控制变量实验 + 产出内部行为文档。</li>
+<li><strong>"两个框架有什么区别"</strong> → 用一张表按"线程模型 / 缓冲策略 / 可改造点 / 升级成本"对比。</li>
+<li><strong>"我不确定这个文件名"</strong> → 说清"哪一层、什么职责、大概叫什么"，不臆造精确符号；源码岗最忌编造路径。</li>
+</ol></div></details>
+<details class="q" id="c6-源码阅读路径与三周节奏"><summary><span class="qt">C.6 源码阅读路径与三周节奏</span><span class="chev"></span></summary><div class="qb md"><pre><code>第 1 步 找入口      prepareToPlay / player.prepare → 内部 prepare 函数
+第 2 步 画数据流    标线程、队列、锁、时钟，形成一张全景图
+第 3 步 跟一条包    av_read_frame → 入队 → 解码 → 入帧队 → 上屏
+第 4 步 跟一条消息  ffp_notify_msg → msg_queue → 平台通知
+第 5 步 跟一次 seek 请求写入 → format seek → flush 队列 → 时钟重置 → 完成通知
+第 6 步 改一处验证  option / 日志 / 自定义消息，编译运行看行为
+第 7 步 对照学习    ffplay ↔ ijkplayer、FFmpeg examples ↔ demuxing_decoding.c、media3 ↔ 2.x
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>周次</th>
+<th>目标</th>
+<th>每日动作</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>第 1 周</td>
+<td>认路与符号</td>
+<td>读 A-Q01~A-Q15 + B.1/B.2，跟着 grep 每个符号</td>
+<td>能默画线程/队列全景图</td>
+</tr>
+<tr>
+<td>第 2 周</td>
+<td>平台通路</td>
+<td>读 A-Q16~A-Q30 + B.5/B.6，跑 C.3 中 5 个实验</td>
+<td>能说清任一平台的"创建→输入→输出→释放"</td>
+</tr>
+<tr>
+<td>第 3 周</td>
+<td>结构与改造</td>
+<td>读 B.3/B.4 + 全部 C.4 扩展题，完成一次 option 改造</td>
+<td>能定位一个真实问题并给出验证结果</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c7-附录自查表"><summary><span class="qt">C.7 附录自查表</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>检查项</th>
+<th>达标判据</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A-Q01~A-Q30</td>
+<td>每题能报"文件 + 函数 + 线程"</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>B.1 线程/队列图</td>
+<td>能默画并解释反压方向</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>B.2 函数索引</td>
+<td>认得 25 个以上符号的线程归属</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>B.3/B.4 结构</td>
+<td>能说清 Builder 四注入与 FFmpeg 五结构体字段</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>B.5 平台 API</td>
+<td>能填出任一平台的创建/输入/输出/释放</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>B.6 像素与色彩</td>
+<td>能解释发灰、偏色、花屏三类根因</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>C.3 实验</td>
+<td>至少亲手完成 5 个</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>C.4 扩展题</td>
+<td>15 题能口述要点</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="附录-d--配套精读速练d1--d4"></a>附录 D · 配套精读速练（D.1 ~ D.4）</h2>
+<details class="q" id="d1-源码坐标判断题先自答再看答案"><summary><span class="qt">D.1 源码坐标判断题（先自答，再看答案）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>描述</th>
+<th>要求报出</th>
+<th>参考答案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>打开一个 URL、探测封装格式</td>
+<td>文件 + 函数</td>
+<td><code>libavformat/<wbr>demux.<wbr>c</code> 的 <code>avformat_<wbr>open_<wbr>input</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td>补齐 TS 流的 SPS/PPS 与真实码率</td>
+<td>函数</td>
+<td><code>avformat_<wbr>find_<wbr>stream_<wbr>info</code></td>
+</tr>
+<tr>
+<td>3</td>
+<td>把压缩包按媒体类型分发到三条队列</td>
+<td>文件 + 线程</td>
+<td><code>ff_<wbr>ffplay.<wbr>c</code> 的 <code>read_<wbr>thread</code></td>
+</tr>
+<tr>
+<td>4</td>
+<td>决定"这一帧现在显示还是丢掉"</td>
+<td>函数 + 线程</td>
+<td><code>video_<wbr>refresh</code>（事件循环线程）</td>
+</tr>
+<tr>
+<td>5</td>
+<td>推进音频主时钟</td>
+<td>函数 + 线程</td>
+<td><code>sdl_<wbr>audio_<wbr>callback</code>（系统实时音频线程）</td>
+</tr>
+<tr>
+<td>6</td>
+<td>把内部事件发到 UI</td>
+<td>函数 + 队列</td>
+<td><code>ffp_<wbr>notify_<wbr>msg*</code> → <code>msg_<wbr>queue</code> → <code>ijkmp_<wbr>get_<wbr>msg</code></td>
+</tr>
+<tr>
+<td>7</td>
+<td>ExoPlayer 里所有状态变更的唯一入口</td>
+<td>类 + 线程</td>
+<td><code>Exo<wbr>Player<wbr>Impl<wbr>Internal</code>（内部 HandlerThread）</td>
+</tr>
+<tr>
+<td>8</td>
+<td>把网络字节变成压缩样本</td>
+<td>接口 + 线程</td>
+<td><code>Data<wbr>Source</code> → <code>Extractor</code>（<code>Loader</code> 线程）</td>
+</tr>
+<tr>
+<td>9</td>
+<td>拿到硬解真实宽高与色彩格式</td>
+<td>事件</td>
+<td><code>INFO_<wbr>OUTPUT_<wbr>FORMAT_<wbr>CHANGED</code> → <code>get<wbr>Output<wbr>Format()</code></td>
+</tr>
+<tr>
+<td>10</td>
+<td>把 CVPixelBuffer 变成可采样纹理</td>
+<td>符号</td>
+<td><code>CVMetal<wbr>Texture<wbr>Cache<wbr>Create<wbr>Texture<wbr>From<wbr>Image</code></td>
+</tr>
+<tr>
+<td>11</td>
+<td>把 SurfaceTexture 的最新帧绑到 OES 纹理</td>
+<td>符号 + 线程约束</td>
+<td><code>update<wbr>Tex<wbr>Image()</code>（必须在 GL 上下文线程）</td>
+</tr>
+<tr>
+<td>12</td>
+<td>把 ijk option 落到 FFmpeg</td>
+<td>函数 + 数据结构</td>
+<td><code>ffp_<wbr>set_<wbr>option</code> → <code>AVDictionary</code> → <code>avformat_<wbr>open_<wbr>input</code></td>
+</tr>
+<tr>
+<td>13</td>
+<td>seek 后让旧包全部失效</td>
+<td>机制 + 函数</td>
+<td><code>serial</code> 递增 + <code>packet_<wbr>queue_<wbr>flush</code></td>
+</tr>
+<tr>
+<td>14</td>
+<td>判断 <code>AVPlayer<wbr>Item</code> 是否真的在播</td>
+<td>属性</td>
+<td><code>time<wbr>Control<wbr>Status</code>（配合 <code>rate</code>）</td>
+</tr>
+<tr>
+<td>15</td>
+<td>编译 ijkplayer 时裁剪 codec 集</td>
+<td>脚本</td>
+<td><code>config/<wbr>module-<wbr>lite.<wbr>sh</code> 的 <code>COMMON_<wbr>FF_<wbr>CFG_<wbr>FLAGS</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判分</strong>：能报出 12 个以上"文件 + 函数"即达到 L1 源码坐标要求；只报得出模块名（"FFmpeg 那边"）的题要回到附录 A 二刷。</p></div></details>
+<details class="q" id="d2-五个源码级排障案例"><summary><span class="qt">D.2 五个源码级排障案例</span><span class="chev"></span></summary><div class="qb md"><p><strong>案例 1 · 首帧 3 秒，日志停在探测</strong></p>
+<ul>
+<li>现象：点播 MP4 首帧耗时异常，弱网更明显。</li>
+<li>源码落点：<code>read_thread</code> 里 <code>avformat_open_input</code> → <code>avformat_find_stream_info</code> 两段；后者会多读若干包并试解码。</li>
+<li>处理：分段打点确认占比 → 对白名单域名把 <code>probesize/analyzeduration</code> 调小、或 <code>find_stream_info=0</code> → 用 <code>ffprobe</code> 核对参数是否仍正确。</li>
+<li>结论：跳过探测必须用白名单兜底，否则非标流会拿到 0 宽高。</li>
+</ul>
+<p><strong>案例 2 · seek 后先花屏再正常</strong></p>
+<ul>
+<li>现象：拖动进度条后前几帧马赛克。</li>
+<li>源码落点：<code>avformat_seek_file</code> 的 <code>AVSEEK_FLAG_BACKWARD</code> 落点、<code>packet_queue_flush</code>、<code>avcodec_flush_buffers</code>。</li>
+<li>处理：打印落点 pts 并用 <code>ffprobe -show_packets</code> 确认是否 IDR；TS 无索引时改为"seek 到关键帧 + 解码到目标 pts 再显示"。</li>
+<li>结论：花屏是参考帧缺失，不是渲染问题，别去改 shader。</li>
+</ul>
+<p><strong>案例 3 · 画面发灰且肤色偏青</strong></p>
+<ul>
+<li>现象：硬解输出自绘后整体发灰、色相偏冷。</li>
+<li>源码落点：YUV→RGB shader 的 range 常数与矩阵系数；<code>AVFrame.color_range/colorspace</code>、<code>CVPixelBuffer</code> 的 <code>VideoRange/FullRange</code> 后缀。</li>
+<li>处理：先用彩条图确定是 range 还是矩阵；再按 BT.601/709 切换 program。</li>
+<li>结论：颜色问题先查"数据标记 → 转换矩阵"链路，不要先动纹理上传。</li>
+</ul>
+<p><strong>案例 4 · 播放十分钟后内存单调上涨</strong></p>
+<ul>
+<li>现象：native heap 曲线线性上升，切后台不回落。</li>
+<li>源码落点：<code>av_packet_ref</code> / <code>av_frame_ref</code> 的配对 <code>unref</code>；<code>PacketQueue</code> 的 <code>MyAVPacketList</code> 节点释放；<code>CVMetalTextureCacheFlush</code>。</li>
+<li>处理：在 put/get 打引用计数日志；对比 <code>Debug.getNativeHeapAllocatedSize</code>（Android）与 Instruments Allocations（iOS）。</li>
+<li>结论：内存泄漏优先查所有权闭环，而不是先缩队列容量。</li>
+</ul>
+<p><strong>案例 5 · 退出页面偶发 native crash</strong></p>
+<ul>
+<li>现象：快速进出播放页时随机崩溃，栈落在 <code>ff_ffplay.c</code>。</li>
+<li>源码落点：<code>ijkmp_shutdown</code> 的退出标志与线程 join、<code>avcodec_free_context</code>、<code>avformat_close_input</code>、<code>ijkmp_dec_ref</code>。</li>
+<li>处理：打印各线程退出顺序；用 ASan 复现；确认 UI 侧先移除 KVO/通知、再 <code>shutdown</code>、最后置空引用。</li>
+<li>结论：先停线程再释放资源；对象置空不等于 native 停机。</li>
+</ul></div></details>
+<details class="q" id="d3-一分钟口述卡15-条"><summary><span class="qt">D.3 一分钟口述卡（15 条）</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>ijkplayer 三条线程 + 三组 PacketQueue + 三组 FrameQueue，反压方向自下而上。</li>
+<li><code>avformat_open_input</code> 管打开，<code>avformat_find_stream_info</code> 管补参数，两者缺一不可（除非白名单跳过）。</li>
+<li><code>AVPacket</code> 是压缩数据，<code>AVFrame</code> 是原始数据，两者都靠引用计数管理。</li>
+<li><code>linesize ≥ width</code> 是常态，按 width 拷贝必花屏。</li>
+<li>MediaCodec 的 <code>INFO_OUTPUT_FORMAT_CHANGED</code> 是拿真实宽高/SPS/PPS 的唯一时机。</li>
+<li><code>AudioTrack</code> 的 <code>MODE_STREAM</code> 是播放器通用模式，<code>WRITE_NON_BLOCKING</code> 让上层掌握节奏。</li>
+<li><code>SDL_AudioCallback</code> 跑在实时音频线程，回调里只能"取数 + 拷贝"。</li>
+<li>音频是主时钟，因为硬件节拍稳定；视频按 <code>video_refresh</code> 的 diff 决定丢帧或等待。</li>
+<li><code>CVPixelBuffer</code> 不锁基地址才能走零拷贝纹理映射。</li>
+<li>OES 纹理由生产者直写，消费者只能采样；<code>updateTexImage</code> 必须在 GL 线程。</li>
+<li>ExoPlayer 的可拼装来自 <code>Builder</code> 的四个 Factory 注入点。</li>
+<li><code>playbackState</code> 与 <code>playWhenReady</code> 是两个维度，判断"正在播"要合起来看。</li>
+<li>AVFoundation 闭源，靠 KVO + Instruments + 控制变量实验推断内部行为。</li>
+<li><code>ff_ffplay_options.h</code> 的 option 经 <code>AVDictionary</code> 落到 FFmpeg，拼错名字会静默忽略。</li>
+<li>release 的顺序是"停 UI → shutdown → 等线程退出 → 释放 decoder/format → 释放音频输出 → 释放 native 对象"。</li>
+</ol></div></details>
+<details class="q" id="d4-与-l2-的衔接清单"><summary><span class="qt">D.4 与 L2 的衔接清单</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>L1 已掌握</th>
+<th>L2 会追问</th>
+<th>先补哪一节</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>知道有 <code>read_<wbr>thread</code></td>
+<td>它如何做主动水位控制、serial 怎么递增</td>
+<td><a href="s4-d14-f02.html">L2 附录 A-Q01/A-Q02</a></td>
+</tr>
+<tr>
+<td>知道 <code>Packet<wbr>Queue</code> 存包</td>
+<td>结构体字段、锁与条件变量、flush_pkt 哨兵</td>
+<td>L2 附录 A-Q02</td>
+</tr>
+<tr>
+<td>知道 prepare 是异步的</td>
+<td><code>stream_<wbr>component_<wbr>open</code> 的逐轨分支与硬解命中点</td>
+<td>L2 附录 A-Q03</td>
+</tr>
+<tr>
+<td>知道音画同步以音频为准</td>
+<td><code>compute_<wbr>target_<wbr>delay</code> 的阈值与 <code>frame_<wbr>timer</code> 推进</td>
+<td>L2 附录 A-Q05</td>
+</tr>
+<tr>
+<td>知道 MediaCodec 状态机</td>
+<td>同步/异步回调模型、Adapter 整形</td>
+<td>L2 附录 A-Q10/A-Q13</td>
+</tr>
+<tr>
+<td>知道 <code>AVPlayer<wbr>Item.<wbr>status</code></td>
+<td>黑盒可观测面与 <code>AVAsset<wbr>Resource<wbr>Loader</code> 自建通路</td>
+<td>L2 附录 A-Q27</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s12"><a class="anc" id="附录-e--术语中英对照与文件索引"></a>附录 E · 术语中英对照与文件索引</h2>
+<details class="q" id="e1-高频术语读源码时按英文符号检索"><summary><span class="qt">E.1 高频术语（读源码时按英文符号检索）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>中文</th>
+<th>英文 / 源码符号</th>
+<th>常见出现位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>解封装</td>
+<td>demux / demuxer</td>
+<td><code>AVInput<wbr>Format</code>、<code>Extractor</code></td>
+</tr>
+<tr>
+<td>封装</td>
+<td>mux / muxer</td>
+<td><code>AVOutput<wbr>Format</code>、<code>Media<wbr>Muxer</code></td>
+</tr>
+<tr>
+<td>压缩数据单元</td>
+<td>packet / sample / access unit</td>
+<td><code>AVPacket</code>、<code>Sample<wbr>Queue</code></td>
+</tr>
+<tr>
+<td>解码后帧</td>
+<td>frame / picture</td>
+<td><code>AVFrame</code>、<code>Frame<wbr>Queue</code></td>
+</tr>
+<tr>
+<td>访问单元分隔符</td>
+<td>start code / Annex-B</td>
+<td><code>h264_<wbr>parser.<wbr>c</code></td>
+</tr>
+<tr>
+<td>参数集</td>
+<td>SPS / PPS / VPS</td>
+<td><code>extradata</code>、<code>csd-<wbr>0/<wbr>csd-<wbr>1</code></td>
+</tr>
+<tr>
+<td>编解码特定数据</td>
+<td>Codec Specific Data (csd)</td>
+<td><code>Media<wbr>Format</code></td>
+</tr>
+<tr>
+<td>时间基</td>
+<td>time base</td>
+<td><code>AVRational</code>、<code>AVStream.<wbr>time_<wbr>base</code></td>
+</tr>
+<tr>
+<td>显示时间戳</td>
+<td>PTS</td>
+<td><code>AVPacket.<wbr>pts</code>、<code>Buffer<wbr>Info.<wbr>presentation<wbr>Time<wbr>Us</code></td>
+</tr>
+<tr>
+<td>解码时间戳</td>
+<td>DTS</td>
+<td><code>AVPacket.<wbr>dts</code></td>
+</tr>
+<tr>
+<td>尽力而为时间戳</td>
+<td>best effort timestamp</td>
+<td><code>AVFrame.<wbr>best_<wbr>effort_<wbr>timestamp</code></td>
+</tr>
+<tr>
+<td>代际标记</td>
+<td>serial</td>
+<td><code>Packet<wbr>Queue.<wbr>serial</code>、<code>Clock.<wbr>serial</code></td>
+</tr>
+<tr>
+<td>反压</td>
+<td>backpressure</td>
+<td><code>peek_<wbr>writable</code>、<code>should<wbr>Continue<wbr>Loading</code></td>
+</tr>
+<tr>
+<td>水位</td>
+<td>watermark / buffer level</td>
+<td><code>max_<wbr>buffer_<wbr>size</code>、<code>Load<wbr>Control</code></td>
+</tr>
+<tr>
+<td>缓冲不足</td>
+<td>underrun / xrun</td>
+<td><code>Audio<wbr>Track</code>、<code>AAudio<wbr>Stream_<wbr>get<wbr>XRun<wbr>Count</code></td>
+</tr>
+<tr>
+<td>播放头</td>
+<td>playback head position</td>
+<td><code>Audio<wbr>Track<wbr>Position<wbr>Tracker</code></td>
+</tr>
+<tr>
+<td>主时钟</td>
+<td>master clock</td>
+<td><code>get_<wbr>master_<wbr>clock</code></td>
+</tr>
+<tr>
+<td>帧定时器</td>
+<td>frame timer</td>
+<td><code>video_<wbr>refresh</code></td>
+</tr>
+<tr>
+<td>丢帧</td>
+<td>framedrop / drop frame</td>
+<td><code>framedrop</code>、<code>Decoder<wbr>Counters</code></td>
+</tr>
+<tr>
+<td>刷新队列</td>
+<td>flush</td>
+<td><code>packet_<wbr>queue_<wbr>flush</code>、<code>Media<wbr>Codec.<wbr>flush</code></td>
+</tr>
+<tr>
+<td>流结束</td>
+<td>EOS / end of stream</td>
+<td><code>BUFFER_<wbr>FLAG_<wbr>END_<wbr>OF_<wbr>STREAM</code></td>
+</tr>
+<tr>
+<td>会话</td>
+<td>session</td>
+<td><code>VTDecompression<wbr>Session</code>、<code>Media<wbr>Drm</code></td>
+</tr>
+<tr>
+<td>格式变更</td>
+<td>format changed</td>
+<td><code>INFO_<wbr>OUTPUT_<wbr>FORMAT_<wbr>CHANGED</code></td>
+</tr>
+<tr>
+<td>像素缓冲</td>
+<td>pixel buffer</td>
+<td><code>CVPixel<wbr>Buffer</code>、<code>Graphic<wbr>Buffer</code></td>
+</tr>
+<tr>
+<td>纹理缓存</td>
+<td>texture cache</td>
+<td><code>CVMetal<wbr>Texture<wbr>Cache</code></td>
+</tr>
+<tr>
+<td>外部纹理</td>
+<td>external OES texture</td>
+<td><code>GL_<wbr>TEXTURE_<wbr>EXTERNAL_<wbr>OES</code></td>
+</tr>
+<tr>
+<td>零拷贝</td>
+<td>zero-copy</td>
+<td>IOSurface / BufferQueue</td>
+</tr>
+<tr>
+<td>行跨距</td>
+<td>stride / linesize / slice-height</td>
+<td><code>AVFrame.<wbr>linesize</code>、<code>Media<wbr>Format</code></td>
+</tr>
+<tr>
+<td>色彩范围</td>
+<td>color range (limited/full)</td>
+<td><code>AVFrame.<wbr>color_<wbr>range</code></td>
+</tr>
+<tr>
+<td>变换矩阵</td>
+<td>transform matrix</td>
+<td><code>Surface<wbr>Texture.<wbr>get<wbr>Transform<wbr>Matrix</code></td>
+</tr>
+<tr>
+<td>合成</td>
+<td>composition</td>
+<td><code>Surface<wbr>Flinger</code>、<code>AVPlayer<wbr>Layer</code></td>
+</tr>
+<tr>
+<td>垂直同步</td>
+<td>VSYNC</td>
+<td><code>Choreographer</code>、<code>CADisplay<wbr>Link</code></td>
+</tr>
+<tr>
+<td>消息泵</td>
+<td>message pump / event loop</td>
+<td><code>ijkmp_<wbr>get_<wbr>msg</code>、<code>Handler<wbr>Thread</code></td>
+</tr>
+<tr>
+<td>状态快照</td>
+<td>state snapshot</td>
+<td><code>Playback<wbr>Info</code></td>
+</tr>
+<tr>
+<td>轨道选择</td>
+<td>track selection</td>
+<td><code>Track<wbr>Selector</code></td>
+</tr>
+<tr>
+<td>自适应码率</td>
+<td>ABR</td>
+<td><code>Adaptive<wbr>Track<wbr>Selection</code></td>
+</tr>
+<tr>
+<td>变速不变调</td>
+<td>time-stretch / pitch preservation</td>
+<td><code>Sonic<wbr>Audio<wbr>Processor</code></td>
+</tr>
+<tr>
+<td>硬解</td>
+<td>hardware decode</td>
+<td><code>Media<wbr>Codec</code>、<code>Video<wbr>Toolbox</code></td>
+</tr>
+<tr>
+<td>软解</td>
+<td>software decode</td>
+<td><code>libavcodec</code></td>
+</tr>
+<tr>
+<td>引用计数</td>
+<td>reference counting</td>
+<td><code>av_<wbr>packet_<wbr>ref/<wbr>unref</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e2-文件索引按想查什么反查"><summary><span class="qt">E.2 文件索引（按&quot;想查什么&quot;反查）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>想查</th>
+<th>打开</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>播放器主逻辑</td>
+<td><code>ijkmedia/<wbr>ijkplayer/<wbr>ff_<wbr>ffplay.<wbr>c</code></td>
+</tr>
+<tr>
+<td>结构体定义</td>
+<td><code>ijkmedia/<wbr>ijkplayer/<wbr>ff_<wbr>ffplay_<wbr>def.<wbr>h</code></td>
+</tr>
+<tr>
+<td>消息枚举</td>
+<td><code>ijkmedia/<wbr>ijkplayer/<wbr>ff_<wbr>ffmsg.<wbr>h</code></td>
+</tr>
+<tr>
+<td>全部 option</td>
+<td><code>ijkmedia/<wbr>ijkplayer/<wbr>ff_<wbr>ffplay_<wbr>options.<wbr>h</code></td>
+</tr>
+<tr>
+<td>对外 C 接口</td>
+<td><code>ijkmedia/<wbr>ijkplayer/<wbr>ijkplayer.<wbr>c</code></td>
+</tr>
+<tr>
+<td>平台输出抽象</td>
+<td><code>ijkmedia/<wbr>ijksdl/<wbr>ijksdl_<wbr>aout*</code>、<code>ijksdl_<wbr>vout*</code></td>
+</tr>
+<tr>
+<td>GL 渲染实现</td>
+<td><code>ijkmedia/<wbr>ijksdl/<wbr>gles2/</code></td>
+</tr>
+<tr>
+<td>编译裁剪</td>
+<td><code>config/<wbr>module-<wbr>lite.<wbr>sh</code></td>
+</tr>
+<tr>
+<td>FFmpeg 补丁</td>
+<td><code>ijkpatches/</code></td>
+</tr>
+<tr>
+<td>MP4 解封装</td>
+<td><code>libavformat/<wbr>mov.<wbr>c</code></td>
+</tr>
+<tr>
+<td>TS 解封装</td>
+<td><code>libavformat/<wbr>mpegts.<wbr>c</code></td>
+</tr>
+<tr>
+<td>HLS 解封装</td>
+<td><code>libavformat/<wbr>hls.<wbr>c</code></td>
+</tr>
+<tr>
+<td>解码框架</td>
+<td><code>libavcodec/<wbr>decode.<wbr>c</code></td>
+</tr>
+<tr>
+<td>解码示例</td>
+<td><code>doc/<wbr>examples/<wbr>demuxing_<wbr>decoding.<wbr>c</code></td>
+</tr>
+<tr>
+<td>ExoPlayer 状态机</td>
+<td><code>Exo<wbr>Player<wbr>Impl<wbr>Internal.<wbr>java</code></td>
+</tr>
+<tr>
+<td>Renderer 循环</td>
+<td><code>Media<wbr>Codec<wbr>Renderer.<wbr>java</code></td>
+</tr>
+<tr>
+<td>音频输出</td>
+<td><code>Default<wbr>Audio<wbr>Sink.<wbr>java</code></td>
+</tr>
+<tr>
+<td>缓冲策略</td>
+<td><code>Default<wbr>Load<wbr>Control.<wbr>java</code></td>
+</tr>
+<tr>
+<td>解封装实现</td>
+<td><code>Mp4<wbr>Extractor.<wbr>java</code> / <code>Ts<wbr>Extractor.<wbr>java</code></td>
+</tr>
+<tr>
+<td>iOS 播放类族</td>
+<td><code>AVPlayer<wbr>Item.<wbr>h</code> / <code>AVPlayer.<wbr>h</code></td>
+</tr>
+<tr>
+<td>iOS 硬解</td>
+<td><code>VTDecompression<wbr>Session.<wbr>h</code></td>
+</tr>
+<tr>
+<td>iOS 像素纹理</td>
+<td><code>CVMetal<wbr>Texture<wbr>Cache.<wbr>h</code></td>
+</tr>
+<tr>
+<td>Android 硬解</td>
+<td><code>Media<wbr>Codec.<wbr>java</code> / <code>Media<wbr>Format.<wbr>java</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s13"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q06</td>
+<td>框架总览与源码结构</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q07~Q12</td>
+<td>解封装与解码</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q13~Q17</td>
+<td>音频通路</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q18~Q22</td>
+<td>渲染入门</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q23~Q26</td>
+<td>状态机与生命周期</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q27~Q30</td>
+<td>源码阅读与改造入门</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>下一步：</strong> 达标后进入 <a href="s4-d14-f02.html">L2 中级</a>。</p></div>
+</section>
+<nav class="pager"><a href="s4-d13-f03.html"><i>上一篇</i><b>平台能力 高级</b></a><a class="home" href="../s4/index.html">目录</a><a href="s4-d14-f02.html" class="nx"><i>下一篇</i><b>音视频与图形 中级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

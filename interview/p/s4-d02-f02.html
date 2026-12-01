@@ -1,0 +1,2060 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>Android 面试题库 · 源码 · L2 中级（2 ~ 5 年） · 源码题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s4/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">Android 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s4-d02-f01.html">初级</a><a href="s4-d02-f03.html">高级</a></div>
+<h1 class="pt">Android 面试题库 · 源码 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">源码题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题 + 附录</strong> ｜ 目标岗位：Android 中级 / 高级开发<br>
+<strong>考察重点：</strong> Binder/Parcel 的内核路径、协程与 Flow 的实现、渲染管线（Choreographer → RenderThread）、主流库的内部数据流<br>
+<strong>附录：</strong> <a href="#附录-a--逐题源码解剖30-条">A 逐题源码解剖 30 条</a> ｜ <a href="#附录-b--补充源码题-12-道数据结构视角">B 补充源码题 12 道</a> ｜ <a href="#附录-c--数据结构与状态机速查">C 数据结构与状态机</a> ｜ <a href="#附录-d--版本差异速查l2-常被追问的-20-处">D 版本差异</a> ｜ <a href="#附录-e--证据链怎么证明你的源码结论是对的">E 证据链</a><br>
+<strong>配套：</strong> <a href="s4-d02-f01.html">L1 初级</a> ｜ <a href="s4-d02-f03.html">L3 高级</a> ｜ <a href="s1-d02-f02.html">基础题库 Android</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 11 节 / 48 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、跨进程</span><i>8</i></a><a href="#s3"><span>二、消息与异步</span><i>8</i></a><a href="#s4"><span>三、View 与渲染</span><i>8</i></a><a href="#s5"><span>四、框架库</span><i>6</i></a><a href="#s6"><span>附录 A · 逐题源码解剖（30 条）</span><i>4</i></a><a href="#s7"><span>附录 B · 补充源码题 12 道（数据结构视角）</span></a><a href="#s8"><span>附录 C · 数据结构与状态机速查</span><i>9</i></a><a href="#s9"><span>附录 D · 版本差异速查（L2 常被追问的 20 处）</span></a><a href="#s10"><span>附录 E · 证据链：怎么证明你的源码结论是对的</span><i>5</i></a><a href="#s11"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档要求能画<strong>时序图/数据结构图</strong>，并说出关键分支的条件（如"什么时候不唤醒"）</li>
+<li>与机制题库的分工：机制题库讲"为什么这么设计"，本档讲"代码里怎么写的"</li>
+<li>通过线：30 题答对 21 题（70%），Q01、Q12、Q17、Q25 必须能画出流程</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一跨进程"></a>一、跨进程</h2>
+<details class="q" id="一次-binder-跨进程调用的完整路径"><summary><span class="qn">Q01</span><span class="qt">一次 Binder 跨进程调用的完整路径？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<pre><code>Client: Proxy.method() → Parcel 打包 → transact()
+  → 内核 binder 驱动（binder_ioctl）
+  → 拷贝到目标进程（一次拷贝）
+  → Server: Binder 线程 onTransact() → 解包 → 真正方法
+  → 回写 reply Parcel → 唤醒 Client
+</code></pre>
+<ol>
+<li><strong>一次拷贝</strong>：数据从用户态拷到内核（<code>binder_transaction</code>），目标进程直接映射内核缓冲区</li>
+<li><strong>线程池</strong>：<code>Binder</code> 线程默认最多 16 个（<code>ProcessState</code>），满了会阻塞</li>
+<li><strong><code>oneway</code></strong>：异步，不占线程池等待</li>
+<li>句柄（handle）由驱动维护，进程间通过它找到目标 binder node</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Binder 比 Socket 快？—— 少一次拷贝（Socket 要用户→内核→用户），且不需要协议栈解析。</p>
+</blockquote></div></details>
+<details class="q" id="aidl-编译后生成了什么结构"><summary><span class="qn">Q02</span><span class="qt">AIDL 编译后生成了什么结构？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li>接口 <code>IMyService</code>（继承 <code>IInterface</code>），内含 <code>Stub</code>（抽象类，继承 <code>Binder</code>，实现接口）与 <code>Stub.Proxy</code></li>
+<li><code>Stub.asInterface(IBinder)</code>：同进程返回本地对象，跨进程返回 <code>Proxy</code>（包 <code>IBinder</code>）</li>
+<li><code>Proxy.method</code>：<code>Parcel.obtain()</code> → <code>writeInterfaceToken</code>（描述符）→ 写参数 → <code>transact(code)</code> → 读 reply</li>
+<li><code>Stub.onTransact</code>：按 <code>code</code> 分发，读参数 → 调实现 → 写 reply → <code>return true</code></li>
+<li><code>TRANSACTION_xxx</code> 常量即 method code；<code>oneway</code> 方法无 reply、<code>transact</code> 不等待</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>writeInterfaceToken</code> 必须写？—— 驱动用它校验两端接口描述符一致，防止错配；不一致会返回 <code>FAILED_TRANSACTION</code>。</p>
+</blockquote></div></details>
+<details class="q" id="parcel-的读写机制是什么"><summary><span class="qn">Q03</span><span class="qt">Parcel 的读写机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li>内部是连续字节数组（native 层 <code>Parcel</code>），带 <code>readPosition/writePosition</code> 指针</li>
+<li>写入顺序与读取顺序必须<strong>严格一致</strong>；类型信息不写入，靠调用方约定</li>
+<li><code>writeString</code> 会先写长度（UTF-16），<code>writeBundle</code> 自带边界（读时按长度截断）</li>
+<li>对象写入需实现 <code>Parcelable</code>（<code>writeToParcel</code>）；<code>Serializable</code> 走 <code>writeSerializable</code>（反射慢）</li>
+<li><code>recycle()</code> 归还对象池；忘记 recycle 会内存泄漏（<code>ObtainedRecycleTracker</code> 在 debug 下提示）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>Bundle</code> 能"安全"跨进程而裸 Parcel 不行？—— Bundle 记录了自己的长度与 key-value 结构，读取端能按边界解析；裸 Parcel 一旦读写顺序错就全部错位。</p>
+</blockquote></div></details>
+<details class="q" id="servicemanager-与-binder-服务的注册流程"><summary><span class="qn">Q04</span><span class="qt">ServiceManager 与 Binder 服务的注册流程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><code>ServiceManager</code> 是<strong>系统第一个启动的 Binder 服务</strong>（上下文管理器），所有服务注册到它</li>
+<li><code>addService(name, binder)</code>：向 ServiceManager 写入 name → binder node 的映射</li>
+<li>客户端 <code>getService(name)</code>：从 ServiceManager 拿到<strong>句柄</strong>，之后直接与目标通信（不再经过 ServiceManager）</li>
+<li><code>IServiceManager</code> 本身也是 Binder（handle 0）</li>
+<li>应用进程拿 AMS 也是这个模式：<code>ActivityManager.getService()</code> 缓存 <code>IActivityManager</code> 代理</li>
+</ol>
+<blockquote>
+<p>追问：为什么 getService 可以缓存？—— 句柄在目标进程存活期内有效；目标死亡后句柄失效，需要 <code>linkToDeath</code> 监听并重新获取。</p>
+</blockquote></div></details>
+<details class="q" id="contentprovider-的跨进程代理是怎么拿到的"><summary><span class="qn">Q05</span><span class="qt">ContentProvider 的跨进程代理是怎么拿到的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><code>acquireProvider(authority)</code> → <code>ActivityManager.getContentProvider</code>（AMS 负责拉起 Provider 进程）</li>
+<li>返回 <code>IContentProvider</code> 代理，缓存在 <code>ActivityThread.mProviderMap</code>（key：authority+user）</li>
+<li>后续 <code>query/insert/update/delete/call</code> 都走该代理</li>
+<li><code>releaseProvider</code> 减引用计数，为 0 才真正释放</li>
+<li>Provider 进程死亡后，AMS 会重新拉起并<strong>更新缓存里的代理</strong></li>
+</ol>
+<blockquote>
+<p>追问：为什么 Provider 的 <code>onCreate</code> 在 Application.onCreate 之前？—— <code>handleBindApplication</code> 里 <code>installContentProviders</code> 先执行，AMS 需要它在客户端发起 query 前就绪。</p>
+</blockquote></div></details>
+<details class="q" id="binder-线程池是怎么工作的"><summary><span class="qn">Q06</span><span class="qt">Binder 线程池是怎么工作的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><code>ProcessState.self()</code> 打开 <code>/dev/binder</code>，启动线程池（默认 <code>spawnPooledThread</code>）</li>
+<li><code>IPCThreadState::joinThreadPool</code> 循环 <code>talkWithDriver</code>（BINDER_WRITE_READ）处理事务</li>
+<li>默认最大 15 个池线程 + 1 个主线程 = 16；<code>setMaxThreads</code> 可调（上限受驱动限制）</li>
+<li>池线程处理<strong>所有</strong>进来的 Binder 调用（不分业务），阻塞方法会耗尽池</li>
+<li><code>oneway</code> 调用同样占用池线程执行</li>
+</ol>
+<blockquote>
+<p>追问：为什么"Binder 线程池耗尽"表现为"整个进程的跨进程调用都超时"？—— 池是进程级共享的，任何业务的阻塞调用都会占坑；一个卡死的 oneway 回调能拖垮全部 IPC。</p>
+</blockquote></div></details>
+<details class="q" id="linktodeath-死亡通知的机制"><summary><span class="qn">Q07</span><span class="qt">linkToDeath 死亡通知的机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li>客户端对远端 binder 代理调 <code>linkToDeath(recipient, flags)</code>，注册 <code>DeathRecipient</code></li>
+<li>驱动在目标 binder node 的引用上记录"死亡监听"；目标进程死亡时驱动向所有监听者发送 <code>BR_DEAD_BINDER</code></li>
+<li>客户端收到后回调 <code>binderDied()</code>（在 Binder 线程池线程执行）</li>
+<li>用途：清缓存代理、重连（如 Service 断开）、释放等待中的请求</li>
+<li>与 <code>unlinkToDeath</code> 配对，避免泄漏 recipient</li>
+</ol>
+<blockquote>
+<p>追问：为什么"进程被杀"而不是"对象释放"会触发 binderDied？—— Binder 生命周期以<strong>进程</strong>为单位，节点随进程销毁；单个对象释放不会通知。</p>
+</blockquote></div></details>
+<details class="q" id="messenger-的源码结构是什么"><summary><span class="qn">Q08</span><span class="qt">Messenger 的源码结构是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li>本质是对 <code>IMessenger</code>（AIDL）的封装：<code>send(Message)</code>，Message 携带 <code>replyTo</code></li>
+<li>服务端 <code>Messenger(serviceHandler)</code>：handler 所在线程串行处理消息（天然单线程）</li>
+<li>客户端 <code>Messenger(binder)</code> → <code>send(msg)</code>；回复用 <code>msg.replyTo.send(reply)</code></li>
+<li>没有 Stub/Proxy 模板代码，适合"少量串行消息"</li>
+<li>局限：不支持返回值（要靠 replyTo 往返）、不支持并发、无权限控制细节</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Messenger 天然"线程安全"？—— 所有消息都在创建 Messenger 的 Handler 线程串行执行，无并发；代价是吞吐量低。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二消息与异步"></a>二、消息与异步</h2>
+<details class="q" id="nativepollonce-与-epoll-的关系深入"><summary><span class="qn">Q09</span><span class="qt">nativePollOnce 与 epoll 的关系（深入）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><code>MessageQueue</code> 构造时创建一个事件 fd（<code>eventfd</code>/pipe），注册到 <code>epoll</code></li>
+<li><code>nativePollOnce</code> 调 <code>epoll_wait(timeout)</code>：无事件则睡眠，有事件立即返回</li>
+<li><code>nativeWake</code> 写 fd（写 1 个字节）→ epoll 返回 → <code>next()</code> 继续取消息</li>
+<li>主线程的 fd 集还包含输入事件（<code>InputChannel</code>），所以"消息 + 输入"共用一个阻塞点</li>
+<li>timeout：<code>-1</code> 无限等待、<code>0</code> 立即返回、<code>&gt;0</code> 定时（delayed message）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"唤醒"是写 fd 而不是锁唤醒？—— epoll 只能监听 fd；统一成 fd 事件后，消息、输入、定时器都在同一次 epoll_wait 里等待。</p>
+</blockquote></div></details>
+<details class="q" id="同步屏障的源码实现是什么"><summary><span class="qn">Q10</span><span class="qt">同步屏障的源码实现是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><code>postSyncBarrier()</code>：创建 <code>target == null</code> 的 Message，按 <code>when</code> 有序插入</li>
+<li><code>next()</code> 里检测到屏障 → 跳过所有同步消息，只找<strong>异步消息</strong>（<code>msg.isAsynchronous()</code>）</li>
+<li>找到异步消息则处理，否则计算"下一个同步消息的 when"作为等待时间</li>
+<li><code>removeSyncBarrier(token)</code> 移除屏障；<strong>屏障必须手动移除</strong>，否则同步消息永远不被执行</li>
+<li>用途：<code>ViewRootImpl.scheduleTraversals</code> 保证绘制消息优先于普通消息</li>
+</ol>
+<blockquote>
+<p>追问：为什么"漏移屏障"会导致界面无响应？—— 屏障一直挡着同步消息，主线程只处理异步消息；输入等同步逻辑全部失效，表现为"卡死但进程没崩"。</p>
+</blockquote></div></details>
+<details class="q" id="idlehandler-的执行时机与实现"><summary><span class="qn">Q11</span><span class="qt">IdleHandler 的执行时机与实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><code>MessageQueue.next()</code> 里：队列空（或只剩延迟消息）时，遍历 <code>mIdleHandlers</code> 执行 <code>queueIdle()</code></li>
+<li>返回 <code>false</code> 则移除该 handler，<code>true</code> 则保留（每次空闲都执行）</li>
+<li><code>addIdleHandler</code> 不保证执行时机（忙时永远不跑），只适合"低优先级收尾"</li>
+<li>典型用途：启动优化里做延迟初始化（<code>IdleHandler</code> 空闲执行）、GC 收尾、预加载</li>
+<li>坑：<code>queueIdle</code> 在主线程执行，里面做重活会掉帧；<code>removeIdleHandler</code> 清理防泄漏</li>
+</ol>
+<blockquote>
+<p>追问：为什么"IdleHandler 里初始化"可能永远不执行？—— 主线程消息频繁（动画/滚动）时队列始终不空，空闲分支不进入；关键初始化不能依赖它。</p>
+</blockquote></div></details>
+<details class="q" id="协程的-cps-转换与状态机"><summary><span class="qn">Q12</span><span class="qt">协程的 CPS 转换与状态机？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><strong>编译器把 <code>suspend</code> 函数改写成状态机</strong>：签名多一个 <code>Continuation</code> 参数，返回 <code>Any?</code>（<code>COROUTINE_SUSPENDED</code> 或结果）</li>
+<li><strong><code>invokeSuspend</code></strong>：用 <code>label</code> 记录执行到第几个挂起点，<code>switch(label)</code> 恢复</li>
+<li><strong>挂起点</strong>：<code>suspendCoroutineUninterceptedOrReturn</code> 返回值若为 <code>COROUTINE_SUSPENDED</code> 则真正挂起，否则同步返回</li>
+<li><strong><code>Continuation</code> 链</strong>：每个挂起点保存 <code>completion</code>，恢复时逐层回调</li>
+<li>局部变量在挂起点之间被保存为状态机字段（这就是"挂起不丢上下文"的机制）</li>
+</ol>
+<blockquote>
+<p>追问：为什么协程比线程轻？—— 挂起只保存"局部变量 + 状态机"，不涉及内核栈切换；一个线程可跑成千上万个协程。</p>
+</blockquote></div></details>
+<details class="q" id="协程调度器coroutinescheduler是怎么调度的"><summary><span class="qn">Q13</span><span class="qt">协程调度器（CoroutineScheduler）是怎么调度的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><code>Dispatchers.Default/IO</code> 共享同一个 <code>CoroutineScheduler</code>（全局线程池）</li>
+<li>队列分<strong>全局队列</strong>与<strong>每 worker 本地队列</strong>（工作窃取：空闲 worker 偷别的队列）</li>
+<li>worker 线程有 <code>blocking</code> 状态：执行阻塞任务（<code>Dispatchers.IO</code>）时标记，允许临时扩线程（上限 64）</li>
+<li><code>Default</code> 并发 = CPU 核数；<code>IO</code> 并发 = 64（可配 <code>kotlinx.coroutines.io.parallelism</code>）</li>
+<li><code>yield()</code>/<code>dispatch</code> 把任务放回队列，让出线程</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>Dispatchers.IO</code> 比 <code>Default</code> 允许更多线程？—— IO 任务大多在等外部（网络/磁盘），阻塞 CPU 无用；更高线程数能提高吞吐，但 CPU 任务多了反而因为切换变慢。</p>
+</blockquote></div></details>
+<details class="q" id="stateflow-的实现stateflowimpl"><summary><span class="qn">Q14</span><span class="qt">StateFlow 的实现（StateFlowImpl）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li>内部持有一个 <code>_state</code>（<code>AtomicReference</code>），存当前值（用 <code>StateFlow</code> 的子类型包装，<code>NULL</code> 占位表示"无值"）</li>
+<li><code>collect</code> 时先读当前值发射，然后挂起等待"值变化"（<code>awaitPending</code> → 挂起在 <code>Pending</code> 单例上）</li>
+<li><code>value = x</code> 原子替换 → 唤醒所有挂起的 collector → 各自比较 <code>equals</code> 后发射（<strong>自动去重</strong>）</li>
+<li>没有"订阅者列表"——唤醒靠引用计数与轮询语义，天然支持多收集者</li>
+<li><code>value</code> 可在任意线程读（同步），写是原子的</li>
+</ol>
+<blockquote>
+<p>追问：为什么 StateFlow 不能"收集历史值"？—— 它只有一个当前状态槽；需要历史用 <code>SharedFlow(replay)</code>，其内部是环形队列。</p>
+</blockquote></div></details>
+<details class="q" id="withcontext-的线程切换原理"><summary><span class="qn">Q15</span><span class="qt">withContext 的线程切换原理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><code>withContext(dispatcher)</code> 创建 <code>DispatchedCoroutine</code>，挂起当前协程</li>
+<li>把剩余代码（续体）通过 <code>dispatcher.dispatch</code> 投到目标线程</li>
+<li>执行完成后 <code>resume</code> 回<strong>原上下文</strong>（<code>withContext</code> 返回点在原线程）</li>
+<li>同一 dispatcher 且无需切换时走 <code>UndispatchedCoroutine</code>（不切换，直接执行）</li>
+<li>每次跨线程切换 = 一次任务投递（Handler.post / 队列入队）</li>
+</ol>
+<blockquote>
+<p>追问：为什么连续两个 <code>withContext(IO)</code> 不会切两次线程？—— 第二次已经处于 IO worker，调度器发现目标线程匹配（本地队列策略）可直接执行，无需投递。</p>
+</blockquote></div></details>
+<details class="q" id="flowon-的上下文改变是怎么实现的"><summary><span class="qn">Q16</span><span class="qt">flowOn 的上下文改变是怎么实现的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><code>flowOn(context)</code> 返回 <code>ChannelFlowOperatorImpl</code>，包装上游</li>
+<li>收集时在指定上下文 <code>launch</code> 一个"收集协程"，把上游在该上下文里执行</li>
+<li>上游 emit → 通过 Channel 传给下游（下游在收集者上下文）</li>
+<li>所以 <code>flowOn</code> 引入了一次<strong>通道传递</strong>（有缓冲），这也是"只能用一次"的原因（多层包装会叠加开销）</li>
+<li><code>buffer()</code>/<code>conflate()</code> 本质也是 ChannelFlow——三者同源</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>flowOn</code> 放在最上游性能最好？—— 包装层次少，通道开销只发生一次；链上多次 flowOn 会生成多层 ChannelFlow 嵌套。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三view-与渲染"></a>三、View 与渲染</h2>
+<details class="q" id="recyclerview-四级缓存的存取顺序"><summary><span class="qn">Q17</span><span class="qt">RecyclerView 四级缓存的存取顺序？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><strong>四级</strong>：<code>mAttachedScrap</code>（屏幕内）→ <code>mCachedViews</code>（默认 2 个，离屏最近）→ <code>ViewCacheExtension</code>（自定义）→ <code>RecycledViewPool</code>（按 <code>viewType</code> 分池，默认 5 个）</li>
+<li><strong>取</strong>：<code>tryGetViewHolderForPositionByDeadline</code> 按上述顺序找，命中则复用</li>
+<li><strong>存</strong>：<code>removeAndRecycleView</code> 时，能进 <code>mCachedViews</code> 就进，满了才进 <code>Pool</code></li>
+<li><strong>关键差异</strong>：<code>CachedViews</code> 里的<strong>不重新绑定</strong>（数据视为有效），<code>Pool</code> 里的<strong>必须重新 <code>onBindViewHolder</code></strong></li>
+<li><code>setHasStableIds</code>：有稳定 id 时可跨位置复用</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>CachedViews</code> 有数量上限？—— 它保存的是"完整 ViewHolder（含数据）"，数量过多会占内存；超出后必须回池并重新绑定。</p>
+</blockquote></div></details>
+<details class="q" id="diffutil-的-diff-算法是什么"><summary><span class="qn">Q18</span><span class="qt">DiffUtil 的 diff 算法是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li>基于 <strong>Myers 差分算法</strong>（O(ND)），把列表对比建模为"最短编辑距离"</li>
+<li><code>calculateDiff</code> 先做<strong>长度相等快速路径</strong>与<strong>前缀/后缀对齐</strong>（减少比对范围）</li>
+<li>中段用 Myers 求最小编辑脚本 → 转成 <code>notifyItemRangeInserted/Removed/Moved/Changed</code></li>
+<li><code>areItemsTheSame</code> 判断"是否同一项"（id），<code>areContentsTheSame</code> 判断"内容是否变化"</li>
+<li><code>AsyncListDiffer</code> 在后台跑 diff，用版本号丢弃过期结果</li>
+</ol>
+<blockquote>
+<p>追问：为什么大数据集 diff 会变慢甚至卡住？—— Myers 是 O(ND)，N、D 很大时耗时指数增长；超大列表应分页 diff 或 keyset 对齐。</p>
+</blockquote></div></details>
+<details class="q" id="linearlayoutmanager-的-scrollby-内部流程"><summary><span class="qn">Q19</span><span class="qt">LinearLayoutManager 的 scrollBy 内部流程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><code>scrollVerticallyBy(dy)</code> → <code>updateLayoutState</code>：根据方向计算"填充位置/预加载数/回收区"</li>
+<li><code>scrollBy</code> 实际由 <code>fill()</code> 循环 <code>layoutChunk</code>（取 holder → addView → measure → layout → 定位）</li>
+<li>超出可视区的 item 由 <code>recycleByLayoutState</code> 回收进缓存</li>
+<li><code>mPendingScrollPositionOffset</code> 支持 scrollToPositionWithOffset</li>
+<li>剩余量返回 <code>consumeVerticalScroll</code> 供嵌套滚动（<code>NestedScrollingChild</code>）分发</li>
+</ol>
+<blockquote>
+<p>追问：为什么"预加载"在滚动方向前方？—— <code>mPrefetchDist</code> 让 fill 提前创建接近可视区的 item，滚动到位时无需现场创建，减少掉帧。</p>
+</blockquote></div></details>
+<details class="q" id="itemanimator-的动画是怎么驱动的"><summary><span class="qn">Q20</span><span class="qt">ItemAnimator 的动画是怎么驱动的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><code>dispatchLayout</code> 第一/二遍布局后，<code>DefaultItemAnimator</code> 收集 add/remove/move/change 的 ViewHolder</li>
+<li>用 <code>ViewPropertyAnimator</code>（属性动画）驱动位移/透明度</li>
+<li><code>animateAdd/animateRemove/...</code> 返回 true 表示接管；<code>runPendingAnimations</code> 统一在下一帧启动</li>
+<li><code>canReuseUpdatedViewHolder</code> 决定 change 是"复用 + 交叉淡入"还是"重建"</li>
+<li>列表高频刷新时 <code>itemAnimator = null</code> 可去掉动画开销</li>
+</ol>
+<blockquote>
+<p>追问：为什么"notifyItemChanged 后 item 闪一下"？—— 默认 change 动画是"旧视图淡出新视图淡入"，内容未变时触发就是浪费；可重写 <code>areContentsTheSame</code> 或关动画。</p>
+</blockquote></div></details>
+<details class="q" id="choreographerdoframe-的完整流程"><summary><span class="qn">Q21</span><span class="qt">Choreographer.doFrame 的完整流程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li>vsync 回调 <code>onVsync</code> → 投递 <code>MSG_FRAME</code> → <code>doFrame(frameTimeNanos)</code></li>
+<li>计算 jitter（与预期帧时间的差），更新 <code>FrameData</code></li>
+<li>依次执行 <code>CALLBACK_INPUT → CALLBACK_ANIMATION → CALLBACK_INSETS_ANIMATION → CALLBACK_TRAVERSAL → CALLBACK_COMMIT</code></li>
+<li><code>TRAVERSAL</code> 里执行 <code>ViewRootImpl</code> 注册的 <code>mTraversalRunnable</code> → <code>performTraversals</code></li>
+<li>全程记录帧耗时，<code>getFrameData</code> 可用于掉帧监控（<code>Choreographer.getInstance().postFrameCallback</code>）</li>
+</ol>
+<blockquote>
+<p>追问：为什么监控掉帧要过滤"无绘制的帧"？—— 页面静止时不请求 vsync，相邻回调间隔很大（甚至几秒），不代表掉帧；只有"连续请求帧"时的大间隔才算。</p>
+</blockquote></div></details>
+<details class="q" id="threadedrendererhardwarerenderer与-renderthread-的协作"><summary><span class="qn">Q22</span><span class="qt">ThreadedRenderer（HardwareRenderer）与 RenderThread 的协作？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><code>ViewRootImpl</code> 持有 <code>ThreadedRenderer</code>（API 21+），它是主线程侧的门面</li>
+<li><code>performDraw</code> → <code>mRenderer.draw(view)</code>：主线程把 DisplayList <strong>同步</strong>给 RenderThread</li>
+<li>RenderThread 持有 <code>HardwareRenderer</code>（native <code>RenderProxy</code>），执行 <code>syncAndDrawFrame</code></li>
+<li>同步模式：<code>syncAndDrawFrame</code> 阻塞到同步完成（绘制本身异步）；帧回调 <code>FrameDrawingCallback</code></li>
+<li>主线程此时可以继续处理输入/下一帧的录制——录绘分离是流畅度的关键</li>
+</ol>
+<blockquote>
+<p>追问：为什么"主线程卡住，界面还能短暂响应"？—— RenderThread 已拿到上一帧的 DisplayList，仍可完成本帧绘制；但新交互需要主线程录制新帧，持续卡顿就会丢帧。</p>
+</blockquote></div></details>
+<details class="q" id="rendernode-与-displaylist-的录制与重放"><summary><span class="qn">Q23</span><span class="qt">RenderNode 与 DisplayList 的录制与重放？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li>每个 View 一个 <code>RenderNode</code>：属性（位置/alpha/变换/outline）+ <code>RecordingCanvas</code> 录制的绘制命令</li>
+<li><code>onDraw</code> 在 <code>RecordingCanvas</code> 上执行，命令被记录（不是立即光栅化）</li>
+<li>只有属性变化（位移/alpha）→ 不重录，RenderThread 直接改矩阵重放</li>
+<li><code>invalidate</code> → <code>mRenderNode.invalidate()</code> → 下帧重录 DisplayList</li>
+<li><code>View.setLayerType(SOFTWARE)</code> 会跳过 RenderNode（软渲染路径）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"移动一个 ImageView"比"滚动一大段文本"便宜？—— 前者只改 RenderNode 的变换属性（复用命令列表）；后者内容不变也要重排重录（文本排版涉及字形布局）。</p>
+</blockquote></div></details>
+<details class="q" id="surface-与-bufferqueue-的基础协作"><summary><span class="qn">Q24</span><span class="qt">Surface 与 BufferQueue 的基础协作？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li>每个 Window 对应一个 <code>Surface</code>，内含 <code>BufferQueue</code>（producer=应用，consumer=SurfaceFlinger）</li>
+<li>应用绘制 → <code>dequeueBuffer</code> 取一块 graphic buffer → 绘制 → <code>queueBuffer</code> 提交</li>
+<li>SurfaceFlinger 在 vsync 时 <code>acquireBuffer</code> 合成 → <code>releaseBuffer</code> 归还</li>
+<li>三缓冲（double+1）让"绘制、等待合成、显示"重叠，减少等待</li>
+<li><code>TextureView</code> 走普通 View 树（在 View 内存中绘制再上传纹理），<code>SurfaceView</code> 直接拿独立 Surface（跳过 View 合成）</li>
+</ol>
+<blockquote>
+<p>追问：为什么视频/相机预览用 SurfaceView 而不用 TextureView？—— SurfaceView 的 buffer 直接交给合成器，绕过 View 绘制管线，延迟低、性能好；TextureView 要先画进 View 树再上传纹理。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四框架库"></a>四、框架库</h2>
+<details class="q" id="okhttp-realcall-的责任链执行流程"><summary><span class="qn">Q25</span><span class="qt">OkHttp RealCall 的责任链执行流程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<ol>
+<li><code>enqueue</code> → <code>Dispatcher.executed/enqueued</code> → <code>AsyncCall.run</code> → <code>getResponseWithInterceptorChain</code></li>
+<li>链：<code>clientInterceptors</code> → <code>RetryAndFollowUpInterceptor</code>（重试/重定向）→ <code>BridgeInterceptor</code>（Cookie/压缩头）→ <code>CacheInterceptor</code> → <code>ConnectInterceptor</code>（建连）→ <code>networkInterceptors</code> → <code>CallServerInterceptor</code>（真正 IO）</li>
+<li>每个拦截器 <code>proceed</code> 进入下一环，<code>response</code> 沿链返回</li>
+<li><code>RetryAndFollowUp</code> 里处理重定向（3xx）与认证挑战（401），最多 20 次</li>
+<li><code>ConnectInterceptor</code> 里从 <code>ConnectionPool</code> 取/建连接（HTTP/2 多路复用）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"应用拦截器"只调用一次而"网络拦截器"可能多次？—— 重定向/重试发生在 RetryAndFollowUp，它包在网络拦截器之外；应用拦截器在链首，整个逻辑只走一遍。</p>
+</blockquote></div></details>
+<details class="q" id="retrofit-的动态代理是怎么生成请求的"><summary><span class="qn">Q26</span><span class="qt">Retrofit 的动态代理是怎么生成请求的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<ol>
+<li><code>Retrofit.create(clazz)</code> 返回 <code>Proxy.newProxyInstance</code>，<code>invoke</code> 里解析方法注解</li>
+<li><code>loadServiceMethod(method)</code>：解析 <code>@GET/@POST/@Path/@Query/@Body</code> → 生成 <code>RequestFactory</code>（构建请求模板）</li>
+<li>按 <code>returnType</code> 找 <code>CallAdapter</code>（<code>Call</code>/<code>Observable</code>/<code>suspend</code> → <code>SuspendForBody</code>）</li>
+<li>按 <code>responseType</code> 找 <code>Converter</code>（Gson/Moshi）做反序列化</li>
+<li>返回 <code>OkHttpCall</code> 包装，<code>enqueue/execute</code> 时组装真实 Request</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>suspend fun</code> 不需要 <code>Call</code>？—— 返回类型是 <code>T</code>，Retrofit 内置 <code>SuspendForBody</code> 适配器，把 OkHttp 回调转成 <code>Continuation.resumeWith</code>，挂起等响应。</p>
+</blockquote></div></details>
+<details class="q" id="glide-engineload-的取图流程"><summary><span class="qn">Q27</span><span class="qt">Glide Engine.load 的取图流程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<ol>
+<li>组装 key（<code>EngineKey</code>：model + 签名 + 尺寸 + 变换 + 配置）→ 查 <code>ActiveResources</code>（弱引用）</li>
+<li>未命中查 <code>MemoryCache</code>（LRU）；命中则移到 Active 并回调</li>
+<li>都未命中 → <code>Jobs</code> 里找"相同的进行中请求"合并等待；没有则创建 <code>EngineJob</code></li>
+<li><code>DecodeJob</code> 在 <code>sourceExecutor/diskExecutor</code> 执行：磁盘缓存 → 源下载 → 解码 → 变换 → 转码</li>
+<li>完成后 <code>onResourceReady</code> 切主线程回调，资源进入 ActiveResources</li>
+</ol>
+<blockquote>
+<p>追问：为什么"两个请求同一个图"不会下载两次？—— <code>EngineJob</code> 按 key 合并，第二个请求 <code>onJobStarted</code> 时挂到同一个 job 的回调列表。</p>
+</blockquote></div></details>
+<details class="q" id="room-生成的-dao-是怎么执行-sql-的"><summary><span class="qn">Q28</span><span class="qt">Room 生成的 DAO 是怎么执行 SQL 的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<ol>
+<li><code>XxxDao_Impl</code> 里每个查询预编译成 <code>RoomSQLiteQuery</code>（SQL + 参数绑定槽）</li>
+<li>执行：<code>db.query(query)</code> → <code>Cursor</code> → <code>EntityAdapter</code> 按列索引读字段构造对象</li>
+<li><code>Flow</code> 查询：<code>CoroutinesRoom.createFlow</code>（内部用 <code>InvalidationTracker</code> 的观察者），表变更时重新执行查询发射新列表</li>
+<li><code>InvalidationTracker</code> 通过触发器（<code>AFTER INSERT/UPDATE/DELETE</code>）记录脏表，事务提交后批量通知</li>
+<li>写操作包事务（<code>@Transaction</code> 或自动），<code>assertNotMainThread</code> 阻止主线程</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Room 的 Flow 能"数据变了自动刷新"？—— 依赖 SQLite 触发器 + <code>InvalidationTracker</code>；不是轮询，而是写路径上埋点，提交事务后统一通知。</p>
+</blockquote></div></details>
+<details class="q" id="livedata-的生命周期感知是怎么实现的"><summary><span class="qn">Q29</span><span class="qt">LiveData 的生命周期感知是怎么实现的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><code>observe(owner, observer)</code> 创建 <code>LifecycleBoundObserver</code>（同时是 <code>Observer</code> 与 <code>LifecycleEventObserver</code>）</li>
+<li>owner 状态 &lt; <code>STARTED</code> 时 observer 标记 inactive，不接收数据</li>
+<li>状态回到 <code>STARTED+</code> → <code>activeStateChanged(true)</code> → <code>dispatchingValue</code> 发射（若版本号变化）</li>
+<li><code>VERSION</code> 机制：<code>setValue/postValue</code> 递增 mVersion，激活时只发"比上次新的值"</li>
+<li><code>postValue</code> 通过主线程 Handler 投递 Runnable 再 <code>setValue</code>（注意连续 postValue 会丢失中间值）</li>
+</ol>
+<blockquote>
+<p>追问：为什么连续两次 <code>postValue</code> 可能只收到最后一次？—— <code>mPendingData</code> 只有一个槽位，Runnable 未执行前的覆盖写入会吞掉前值；要逐个处理用 <code>setValue</code>（主线程）或 Flow。</p>
+</blockquote></div></details>
+<details class="q" id="viewmodelstore-是怎么在配置变更后存活的"><summary><span class="qn">Q30</span><span class="qt">ViewModelStore 是怎么在配置变更后存活的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<ol>
+<li><code>ViewModelStore</code> 存在 <code>Activity</code> 的 <code>NonConfigurationInstances</code> 里（<code>getLastNonConfigurationInstance</code>）</li>
+<li>配置变更：旧 Activity <code>retainNonConfigurationInstances()</code> 把 store 暂存到 <code>ActivityClientRecord</code>（AMS 侧）</li>
+<li>新 Activity <code>attach</code> 时拿回同一 store，<code>ViewModelProvider</code> 取到原 ViewModel</li>
+<li><code>ViewModel</code> 的 <code>onCleared</code> 只在 <code>isFinishing</code>（真正销毁）时触发</li>
+<li>进程重建走 <code>SavedStateHandle</code>（Bundle 路径），与 NonConfiguration 路径互补</li>
+</ol>
+<blockquote>
+<p>追问：为什么"进程被杀重建"ViewModel 会丢？—— 内存里的 store 随进程消失；只有走 <code>onSaveInstanceState</code>/<code>SavedStateHandle</code> 的数据能恢复，两者覆盖的场景不同。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-a--逐题源码解剖30-条"></a>附录 A · 逐题源码解剖（30 条）</h2>
+<div class="md"><blockquote>
+<p><strong>本附录的定位</strong>：正文给"流程"，附录给"<strong>数据结构长什么样、关键分支条件是什么、出错时从哪一层能查到证据</strong>"。<br>
+每条固定五段：<strong>定位 → 数据结构/关键代码 → 时序 → 判据与易错点 → 追问链</strong>。<br>
+标注约定：<code>AOSP</code> 指 <code>frameworks/base</code>；<code>androidx</code> 指 Jetpack 源码；<code>okhttp/kotlinx</code> 指对应开源仓库。</p>
+</blockquote></div>
+<details class="q" id="a1-跨进程q01q08"><summary><span class="qt">A.1 跨进程（Q01~Q08）</span><span class="chev"></span></summary><div class="qb md"><h4 id="q01--binder-一次跨进程调用">Q01 · Binder 一次跨进程调用</h4>
+<p><strong>定位</strong>：<code>frameworks/native/libs/binder/IPCThreadState.cpp</code>（<code>transact</code>）→ <code>drivers/android/binder.c</code>（<code>binder_ioctl</code>）</p>
+<p><strong>数据结构</strong></p>
+<pre><code class="language-c">struct binder_transaction_data {
+    union { __u32 handle; binder_uintptr_t ptr; } target;   // 目标（handle 或 node 指针）
+    binder_uintptr_t cookie;                                // 服务端对象地址
+    __u32 code;                                             // 方法号（AIDL 的 TRANSACTION_xxx）
+    __u32 flags;                                            // TF_ONE_WAY 等
+    pid_t sender_pid; uid_t sender_euid;
+    binder_size_t data_size;                                // 数据区大小
+    binder_size_t offsets_size;                             // 平铺对象偏移表
+    union { struct { binder_uintptr_t buffer; ... } ptr; ... } data;
+};
+</code></pre>
+<p><strong>关键路径</strong></p>
+<pre><code class="language-c">// binder.c: binder_transaction
+t = kzalloc(sizeof(*t), GFP_KERNEL);
+target_proc = target_node-&gt;proc;
+t-&gt;buffer = binder_alloc_new_buf(&amp;target_proc-&gt;alloc, data_size, offsets_size, ...);
+// ↓ 唯一一次用户态→内核态拷贝（拷进目标进程的 mmap 区）
+copy_from_user(t-&gt;buffer-&gt;data, (const void __user *)(uintptr_t)tr-&gt;data.ptr.buffer, tr-&gt;data_size);
+// ↓ 目标进程用户态直接读这块内核映射（不再拷贝）
+binder_alloc_copy_to_buffer(...);  // 仅有 offset 修正时
+</code></pre>
+<p><strong>时序</strong></p>
+<pre><code>Proxy.method()
+ → Parcel.writeXxx（序列化到本地 Parcel）
+ → BpBinder::transact(code, data, reply, 0)
+   → IPCThreadState::transact → talkWithDriver(BINDER_WRITE_READ)
+     → binder_ioctl → binder_transaction（分配 + 一次拷贝 + 入队）
+       → 唤醒目标 binder 线程（BR_TRANSACTION）
+         → BBinder::transact → onTransact(code) → 解包 → 实现
+           → reply Parcel → BC_REPLY → 唤醒 client
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>"一次拷贝"指<strong>用户→内核</strong>一次；目标进程读的是 mmap 映射，不需要再拷到用户态。</li>
+<li><code>offsets</code> 表用于修正 Parcel 里的 <code>binder</code>/<code>fd</code> 平铺对象（不是普通数据）。</li>
+<li>目标线程被唤醒执行 <code>onTransact</code>，回复走 <code>BC_REPLY</code>；<code>oneway</code> 不产生 reply。</li>
+<li>失败码：<code>FAILED_TRANSACTION</code>（描述符不匹配）、<code>DEAD_OBJECT</code>（目标死亡）、<code>TransactionTooLargeException</code>（超 buffer）。</li>
+<li>驱动里可查证据：<code>/sys/kernel/debug/binder/stats</code>（需 root）、<code>dumpsys binder</code>? 实际是 <code>dumpsys activity</code> 里的 binder 统计有限，主要靠 Perfetto 的 <code>binder_driver</code> 事件。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"一次拷贝"还需要 <code>Parcel</code> 做序列化？→ 拷贝只能搬字节，跨进程要约定字节布局；Parcel 就是这套布局的编码器（类型不写入，靠两端约定顺序）。</p>
+<h4 id="q02--aidl-生成物">Q02 · AIDL 生成物</h4>
+<p><strong>定位</strong>：<code>build/generated/aidl_source_output_dir/**/IMyService.java</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">public interface IMyService extends android.os.IInterface {
+    public static abstract class Stub extends android.os.Binder implements IMyService {
+        private static final java.lang.String DESCRIPTOR = &quot;com.foo.IMyService&quot;;
+        public Stub() { this.attachInterface(this, DESCRIPTOR); }
+
+        public static IMyService asInterface(android.os.IBinder obj) {
+            if (obj == null) return null;
+            android.os.IInterface iin = obj.queryLocalInterface(DESCRIPTOR);
+            if (iin != null &amp;&amp; iin instanceof IMyService) return (IMyService) iin;   // 同进程
+            return new Proxy(obj);                                                  // 跨进程
+        }
+
+        @Override
+        public boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
+            switch (code) {
+                case TRANSACTION_getName: {
+                    data.enforceInterface(DESCRIPTOR);       // 校验描述符
+                    java.lang.String _result = this.getName();
+                    reply.writeNoException();
+                    reply.writeString(_result);
+                    return true;
+                }
+            }
+            return super.onTransact(code, data, reply, flags);
+        }
+
+        private static class Proxy implements IMyService {
+            private android.os.IBinder mRemote;
+            @Override public java.lang.String getName() {
+                Parcel _data = Parcel.obtain(); Parcel _reply = Parcel.obtain();
+                try {
+                    _data.writeInterfaceToken(DESCRIPTOR);
+                    boolean _status = mRemote.transact(TRANSACTION_getName, _data, _reply, 0);
+                    _reply.readException();
+                    return _reply.readString();
+                } finally { _reply.recycle(); _data.recycle(); }
+            }
+        }
+    }
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li><code>asInterface</code> 先 <code>queryLocalInterface</code>：<strong>同进程直接返回本地对象</strong>，不走 Binder 拷贝（这是 AIDL 的性能关键）。</li>
+<li><code>enforceInterface(DESCRIPTOR)</code> 与 <code>writeInterfaceToken</code> 配对，防接口错配。</li>
+<li><code>readException()</code> 读取服务端抛出的异常（AIDL 支持 <code>throw</code> 已声明异常）。</li>
+<li><code>oneway</code> 方法没有 <code>_reply</code>，<code>transact(..., FLAG_ONEWAY)</code> 返回后不等执行。</li>
+<li><code>Stub</code> 构造里 <code>attachInterface</code>，<code>asBinder()</code> 返回 <code>this</code>；<code>Proxy.asBinder()</code> 返回 <code>mRemote</code>。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"同进程调用 AIDL 也可能慢"？→ <code>queryLocalInterface</code> 只对<strong>同一 Binder 对象</strong>成立；如果两端各自 new 了实现，仍是跨 Binder（甚至跨进程）。</p>
+<h4 id="q03--parcel-读写机制">Q03 · <code>Parcel</code> 读写机制</h4>
+<p><strong>定位</strong>：<code>android/os/Parcel.java</code> + <code>frameworks/base/core/jni/android_os_Parcel.cpp</code></p>
+<p><strong>关键结构</strong></p>
+<pre><code class="language-java">public final class Parcel {
+    private long mNativePtr;              // native Parcel 指针
+    private long mNativeSize;             // 已写入大小（用于 TransactionTooLarge 检测）
+    // native: Parcel has data (uint8_t*), dataPos, dataSize, dataCapacity
+}
+</code></pre>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">public final void writeString(@Nullable String val) {
+    if (val == null) { writeInt(-1); return; }
+    int len = val.length();
+    writeInt(len);                       // ① 先写长度
+    nativeWriteString(mNativePtr, val);   // ② UTF-16 写入
+}
+
+public final String readString() {
+    int N = readInt();
+    if (N &lt; 0) return null;
+    return nativeReadString(mNativePtr, N);
+}
+
+public final void writeBundle(@Nullable Bundle val) {
+    if (val == null) { writeInt(-1); return; }
+    val.writeToParcel(this, 0);          // Bundle 自己写（含长度边界）
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>无类型信息：<strong>写入与读取顺序必须严格一致</strong>；错一位后面全乱（且不一定崩，可能读出垃圾）。</li>
+<li><code>writeString</code> 写长度是为了让读取端知道边界（<code>readString</code> 依赖它）。</li>
+<li><code>recycle()</code> 归还池（<code>Parcel</code> 也有池，<code>obtain</code> 取）；忘记 recycle 在 debug 下会被 <code>StrictMode</code>/<code>Parcel</code> 检查提示。</li>
+<li>大小限制：Binder buffer 1MB-8KB（共享），超了抛 <code>TransactionTooLargeException</code>；<code>Parcel.dataSize()</code> 可查。</li>
+<li><code>writeParcelable</code> 会先写类名（反射创建），所以混淆必须 keep；<code>writeSerializable</code> 更慢（Java 序列化）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"Bundle 跨进程安全，但自定义 Parcelable 字段加了又删会崩"？→ Bundle 有 key 与长度边界，能跳过未知字段；自定义 Parcelable 的读写顺序写死，字段变更后两端不一致就错位。</p>
+<h4 id="q04--servicemanager-与服务注册">Q04 · ServiceManager 与服务注册</h4>
+<p><strong>定位</strong>：<code>frameworks/native/cmds/servicemanager/service_manager.c</code>、<code>frameworks/base/core/java/android/os/ServiceManager.java</code></p>
+<p><strong>关键机制</strong></p>
+<pre><code class="language-java">// ServiceManager（Java 侧节选）
+private static IServiceManager sServiceManager;
+private static HashMap&lt;String, IBinder&gt; sCache = new HashMap&lt;&gt;();
+
+public static IBinder getService(String name) {
+    try {
+        IBinder service = sCache.get(name);        // ① 进程内缓存
+        if (service != null) return service;
+        return getIServiceManager().getService(name);
+    } catch (RemoteException e) { return null; }
+}
+
+private static IServiceManager getIServiceManager() {
+    if (sServiceManager != null) return sServiceManager;
+    sServiceManager = ServiceManagerNative.asInterface(BinderInternal.getContextObject());
+    return sServiceManager;
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li><code>ServiceManager</code> 自己是 <strong>handle 0</strong> 的 Binder（<code>BINDER_SERVICE_MANAGER</code>），由 init 启动（<code>servicemanager</code> 进程）。</li>
+<li>注册 <code>addService</code> 时驱动保存 <code>name → binder_node</code>；客户端 <code>getService</code> 返回该 node 的<strong>句柄</strong>（不是拷贝）。</li>
+<li>Java 侧 <code>sCache</code> 是进程级缓存，所以"服务重启后仍拿到旧引用"是常见坑（需 <code>linkToDeath</code>）。</li>
+<li><code>getService</code> 返回 null 表示未注册（不是异常）；<code>checkService</code> 语义相同但会触发服务懒启动（部分服务）。</li>
+<li><code>SystemServiceRegistry</code> 是 Java 层另一套缓存（<code>Context.getSystemService</code>），与 ServiceManager 不同层。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"系统服务重启（如 system_server 崩溃）后应用会大面积异常"？→ 句柄失效（<code>DEAD_OBJECT</code>），所有缓存代理都不可用，只能等进程重启。</p>
+<h4 id="q05--contentprovider-的代理获取">Q05 · <code>ContentProvider</code> 的代理获取</h4>
+<p><strong>定位</strong>：<code>ActivityThread.acquireProvider</code> → <code>ActivityManager.getContentProvider</code> → <code>ActivityThread.installProvider</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">// ActivityThread.acquireProvider（节选）
+private IContentProvider acquireProvider(Context c, String name) {
+    final IContentProvider provider = acquireExistingProvider(c, name);
+    if (provider != null) return provider;
+    ...
+    ContentProviderHolder holder = null;
+    try {
+        holder = ActivityManager.getService().getContentProvider(getApplicationThread(), c.getOpPackageName(), name, userId, ...);
+    } catch (RemoteException ex) { throw ex.rethrowFromSystemServer(); }
+    ...
+    holder = installProvider(c, holder, holder.info, true, holder.noReleaseNeeded, stable);
+    return holder.provider;
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li><code>acquireExistingProvider</code> 查 <code>mProviderMap</code>（key: <code>ProviderKey{name, userId, isExported?}</code>），命中直接返回。</li>
+<li>未命中走 AMS：AMS 拉起 Provider 进程（<code>startProcessLocked</code>）→ <code>bindApplication</code> → <code>installContentProviders</code> → 返回 <code>ContentProviderHolder</code>。</li>
+<li>引用计数：<code>releaseProvider</code> 减 1，归零才释放（<code>mProviderRefCountMap</code>）。</li>
+<li>Provider 进程死亡：AMS 会重新拉起并更新 <code>ContentProviderRecord</code>；客户端缓存会因 <code>linkToDeath</code> 清理。</li>
+<li><code>ContentResolver</code> 只是门面，真正代理在 <code>ActivityThread</code> 的 map 里。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"Provider 里的 <code>onCreate</code> 做重活会拖慢启动"？→ 它在 <code>Application.onCreate</code> 之前执行，且 AMS 要等 <code>publishProvider</code> 返回后才算启动完成。</p>
+<h4 id="q06--binder-线程池">Q06 · Binder 线程池</h4>
+<p><strong>定位</strong>：<code>frameworks/native/libs/binder/ProcessState.cpp</code>、<code>IPCThreadState.cpp</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-cpp">// ProcessState::self()
+sp&lt;ProcessState&gt; ProcessState::self() {
+    if (gProcess != nullptr) return gProcess;
+    gProcess = new ProcessState(&quot;/dev/binder&quot;);
+    return gProcess;
+}
+
+// ProcessState::spawnPooledThread
+status_t ProcessState::spawnPooledThread(bool isMain) {
+    if (mThreadPoolStarted) {
+        sp&lt;PoolThread&gt; t = new PoolThread(isMain);
+        t-&gt;run(buf);                   // 新线程执行 PoolThread::threadLoop
+    }
+    return NO_ERROR;
+}
+
+// PoolThread::threadLoop
+virtual bool threadLoop() {
+    IPCThreadState::self()-&gt;joinThreadPool(mIsMain);
+    return false;
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>默认上限 <code>DEFAULT_MAX_BINDER_THREADS = 15</code>（不含主线程）；<code>ProcessState::setThreadPoolMaxThreadCount</code> 可调（上限受驱动 <code>BINDER_SET_MAX_THREADS</code> 影响）。</li>
+<li>池线程是"按需创建"：有事务但无线程才 spawn；空闲线程不会退出（常驻）。</li>
+<li>池是<strong>进程级共享</strong>：任何业务的阻塞 Binder 调用都占坑。</li>
+<li>耗尽表现：新的 <code>transact</code> 阻塞在 <code>talkWithDriver</code>，上层表现为"IPC 超时/ANR"。</li>
+<li><code>oneway</code> 也在池线程执行（不产生 reply，但仍要线程跑）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"在 Binder 回调里同步调用另一个进程"容易死锁？→ 池线程被占满后，Binder 调用无法获得执行线程；若另一进程也在等本进程的 Binder 调用，形成环路。</p>
+<h4 id="q07--linktodeath">Q07 · <code>linkToDeath</code></h4>
+<p><strong>定位</strong>：<code>android/os/IBinder.java</code>、<code>BpBinder::linkToDeath</code>、<code>binder.c</code> 的 <code>BC_REQUEST_DEATH_NOTIFICATION</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">// 客户端
+IBinder.DeathRecipient recipient = new IBinder.DeathRecipient() {
+    @Override public void binderDied() {
+        // 在 Binder 线程池线程执行
+        service = null;              // 清缓存
+        rebind();                    // 重连
+    }
+};
+binder.linkToDeath(recipient, 0);
+...
+binder.unlinkToDeath(recipient, 0);  // 一定要配对
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>驱动为每个 <code>binder_ref</code> 维护死亡监听链表；目标 <code>binder_proc</code> 销毁时遍历发送 <code>BR_DEAD_BINDER</code>（不是立即，走延迟工作队列）。</li>
+<li><code>binderDied()</code> 在<strong>Binder 线程</strong>执行，不能直接做 UI 操作；重连要切线程/加锁。</li>
+<li><code>linkToDeath</code> 对已死亡对象会直接抛 <code>DeadObjectException</code>。</li>
+<li>不 <code>unlinkToDeath</code> → <code>DeathRecipient</code> 被驱动持有 → 客户端对象泄漏。</li>
+<li>系统服务（AMS/WMS）也用它感知应用进程死亡（<code>ProcessRecord</code> 的 <code>deathRecipient</code>）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"进程被杀"会通知，而"对象被回收"不会？→ Binder 生命周期以进程为单位（node 属于 proc）；对象回收不影响 node 引用。</p>
+<h4 id="q08--messenger">Q08 · <code>Messenger</code></h4>
+<p><strong>定位</strong>：<code>android/os/Messenger.java</code> + <code>frameworks/base/core/java/android/os/IMessenger.aidl</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">public final class Messenger implements Parcelable {
+    private final IMessenger mTarget;
+
+    public Messenger(Handler target) {
+        mTarget = target.getIMessenger();       // Handler 内部持有 MessengerImpl
+    }
+
+    public void send(Message message) throws RemoteException {
+        mTarget.send(message);                  // 一次 Binder 调用
+    }
+
+    // Handler.getIMessenger()
+    final IMessenger getIMessenger() {
+        synchronized (mQueue) {
+            if (mMessenger != null) return mMessenger;
+            mMessenger = new MessengerImpl();
+            return mMessenger;
+        }
+    }
+
+    private final class MessengerImpl extends IMessenger.Stub {
+        public void send(Message msg) {
+            msg.sendingUid = Binder.getCallingUid();
+            Handler.this.sendMessage(msg);      // 投递到 Handler 所在线程
+        }
+    }
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>Message 通过 <code>Parcel</code> 传输（<code>Message.writeToParcel</code>），<code>obj</code> 必须是 <code>Parcelable</code> 或 framework 支持类型（否则 <code>RuntimeException: Can't marshal non-Parcelable objects</code>）。</li>
+<li><code>msg.replyTo</code> 是另一个 <code>Messenger</code>，用于回传。</li>
+<li>服务端 Handler 所在线程串行处理 → 天然线程安全，但吞吐低。</li>
+<li>每次 <code>send</code> 都是一次 Binder 事务；高频场景（如传感器）不适合。</li>
+<li>与 AIDL 相比：无返回值、无并发、无接口演进能力（改 Message 结构要靠 Bundle）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"Handler 的 Messenger 只能有一个"？→ <code>Handler.getIMessenger()</code> 在 <code>synchronized (mQueue)</code> 里懒创建并缓存，同一个 Handler 复用同一个 Binder 对象。</p></div></details>
+<details class="q" id="a2-消息与异步q09q16"><summary><span class="qt">A.2 消息与异步（Q09~Q16）</span><span class="chev"></span></summary><div class="qb md"><h4 id="q09--epoll-与-nativepollonce">Q09 · <code>epoll</code> 与 <code>nativePollOnce</code></h4>
+<p><strong>定位</strong>：<code>system/core/libutils/Looper.cpp</code> → <code>pollOnce</code> / <code>pollInner</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-cpp">int Looper::pollInner(int timeoutMillis) {
+    ...
+    int result = POLL_WAKE;
+    mResponses.clear();
+    mResponseIndex = 0;
+    ...
+    struct epoll_event eventItems[EPOLL_MAX_EVENTS];
+    int eventCount = epoll_wait(mEpollFd, eventItems, EPOLL_MAX_EVENTS, timeoutMillis);   // ① 阻塞
+    ...
+    for (int i = 0; i &lt; eventCount; i++) {
+        int fd = eventItems[i].data.fd;
+        uint32_t epollEvents = eventItems[i].events;
+        if (fd == mWakeEventFd) {                         // ② 唤醒 fd
+            if (epollEvents &amp; EPOLLIN) awoken();
+        } else {
+            // 其他 fd（InputChannel、Sensor 等）
+            ssize_t requestIndex = mRequests.indexOfKey(fd);
+            ...
+            pushResponse(events, mRequests.valueAt(requestIndex));
+        }
+    }
+    ...
+    return result;
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li><code>mWakeEventFd</code> 是 <code>eventfd</code>（旧版本是 pipe 的读端）；<code>wake()</code> 写 1 个 8 字节。</li>
+<li>主线程 Looper 还通过 <code>addFd</code> 注册了 <code>InputChannel</code> 的 fd，所以输入事件与消息共用同一个 <code>epoll_wait</code>。</li>
+<li><code>timeoutMillis</code>：<code>-1</code> 无限、<code>0</code> 立即、<code>&gt;0</code> 定时（对应最近一条延迟消息）。</li>
+<li>唤醒后有"pending 消息"判断，避免惊群/空转。</li>
+<li><code>epoll_wait</code> 被信号中断返回 <code>EINTR</code> 时会重试。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"消息队列空但 CPU 不为 0"？→ 有 fd 事件（输入/sensor/vsync）在持续唤醒；或 <code>IdleHandler</code> 里有重活；或渲染线程在跑。</p>
+<h4 id="q10--同步屏障">Q10 · 同步屏障</h4>
+<p><strong>定位</strong>：<code>MessageQueue.postSyncBarrier</code> / <code>removeSyncBarrier</code>；<code>ViewRootImpl.scheduleTraversals</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">public int postSyncBarrier() {
+    return postSyncBarrier(SystemClock.uptimeMillis());
+}
+
+private int postSyncBarrier(long when) {
+    synchronized (this) {
+        final int token = mNextBarrierToken++;
+        final Message msg = Message.obtain();
+        msg.markInUse();
+        msg.when = when;
+        msg.arg1 = token;                    // ① token 存在 arg1
+        Message prev = null;
+        Message p = mMessages;
+        if (when != 0) {
+            while (p != null &amp;&amp; p.when &lt;= when) { prev = p; p = p.next; }
+        }
+        if (prev != null) { msg.next = p; prev.next = msg; }
+        else { msg.next = p; mMessages = msg; }
+        return token;
+    }
+}
+
+public void removeSyncBarrier(int token) {
+    synchronized (this) {
+        Message prev = null;
+        Message p = mMessages;
+        while (p != null &amp;&amp; (p.target != null || p.arg1 != token)) { prev = p; p = p.next; }
+        if (p == null) throw new IllegalStateException(&quot;The specified message queue synchronization barrier token has not been posted or has already been removed.&quot;);
+        ...
+        if (prev != null) { prev.next = p.next; p.recycleUnchecked(); }
+        else { mMessages = p.next; p.recycleUnchecked(); needWake = mBlocked; }
+        ...
+    }
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>屏障消息的判据是 <code>target == null</code>（不是 <code>what</code>）；<code>arg1</code> 存 token。</li>
+<li><code>next()</code> 遇到屏障会跳过所有同步消息，只找 <code>isAsynchronous()</code> 的消息。</li>
+<li><code>removeSyncBarrier</code> 找不到 token 会抛 <code>IllegalStateException</code>（重复移除）。</li>
+<li><code>ViewRootImpl</code> 每次 <code>scheduleTraversals</code> 都新建 token，<code>doTraversal</code> 里移除；异常路径可能导致漏移。</li>
+<li>面试常问"如何让消息优先执行"：答案是屏障 + 异步消息，而不是 <code>sendMessageAtFrontOfQueue</code>（那只是插队头，仍会被屏障挡）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"Choreographer 的帧消息是异步的"？→ <code>postCallback</code> 内部 <code>Message.setAsynchronous(true)</code>，才能穿过 traversal 屏障。</p>
+<h4 id="q11--idlehandler">Q11 · <code>IdleHandler</code></h4>
+<p><strong>定位</strong>：<code>MessageQueue.next()</code> 的空闲分支 + <code>mIdleHandlers</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">// next() 尾部（节选）
+if (pendingIdleHandlerCount &lt; 0 &amp;&amp; (mMessages == null || now &lt; mMessages.when)) {
+    pendingIdleHandlerCount = mIdleHandlers.size();
+}
+if (pendingIdleHandlerCount &lt;= 0) {
+    mBlocked = true;                 // ① 没有 idle handler，直接睡
+    continue;
+}
+...
+for (int i = 0; i &lt; pendingIdleHandlerCount; i++) {
+    final IdleHandler idler = mIdleHandlers.get(i);
+    boolean keep = idler.queueIdle();      // ② 主线程执行
+    if (!keep) { synchronized (this) { mIdleHandlers.remove(idler); } }
+}
+pendingIdleHandlerCount = 0;
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>触发条件：<strong>队列为空</strong>或<strong>只有延迟消息且未到时间</strong>（<code>now &lt; mMessages.when</code>）。</li>
+<li>每次 <code>next()</code> 循环内最多执行一轮 idle handler；执行完 <code>pendingIdleHandlerCount = 0</code>，不会重复。</li>
+<li><code>queueIdle</code> 在<strong>主线程</strong>执行，做重活会直接掉帧；<code>keep=true</code> 表示保留下次继续。</li>
+<li><code>removeIdleHandler</code> 要成对，否则匿名内部类泄漏（持有 Activity）。</li>
+<li>启动优化常用：<code>Looper.myQueue().addIdleHandler { initX(); false }</code>，但<strong>不保证执行</strong>（页面持续有消息时永远不空闲）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"IdleHandler 做延迟初始化"比 <code>postDelayed</code> 好？→ 它不占用固定时间片，真正在空闲时执行；<code>postDelayed</code> 可能在业务高峰插入，反而抢帧。</p>
+<h4 id="q12--协程-cps-与状态机">Q12 · 协程 CPS 与状态机</h4>
+<p><strong>定位</strong>：Kotlin 编译产物（<code>javap -c</code> 可见）；<code>kotlinx.coroutines</code> 的 <code>Continuation</code> / <code>COROUTINE_SUSPENDED</code></p>
+<p><strong>编译后结构（示意）</strong></p>
+<pre><code class="language-java">// 源码
+suspend fun load(): String {
+    val a = step1()          // 挂起点
+    val b = step2(a)         // 挂起点
+    return &quot;$a-$b&quot;
+}
+
+// 编译后（等价示意）
+final class LoadKt {
+    static Object load(Continuation&lt;String&gt; $completion) {
+        ContinuationImpl cont = new ContinuationImpl($completion) {
+            Object result; int label;
+            @Override Object invokeSuspend(Object $result) {
+                this.result = $result;
+                this.label = this.label | MIN_COROUTINE;
+                return load(this);
+            }
+        };
+        Object a = step1(cont);
+        if (a == COROUTINE_SUSPENDED) return COROUTINE_SUSPENDED;
+        Object b = step2(a, cont);
+        if (b == COROUTINE_SUSPENDED) return COROUTINE_SUSPENDED;
+        return a + &quot;-&quot; + b;
+    }
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>每个 <code>suspend</code> 函数签名多一个 <code>Continuation</code>，返回 <code>Object</code>（结果或 <code>COROUTINE_SUSPENDED</code>）。</li>
+<li><code>label</code> 用位掩码（<code>MIN_COROUTINE</code> = 高位）记录状态；恢复时 <code>switch(label)</code> 跳到对应挂起点之后。</li>
+<li>局部变量在挂起点之间必须保存 → 编译器把它们变成状态机对象的字段（<strong>这就是"挂起不丢上下文"</strong>）。</li>
+<li><code>COROUTINE_SUSPENDED</code> 是单例对象（<code>Any()</code>），与"返回 null"区分。</li>
+<li><code>tail-call</code> 优化会消除部分状态机（<code>suspend</code> 尾调用返回 <code>COROUTINE_SUSPENDED</code> 时直接返回）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"协程挂起不阻塞线程"？→ 挂起只是返回 <code>COROUTINE_SUSPENDED</code> 并保存续体，线程回到调度器继续跑别的事；恢复由 <code>Continuation.resumeWith</code> 触发。</p>
+<h4 id="q13--coroutinescheduler">Q13 · <code>CoroutineScheduler</code></h4>
+<p><strong>定位</strong>：<code>kotlinx.coroutines/scheduler/CoroutineScheduler.kt</code></p>
+<p><strong>关键结构</strong></p>
+<pre><code class="language-kotlin">// 队列结构（简化）
+val globalBlockingQueue: GlobalQueue          // 阻塞任务（IO）
+val globalCpuQueue: GlobalQueue               // CPU 任务
+// 每个 worker 有本地队列（LIFO，工作窃取从尾部取）
+@Volatile var workerCtl: Int
+</code></pre>
+<p><strong>调度规则</strong></p>
+<ul>
+<li><code>dispatch</code>：任务先尝试进"本地队列"（若当前线程是 worker），否则进全局队列并唤醒 worker。</li>
+<li>worker 取任务顺序：本地队列 → 全局 CPU → 全局 blocking → 窃取其他 worker（FIFO）。</li>
+<li>阻塞任务（<code>Dispatchers.IO</code>）会标记 <code>blocking</code>，调度器可临时创建新 worker（<code>maxPoolSize</code> 内）。</li>
+<li><code>Default</code> 的并行度 = <code>max(2, CPU 核数)</code>；<code>IO</code> 默认 64 线程上限（<code>kotlinx.coroutines.io.parallelism</code>）。</li>
+<li><code>yield()</code> 把任务重新入队，让同线程其他任务有机会执行。</li>
+</ul>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>"IO 线程数 64"是<strong>上限</strong>，不是固定值；实际按需创建。</li>
+<li>大量 CPU 密集任务放 <code>IO</code> 会占满线程但拿不到并行度收益（还会和 CPU 任务抢核）。</li>
+<li>阻塞调用（<code>Thread.sleep</code>/同步 IO）会占住 worker，<code>Default</code> 池会被拖死（这也是必须用 <code>IO</code> 的原因）。</li>
+<li><code>runBlocking</code> 在主线程会阻塞 UI（不要在 Android 主线程用）。</li>
+<li>协程取消不是抢占式：挂起点才检查取消（<code>ensureActive</code>）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"协程取消后仍在跑"？→ 取消是协作式的；计算密集循环里没有挂起点/<code>ensureActive</code> 就不会响应取消。</p>
+<h4 id="q14--stateflowimpl">Q14 · <code>StateFlowImpl</code></h4>
+<p><strong>定位</strong>：<code>kotlinx.coroutines/flow/StateFlow.kt</code>（<code>StateFlowImpl</code>）</p>
+<p><strong>关键结构</strong></p>
+<pre><code class="language-kotlin">private class StateFlowImpl&lt;T&gt;(initialState: T) : StateFlow&lt;T&gt; {
+    private val _state = atomic(initialState)      // ① AtomicReference 存当前值
+    private var sequence = 0                        // 版本号
+    private val slots = arrayOfNulls&lt;StateFlowSlot&gt;(2)   // 每个收集者的挂起槽
+    ...
+    override val value: T get() = _state.value
+
+    override suspend fun collect(collector: FlowCollector&lt;T&gt;) {
+        val slot = allocateSlot()
+        try {
+            if (collector is SubscribedFlowCollector) collector.onSubscription()
+            val collectorJob = currentCoroutineContext()[Job]
+            while (true) {
+                val oldState = _state.value
+                if (oldState == null) { slot.takePending(); continue }   // 清理中
+                if (collectorJob?.isActive == false) return
+                collector.emit(oldState)                                  // ② 先发射当前值
+                slot.awaitPending()                                        // ③ 挂起等变化
+            }
+        } finally { freeSlot(slot) }
+    }
+
+    override fun compareAndSet(expect: T, update: T): Boolean {
+        val curSequence = sequence
+        if (_state.compareAndSet(expect, update)) {
+            sequence = curSequence + 1
+            // ④ 唤醒所有 slot
+            for (i in slots.indices) slots[i]?.makePending()
+            return true
+        }
+        return false
+    }
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>① 写入是原子替换；<code>value</code> 读取无锁。</li>
+<li>② 新收集者<strong>立即拿到当前值</strong>（这一点与 <code>SharedFlow</code> 不同）。</li>
+<li>③ <code>awaitPending</code> 挂起在 slot 上，写入后 <code>makePending</code> 唤醒。</li>
+<li><strong>去重</strong>：<code>MutableStateFlow.value = x</code> 若 <code>x == 旧值</code>（<code>equals</code>），<code>compareAndSet</code> 不生效 → 不发射（这是"赋值了但没收到"的根因）。</li>
+<li>没有 replay 概念（只有一个当前值）；<code>SharedFlow(replay=n)</code> 才有历史。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"两个 collector 拿到相同值"？→ 只有一个状态槽，所有收集者读同一份；想要"每个收集者独立事件流"必须用 <code>SharedFlow</code> 或 <code>Channel</code>。</p>
+<h4 id="q15--withcontext">Q15 · <code>withContext</code></h4>
+<p><strong>定位</strong>：<code>kotlinx.coroutines/Builders.common.kt</code> → <code>withContext</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-kotlin">public suspend fun &lt;T&gt; withContext(context: CoroutineContext, block: suspend CoroutineScope.() -&gt; T): T =
+    suspendCoroutineUninterceptedOrReturn sc@ { uCont -&gt;
+        val oldContext = uCont.context
+        val newContext = oldContext.newCoroutineContext(context)
+        // ① 上下文相同且没有 Job 变化 → 直接执行，不切换
+        if (newContext === oldContext) return@sc CoroutineScope(newContext).block()
+        ...
+        val coroutine = DispatchedCoroutine(newContext, uCont)
+        coroutine.start(CoroutineStart.UNDISPATCHED, coroutine, block)
+        coroutine.getResult()
+    }
+
+private class DispatchedCoroutine&lt;in T&gt;(context: CoroutineContext, uCont: Continuation&lt;T&gt;)
+    : ScopeCoroutine&lt;T&gt;(context, uCont) {
+    override fun afterResume(state: Any?) {
+        // ② 恢复时投递回原上下文（dispatcher.isDispatchNeeded 判断）
+        uCont.intercepted().resumeCancellableWith(recoverResult(state, uCont))
+    }
+}
+
+private class UndispatchedCoroutine&lt;in T&gt;(context: CoroutineContext, uCont: Continuation&lt;T&gt;)
+    : ScopeCoroutine&lt;T&gt;(context, uCont)
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>① <code>newContext === oldContext</code> 时走"不切换"快速路径（<code>Dispatchers.Default</code> 内嵌套 Default）。</li>
+<li>② 返回时通过 <code>intercepted().resumeCancellableWith</code> 回到原 dispatcher（通常主线程）。</li>
+<li><code>withContext(NonCancellable)</code> 用于 <code>finally</code> 里做清理（不被取消打断）。</li>
+<li>切换成本 = 一次 <code>dispatch</code>（Handler.post 或队列入队）。</li>
+<li>顺序执行：<code>withContext(A) { }</code> 返回后才执行后续代码（结构化）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"连续两次 <code>withContext(IO)</code>"不切两次？→ 第二次进入时当前已在 IO worker，<code>newContext</code> 的 dispatcher 与当前相同（<code>isDispatchNeeded</code> 返回 false），直接执行。</p>
+<h4 id="q16--flowon">Q16 · <code>flowOn</code></h4>
+<p><strong>定位</strong>：<code>kotlinx.coroutines/flow/ChannelFlow.kt</code>（<code>ChannelFlowOperatorImpl</code> 等）</p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-kotlin">public fun &lt;T&gt; Flow&lt;T&gt;.flowOn(context: CoroutineContext): Flow&lt;T&gt; {
+    if (context == EmptyCoroutineContext) return this
+    return when (this) {
+        is ChannelFlow&lt;T&gt; -&gt; {
+            val newContext = this.context + context
+            ChannelFlowOperatorImpl(this, newContext)     // ① 层层包装
+        }
+        else -&gt; ChannelFlowOperatorImpl(this, context)
+    }
+}
+
+// 收集时
+override suspend fun collect(collector: FlowCollector&lt;T&gt;) {
+    coroutineScope {                                 // ② 新的协程作用域
+        val channel = produce(scope = this, context = context) {   // ③ 上游在指定上下文
+            collectTo(channel)
+        }
+        channel.consume(collector)                    // ④ 下游在收集者上下文
+    }
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>① <code>flowOn</code> 产生 <code>ChannelFlow</code> 包装；多次 <code>flowOn</code> 会嵌套多层。</li>
+<li>③ 上游通过 <code>produce</code> 在指定上下文的协程里执行，数据经 <code>Channel</code> 传递（有缓冲，默认 64）。</li>
+<li>④ 下游仍在收集者上下文；所以 <code>flowOn</code> 只影响<strong>上游</strong>。</li>
+<li>因为引入了 Channel，<code>flowOn</code> 有额外开销（一进一出两次调度 + 缓冲）；能不用就不用。</li>
+<li><code>buffer()</code>/<code>conflate()</code>/<code>flowOn</code> 同属 <code>ChannelFlow</code> 家族。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"<code>flowOn</code> 写在 <code>map</code> 之后"会让 <code>map</code> 在下游线程执行？→ <code>flowOn</code> 只对<strong>它上游的算子</strong>生效；写在 <code>map</code> 之后，<code>map</code> 属于下游。</p></div></details>
+<details class="q" id="a3-view-与渲染q17q24"><summary><span class="qt">A.3 View 与渲染（Q17~Q24）</span><span class="chev"></span></summary><div class="qb md"><h4 id="q17--recyclerview-四级缓存">Q17 · <code>RecyclerView</code> 四级缓存</h4>
+<p><strong>定位</strong>：<code>androidx/recyclerview/widget/RecyclerView.java</code> 内部类 <code>Recycler</code></p>
+<p><strong>关键结构</strong></p>
+<pre><code class="language-java">public final class Recycler {
+    final ArrayList&lt;ViewHolder&gt; mAttachedScrap = new ArrayList&lt;&gt;();     // 屏幕内（未移除）
+    ArrayList&lt;ViewHolder&gt; mChangedScrap = null;                         // 变化（动画用）
+    final ArrayList&lt;ViewHolder&gt; mCachedViews = new ArrayList&lt;&gt;();       // 离屏（默认 2）
+    RecycledViewPool mRecyclerPool;                                     // 按 viewType 分池（默认 5）
+    private ViewCacheExtension mViewCacheExtension;                     // 自定义
+
+    static final int DEFAULT_CACHE_SIZE = 2;
+}
+</code></pre>
+<p><strong>存取逻辑</strong></p>
+<pre><code class="language-java">// 存（removeAndRecycleViewAt → recycleViewHolderInternal）
+void recycleViewHolderInternal(ViewHolder holder) {
+    ...
+    if (forceRecycle || holder.isRecyclable()) {
+        if (mViewCacheMax &gt; 0 &amp;&amp; !holder.hasAnyOfTheFlags(FLAG_INVALID | FLAG_UPDATE | FLAG_ADAPTER_POSITION_UNKNOWN)) {
+            if (mCachedViews.size() &gt;= mViewCacheMax &amp;&amp; !mCachedViews.isEmpty()) {
+                recycleCachedViewAt(0);           // ① 缓存满，最旧的进 Pool
+            }
+            mCachedViews.add(holder);             // ② 进 CachedViews（保留数据）
+            cached = true;
+        }
+        if (!cached) addViewHolderToRecycledViewPool(holder, true);   // ③ 否则直接进 Pool（清数据）
+    }
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li><code>mAttachedScrap</code>：<strong>布局过程中的临时移除</strong>（如 <code>notifyItemChanged</code> 的预布局），数据保留。</li>
+<li><code>mCachedViews</code>：滑出屏幕的 holder，<strong>不重新 bind</strong>；默认 2 个（<code>setViewCacheSize</code> 可调）。</li>
+<li><code>RecycledViewPool</code>：按 <code>viewType</code> 分池，默认每 type 5 个（<code>setMaxRecycledViews</code>）；<strong>必须 bind</strong>。</li>
+<li><code>ViewCacheExtension</code> 是业务自定义（如"固定位置复用"）；返回 null 表示不处理。</li>
+<li>有 <code>stableIds</code> 时可按 id 查找，跨位置复用。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"<code>mCachedViews</code> 里的 holder 位置变了也不 bind"？→ 它是按"位置 + 完整数据"缓存的，只有在 <code>notifyItemMoved</code> 等场景才会被标记失效；这也是"跳回上一屏不闪"的原因。</p>
+<h4 id="q18--diffutil">Q18 · <code>DiffUtil</code></h4>
+<p><strong>定位</strong>：<code>androidx/recyclerview/widget/DiffUtil.java</code></p>
+<p><strong>核心算法结构</strong></p>
+<pre><code class="language-java">// Myers 差分：以对角线（snake）为核心
+static class Diagonal {
+    final int x, y, size;
+    Diagonal(int x, int y, int size) { this.x = x; this.y = y; this.size = size; }
+    int endX() { return x + size; }
+    int endY() { return y + size; }
+}
+
+// 中段计算（节选，省略哨兵与边界处理）
+while (forwardPathStart &lt; forwardPathEnd) {
+    ...
+    for (int d = 0; d &lt; max; d++) {
+        // 向前搜索
+        int x = ...;
+        int y = x - d;
+        while (x &lt; oldSize &amp;&amp; y &lt; newSize &amp;&amp; areItemsTheSame(oldItemPosition, newItemPosition)) { x++; y++; }
+        ...
+        // 向后搜索
+    }
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>复杂度 O(N·D)：N 是列表长度，D 是编辑距离；<strong>两列表差异越大越慢</strong>（不是 N²）。</li>
+<li>快速路径：长度相等 + 前缀/后缀相同 → 直接判定"无变化"/"只追加"。</li>
+<li><code>areItemsTheSame</code> 判"是否同一实体"（用 id），<code>areContentsTheSame</code> 判"内容是否变"；两者分工不同。</li>
+<li><code>getChangePayload</code> 可只刷新局部（返回 payload → <code>onBindViewHolder(holder, position, payloads)</code>）。</li>
+<li><code>AsyncListDiffer</code> 在后台线程 diff，用 <code>mMaxScheduledGeneration</code>（版本号）丢弃过期结果。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"大列表全量替换用 DiffUtil 反而卡"？→ 差异大时 D 接近 N，O(N·D) 退化为 O(N²)；此时应做 keyset 分页或直接 <code>notifyDataSetChanged</code> + 占位。</p>
+<h4 id="q19--linearlayoutmanagerscrollby">Q19 · <code>LinearLayoutManager.scrollBy</code></h4>
+<p><strong>定位</strong>：<code>androidx/recyclerview/widget/LinearLayoutManager.java</code> → <code>scrollBy</code> / <code>updateLayoutState</code> / <code>fill</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">int scrollBy(int dy, RecyclerView.Recycler recycler, RecyclerView.State state) {
+    if (getChildCount() == 0 || dy == 0) return 0;
+    mLayoutState.mRecycle = true;
+    ensureLayoutState();
+    final int layoutDirection = dy &gt; 0 ? LayoutState.LAYOUT_END : LayoutState.LAYOUT_START;
+    final int absDy = Math.abs(dy);
+    updateLayoutState(layoutDirection, absDy, true, state);      // ① 计算填充起点/可用空间
+    final int consumed = mLayoutState.mScrollingOffset + fill(recycler, mLayoutState, state, false);  // ②
+    ...
+    final int scrolled = absDy &gt; consumed ? layoutDirection * consumed : dy;   // ③
+    mOrientationHelper.offsetChildren(-scrolled);
+    ...
+    return scrolled;
+}
+
+private void updateLayoutState(int layoutDirection, int requiredSpace, boolean canUseExistingSpace, RecyclerView.State state) {
+    ...
+    if (layoutDirection == LayoutState.LAYOUT_END) {
+        final View child = getChildClosestToEnd();
+        mLayoutState.mItemDirection = mShouldReverseLayout ? LayoutState.ITEM_DIRECTION_HEAD : LayoutState.ITEM_DIRECTION_TAIL;
+        mLayoutState.mCurrentPosition = getPosition(child) + mLayoutState.mItemDirection;
+        mLayoutState.mOffset = mOrientationHelper.getDecoratedEnd(child);
+        mLayoutState.mScrollingOffset = ...;
+    } else {
+        ...
+    }
+    mLayoutState.mAvailable = requiredSpace;
+    ...
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>① <code>updateLayoutState</code> 决定"从哪个 item 开始、朝哪个方向、偏移多少"。</li>
+<li>② <code>fill</code> 会创建新 item 并把 <code>mScrollingOffset</code> 消耗掉。</li>
+<li>③ 返回"实际消费的滚动量"，供 <code>NestedScrollingChild</code> 处理边界（<code>dispatchNestedScroll</code>）。</li>
+<li><code>offsetChildren</code> 只移动已有子 View，不重新布局（这是"流畅"的关键）。</li>
+<li>到达边界时 <code>consumed &lt; absDy</code>，<code>RecyclerView</code> 会 <code>stopNestedScroll</code>。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"滚动时 <code>onBindViewHolder</code> 只调几次而不是每次"？→ 只有 <code>fill</code> 新建/复用 Pool 里的 holder 才 bind；<code>mCachedViews</code> 命中不 bind。</p>
+<h4 id="q20--itemanimator">Q20 · <code>ItemAnimator</code></h4>
+<p><strong>定位</strong>：<code>androidx/recyclerview/widget/DefaultItemAnimator.java</code>、<code>SimpleItemAnimator</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">@Override
+public boolean animateChange(ViewHolder oldHolder, ViewHolder newHolder, int fromX, int fromY, int toX, int toY) {
+    if (oldHolder == newHolder) {
+        // ① 同一个 holder：直接移动
+        return animateMove(oldHolder, fromX, fromY, toX, toY);
+    }
+    // ② 不同 holder：旧淡出 + 新淡入
+    if (oldHolder != null) {
+        ...
+        mChangeAnimations.add(oldHolder);
+        ViewCompat.animate(oldHolder.itemView).alpha(0f)...;
+    }
+    ...
+}
+
+@Override
+public void runPendingAnimations() {
+    boolean removalsPending = !mPendingRemovals.isEmpty();
+    ...
+    for (ViewHolder holder : mPendingRemovals) {
+        animateRemoveImpl(holder);      // ③ 每帧由 ViewPropertyAnimator 驱动
+    }
+    ...
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li><code>canReuseUpdatedViewHolder</code> 决定 change 是"复用 + 动画"还是"新建 holder"。</li>
+<li>动画用 <code>ViewPropertyAnimator</code>（内部走 <code>RenderNode</code> 属性，不重录 DisplayList）。</li>
+<li><code>dispatchAnimationFinished</code> 必须调用，否则动画状态不释放（item 卡住不显示）。</li>
+<li>高频刷新时 <code>itemAnimator = null</code> 可省开销（但会失去插入/删除过渡）。</li>
+<li><code>mPendingRemovals</code> 等在 <code>dispatchLayoutStep3</code> 的 <code>animateDisappearance</code> 中收集。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"动画中调用 <code>notifyDataSetChanged</code> 会导致 item 错位"？→ 全量刷新会重置 holder 与位置信息，动画还在跑旧坐标；应先 <code>endAnimations()</code> 再更新。</p>
+<h4 id="q21--choreographerdoframe">Q21 · <code>Choreographer.doFrame</code></h4>
+<p><strong>定位</strong>：<code>android/view/Choreographer.java</code> → <code>FrameDisplayEventReceiver.onVsync</code> → <code>doFrame</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">void doFrame(long frameTimeNanos, int frame) {
+    final long startNanos;
+    synchronized (mLock) {
+        ...
+        long intendedFrameTimeNanos = frameTimeNanos;
+        startNanos = System.nanoTime();
+        final long jitterNanos = startNanos - frameTimeNanos;
+        if (jitterNanos &gt;= mFrameIntervalNanos) {
+            final long skippedFrames = jitterNanos / mFrameIntervalNanos;
+            if (skippedFrames &gt;= SKIPPED_FRAME_WARNING_LIMIT) {
+                Log.i(TAG, &quot;Skipped &quot; + skippedFrames + &quot; frames!  The application may be doing too much work on its main thread.&quot;);
+            }
+            ...
+        }
+        ...
+    }
+    try {
+        Trace.traceBegin(Trace.TRACE_TAG_VIEW, &quot;Choreographer#doFrame&quot;);
+        AnimationUtils.lockAnimationClock(frameTimeNanos / TimeUtils.NANOS_PER_MS);
+        mFrameInfo.markInputHandlingStart();
+        doCallbacks(Choreographer.CALLBACK_INPUT, frameTimeNanos);       // ① 输入
+        mFrameInfo.markAnimationsStart();
+        doCallbacks(Choreographer.CALLBACK_ANIMATION, frameTimeNanos);   // ② 动画
+        doCallbacks(Choreographer.CALLBACK_INSETS_ANIMATION, frameTimeNanos);
+        mFrameInfo.markPerformTraversalsStart();
+        doCallbacks(Choreographer.CALLBACK_TRAVERSAL, frameTimeNanos);   // ③ measure/layout/draw
+        doCallbacks(Choreographer.CALLBACK_COMMIT, frameTimeNanos);      // ④ 提交
+    } finally {
+        AnimationUtils.unlockAnimationClock();
+        Trace.traceEnd(Trace.TRACE_TAG_VIEW);
+    }
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>①~④ 的顺序固定；<code>CALLBACK_COMMIT</code> 用于 <code>ViewRootImpl</code> 的"帧结束"回调（API 23+）。</li>
+<li><code>jitterNanos</code> 是"vsync 到实际执行"的延迟；<code>Skipped N frames</code> 日志由它算出。</li>
+<li>每个 callback 阶段有独立的 <code>mFrameInfo</code> 标记，<code>dumpsys gfxinfo framestats</code> 的列就对应这些标记。</li>
+<li><code>postFrameCallback</code> 是<strong>一次性</strong>的（执行后移除）；要持续监听需在回调里再 post。</li>
+<li><code>postFrameCallbackDelayed</code> 可延后到指定帧。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"静止页面没有帧回调"？→ 没有 <code>invalidate</code>/<code>requestLayout</code> 就不会请求 vsync；<code>Choreographer</code> 只在有 callback 时才注册 <code>FrameDisplayEventReceiver</code>。</p>
+<h4 id="q22--threadedrenderer-与-renderthread">Q22 · <code>ThreadedRenderer</code> 与 RenderThread</h4>
+<p><strong>定位</strong>：<code>android/view/ThreadedRenderer.java</code>、<code>frameworks/base/libs/hwui/renderthread/</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">// ViewRootImpl.performDraw
+boolean draw(Canvas canvas, boolean isHardwareAccelerated) { ... }
+
+private void performDraw() {
+    ...
+    final boolean canUseAsync = draw(fullRedrawNeeded);
+    ...
+}
+
+private boolean draw(boolean fullRedrawNeeded) {
+    ...
+    if (mAttachInfo.mThreadedRenderer != null) {
+        ...
+        mAttachInfo.mThreadedRenderer.draw(mView, mAttachInfo, this);   // ① 主线程侧入口
+    }
+    ...
+}
+
+// ThreadedRenderer.draw
+void draw(View view, AttachInfo attachInfo, DrawCallbacks callbacks) {
+    ...
+    updateRootDisplayList(view, callbacks);      // ② 主线程录制 DisplayList
+    ...
+    int syncResult = nSyncAndDrawFrame(mNativeProxy, frameTimeNanos, recordDuration, view.getResources().getDisplayMetrics().density);
+    if ((syncResult &amp; SYNC_INVALIDATE_REQUIRED) != 0) {
+        attachInfo.mViewRootImpl.invalidate();
+    }
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>① 主线程只做"录制"（<code>updateRootDisplayList</code> → <code>RenderNode</code> 命令），实际 GPU 绘制在 RenderThread。</li>
+<li>② <code>nSyncAndDrawFrame</code> 是 native 调用，把 DisplayList 同步给 RenderThread；绘制本身异步。</li>
+<li>RenderThread 里的 <code>DrawFrameTask::run()</code> → <code>CanvasContext::draw()</code> → Skia → GPU。</li>
+<li>主线程可以继续处理输入/下一帧，只要不产生新的 DisplayList 冲突（<code>sync</code> 会等待上一次完成）。</li>
+<li><code>deferLayerUpdates</code>/<code>setLayerType</code> 会影响是否走 GPU 路径。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"主线程卡住但动画还在动"？→ 属性动画的位移只改 RenderNode 属性，RenderThread 可以继续用旧 DisplayList 重放；但内容变化必须等主线程重录。</p>
+<h4 id="q23--rendernode--displaylist">Q23 · <code>RenderNode</code> / <code>DisplayList</code></h4>
+<p><strong>定位</strong>：<code>android/graphics/RenderNode.java</code>、<code>frameworks/base/libs/hwui/RenderNode.cpp</code></p>
+<p><strong>关键结构</strong></p>
+<pre><code class="language-java">public final class RenderNode {
+    final long mNativeRenderNode;      // native RenderNode 指针
+    private final View mOwningView;
+    // native 侧：RenderProperties（位置/alpha/scale/translation/outline/clip）
+    //           + DisplayList（绘制命令 + 引用其他 RenderNode）
+}
+</code></pre>
+<p><strong>关键流程</strong></p>
+<pre><code class="language-java">// View.updateDisplayListIfDirty（硬件加速路径）
+public RenderNode updateDisplayListIfDirty() {
+    final RenderNode renderNode = mRenderNode;
+    if (!canHaveDisplayList()) return renderNode;
+    if ((mPrivateFlags &amp; PFLAG_DRAWING_CACHE_VALID) == 0
+            || !renderNode.hasDisplayList()
+            || (mRecreateDisplayList)) {
+        // ① 需要重新录制
+        renderNode.setReusePropertyAnimator? ...
+        final RecordingCanvas canvas = renderNode.beginRecording(width, height);
+        try {
+            ...
+            draw(canvas);                          // ② onDraw 的命令被记录
+        } finally {
+            renderNode.endRecording();
+        }
+        ...
+    }
+    return renderNode;
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>DisplayList 是"绘制命令列表"（不是像素），只有 <code>invalidate</code> 才重录。</li>
+<li>属性变化（<code>translationX/alpha</code>）只改 <code>RenderProperties</code>，<strong>不重录</strong>，所以位移/淡入便宜。</li>
+<li>内容变化（文字、图片）必须重录 + 重新光栅化（GPU 上传纹理）。</li>
+<li><code>setLayerType(LAYER_TYPE_SOFTWARE)</code> 会走 <code>Bitmap</code> 缓存（软件层），不参与 RenderNode。</li>
+<li><code>RenderNode</code> 按 View 层级组成树，RenderThread 遍历执行（<code>canvas.drawRenderNode(child)</code>）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"给列表 item 加 <code>alpha</code> 动画"比"改变 item 内容"便宜？→ 前者只改属性，后者要重新排版 + 重录 + 上传纹理。</p>
+<h4 id="q24--surface-与-bufferqueue">Q24 · <code>Surface</code> 与 <code>BufferQueue</code></h4>
+<p><strong>定位</strong>：<code>frameworks/native/libs/gui/BufferQueueProducer.cpp</code> / <code>BufferQueueConsumer.cpp</code></p>
+<p><strong>关键流程</strong></p>
+<pre><code class="language-cpp">// 生产者（应用侧）
+status_t BufferQueueProducer::dequeueBuffer(int* outSlot, sp&lt;Fence&gt;* outFence, uint32_t w, uint32_t h, PixelFormat format, ...) {
+    ...
+    status_t status = waitForFreeSlotThenRelock(FreeSlotCaller::Dequeue, &amp;found, &amp;returnFlags);
+    ...
+    *outSlot = found;
+    ...
+}
+
+status_t BufferQueueProducer::queueBuffer(int slot, const QueueBufferInput&amp; input) {
+    ...
+    mSlots[slot].mFrameNumber = ...;
+    ...
+    mCore-&gt;mQueue.push_back(item);              // ① 入队（给消费者）
+    mCore-&gt;mConsumerListener-&gt;onFrameAvailable(item);   // ② 通知 SF
+    ...
+}
+
+// 消费者（SurfaceFlinger）
+status_t BufferQueueConsumer::acquireBuffer(BufferItem* outBuffer, nsecs_t expectedPresentTime, ...) {
+    ...
+    *outBuffer = mCore-&gt;mQueue.front();
+    mCore-&gt;mQueue.erase(mCore-&gt;mQueue.begin());   // ③ 出队
+    ...
+}
+
+status_t BufferQueueConsumer::releaseBuffer(int slot, uint64_t frameNumber, ...) {
+    ...
+    mSlots[slot].mBufferState.release();          // ④ 归还给生产者
+    ...
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>状态机：<code>FREE → DEQUEUED → QUEUED → ACQUIRED → FREE</code>；任何越界操作驱动会报错。</li>
+<li>三缓冲（<code>maxDequeuedBufferCount</code>）让"应用绘制 / SF 合成 / 显示"重叠；<code>dequeueBuffer</code> 可能阻塞等空闲 buffer。</li>
+<li><code>SurfaceView</code> 有独立 <code>Surface</code>（<code>SurfaceControl</code>），<code>TextureView</code> 用的是 View 的硬件层（先画进 View 树再上传纹理）。</li>
+<li><code>BufferQueue</code> 是"生产者-消费者 + 同步 fence"模型，跨进程（应用 ↔ SF）。</li>
+<li>Android 12 起 <code>BLASTBufferQueue</code> 把事务与 buffer 合并提交，减少 IPC。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"视频用 SurfaceView 更省电"？→ buffer 直接给 SF 合成，绕过 View 绘制管线（无需上传纹理 + 二次合成）。</p></div></details>
+<details class="q" id="a4-框架库q25q30"><summary><span class="qt">A.4 框架库（Q25~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="q25--okhttp-责任链">Q25 · OkHttp 责任链</h4>
+<p><strong>定位</strong>：<code>okhttp3/RealCall.java</code> → <code>getResponseWithInterceptorChain</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">Response getResponseWithInterceptorChain() throws IOException {
+    List&lt;Interceptor&gt; interceptors = new ArrayList&lt;&gt;();
+    interceptors.addAll(client.interceptors());                        // ① 应用拦截器
+    interceptors.add(new RetryAndFollowUpInterceptor(client));         // ② 重试/重定向
+    interceptors.add(new BridgeInterceptor(client.cookieJar()));       // ③ 桥接（Cookie/压缩）
+    interceptors.add(new CacheInterceptor(client.internalCache()));    // ④ 缓存
+    interceptors.add(new ConnectInterceptor(client));                  // ⑤ 建连
+    if (!forWebSocket) interceptors.addAll(client.networkInterceptors());  // ⑥ 网络拦截器
+    interceptors.add(new CallServerInterceptor(forWebSocket));         // ⑦ 真正 IO
+    Interceptor.Chain chain = new RealInterceptorChain(interceptors, ..., 0, originalRequest, this, ...);
+    return chain.proceed(originalRequest);
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>① 应用拦截器<strong>只走一次</strong>（在 Retry 之外）；⑥ 网络拦截器在每次重试/重定向时都会走。</li>
+<li>② 最多 20 次 follow-up，超过抛 <code>ProtocolException("Too many follow-up requests")</code>。</li>
+<li>③ <code>BridgeInterceptor</code> 补 <code>Host</code>/<code>Connection</code>/<code>Accept-Encoding</code>/<code>Cookie</code>，并处理 gzip。</li>
+<li>④ <code>CacheInterceptor</code> 命中缓存直接返回（不发网络）；<code>Cache-Control: only-if-cached</code> 只查缓存。</li>
+<li>⑤ <code>ConnectInterceptor</code> 从 <code>ConnectionPool</code> 取连接（HTTP/2 复用）；<code>StreamAllocation</code> 管理生命周期。</li>
+<li>⑦ <code>CallServerInterceptor</code> 写 header/body → 读响应；这里是 <code>socket</code> IO。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"重试导致重复下单"？→ <code>RetryAndFollowUpInterceptor</code> 对 <code>IOException</code> 会重试（<code>isRecoverable</code>）；非幂等请求必须由业务加幂等键。</p>
+<h4 id="q26--retrofit-动态代理">Q26 · Retrofit 动态代理</h4>
+<p><strong>定位</strong>：<code>retrofit2/Retrofit.java</code> → <code>create</code>；<code>ServiceMethod</code>；<code>RequestFactory</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">public &lt;T&gt; T create(final Class&lt;T&gt; service) {
+    ...
+    return (T) Proxy.newProxyInstance(service.getClassLoader(), new Class&lt;?&gt;[]{service},
+        new InvocationHandler() {
+            private final Object[] emptyArgs = new Object[0];
+            @Override public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                if (method.getDeclaringClass() == Object.class) return method.invoke(this, args);
+                ...
+                return loadServiceMethod(method).invoke(args != null ? args : emptyArgs);
+            }
+        });
+}
+
+// ServiceMethod.invoke（HttpServiceMethod）
+@Override final Object invoke(Object[] args) {
+    ...
+    Request request = createRequest(args);          // ① 组装 Request
+    ...
+    Call&lt;ResponseT&gt; call = new OkHttpCall&lt;&gt;(requestFactory, args, callFactory, responseConverter);
+    return adapt(call, args);                       // ② 适配返回类型
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>① <code>RequestFactory</code> 在解析阶段就完成（缓存在 <code>serviceMethodCache</code>），运行时只做参数替换。</li>
+<li>② <code>CallAdapter</code> 决定返回类型：<code>Call</code>/<code>Observable</code>/<code>Flowable</code>/<code>suspend</code>（<code>SuspendForBody</code>）。</li>
+<li><code>Converter</code> 处理 <code>@Body</code>（序列化）与响应（反序列化）；<code>GsonConverterFactory</code> 内部用 <code>TypeAdapter</code>。</li>
+<li>方法注解（<code>@GET</code>）为空会抛 <code>IllegalArgumentException</code>；<code>@Path</code> 需 <code>encoded</code> 处理特殊字符。</li>
+<li><code>Retrofit.create</code> 是<strong>运行时</strong>代理，不是编译期生成（与 Room/Hilt 的 APT 不同）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"suspend 函数用 Retrofit 不需要 <code>Call</code>"？→ <code>SuspendForBody</code> 把 <code>call.enqueue</code> 包成 <code>suspendCancellableCoroutine</code>，回调时 <code>resumeWith</code>。</p>
+<h4 id="q27--glide-engineload">Q27 · Glide <code>Engine.load</code></h4>
+<p><strong>定位</strong>：<code>com/bumptech/glide/load/engine/Engine.java</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">public &lt;R&gt; LoadStatus load(GlideContext glideContext, Object model, Key signature, int width, int height,
+        Class&lt;?&gt; resourceClass, Class&lt;R&gt; transcodeClass, Priority priority, DiskCacheStrategy diskCacheStrategy,
+        Map&lt;Class&lt;?&gt;, Transformation&lt;?&gt;&gt; transformations, boolean isTransformationRequired, ...) {
+    long startTime = VERBOSE_IS_LOGGABLE ? LogTime.getLogTime() : 0;
+    EngineKey key = keyFactory.buildKey(model, signature, width, height, transformations,
+            resourceClass, transcodeClass, options);
+
+    EngineResource&lt;?&gt; memoryResource;
+    synchronized (this) {
+        memoryResource = loadFromMemory(key, isMemoryCacheable, startTime);   // ① Active + LRU
+        if (memoryResource == null) {
+            return waitForExistingOrStartNewJob(...);                          // ② 合并/新建
+        }
+    }
+    cb.onResourceReady(memoryResource, DataSource.MEMORY_CACHE, ...);
+    return null;
+}
+
+private EngineResource&lt;?&gt; loadFromMemory(EngineKey key, boolean isMemoryCacheable, long startTime) {
+    if (!isMemoryCacheable) return null;
+    EngineResource&lt;?&gt; active = loadFromActiveResources(key);   // ① 弱引用表
+    if (active != null) return active;
+    EngineResource&lt;?&gt; cached = loadFromCache(key);             // ② LRU
+    if (cached != null) {
+        activeResources.activate(key, cached);                  // ③ 从 LRU 提升到 Active
+    }
+    return cached;
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li><code>ActiveResources</code> 用 <code>HashMap&lt;Key, ResourceWeakReference&gt;</code> + <code>ReferenceQueue</code> 清理（对象被回收后自动移除）。</li>
+<li><code>MemoryCache</code> 是 <code>LruResourceCache</code>（按 <code>size</code> 而非数量）；<code>onResourceReleased</code> 时从 Active 回落到 LRU。</li>
+<li><code>Jobs</code> 用 <code>Map&lt;Key, EngineJob&lt;?&gt;&gt;</code> 合并同 key 请求（第二个请求挂到同一 job 的回调列表）。</li>
+<li><code>DecodeJob</code> 的 <code>Stage</code> 状态机：<code>INITIALIZE → RESOURCE_CACHE → DATA_CACHE → SOURCE → ENCODE → FINISHED</code>。</li>
+<li>key 里包含<strong>宽高与变换</strong>，所以"同一 URL 不同尺寸"不会命中同一缓存。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"列表里同一张图不同尺寸请求"会重复下载？→ key 不同导致缓存不命中；解决是统一尺寸或让服务端按尺寸出图。</p>
+<h4 id="q28--room-dao-执行">Q28 · Room DAO 执行</h4>
+<p><strong>定位</strong>：生成的 <code>XxxDao_Impl.java</code>、<code>androidx/room/RoomSQLiteQuery.kt</code>、<code>InvalidationTracker.kt</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">// 生成的 Dao_Impl（节选）
+@Override
+public List&lt;User&gt; loadAll() {
+    final String _sql = &quot;SELECT * FROM users&quot;;
+    final RoomSQLiteQuery _statement = RoomSQLiteQuery.acquire(_sql, 0);       // ① 预编译语句
+    __db.assertNotSuspendingTransaction();
+    final Cursor _cursor = DBUtil.query(__db, _statement, false, null);        // ② 执行
+    try {
+        final int _cursorIndexOfId = CursorUtil.getColumnIndexOrThrow(_cursor, &quot;id&quot;);
+        final int _cursorIndexOfName = CursorUtil.getColumnIndexOrThrow(_cursor, &quot;name&quot;);
+        final List&lt;User&gt; _result = new ArrayList&lt;User&gt;(_cursor.getCount());
+        while (_cursor.moveToNext()) {                                          // ③ 逐行映射
+            final User _item;
+            final long _tmpId = _cursor.getLong(_cursorIndexOfId);
+            final String _tmpName = _cursor.getString(_cursorIndexOfName);
+            _item = new User(_tmpId, _tmpName);
+            _result.add(_item);
+        }
+        return _result;
+    } finally { _cursor.close(); _statement.release(); }
+}
+</code></pre>
+<pre><code class="language-java">// InvalidationTracker：注册触发器
+private static final String[] TRIGGERS = {&quot;UPDATE&quot;, &quot;DELETE&quot;, &quot;INSERT&quot;};
+// createTrigger：CREATE TRIGGER room_table_modification_trigger_users_UPDATE
+//   AFTER UPDATE ON users BEGIN UPDATE room_table_modification_log SET invalidated = 1
+//   WHERE table_id = 1; END
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li>① <code>RoomSQLiteQuery</code> 缓存的是"SQL + 参数槽"，<code>acquire</code> 从池取，<code>release</code> 归还。</li>
+<li>② <code>DBUtil.query</code> 包了 <code>beginTransaction</code>/<code>endTransaction</code>（只读事务）并处理 <code>CancellationSignal</code>。</li>
+<li>③ 字段按<strong>列索引</strong>读取（不是列名），所以 schema 变更后必须重新生成 DAO。</li>
+<li><code>Flow</code> 查询由 <code>CoroutinesRoom.createFlow</code> 注册 <code>InvalidationTracker.Observer</code>，表变更时重新执行查询。</li>
+<li>写操作 <code>assertNotMainThread</code>（<code>@Transaction</code> 与 <code>suspend</code> 都校验）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"Room 的 Flow 在事务提交后才发射"？→ 触发器只记录"脏表"，<code>InvalidationTracker</code> 在事务结束后统一 <code>refreshVersionsAsync</code> 再通知。</p>
+<h4 id="q29--livedata">Q29 · <code>LiveData</code></h4>
+<p><strong>定位</strong>：<code>androidx/lifecycle/LiveData.java</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">public void observe(@NonNull LifecycleOwner owner, @NonNull Observer&lt;? super T&gt; observer) {
+    assertMainThread(&quot;observe&quot;);
+    if (owner.getLifecycle().getCurrentState() == DESTROYED) return;
+    LifecycleBoundObserver wrapper = new LifecycleBoundObserver(owner, observer);
+    ObserverWrapper existing = mObservers.putIfAbsent(observer, wrapper);
+    ...
+    owner.getLifecycle().addObserver(wrapper);
+}
+
+void dispatchingValue(@Nullable ObserverWrapper initiator) {
+    if (mDispatchingValue) { mDispatchInvalidated = true; return; }
+    mDispatchingValue = true;
+    do {
+        mDispatchInvalidated = false;
+        if (initiator != null) {
+            considerNotify(initiator);
+            initiator = null;
+        } else {
+            for (Iterator&lt;Map.Entry&lt;Observer&lt;? super T&gt;, ObserverWrapper&gt;&gt; iter = mObservers.iteratorWithAdditions(); iter.hasNext(); ) {
+                considerNotify(iter.next().getValue());
+                if (mDispatchInvalidated) break;
+            }
+        }
+    } while (mDispatchInvalidated);
+    mDispatchingValue = false;
+}
+
+private void considerNotify(ObserverWrapper observer) {
+    if (!observer.mActive) return;
+    if (!observer.shouldBeActive()) { observer.activeStateChanged(false); return; }
+    if (observer.mLastVersion &gt;= mVersion) return;      // ① 版本号去重
+    observer.mLastVersion = mVersion;
+    observer.mObserver.onChanged((T) mData);
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li><code>mObservers</code> 是 <code>SafeIterableMap</code>（支持遍历时增删）。</li>
+<li>① 版本号机制：每个 observer 记录已消费的 <code>mVersion</code>，激活时只补发"更新的值"。</li>
+<li><code>LifecycleBoundObserver</code> 同时实现 <code>LifecycleEventObserver</code>：<code>ON_START</code> → active，<code>ON_STOP</code> → inactive。</li>
+<li><code>postValue</code> 用 <code>mPendingData</code> 单槽 + 主线程 Runnable；连续 post 会覆盖。</li>
+<li><code>setValue</code> 必须在主线程（<code>assertMainThread</code>），<code>postValue</code> 任意线程。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"<code>observe</code> 后立刻收到旧值"？→ 注册时 <code>mVersion</code> 已大于 observer 的 <code>mLastVersion</code>（初始 -1），激活后立即补发一次。</p>
+<h4 id="q30--viewmodelstore-的存活">Q30 · <code>ViewModelStore</code> 的存活</h4>
+<p><strong>定位</strong>：<code>androidx/activity/ComponentActivity.java</code>、<code>androidx/lifecycle/ViewModelStore.java</code></p>
+<p><strong>关键代码</strong></p>
+<pre><code class="language-java">// ComponentActivity
+@Override
+@Nullable
+public Object onRetainNonConfigurationInstance() {
+    Object custom = onRetainCustomNonConfigurationInstance();
+    ViewModelStore viewModelStore = mViewModelStore;
+    if (viewModelStore == null) {
+        NonConfigurationInstances nci = (NonConfigurationInstances) getLastNonConfigurationInstance();
+        if (nci != null) viewModelStore = nci.viewModelStore;
+    }
+    if (viewModelStore == null &amp;&amp; custom == null) return null;
+    NonConfigurationInstances nci = new NonConfigurationInstances();
+    nci.custom = custom;
+    nci.viewModelStore = viewModelStore;
+    return nci;
+}
+
+// ViewModelStore
+public final void clear() {
+    for (ViewModel vm : mMap.values()) {
+        vm.clear();            // → onCleared
+    }
+    mMap.clear();
+}
+</code></pre>
+<p><strong>判据与易错点</strong></p>
+<ul>
+<li><code>onRetainNonConfigurationInstance</code> 在 <code>onDestroy</code> 前被调用（配置变更时），返回值存到 <code>ActivityClientRecord.lastNonConfigurationInstances</code>。</li>
+<li>新 Activity 的 <code>attach</code> 里 <code>attachInfo.mLastNonConfigurationInstances</code> 被传入，<code>getLastNonConfigurationInstance()</code> 可取回。</li>
+<li><code>isFinishing()</code> 为 true 时不保留（真正退出），<code>onDestroy</code> 后 <code>clear()</code>。</li>
+<li><code>ViewModel</code> 的 <code>onCleared</code> 只在 <code>clear()</code> 时调用；进程被杀不会调用（内存直接消失）。</li>
+<li><code>SavedStateHandle</code> 走 <code>onSaveInstanceState</code>，与 ViewModel 是两套机制（一个保内存、一个保 Bundle）。</li>
+</ul>
+<p><strong>追问链</strong>：为什么"ViewModel 里存大对象会导致内存泄漏"？→ 配置变更时 store 被保留，ViewModel 若持有 Activity/View 引用，旧 Activity 无法回收。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-b--补充源码题-12-道数据结构视角"></a>附录 B · 补充源码题 12 道（数据结构视角）</h2>
+<div class="md"><blockquote>
+<p>L2 的加试题往往不给现象，直接问"那个结构是怎么设计的"。答题要点：<strong>结构长什么样 + 为什么这么设计 + 代价是什么</strong>。</p>
+</blockquote>
+<h4 id="b-q01--binder-驱动里的五个核心结构体是什么关系">B-Q01 · <code>Binder</code> 驱动里的五个核心结构体是什么关系？</h4>
+<ul>
+<li><strong><code>binder_proc</code></strong>：每个进程一个，持有 <code>threads</code>（红黑树）、<code>nodes</code>（红黑树）、<code>refs_by_desc</code>（红黑树）、<code>alloc</code>（内存分配器）。</li>
+<li><strong><code>binder_thread</code></strong>：每个 Binder 线程一个，持有 <code>transaction_stack</code>（嵌套调用栈）。</li>
+<li><strong><code>binder_node</code></strong>：服务端对象（一个 <code>BBinder</code> 对应一个 node），被多个客户端的 <code>binder_ref</code> 引用。</li>
+<li><strong><code>binder_ref</code></strong>：客户端的"句柄"（handle），指向某个 node；<code>desc</code> 就是 Java 层看到的 int handle。</li>
+<li><strong><code>binder_buffer</code></strong>：<code>binder_alloc</code> 从 mmap 区切出的块，承载一次事务的数据。</li>
+<li><strong>关系</strong>：<code>proc 1..n thread</code>，<code>proc 1..n node</code>，<code>ref -&gt; node</code>（多对一），<code>transaction -&gt; buffer</code>。</li>
+<li><strong>追问</strong>：为什么"句柄是每进程独立编号"？→ <code>binder_ref</code> 属于 <code>binder_proc</code>，同一 node 在不同进程里 handle 值不同。</li>
+</ul>
+<h4 id="b-q02--为什么-binder-的-mmap-是-1mb-8kb而不是按需分配">B-Q02 · 为什么 Binder 的 mmap 是 1MB-8KB，而不是按需分配？</h4>
+<ul>
+<li><strong>源码事实</strong>：<code>binder_alloc</code> 在进程打开 <code>/dev/binder</code> 时 mmap 一块固定虚拟地址（默认 1MB-8KB），所有事务共用；<code>binder_alloc_new_buf</code> 在里面做 best-fit 分配。</li>
+<li><strong>原因</strong>：跨进程拷贝必须落到"目标进程已映射的地址"，内核无法临时为用户态建立映射（安全与性能考虑）。</li>
+<li><strong>代价</strong>：并发大事务会互相挤占 → <code>TransactionTooLargeException</code> 或 <code>-ENOSPC</code>。</li>
+<li><strong>追问</strong>：为什么"传递大 Bitmap 用 Binder 会崩"？→ 超 1MB 共享缓冲；应走 <code>ashmem</code>/<code>SharedMemory</code> 或文件。</li>
+</ul>
+<h4 id="b-q03--messagequeue-为什么用单链表而不是优先队列">B-Q03 · <code>MessageQueue</code> 为什么用单链表而不是优先队列？</h4>
+<ul>
+<li><strong>源码事实</strong>：<code>Message</code> 自带 <code>next</code> 字段，<code>mMessages</code> 是链表头；<code>enqueueMessage</code> 按 <code>when</code> 顺序插入。</li>
+<li><strong>原因</strong>：①<code>Message</code> 本身要被对象池复用，链表节点零额外分配；②消息的 <code>when</code> 大多单调递增（插队尾 O(1)）；③延迟消息少，遍历成本低。</li>
+<li><strong>代价</strong>：大量乱序延迟消息时插入 O(n)。</li>
+<li><strong>追问</strong>：为什么不用 <code>PriorityQueue</code>？→ 需要额外节点对象 + 比较器调用，且无法与 <code>Message</code> 的对象池复用。</li>
+</ul>
+<h4 id="b-q04--handler-的-mqueue-为什么是-final">B-Q04 · <code>Handler</code> 的 <code>mQueue</code> 为什么是 <code>final</code>？</h4>
+<ul>
+<li><strong>源码事实</strong>：<code>Handler(Looper looper, Callback callback, boolean async)</code> 里 <code>mQueue = looper.mQueue</code>，且 <code>Looper.mQueue</code> 也是 final。</li>
+<li><strong>原因</strong>：一个 Looper 只有一条队列，Handler 只是"发送端"；队列生命周期与 Looper 绑定，不允许替换。</li>
+<li><strong>判据</strong>：想在两个 Looper 间共享消息队列是不可能的（只能通过 <code>Handler</code> 转发）。</li>
+<li><strong>追问</strong>：为什么 <code>Handler</code> 能拿到 <code>Looper</code> 的私有 <code>mQueue</code>？→ 同包（<code>android.os</code>）+ 包级可见字段。</li>
+</ul>
+<h4 id="b-q05--recyclerview-为什么需要-mchangedscrap-和-mattachedscrap-两个-scrap">B-Q05 · <code>RecyclerView</code> 为什么需要 <code>mChangedScrap</code> 和 <code>mAttachedScrap</code> 两个 scrap？</h4>
+<ul>
+<li><strong>源码事实</strong>：<code>mAttachedScrap</code> 存放"布局前后都可见且未变化"的 holder；<code>mChangedScrap</code> 存放"发生变化、需要参与预布局动画"的 holder。</li>
+<li><strong>原因</strong>：预布局（<code>dispatchLayoutStep1</code>）需要知道旧位置与新位置，变化项不能直接复用，要单独收集。</li>
+<li><strong>判据</strong>：<code>mChangedScrap</code> 只在 <code>mState.isPreLayout()</code> 时被查询（Q24 的 ① 步）。</li>
+<li><strong>追问</strong>：为什么 <code>mChangedScrap</code> 里的 holder 不允许 <code>recycle</code>？→ 动画需要它保持原状直到 <code>dispatchLayoutStep3</code>。</li>
+</ul>
+<h4 id="b-q06--diffutil-的-postponedupdate-是干什么的">B-Q06 · <code>DiffUtil</code> 的 <code>PostponedUpdate</code> 是干什么的？</h4>
+<ul>
+<li><strong>源码事实</strong>：<code>DiffUtil</code> 在生成更新操作时，遇到"移动"会先记录 <code>PostponedUpdate</code>（延迟更新），等后续操作完成再补上，避免位置被多次改写。</li>
+<li><strong>原因</strong>：RecyclerView 的 <code>notifyItemMoved</code> 会改变后续所有位置，若按顺序直接发会错位。</li>
+<li><strong>判据</strong>：<code>dispatchUpdatesTo</code> 内部用 <code>mPostponedUpdates</code> 栈处理嵌套移动。</li>
+<li><strong>追问</strong>：为什么"大量 move"会让列表闪烁？→ 每次 move 都触发布局，连续 move 造成多次重排；应先 <code>endAnimations</code> 或改用 <code>notifyDataSetChanged</code>（视场景）。</li>
+</ul>
+<h4 id="b-q07--okhttp-的-connectionpool-怎么回收连接">B-Q07 · OkHttp 的 <code>ConnectionPool</code> 怎么回收连接？</h4>
+<ul>
+<li><strong>源码事实</strong>：<code>ConnectionPool</code> 内有 <code>Deque&lt;RealConnection&gt; connections</code> + <code>Task</code>（<code>cleanupRunnable</code>）；<code>put</code> 时按 <code>maxIdleConnections</code>（默认 5）与 <code>keepAliveDuration</code>（默认 5min）淘汰，后台线程定期清理。</li>
+<li><strong>判据</strong>：<code>connectionPool.evictAll()</code> 会关闭所有空闲连接；<code>connectionPool.connectionCount()</code> 可观测。</li>
+<li><strong>代价</strong>：连接复用减少握手，但会占用服务端连接数；HTTP/2 下建议增大复用。</li>
+<li><strong>追问</strong>：为什么"复用连接后偶发 <code>StreamResetException</code>"？→ HTTP/2 连接被服务端 GOAWAY，客户端未及时感知，下一次请求复用了已关闭连接。</li>
+</ul>
+<h4 id="b-q08--glide-的-activeresources-为什么用弱引用">B-Q08 · <code>Glide</code> 的 <code>ActiveResources</code> 为什么用弱引用？</h4>
+<ul>
+<li><strong>源码事实</strong>：<code>HashMap&lt;Key, ResourceWeakReference&gt;</code> + <code>ReferenceQueue</code>；<code>ResourceWeakReference extends WeakReference&lt;EngineResource&lt;?&gt;&gt;</code>，构造时传 queue。</li>
+<li><strong>原因</strong>：正在显示的图片必须有强引用（<code>ImageView</code> 持有 Drawable），Glide 只需"旁路记录"；用弱引用避免 Glide 自己延长生命周期。</li>
+<li><strong>判据</strong>：对象被回收后 <code>ReferenceQueue</code> 出队 → <code>cleanupActiveReference</code> 从 map 移除。</li>
+<li><strong>追问</strong>：为什么"刚加载完的图立刻被回收"？→ 若没有任何强引用（未设置到 View），下一次 GC 就会回收，属于正常行为。</li>
+</ul>
+<h4 id="b-q09--room-的-invalidationtracker-为什么用触发器而不是轮询">B-Q09 · <code>Room</code> 的 <code>InvalidationTracker</code> 为什么用触发器而不是轮询？</h4>
+<ul>
+<li><strong>源码事实</strong>：为每张表建 <code>AFTER INSERT/UPDATE/DELETE</code> 触发器，写 <code>room_table_modification_log</code> 的 <code>invalidated</code> 位；<code>refreshVersionsAsync</code> 读脏表位并通知观察者。</li>
+<li><strong>原因</strong>：轮询有延迟且耗电；触发器在写路径上精确记录，事务提交后统一刷新。</li>
+<li><strong>代价</strong>：每张表 3 个触发器，写放大；<code>@SkipQueryVerification</code> 不会跳过触发器。</li>
+<li><strong>追问</strong>：为什么"在事务里多次写同一张表"只通知一次？→ 脏表是位图（bitmap），多次写只置位一次。</li>
+</ul>
+<h4 id="b-q10--livedata-的-safeiterablemap-为什么不用-hashmap">B-Q10 · <code>LiveData</code> 的 <code>SafeIterableMap</code> 为什么不用 <code>HashMap</code>？</h4>
+<ul>
+<li><strong>源码事实</strong>：<code>SafeIterableMap</code> 是"双向链表 + HashMap 索引"，迭代器支持 <code>remove</code> 期间的并发修改（<code>SupportRemove</code> 回调）。</li>
+<li><strong>原因</strong>：<code>dispatchingValue</code> 遍历时 observer 可能被 <code>removeObserver</code>（如在回调里移除自己），<code>HashMap</code> 会 <code>ConcurrentModificationException</code>。</li>
+<li><strong>代价</strong>：插入/删除要维护链表指针，略慢。</li>
+<li><strong>追问</strong>：为什么"在 <code>onChanged</code> 里 <code>removeObserver</code> 不会崩"？→ <code>SafeIterableMap</code> 的迭代器在删除时调整 <code>next</code> 指针。</li>
+</ul>
+<h4 id="b-q11--协程的-job-树是怎么实现结构化并发的">B-Q11 · 协程的 <code>Job</code> 树是怎么实现结构化并发的？</h4>
+<ul>
+<li><strong>源码事实</strong>：<code>JobSupport</code> 持有 <code>children: NodeList</code>（链表）与 <code>_state</code>（<code>Finishing</code>/<code>Incomplete</code>）；父 Job 在子 Job 完成前保持 <code>Finishing</code>，全部完成才 <code>Complete</code>。</li>
+<li><strong>判据</strong>：<code>parent.cancel()</code> 会递归 <code>child.cancel()</code>；子 Job 异常会 <code>parent.childCancelled(cause)</code> 取消兄弟。</li>
+<li><strong>代价</strong>：每个协程一个 Job 节点，海量协程时对象开销显著。</li>
+<li><strong>追问</strong>：为什么"<code>GlobalScope.launch</code> 不受父作用域取消"？→ 它的 Job 没有 parent（<code>NonCancellable</code>/独立树）。</li>
+</ul>
+<h4 id="b-q12--choreographer-的-framedisplayeventreceiver-为什么用-inputchannel">B-Q12 · <code>Choreographer</code> 的 <code>FrameDisplayEventReceiver</code> 为什么用 <code>InputChannel</code>？</h4>
+<ul>
+<li><strong>源码事实</strong>：<code>FrameDisplayEventReceiver extends DisplayEventReceiver</code>，native 侧通过 <code>DisplayEventReceiver</code> 注册到 <code>SurfaceFlinger</code> 的 vsync 分发；事件从 <code>InputChannel</code>（socketpair）进来。</li>
+<li><strong>原因</strong>：vsync 是系统级事件，必须由 SF 统一分发（<code>Choreographer</code> 不能自己定时）；<code>InputChannel</code> 能被 <code>epoll</code> 监听，与消息队列共用阻塞点。</li>
+<li><strong>判据</strong>：<code>adb shell dumpsys SurfaceFlinger --latency</code> 可看到 vsync 时间戳。</li>
+<li><strong>追问</strong>：为什么"关掉屏幕后帧回调变慢"？→ 无显示时 SF 降低 vsync 频率（甚至停止），<code>Choreographer</code> 拿不到回调。</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-c--数据结构与状态机速查"></a>附录 C · 数据结构与状态机速查</h2>
+<details class="q" id="c1-binder-一次事务的状态流转"><summary><span class="qt">C.1 Binder 一次事务的状态流转</span><span class="chev"></span></summary><div class="qb md"><pre><code>客户端:
+  Parcel 准备 ──transact──&gt; BpBinder
+      │                        │
+      │                 IPCThreadState::transact
+      │                        │
+      │                 talkWithDriver(BINDER_WRITE_READ)
+      │                        │
+      └─────────────&gt; binder_ioctl ──&gt; binder_transaction
+                                          │
+                           ┌──────────────┴──────────────┐
+                           │ 目标 proc 的 mmap 区分配 buffer │
+                           │ copy_from_user（唯一一次拷贝）  │
+                           │ 目标线程入队 + 唤醒            │
+                           └──────────────┬──────────────┘
+服务端:                                   │
+  BR_TRANSACTION ──&gt; BBinder::transact ──&gt; onTransact ──&gt; 实现
+                                                │
+                                          BC_REPLY（写回 client buffer）
+                                                │
+客户端: BR_REPLY ──&gt; transact 返回 ──&gt; 读 reply Parcel
+</code></pre>
+<p><strong>关键点</strong>：<code>oneway</code> 省略 BC_REPLY 与等待；失败码在 <code>transact</code> 返回值（0 成功）。</p></div></details>
+<details class="q" id="c2-bufferqueue-状态机"><summary><span class="qt">C.2 BufferQueue 状态机</span><span class="chev"></span></summary><div class="qb md"><pre><code>        dequeueBuffer                queueBuffer
+FREE ──────────────────&gt; DEQUEUED ─────────────&gt; QUEUED
+  ▲                                                  │
+  │                                                  │ acquireBuffer
+  │            releaseBuffer                         ▼
+  └──────────────────────────────────────────── ACQUIRED
+</code></pre>
+<p><strong>约束</strong></p>
+<ul>
+<li><code>FREE</code> 数量 = <code>maxBuffers - queued - acquired</code>；<code>dequeueBuffer</code> 无空闲 buffer 时阻塞（或返回 <code>TIMED_OUT</code>）。</li>
+<li>应用最多同时持有 1~2 块（三缓冲上限），超了会阻塞主线程（"卡在 dequeueBuffer"）。</li>
+<li>SF <code>releaseBuffer</code> 后应用才能重画同一 slot。</li>
+</ul></div></details>
+<details class="q" id="c3-okhttp-请求的阶段"><summary><span class="qt">C.3 OkHttp 请求的阶段</span><span class="chev"></span></summary><div class="qb md"><pre><code>callStart
+  → dnsStart/dnsEnd
+  → connectStart/secureConnectStart/secureConnectEnd/connectEnd
+  → requestHeadersStart/requestHeadersEnd
+  → requestBodyStart/requestBodyEnd（有 body 时）
+  → responseHeadersStart/responseHeadersEnd
+  → responseBodyStart/responseBodyEnd
+  → callEnd（或 callFailed）
+</code></pre>
+<p><strong>用途</strong>：把"接口慢"拆成五段；<code>EventListener</code> 的每个回调都带纳秒时间戳。</p></div></details>
+<details class="q" id="c4-glide-decodejob-的阶段机"><summary><span class="qt">C.4 Glide DecodeJob 的阶段机</span><span class="chev"></span></summary><div class="qb md"><pre><code>INITIALIZE
+  → RESOURCE_CACHE（变换后的磁盘缓存）
+  → DATA_CACHE（原始数据缓存）
+  → SOURCE（网络/文件）
+  → ENCODE（写磁盘缓存）
+  → FINISHED
+</code></pre>
+<p><strong>判据</strong>：<code>DataSource</code> 枚举告诉你"这张图从哪来"（<code>MEMORY_CACHE</code>/<code>RESOURCE_DISK_CACHE</code>/<code>REMOTE</code>/<code>LOCAL</code>），是排查"为什么没命中缓存"的第一手证据。</p></div></details>
+<details class="q" id="c5-recyclerview-缓存流转"><summary><span class="qt">C.5 RecyclerView 缓存流转</span><span class="chev"></span></summary><div class="qb md"><pre><code>滑出屏幕
+  ├─ 可缓存（未失效）→ mCachedViews（默认 2，不 bind）
+  └─ 缓存满/失效   → RecycledViewPool（按 viewType，每型 5，必须 bind）
+
+布局中临时移除
+  ├─ 未变化 → mAttachedScrap（保留 bind 状态）
+  └─ 有变化 → mChangedScrap（预布局动画用）
+
+再次进入屏幕
+  tryGetViewHolderForPositionByDeadline: changedScrap → attached/cached → id → extension → pool → create
+</code></pre></div></details>
+<details class="q" id="c6-协程状态机编译产物"><summary><span class="qt">C.6 协程状态机（编译产物）</span><span class="chev"></span></summary><div class="qb md"><pre><code>label = 0  ──step1()──&gt; 挂起? ──是──&gt; 返回 COROUTINE_SUSPENDED，保存局部变量
+   ▲                        │否
+   │                        ▼
+   │                    label = 1，继续 step2()
+   │                        │
+   └──── resumeWith ────────┘（invokeSuspend 重新进入，switch(label) 跳转）
+</code></pre>
+<p><strong>判据</strong>：<code>javap -c</code> 里能看到 <code>switch</code>/<code>tableswitch</code> 与 <code>getLabel</code>/<code>setLabel</code> 调用。</p></div></details>
+<details class="q" id="c7-stateflow-的收集者挂起"><summary><span class="qt">C.7 StateFlow 的收集者挂起</span><span class="chev"></span></summary><div class="qb md"><pre><code>collector A ──collect──&gt; 读 _state ──emit──&gt; slotA.awaitPending()（挂起）
+collector B ──collect──&gt; 读 _state ──emit──&gt; slotB.awaitPending()（挂起）
+value = x ──compareAndSet（equals 不同才成功）──&gt; slotA.makePending / slotB.makePending
+          └─ 唤醒后在 collect 循环里重新读 _state 并 emit
+</code></pre></div></details>
+<details class="q" id="c8-livedata-的-observer-状态"><summary><span class="qt">C.8 LiveData 的 observer 状态</span><span class="chev"></span></summary><div class="qb md"><pre><code>INIT（mVersion=-1）
+  └─ observe + owner&gt;=STARTED ──&gt; ACTIVE（立刻补发当前值）
+        │                              │
+        │ owner&lt;STARTED                │ owner&gt;=STARTED
+        ▼                              ▲
+     INACTIVE ────────────────────────┘
+        │
+        └─ owner==DESTROYED ──&gt; 移除（mObservers.remove）
+</code></pre></div></details>
+<details class="q" id="c9-room-的失效通知"><summary><span class="qt">C.9 Room 的失效通知</span><span class="chev"></span></summary><div class="qb md"><pre><code>写事务 begin
+  ├─ INSERT/UPDATE/DELETE → 触发器置位 room_table_modification_log.invalidated=1
+  └─ 事务 commit
+        → InvalidationTracker.refreshVersionsAsync（后台线程）
+          → 读脏表位 → 增量更新 mTableVersions
+            → 通知 Observer.onInvalidated(tables)
+              → CoroutinesRoom.createFlow 重新执行查询并 emit
+</code></pre></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-d--版本差异速查l2-常被追问的-20-处"></a>附录 D · 版本差异速查（L2 常被追问的 20 处）</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>主题</th>
+<th>旧实现</th>
+<th>新实现</th>
+<th>面试要点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Binder</td>
+<td>无 <code>oneway</code> 优先级继承</td>
+<td>9.0 起 oneway 受调用方优先级影响</td>
+<td>后台 oneway 可能被延迟</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Binder 缓冲</td>
+<td>固定 1MB</td>
+<td>部分版本按进程动态调整</td>
+<td>上限仍是 <code>Transaction<wbr>Too<wbr>Large</code> 的根因</td>
+</tr>
+<tr>
+<td>3</td>
+<td>渲染</td>
+<td>主线程直接 GPU 绘制</td>
+<td>5.0 RenderThread + RenderNode</td>
+<td>录绘分离</td>
+</tr>
+<tr>
+<td>4</td>
+<td>合成</td>
+<td>SF 直接合成</td>
+<td>12 起 BLASTBufferQueue</td>
+<td>buffer 与事务合并提交</td>
+</tr>
+<tr>
+<td>5</td>
+<td>帧调度</td>
+<td><code>Choreographer</code> 单回调</td>
+<td>增加 <code>CALLBACK_<wbr>COMMIT</code>（API 23）/<code>INSETS_<wbr>ANIMATION</code>（29）</td>
+<td>帧阶段变多</td>
+</tr>
+<tr>
+<td>6</td>
+<td>列表</td>
+<td><code>List<wbr>View</code> + <code>Recycler<wbr>Listener</code></td>
+<td><code>Recycler<wbr>View</code> 四级缓存</td>
+<td>缓存语义不同</td>
+</tr>
+<tr>
+<td>7</td>
+<td>DiffUtil</td>
+<td>无</td>
+<td>support 24.2 引入</td>
+<td>Myers + AsyncListDiffer</td>
+</tr>
+<tr>
+<td>8</td>
+<td>生命周期</td>
+<td><code>H</code> 消息</td>
+<td><code>Client<wbr>Transaction</code>（28）</td>
+<td>可批量、可插桩</td>
+</tr>
+<tr>
+<td>9</td>
+<td>LiveData</td>
+<td>无版本号</td>
+<td>引入 <code>m<wbr>Version</code> 去重</td>
+<td>避免重复回调</td>
+</tr>
+<tr>
+<td>10</td>
+<td>ViewModel</td>
+<td>仅 <code>on<wbr>Retain<wbr>Non<wbr>Configuration<wbr>Instance</code></td>
+<td><code>Saved<wbr>State<wbr>Handle</code>（27）</td>
+<td>进程重建恢复</td>
+</tr>
+<tr>
+<td>11</td>
+<td>Room</td>
+<td>手写 SQLite</td>
+<td>APT 生成 Dao_Impl + InvalidationTracker</td>
+<td>编译期校验</td>
+</tr>
+<tr>
+<td>12</td>
+<td>Room Flow</td>
+<td>手写观察者</td>
+<td>2.1 起 <code>Flow</code> 支持</td>
+<td>触发器驱动</td>
+</tr>
+<tr>
+<td>13</td>
+<td>OkHttp</td>
+<td>2.x <code>Request</code>/<code>Response</code></td>
+<td>3.x/4.x 拦截器链 + <code>Event<wbr>Listener</code></td>
+<td>观测点更细</td>
+</tr>
+<tr>
+<td>14</td>
+<td>Retrofit</td>
+<td>2.0 动态代理</td>
+<td>2.6 起 suspend 支持</td>
+<td><code>Suspend<wbr>For<wbr>Body</code></td>
+</tr>
+<tr>
+<td>15</td>
+<td>Glide</td>
+<td>3.x <code>load</code> 无 Active</td>
+<td>4.x <code>Active<wbr>Resources</code> + <code>Lru<wbr>Resource<wbr>Cache</code></td>
+<td>弱引用 + 引用队列</td>
+</tr>
+<tr>
+<td>16</td>
+<td>协程</td>
+<td>无（RxJava）</td>
+<td>1.3 起 Flow 稳定</td>
+<td>CPS + 结构化并发</td>
+</tr>
+<tr>
+<td>17</td>
+<td>StateFlow</td>
+<td>无</td>
+<td>1.4 稳定</td>
+<td>单槽 + 去重</td>
+</tr>
+<tr>
+<td>18</td>
+<td>协程调度</td>
+<td>无阻塞感知</td>
+<td><code>Coroutine<wbr>Scheduler</code> 区分 blocking</td>
+<td>IO 可扩线程</td>
+</tr>
+<tr>
+<td>19</td>
+<td>渲染管线</td>
+<td>HWUI 直连 GL</td>
+<td>11 起 Skia 为主（部分 Vulkan）</td>
+<td>shader 编译卡顿</td>
+</tr>
+<tr>
+<td>20</td>
+<td>Binder 统计</td>
+<td>无</td>
+<td>10 起 Perfetto <code>binder_<wbr>driver</code></td>
+<td>可看事务耗时</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>答题建议</strong>：说"源码里"时加一句版本限定（如"在 8.0 之后"），比硬报 API 号更稳。</p></div>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-e--证据链怎么证明你的源码结论是对的"></a>附录 E · 证据链：怎么证明你的源码结论是对的</h2>
+<details class="q" id="e1-五类证据与获取方式"><summary><span class="qt">E.1 五类证据与获取方式</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>证据类型</th>
+<th>能证明什么</th>
+<th>获取方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>调用栈</td>
+<td>谁调了谁</td>
+<td><code>adb shell kill -<wbr>3 &lt;pid&gt;</code>（Java 栈到 <code>/<wbr>data/<wbr>anr</code>）、Studio Attach</td>
+</tr>
+<tr>
+<td>系统 trace</td>
+<td>时序与耗时</td>
+<td>Perfetto（<code>sched</code>/<code>binder_<wbr>driver</code>/<code>gfx</code>/<code>view</code>）</td>
+</tr>
+<tr>
+<td>计数器</td>
+<td>次数/大小/命中率</td>
+<td><code>dumpsys meminfo</code>、<code>gfxinfo</code>、<code>binder</code> 统计</td>
+</tr>
+<tr>
+<td>结构快照</td>
+<td>对象/图关系</td>
+<td>hprof + MAT/Studio、Layout Inspector</td>
+</tr>
+<tr>
+<td>字节码/反编译</td>
+<td>编译器做了什么</td>
+<td><code>javap</code>、<code>jadx</code>、<code>dexdump</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e2-perfetto-抓-binder-与渲染"><summary><span class="qt">E.2 Perfetto 抓 Binder 与渲染</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># 抓 10 秒，覆盖 binder/渲染/调度
+adb shell perfetto -o /data/misc/perfetto-traces/t.pftrace -t 10s \
+  sched freq binder_driver am wm gfx view dalvik input
+
+adb pull /data/misc/perfetto-traces/t.pftrace
+# 打开 ui.perfetto.dev，看：
+#   - binder transaction 的 client/server 线程配对
+#   - RenderThread 的 DrawFrame 段
+#   - 主线程的 measure/layout/draw 段
+</code></pre>
+<p><strong>判读要点</strong></p>
+<ul>
+<li>Binder 事务在 trace 里是"client 线程 slice + server 线程 slice"，两端用 <code>transaction id</code> 关联。</li>
+<li>若 server 端 slice 开始时间远晚于 client 发送 → 目标线程池忙（Q06 的结论）。</li>
+<li><code>DrawFrame</code> 段过长 → RenderThread 侧（纹理上传/shader）。</li>
+</ul></div></details>
+<details class="q" id="e3-dumpsys-能查到的源码级事实"><summary><span class="qt">E.3 dumpsys 能查到的源码级事实</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># Activity 栈与生命周期状态（对应 TransactionExecutor）
+adb shell dumpsys activity activities | grep -E &quot;ResumedActivity|mState=&quot;
+
+# 窗口与 Surface（对应 WMS/ViewRootImpl）
+adb shell dumpsys window windows | grep -E &quot;Window\{|mSurface|isReadyForDisplay&quot;
+
+# 帧统计（对应 Choreographer 的五阶段）
+adb shell dumpsys gfxinfo &lt;pkg&gt; framestats
+
+# 内存分类（对应 Java/Native/Graphics）
+adb shell dumpsys meminfo &lt;pkg&gt;
+</code></pre></div></details>
+<details class="q" id="e4-反编译验证编译器改写"><summary><span class="qt">E.4 反编译验证&quot;编译器改写&quot;</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># 1) 协程状态机
+javap -c -p app/build/tmp/kotlin-classes/debug/com/foo/Repo.class | grep -A30 &quot;invokeSuspend&quot;
+
+# 2) Compose 的 composer 参数与 changed 掩码
+javap -p app/build/tmp/kotlin-classes/debug/com/foo/HomeKt.class | grep -i composable
+
+# 3) R8 内联（需要 mapping）
+retrace -verbose mapping.txt crash.txt | grep -i &quot;inline&quot;
+
+# 4) 是否被裁掉
+grep -c &quot;com.foo.model.User&quot; app/build/outputs/mapping/release/mapping.txt
+</code></pre></div></details>
+<details class="q" id="e5-常见结论正确但证据错的坑"><summary><span class="qt">E.5 常见&quot;结论正确但证据错&quot;的坑</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>结论</th>
+<th>错误证据</th>
+<th>正确证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主线程阻塞</td>
+<td><code>top</code> 里 CPU 100%</td>
+<td>ANR trace 的主线程 state + 栈</td>
+</tr>
+<tr>
+<td>内存泄漏</td>
+<td><code>dumpsys meminfo</code> 数值大</td>
+<td>hprof 的 GC Root 引用链</td>
+</tr>
+<tr>
+<td>掉帧</td>
+<td>平均 fps 低</td>
+<td><code>framestats</code> 的单帧阶段耗时</td>
+</tr>
+<tr>
+<td>Binder 慢</td>
+<td>接口耗时长</td>
+<td>Perfetto 的 client/server 两段 slice</td>
+</tr>
+<tr>
+<td>协程泄漏</td>
+<td>内存涨</td>
+<td><code>Job</code> 树/DebugProbes 的活跃协程数</td>
+</tr>
+<tr>
+<td>缓存未命中</td>
+<td>感觉"又下载了"</td>
+<td>Glide <code>Data<wbr>Source</code> 枚举 + 网络请求日志</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q08</td>
+<td>跨进程（Binder 路径/AIDL/Parcel/ServiceManager/Provider 代理/线程池/死亡通知/Messenger）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q09~Q16</td>
+<td>消息与异步（epoll/同步屏障/IdleHandler/CPS/调度器/StateFlow/withContext/flowOn）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q17~Q24</td>
+<td>View 与渲染（四级缓存/DiffUtil/scrollBy/ItemAnimator/doFrame/RenderThread/RenderNode/BufferQueue）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q25~Q30</td>
+<td>框架库（OkHttp 链/Retrofit 代理/Glide Engine/Room DAO/LiveData/ViewModelStore）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A</td>
+<td>逐题源码解剖（结构/关键分支/时序/判据）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B</td>
+<td>补充源码题 12 道（驱动结构体/队列/缓存/Job 树）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C</td>
+<td>数据结构与状态机速查（Binder/BufferQueue/Glide/协程…）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 D</td>
+<td>版本差异 20 处</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 E</td>
+<td>证据链（Perfetto/dumpsys/javap/反编译）</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s4-d02-f01.html">L1 初级</a> ｜ <a href="s4-d02-f03.html">L3 高级</a> ｜ <a href="s1-d02-f02.html">基础题库 Android</a></p></div>
+</section>
+<nav class="pager"><a href="s4-d02-f01.html"><i>上一篇</i><b>Android 初级</b></a><a class="home" href="../s4/index.html">目录</a><a href="s4-d02-f03.html" class="nx"><i>下一篇</i><b>Android 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

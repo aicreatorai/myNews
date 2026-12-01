@@ -1,0 +1,1681 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>源码题库 · 端侧AI与新兴平台 · L3 高级（5 年以上） · 源码题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s4/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">端侧AI 高级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s4-d19-f01.html">端侧AI_初级</a><a href="s4-d19-f02.html">端侧AI_中级</a></div>
+<h1 class="pt">源码题库 · 端侧AI与新兴平台 · L3 高级（5 年以上）</h1>
+<div class="meta">源码题库 · 25 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 25 题</strong> ｜ 定位：加速器架构、编译栈与前沿推理系统——从硬件微架构与编译器源码解释端侧 AI 的极限与取舍<br>
+<strong>考察重点：</strong> ANE/NPU 微架构、kernel 数值路径、LLM 推理系统（MoE/投机解码/paging）、编译栈（TVM/Metal）、隐私与分布式系统机制<br>
+<strong>配套：</strong> <a href="s4-d19-f01.html">L1 初级</a> ｜ <a href="s4-d19-f02.html">L2 中级</a> ｜ <a href="s1-d19-f03.html">基础题库 L3</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 11 节 / 51 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、加速器微架构（Q01~Q05）</span><i>5</i></a><a href="#s3"><span>二、低比特与 LLM 推理系统（Q06~Q11）</span><i>8</i></a><a href="#s4"><span>三、压缩、联邦与隐私（Q14~Q17）</span><i>4</i></a><a href="#s5"><span>四、编译器与系统调度（Q18~Q21）</span><i>4</i></a><a href="#s6"><span>五、边缘与治理（Q22~Q25）</span><i>4</i></a><a href="#s7"><span>附录 A · 逐题微架构与编译器精读（对应 Q01~Q25）</span><i>5</i></a><a href="#s8"><span>附录 B · 补充源码题 16 道（L3 微架构/编译器专项）</span><i>16</i></a><a href="#s9"><span>附录 C · 源码阅读路线与生态对比</span><i>3</i></a><a href="#s10"><span>附录 D · 高频失分清单与速记卡</span><i>2</i></a><a href="#s11"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li><strong>与基础题库的差异：</strong> 基础题库讲体系与策略；本套从<strong>微架构、编译器与系统源码</strong>解释"为什么这样设计、瓶颈在哪、代码走到哪一步"</li>
+<li>答题公式：<code>硬件/编译器结构 → 源码或指令路径 → 数据结构 → 性能模型 → 工程决策</code></li>
+<li>先自答，再看"参考要点"；答不出的题在题号后打 <code>✗</code>，二刷只刷 <code>✗</code></li>
+<li>本档通过线：25 题答对 18 题（72%）</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一加速器微架构q01q05"></a>一、加速器微架构（Q01~Q05）</h2>
+<details class="q" id="ane-的架构tile--计算阵列与算子映射机制是怎样的"><summary><span class="qn">Q01</span><span class="qt">ANE 的架构（tile / 计算阵列）与算子映射机制是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code>（iOS）</p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>ANE 是数据流（dataflow）协处理器：无取指的固定管线，权重经编译驻留片上/专用缓存；按层（layer/tile）调度，输入 tile 流入计算阵列（MAC 阵列，面向卷积/矩阵乘），输出 tile 流出</li>
+<li>编译产物为 ANE 专属指令（<code>espresso</code> 网络描述 → 驱动加载微码），编译期确定内存布局与 tile 尺寸</li>
+<li>算子映射：Conv/FC/MatMul/LN/激活/池化等"规整容"算子原生映射；动态控制流、动态形状、稀疏访问不映射</li>
+<li>数据流特性：同层 tile 流水执行，权重复用靠片上缓存（权重 stationary 思路），带宽需求远低于 GPU</li>
+<li>能效：定点/FP16 管线 + 无通用取指开销，TOPS/W 远高于 CPU/GPU</li>
+</ul>
+<blockquote>
+<p>追问：为什么 ANE 不适合跑"算子又多又杂"的图？—— 每个 tile 流水要重新装载微码与权重，异构算子多时切换开销吞掉收益；规整大算子才能摊薄装载成本。</p>
+</blockquote></div></details>
+<details class="q" id="ane-回退-cpu-的判定机制是怎样的如何定位"><summary><span class="qn">Q02</span><span class="qt">ANE 回退 CPU 的判定机制是怎样的？如何定位？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>判定分层：编译期（<code>ANECompilerService</code> 尝试编译子图，失败原因记录 <code>ANECompilerService.error</code> 日志）→ 运行期（形状不满足编译期假设、输入布局不匹配、内存压力时 Core ML 把段派回 CPU/GPU）</li>
+<li>常见失败：不支持的算子（动态 slice、部分 reduce）、非常量 shape、FP32 输入（ANE 偏好 FP16/INT）、权重布局未编译适配、IOBuffer 对齐不符</li>
+<li>定位手段：<code>MLComputePlan</code> 枚举每个 operation 的 device（iOS17+）；Instruments Core ML 模板看 <code>ANE</code> track 是否为空；<code>log stream --predicate</code> 捕获 <code>espresso/ANECompilerService</code> 日志</li>
+<li>缓解：转 FP16、静态 shape（固定 batch/分辨率）、用 Flex 装饰前把动态算子移出、拆模型把 ANE 段与 CPU 段显式分离</li>
+<li>量化影响：INT8/INT4 支持与芯片代相关，老芯片 ANE 对量化图支持差反而回退</li>
+</ul>
+<blockquote>
+<p>追问：为什么"换了个 batch size 就掉出 ANE"？—— 编译期按具体形状特化微码与 tile 布局，形状变化超出特化假设即编译失败，Core ML 只能整段回退。</p>
+</blockquote></div></details>
+<details class="q" id="gpu-tile-based-架构tbdr对卷积的影响机制是怎样的"><summary><span class="qn">Q03</span><span class="qt">GPU tile-based 架构（TBDR）对卷积的影响机制是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code>（iOS/移动 GPU）</p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>TBDR（Apple GPU/Adreno/Mali）：渲染按 tile 分块，整块几何先 binning，再在 on-chip tile memory 上执行 shading，最后写回显存</li>
+<li>对卷积/推理的意义：Metal Performance Shaders 的 conv kernel 按 tile 驻留输入特征图于 tile memory，中间结果免写回，带宽省数倍（<code>MPSKernel</code> 的 <code>MPSNNConvolutionDescriptor</code> 编码该策略）</li>
+<li>与桌面 IMR GPU 差异：IMR 依赖 L2 缓存复用，移动端靠 tile memory（片上 SRAM，几十~几百 KB）</li>
+<li>约束：tile 尺寸固定（如 32×32），kernel 编译时按 tile 展开循环；算子间数据经内存传递时 tile memory 失效——融合算子（conv+bn+relu in one kernel）才能吃到 TBDR 红利</li>
+<li>MPSGraph 融合：相邻算子编译进同一 compute pipeline 时减少中间 buffer 写回，性能差异可达数倍</li>
+</ul>
+<blockquote>
+<p>追问：为什么"把 5 个小 kernel 合成 1 个"在移动 GPU 上收益远超桌面？—— 每次跨 kernel 都要把中间张量写回显存再读回，TBDR 下这打破 tile 驻留；融合让数据全程留在片上。</p>
+</blockquote></div></details>
+<details class="q" id="roofline-分析如何定位端侧算子的瓶颈"><summary><span class="qn">Q04</span><span class="qt">Roofline 分析如何定位端侧算子的瓶颈？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <code>D05</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>模型：<code>Achievable FLOPS = min(Peak FLOPS, Arithmetic Intensity × Peak Bandwidth)</code>，AI = FLOPs / Bytes moved</li>
+<li>算子分类：conv/FC 高 AI（计算受限）；elementwise/池化/pixelshuffle 低 AI（带宽受限，AI 常 &lt;1 FLOP/Byte）</li>
+<li>实测路径：算理论量（参数量与激活尺寸算 FLOPs 与 bytes，含量化位宽）+ 实测时延 → 标到 roofline 图上；实测带宽用大尺寸 memcpy/带宽 benchmark 校准平台峰值</li>
+<li>优化映射：带宽受限 → 融合、量化（bytes 减半）、布局（NHWC 提升 SIMD 连续访存）；计算受限 → 稀疏/低比特（INT4）、更快 kernel（dotprod）</li>
+<li>典型例：3×3 conv stride1 C=256 是计算受限；深度可分离卷积 AI 低，反而可能带宽受限——"参数少但未必快"的根因</li>
+</ul>
+<blockquote>
+<p>追问：为什么量化后某些算子反而没提速？—— 带宽受限算子量化减 bytes 应有收益；但计算受限的 GEMM 依赖专用 INT8 微内核，若走"dequant→FP GEMM→requant"路径则无收益甚至更慢。</p>
+</blockquote></div></details>
+<details class="q" id="npu-图编译器ir--驱动的机制概览是怎样的"><summary><span class="qn">Q05</span><span class="qt">NPU 图编译器（IR / 驱动）的机制概览是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>通用分层：前端（TFLite/ONNX 导入器）→ 框图 IR（图级优化：融合/常量折叠/布局）→ 后端 IR（指令级：tile、循环展开、内存规划）→ 微码/指令流 → 驱动（内存管理、DMA 描述符、任务提交）</li>
+<li>代表源码：高通 <code>QNN</code>（graph → <code>QnnGraph</code> → HTP 后端二进制）、MTK neuronaut/MDLA 编译器、地平线 BPU（<code>hbdk</code>）、华为 ACL/IR</li>
+<li>关键 pass：算子融合（conv+scale+act）、tile 与双缓冲调度（计算与 DMA overlap）、片上内存分配（类似 TFLite GraphPlanner 但目标为 SCRATCH/权重 SRAM）、量化参数下沉</li>
+<li>驱动侧：<code>submit</code> 把指令流 + 内存描述符推给调度器；fence/interrupt 回报完成；多任务上下文切换</li>
+<li>与 ANE 差异：多数安卓 NPU 走"离线编译产物 + 驱动执行"，ANE 走运行时编译 + 缓存</li>
+</ul>
+<blockquote>
+<p>追问：为什么 NPU 编译产物对芯片版本如此敏感？—— 微码与 SRAM/阵列规模是每代芯片私有，产物不兼容跨代；这决定了端侧 NPU 生态必须"芯片×驱动×SDK"三件套对齐。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二低比特与-llm-推理系统q06q11"></a>二、低比特与 LLM 推理系统（Q06~Q11）</h2>
+<details class="q" id="neon-dotprod-int8-gemm-的指令路径是怎样的"><summary><span class="qn">Q06</span><span class="qt">NEON dotprod INT8 GEMM 的指令路径是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>D03</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>指令：<code>SDOT/UDOT Vd.4S, Vn.16B, Vm.16B</code>——一条指令完成 4 组 int8 四元组的点积累加到 int32 lane，吞吐是 <code>SMLAL</code> 逐元素乘累加的 4 倍</li>
+<li>XNNPACK 微内核（<code>qp8_u8</code>/<code>i8_gemm</code> 系列）：B 矩阵按 4 列一组打包，内循环每迭代加载 A 的 16 字节与 B 的对应块，<code>SDOT</code> 链式累加，尾部用标量/SMLAL 处理 K 余数</li>
+<li>检测：运行时 <code>getauxval(AT_HWCAP) &amp; HWCAP_ASIMDDP</code>（Android/Linux），CoreFoundation 无此需求但 Apple 芯片 A11+ 均有</li>
+<li>布局要求：K 必须按 4 对齐才能满载；量化 per-channel 的 multiplier/shift 在结尾 requantize 阶段按 lane 应用</li>
+<li>无 dotprod 芯片回退路径：<code>sudot</code> 模拟（udot with zero-point trick）或 <code>vmlal_s8</code> 旧内核，性能差数倍</li>
+</ul>
+<blockquote>
+<p>追问：为什么 K 对齐到 4 之外还要对齐到 16？—— <code>SDOT</code> 每次消费 16 字节（4 lane × 4 元组），K 尾部不足 16 需退化处理；编译期 pad 权重 K 维可让主循环无分支。</p>
+</blockquote></div></details>
+<details class="q" id="fp16-在-gpu-与-npu-上的路径与精度机制是怎样的"><summary><span class="qn">Q07</span><span class="qt">FP16 在 GPU 与 NPU 上的路径与精度机制是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>GPU（Metal）：<code>float16</code> 作为 MTLBuffer 存储类型 + <code>half</code> 寄存器计算（Apple GPU FP16 ALU 吞吐约 2× FP32），MPSGraph <code>MPSDataTypeFloat16</code>；kernel 内可混合（累加 FP32 防 drift）</li>
+<li>NPU/ANE：原生 FP16 管线，FP32 输入自动转换（<code>MLModel</code> 的 <code>MLFeatureTypeMultiArray</code> 声明 double/float32 时 Core ML 插入转换）</li>
+<li>数值范围：FP16 指数 5 位（±65504），大 logits/大激活可能溢出——LN 前的方差、attention 的大 score 需 FP32 累加（<code>Q6_K</code> 类 llama kernel 的 dot 用 FP32 累加）</li>
+<li>llama.cpp：<code>GGML_F16</code> 张量 + <code>ggml_cpu_has_fp16()</code> 检测 NEON FP16 路径；Metal 后端 <code>ggml_metal</code> 里 f16 kernel 为主</li>
+<li>精度验收：FP16 转换后输出余弦相似度 / 相对误差阈值；敏感层（embedding 输出、softmax 前的 logits）保 FP32</li>
+</ul>
+<blockquote>
+<p>追问：为什么 FP16 模型仍要 FP32 累加器？—— 半精度尾数 10 位，累加 K 维数百次时舍入误差系统性放大；存储 FP16（省带宽）+ 计算 FP32 累加（保精度）是标准折中。</p>
+</blockquote></div></details>
+<details class="q" id="moe-模型端侧可行性源码机制视角是怎样的"><summary><span class="qn">Q08</span><span class="qt">MoE 模型端侧可行性（源码机制视角）是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>MoE 结构：每层 FFN 拆 N 个 expert（每个仍是 SwiGLU），router（softmax/top-k gate）为每 token 选 k 个 expert；激活参数 = attention + k/N 的 expert</li>
+<li>llama.cpp 实现：<code>llm_build_moe</code>（Mixtral 支持）——router logits → topk → 各 expert 的 <code>ggml_mul_mat</code> 分支 → <code>ggml_sum</code> 加权合并；expert 权重单独 tensor（<code>ffn_gate_exps</code> 等三维张量按 expert 维切）</li>
+<li>端侧难点：显存/内存仍需装全部 expert（Q4 后 8×7B 仍 ~25GB，Mixtral 级不可行；小 MoE 如 <code>qwen_moe</code> 系可行）；专家切换导致缓存局部性差（mmap 缺页抖动）</li>
+<li>收益：同 token 计算量低于 dense 等价模型，吞吐优；但 batch 大时 expert 全激活，端侧 batch=1 才有收益</li>
+<li>内存优化：expert 权重 mmap + 按需分页（冷 expert 不驻留物理内存），或端云混合（热 expert 端侧）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 batch=1 时 MoE 端侧"算得省"但"不一定快"？—— expert 间分支打断流水与 kernel 复用，小 batch 下 kernel 启动与访存开销占比高；省的是 FLOPs，代价是碎片化访存。</p>
+</blockquote></div></details>
+<details class="q" id="speculative-decoding投机解码的实现机制是怎样的"><summary><span class="qn">Q09</span><span class="qt">Speculative decoding（投机解码）的实现机制是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>流程：小 draft 模型自回归生成 k 个候选 token → 大 target 模型一次并行前向验证这 k 个位置 → 从前往后接受（拒绝时按 target 分布重采样修正）→ 命中率决定加速比</li>
+<li>llama.cpp 实现：<code>llama_speculative</code>（examples/speculative.cpp 与 <code>common/speculative.cpp</code>）：<code>draft</code> 与 <code>target</code> 两个 context，draft 批量 decode k token，target 用 <code>llama_decode</code> 的多 position batch 一次验证</li>
+<li>变体：self-speculative（<code>--draft N</code> 用同模型浅层 + EAGLE/Medusa 头，<code>speculative-decoding</code> 头作为 draft）；<code>llama_sampler</code> 需要两个（draft/target）</li>
+<li>关键正确性：接受/拒绝采样按 target/draft 概率比修正，保证输出分布与 target 一致（无损）</li>
+<li>端侧适用性：两模型都在端侧时内存翻倍；对吞吐敏感场景（长文生成）收益 2~3×，首 token 无收益</li>
+</ul>
+<blockquote>
+<p>追问：为什么投机解码是"无损"的？—— 验证阶段的拒绝-重采样构造了一个数学上等价于直接从 target 分布采样的马尔可夫链（拒绝时按 target−draft 的残差分布补采）。</p>
+</blockquote></div></details>
+<details class="q" id="paging-kv-cachevllm-式分页管理的机制是怎样的端侧怎么借鉴"><summary><span class="qn">Q10</span><span class="qt">Paging KV cache（vLLM 式分页管理）的机制是怎样的？端侧怎么借鉴？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>vLLM PagedAttention：KV cache 切成固定大小 block（如 16 token/block），逻辑序列由 block table 映射到物理 block，免连续内存预留</li>
+<li>收益：显存碎片消除、多序列共享前缀（相同 system prompt 复用物理 block，<code>copy-on-write</code>）、并发容量大增</li>
+<li>核心数据结构：<code>BlockSpaceManager</code>（free list + block table）、attention kernel 支持按 block 间接寻址（<code>paged_attention_v1/v2</code> CUDA kernel）</li>
+<li>端侧借鉴：llama.cpp 的 <code>llama_kv_cache_seq_rm/cp</code> 是粗粒度序列操作；端侧多会话（聊天多开）可用分块 KV 减少拷贝；<code>GGML</code> 的 KV 量化（<code>cache-type</code>）是内存压缩轴</li>
+<li>端侧现实约束：单进程内存小、并发序列少（1~4），paging 收益小于共享前缀（prefix cache）——<code>llama_state_seq_save_file</code> / <code>--cache-reuse</code> 已做前缀复用</li>
+</ul>
+<blockquote>
+<p>追问：为什么"共享前缀 + CoW"在端侧多会话场景收益最大？—— 多会话的 system prompt 与 few-shot 段相同，物理共享省内存；用户输入分叉才分配新 block，拷贝量只与分歧部分相关。</p>
+</blockquote></div></details>
+<details class="q" id="llamacpp-metal-后端源码的机制概览是怎样的"><summary><span class="qn">Q11</span><span class="qt">llama.cpp Metal 后端源码的机制概览是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code>（iOS/macOS）</p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>初始化：<code>ggml_backend_metal_init</code> 创建 <code>MTLDevice/CommandQueue</code>，加载内嵌 <code>default.metallib</code>（<code>ggml.metal</code> 编译产物，含全部 kernel）</li>
+<li>图执行：<code>ggml_backend_metal_graph_compute</code> 对图内每个 node 分发对应 kernel（<code>ggml_metal_library_get_function</code> 按 op/type/参数选择特化函数名，如 <code>kernel_mul_mv_f16_f32_1row</code>）</li>
+<li>内存：<code>ggml_backend_metal_buffer_type_alloc_buffer</code> 用 <code>newBufferWithLength:options:MTLResourceStorageModeShared</code>（CPU/GPU 共享内存，零拷贝）；mmap 权重可直接包成 MTLBuffer（<code>newBufferWithBytesNoCopy</code>，需页对齐）</li>
+<li>调度：单 command buffer 内多 kernel 顺序提交；<code>--gpu-layers</code> 把部分层留 CPU（CPU/GPU 混合时 KV 与中间张量过 Shared 内存）</li>
+<li>融合与特化：mul-mat 按 N（rows）特化多个 kernel 版本；KV cache f16、RoPE/Softmax fused kernel</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Metal 后端偏爱 StorageModeShared 而不是 Private？—— iOS/Mac 统一内存架构下 Shared 免去 CPU→GPU 拷贝，CPU 预处理与 GPU 计算可直接共享缓冲；Private 只在纯 GPU 流水线才有意义。</p>
+</blockquote></div></details>
+<details class="q" id="mlc-llm--tvm-编译栈的机制是怎样的"><summary><span class="qn">Q12</span><span class="qt">MLC-LLM / TVM 编译栈的机制是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>栈层次：HuggingFace 模型 → <code>relax</code> IR（TVM Unity）→ <code>relax.transform</code>（图优化：算子融合/FoldConstant/RewriteDataflow）→ <code>TIR</code> → <code>MetaSchedule</code>/<code>AutoTIR</code> 调优（搜索 tile/parallel/vectorize 策略，记录 <code>tuning record</code>）→ 目标代码（Metal/Vulkan/OpenCL/CUDA/LLVM）</li>
+<li>MLC-LLM：把 LLM 建模为 relax 函数（prefill/decode 分开），KV cache 显式作为 IR 输入输出（<code>kv_cache</code> 模块：TIR 级实现 paged KV），权重经 <code>--quantization q4f16_1</code> 转换</li>
+<li>与 llama.cpp 差异：TVM 是"离线编译到目标 ISA"，kernel 静态特化、无运行时图构建；llama.cpp 运行时建图、kernel 通用</li>
+<li>产物：<code>libmlc_llm.so</code> + 编译后的 <code>params_shard</code> 权重 + metadata json；App 内 <code>MLCEngine</code> 走 JSON-FFI 接口</li>
+<li>调优依赖：换芯片/shape 需重新 tune（<code>mlc_llm gen_config --local</code>），否则用预 tune 数据库</li>
+</ul>
+<blockquote>
+<p>追问：为什么 TVM 路线在长尾芯片上反而是优势？—— 它能为任意目标（OpenCL/Vulkan/LLVM CPU）编译专用 kernel，不依赖厂商提供推理库；代价是调优成本与编译链复杂度。</p>
+</blockquote></div></details>
+<details class="q" id="logits-蒸馏的实现机制是怎样的"><summary><span class="qn">Q13</span><span class="qt">logits 蒸馏的实现机制是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>蒸馏损失：<code>KL(Teacher_softmax(z_t/T) ‖ Student_softmax(z_s/T))</code> + α·CE(student, label)；温度 T 软化分布暴露类间关系（"暗知识"）</li>
+<li>实现路径：PyTorch 里 teacher 冻结 no_grad 前向，student 反传；<code>logits</code> 对齐需同词表（同 tokenizer），词表不同需加映射头</li>
+<li>端侧动机：蒸馏出小模型在端侧跑（如把云端 LLM 蒸到 1B 级），保留教师风格的分布比硬标签泛化好</li>
+<li>变体：sequence-level 蒸馏（学生模仿教师生成序列，token 级 KD）、特征蒸馏（对齐中间层 hidden state）、on-policy（学生自己生成、教师打分——RLHF 前置）</li>
+<li>评估：除 acc 外看 KL 距离与生成质量（BLEU/perplexity），量化后复测（蒸馏优势可能被量化抹平）</li>
+</ul>
+<blockquote>
+<p>追问：为什么温度 T 通常 &gt;1？—— T 放大 logits 的软部分（小概率类有非零概率），教师提供的"类间相似度"信息更多；T=1 时非正确类概率被 softmax 压得近 0，蒸馏退化为普通 CE。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三压缩联邦与隐私q14q17"></a>三、压缩、联邦与隐私（Q14~Q17）</h2>
+<details class="q" id="结构化与非结构化剪枝的实现机制是怎样的"><summary><span class="qn">Q14</span><span class="qt">结构化与非结构化剪枝的实现机制是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>非结构化：按权重幅值（<code>|w| &lt; threshold</code>）置零，产生稀疏权重；需要稀疏 kernel（CSR/块稀疏）或硬件支持才有速度收益，端侧普遍吃不到</li>
+<li>结构化：整通道/整头删除（按通道 L1 范数或 BN gamma 排序），剪后模型仍是稠密小模型，任意框架直接加速</li>
+<li>TFLite 转换支持：<code>optimizations=[Optimize.SPARSITY]</code>，稀疏模型编码稀疏 schema（<code>sparsity.py</code> 的 <code>SparsifyWeight</code>，按块（2x2/4x4）+ 元数据遍历顺序），运行时 kernel 只算非零块</li>
+<li>流程：训练时加稀疏正则/<code>tensorflow_model_optimization.prune_low_magnitude</code>（渐进 mask）→ 微调恢复精度 → 导出 → 稀疏感知量化叠加</li>
+<li>端侧落地建议：优先结构化（通道剪枝）+ 量化组合；非结构化仅在 NPU 有稀疏加速器（部分 DSP）时考虑</li>
+</ul>
+<blockquote>
+<p>追问：为什么剪枝要"训练感知"而不能训完直接剪？—— 一次性大比例剪枝破坏损失面已收敛结构，精度崩；渐进稀疏（mask 逐步收紧 + 每步恢复训练）让网络重分配冗余。</p>
+</blockquote></div></details>
+<details class="q" id="联邦学习聚合服务端的实现概览是怎样的"><summary><span class="qn">Q15</span><span class="qt">联邦学习聚合服务端的实现概览是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>服务端循环：选客户端（满足电量/网络条件的在线池中采样）→ 下发全局模型（带版本号与签名）→ 收集客户端更新（梯度/权重 delta，超时淘汰）→ 聚合（FedAvg：按样本数加权平均；FedProx：带近端项）→ 新全局版本发布</li>
+<li>TFF 实现：<code>tff.learning.algorithms.build_weighted_fed_avg</code> 把 client/server 计算声明为 <code>tff.tf_computation</code>，runtime 编译分发；自研服务端常拆为 coordinator + worker 池</li>
+<li>工程要素：客户端版本兼容（旧版本更新拒收）、掉线处理（quorum 达标即聚合，<code>min_clients</code>）、更新裁剪（norm clipping 防投毒）、DP 噪声注入（<code>DPFedAvg</code>）</li>
+<li>防投毒：更新范数上限、按 loss 异常过滤、Krum/Trimmed-Mean 鲁棒聚合</li>
+<li>模型分发：模型大时下发全量代价高，用差分（见 bsdiff 题）或仅传可训练子集</li>
+</ul>
+<blockquote>
+<p>追问：为什么聚合要"加权平均"而不是简单平均？—— 客户端本地数据量差异大，等权平均让小数据客户端的过拟合噪声污染全局；按 n_i 加权是 FedAvg 无偏性成立的前提。</p>
+</blockquote></div></details>
+<details class="q" id="安全多方计算mpc的边界与机制是怎样的"><summary><span class="qn">Q16</span><span class="qt">安全多方计算（MPC）的边界与机制是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>目标：n 方各自持有秘密输入，共同计算函数 f，彼此只知输出不知对方输入；安全模型：半诚实（遵守协议但偷看）vs 恶意（可偏离协议）</li>
+<li>基础原语：秘密分享（Shamir/加法分享，值拆成 share 分布各方）、Beaver 三元组（乘法预生成三元组，在线阶段一次通信完成乘法）、OT（不经意传输，用于比较/查表）</li>
+<li>应用：MPC-ML 推理（各方分持模型/数据，加法/乘法/ReLU 分享协议，CryptGPU/Gazelle 类）、联合建模（两家数据不出库联合训练）</li>
+<li>代价：乘法门需要通信（每层每元素 1~2 轮 RTT），非线性（ReLU/softmax）用 garbled circuit 或多项式近似，端到端比明文慢 100~10000×</li>
+<li>端侧边界：MPC 需要多方在线协同 + 稳定网络，端侧常只作"客户端一方"（与云侧厂商 MPC），适合单次高价值推理而非高频任务</li>
+</ul>
+<blockquote>
+<p>追问：为什么非线性算子在 MPC 里最贵？—— 加法分享本地可算零通信；乘法需 Beaver 三元组消耗与一轮通信；ReLU（比较）要靠 OT/GC，通信量按比特计，数量级高于算术电路。</p>
+</blockquote></div></details>
+<details class="q" id="同态加密he的概念与代价机制是怎样的"><summary><span class="qn">Q17</span><span class="qt">同态加密（HE）的概念与代价机制是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>原理：密文域直接计算 <code>Enc(a) ⊕ Enc(b) = Enc(a+b)</code>；PHE（加法同态，Paillier）、SHE/leveled（BFV/CKKS，有限深度）、FHE（ bootstrapping 刷新噪声）</li>
+<li>CKKS：近似同态（浮点语义），编码到多项式环上的 slot 向量，SIMD 打包（一个密文算多个数），是 ML 推理首选</li>
+<li>ML 推理链路：卷积/FC = 加法+标量乘（HE 友好）；ReLU/pooling 需 bootstrapping 或近似（低次多项式拟合）；典型方案 NEXUS/HEAAN-CNN</li>
+<li>代价：密文膨胀 1000×+，一次乘法数十毫秒级（CKKS 级），网络层深需 bootstrapping（秒级）；端侧多用于"端加密上传→云密文推理→密文回传"，端侧只做加解密</li>
+<li>对比：MPC 交互轮次多但计算轻，HE 零交互但计算重；离线场景 HE 占优</li>
+</ul>
+<blockquote>
+<p>追问：为什么 FHE 需要 bootstrapping？—— 每次密文乘法噪声增长，超过预算后解密错误；bootstrapping 把"解密电路"再同态执行一遍刷新噪声，代价是一次深度同态计算（秒级）。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四编译器与系统调度q18q21"></a>四、编译器与系统调度（Q18~Q21）</h2>
+<details class="q" id="方舟-aot-编译的优化-pass-概览是怎样的"><summary><span class="qn">Q18</span><span class="qt">方舟 AOT 编译的优化 pass 概览是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code>（HarmonyOS）</p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>流水线：ArkTS 源 → ArkTS 编译器前端（TS→方舟 IR，类型检查 + 语法脱糖）→ 字节码 <code>.abc</code>（含 type info profile）→ AOT（<code>ark_aot</code>）：IR 内联、逃逸分析、去虚化（devirtualization，靠 TS 类型注解与 profile）、内建快速路径 → 机器码（<code>ark_aotgen</code> → LLVM 后端）</li>
+<li>关键 pass：基于 profile 的内联（PGO，应用运行时产出 abc.profile 供重编译）、类型特化（属性访问按 hidden-class 类似机制编译成偏移加载）、边界检查消除（数组访问 range analysis）</li>
+<li>与解释器协作：未 AOT 覆盖的方法回退字节码解释；AOT 代码有版本号，与 abc 更新绑定失效</li>
+<li>观测：<code>DevEco Profiler</code> 的 AOT 覆盖率、<code>hiperf</code> 看热点是否落在 JIT/解释器</li>
+<li>UI 影响：build() 中的组件创建函数被内联与特化后，rebuild 路径的调用开销显著下降</li>
+</ul>
+<blockquote>
+<p>追问：为什么 ArkTS 的 any 会让 AOT 退化？—— 类型不确定则属性偏移与调用目标无法静态确定，退化为运行时查表（类似 JS 引擎 IC miss 路径），AOT 只能生成保守代码。</p>
+</blockquote></div></details>
+<details class="q" id="软总线-qos-与多通道复用的机制是怎样的"><summary><span class="qn">Q19</span><span class="qt">软总线 QoS 与多通道复用的机制是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code>（HarmonyOS）</p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>QoS 声明：<code>OpenSession</code> 时传 <code>QosInfo</code>（min bandwidth/max latency/latency level），<code>trans_qos</code> 模块按需求选承载与路由</li>
+<li>多通道：同一设备对上 <code>authConn</code> 建一条加密链路，session 层复用（头部分流）；<code>SendStream</code>（音视频，UDP/QUIC-like，容忍丢包）与 <code>SendBytes</code>（可靠，TCP 类）并存在同一链路</li>
+<li>链路切换：<code>link_listener</code> 监测质量（RTT/丢包率），触发迁移（WLAN→P2P→BLE），会话不中断（<code>OnSessionQosEvent</code> 回调通知上层降级）</li>
+<li>拥塞控制：STREAM 通道有简单 CC（慢启动/丢包退避）；优先级抢占（控制面消息优先数据流）</li>
+<li>与分布式调度联动：DMS（分布式管理服务）根据 QoS 决定任务卸载与否（带宽不够不迁移）</li>
+</ul>
+<blockquote>
+<p>追问：为什么音视频用 STREAM 而 AI 结果回传用 BYTES？—— 音视频可容忍丢包要低延迟（UDP 类）；AI 推理结果是完整性敏感的小数据，可靠有序传输优先，重传代价可接受。</p>
+</blockquote></div></details>
+<details class="q" id="分布式算力卸载dms的调度机制是怎样的"><summary><span class="qn">Q20</span><span class="qt">分布式算力卸载（DMS）的调度机制是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code>（HarmonyOS）</p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>模块：<code>distributedschedule_dms_fwk</code>（分布式管理服务），Ability 跨设备迁移（<code>continueAbility</code>）/协同（multi-device collaboration）</li>
+<li>决策输入：设备画像（算力/内存/电量/网络 QoS，来自 deviceManager 与 softbus）、任务画像（计算密度/状态大小）、用户意图（迁移 vs 协同）</li>
+<li>迁移流程：<code>continueAbility</code> → 保存状态（Want 参数 + <code>onSaveState</code>）→ 目标端拉起同 Ability → 恢复状态 → 源端 on DESTROY；软总线负责控制面与数据面传输</li>
+<li>协同模式：端侧采集/渲染 + 强算力端推理（如平板跑 LLM），通过 RPC/session 传请求与结果——本质是"算力资源代理"</li>
+<li>约束：可信组网（HiChain）、应用必须实现状态序列化、跨设备 UI 无缝（continuation 协议）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 DMS 不做自动任务拆分而是要求应用显式迁移？—— 自动切分需跨设备共享内存语义（网络延迟下不可行）；鸿蒙选择"应用定义状态边界 + 系统管传输与生命周期"，失败模式可控。</p>
+</blockquote></div></details>
+<details class="q" id="aaosautomotive-android多屏渲染栈概览是怎样的"><summary><span class="qn">Q21</span><span class="qt">AAOS（Automotive Android）多屏渲染栈概览是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>显示栈：DisplayManager 支持多 display（仪表屏/中控/副驾/后排），每屏独立 <code>DisplayContent</code>（WMS 内）；<code>SurfaceFlinger</code> 多 display 合成，仪表屏常走独立硬件图层（防中断与安全启动链）</li>
+<li>集群（Cluster）：<code>CarService</code> 的 <code>InstrumentClusterRenderingService</code> 把渲染表面交给指定应用（默认 ClusterRenderer），通过 <code>ClusterHomeManager</code> 控制内容</li>
+<li>虚拟显示：后排屏用 <code>VirtualDisplay</code> + <code>Presentation</code> 或 <code>ActivityView</code>（嵌入另一个用户/应用的窗口树），多用户（U/U headless driver）绑定物理屏</li>
+<li>优先级：仪表渲染有实时性约束（frame deadline 严格），SurfaceFlinger 对 cluster display 可配独立 Vsync offset</li>
+<li>AI 场景：多屏图像分析（DMS 摄像头/环视）通常跑在车机 SoC 的 NPU，结果分发到多 display；跨屏算力争用需 QoS 分级</li>
+</ul>
+<blockquote>
+<p>追问：为什么仪表屏的渲染链路要与娱乐屏隔离？—— 功能安全（ASIL）：仪表显示故障影响法规与安全，需独立启动链、看门狗与降级路径；娱乐系统崩溃不得影响仪表。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五边缘与治理q22q25"></a>五、边缘与治理（Q22~Q25）</h2>
+<details class="q" id="穿戴设备协同处理器如低功耗-dsp协处理器的推理路径是怎样的"><summary><span class="qn">Q22</span><span class="qt">穿戴设备协同处理器（如低功耗 DSP/协处理器）的推理路径是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>架构：主 SoC（AP）+ 常开协处理器（Sensor Hub / 低功耗 MCU / Q6 DSP / Apple 的 Sensor Controller），AP 睡眠时协处理器持续运行</li>
+<li>模型部署：超小模型（唤醒词/手势/心率异常，几十 KB~几 MB）INT8 量化后烧录或 OTA 到协处理器；TFLite Micro（<code>micro_interpreter</code>，无 malloc，静态 tensor arena）</li>
+<li>路径：传感器（麦克风/IMX）DMA 进协处理器 → 特征提取（定点 MFCC）→ Micro interpreter invoke → 触发事件 → 中断唤醒 AP 做复杂推理</li>
+<li>约束：无 OS 或 RTOS（FreeRTOS/Zephyr）、RAM 几百 KB（tensor arena 需静态规划）、无文件系统（模型编译进固件）</li>
+<li>工程点：arena 大小用 <code>micro_interpreter</code> 的 <code>tensor_arena_size</code> 校准工具精调；层间复用靠 micro 的 memory planner</li>
+</ul>
+<blockquote>
+<p>追问：为什么穿戴唤醒词模型必须跑在协处理器而不是 AP？—— 常开监听若用 AP，整机无法深度睡眠（耗电数倍）；协处理器毫瓦级功耗可 7×24 监听，只把"确认事件"交给 AP。</p>
+</blockquote></div></details>
+<details class="q" id="多区域数据驻留数据不出境架构的实现机制是怎样的"><summary><span class="qn">Q23</span><span class="qt">多区域数据驻留（数据不出境）架构的实现机制是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>数据分区：用户数据按注册区域落库（EU/US/CN 独立存储与计算集群），区域间默认不同步；路由层按账号属性定向（<code>region</code> 字段 + 一致性哈希）</li>
+<li>端侧配合：AI 特征/向量索引在设备本地构建，上传仅聚合统计或加密特征；跨区域请求拒绝（返回区域不可用而非代理转发）</li>
+<li>合规技术点：数据分类分级（PII 标记与脱敏管线）、跨区域传输白名单（仅合规审计数据可出境，标准合同/认证依据）、删除权（级联删除任务覆盖备份/日志/向量库）</li>
+<li>模型侧：各区域独立训练/微调（联邦或区域中心化），全局模型发布需法务审批；推理日志区域本地留存</li>
+<li>可验证性：驻留审计（数据血缘记录 + 定期扫描离境数据）；密钥分区域管理（KMS 不跨区共享根钥）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"向量库"也要纳入驻留治理？—— embedding 可反推原始内容（梯度反演同源风险），向量即敏感数据；跨区共享向量必须走脱敏/加密或区域独立建库。</p>
+</blockquote></div></details>
+<details class="q" id="模型资产治理版本--血缘--回滚机制是怎样的"><summary><span class="qn">Q24</span><span class="qt">模型资产治理（版本 / 血缘 / 回滚）机制是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>版本模型：模型仓库（MLflow/HF/自研 registry）记录 model artifact 的不可变版本（hash 寻址存储，如 S3 + content-addressable）；语义化标签（stable/canary/experiment）</li>
+<li>血缘：记录训练数据集版本、代码 commit、超参、转换器版本、量化配置 → 产物 hash；溯源用 DAG 存元数据（任何一环变更即新版本）</li>
+<li>发布：灰度发布按设备指纹放量（兼容性矩阵：芯片×OS 版本×模型版本），canary 指标（线上精度代理指标+时延+崩溃）达标再全量</li>
+<li>回滚：客户端保持上一稳定版本可即时回退（服务端下发版本开关）；服务端推理则双版本并存热切换；回滚演练纳入发布流程</li>
+<li>校验链：签名验签（发布侧私钥）+ 端侧公钥校验 + 加载时哈希；孤儿模型定期清理（血缘引用图）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"量化配置"也要进血缘？—— 量化数据集/位宽直接影响精度与端侧表现；事故复盘与精度回归都要求能从产物 hash 反查完整转换配置，否则无法复现问题。</p>
+</blockquote></div></details>
+<details class="q" id="端侧推理栈开源生态对比源码视角llamacpp--mnn--tflite--onnx-runtime--mlc是怎样的"><summary><span class="qn">Q25</span><span class="qt">端侧推理栈开源生态对比（源码视角：llama.cpp / MNN / TFLite / ONNX Runtime / MLC）是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>llama.cpp：运行时建图（ggml），CPU 优先 + 多后端（Metal/Vulkan/CUDA），量化生态最全（K-quants），LLM 场景专用；kernel 手写汇编密度高，KV/采样/会话管理自成体系</li>
+<li>TFLite：通用 CNN 部署标杆，FlatBuffer 模型 + GraphPlanner 内存规划 + delegate 扩展体系；micro 版覆盖 MCU；LLM 支持弱</li>
+<li>ONNX Runtime：图优化与 EP 分区最完善（多 EP 混合调度），训练+推理一体，企业集成友好；包体与构建复杂度高</li>
+<li>MNN / NCNN：移动 CPU 汇编优化深（NEON 微内核），阿里/腾讯系大量线上验证；MNN 另有 MNN-LLM 分支，动态图与 LLM 支持增强</li>
+<li>MLC-LLM/TVM：离线编译到多目标 ISA，kernel 静态特化上限高，调优成本高，适合"一型芯片深度优化"</li>
+<li>选型逻辑：LLM → llama.cpp/MLC；CNN 分类检测 → TFLite/ORT/MNN；强定制芯片 → TVM 路线；看算子覆盖、后端矩阵、内存规划能力、社区 kernel 迭代速度</li>
+</ul>
+<blockquote>
+<p>追问：为什么"运行时建图"与"离线编译"两条路线长期并存？—— 前者灵活（任意 shape/动态行为、调试容易、包体小），后者性能上限高（全静态特化）；端侧场景动态性差异（聊天 vs 相机检测）决定取舍。</p>
+</blockquote>
+<h1 id="附录--逐题微架构与编译器精读补充题阅读路线与对比体系">附录 · 逐题微架构与编译器精读、补充题、阅读路线与对比体系</h1>
+<blockquote>
+<p><strong>本附录的定位</strong>：正文 25 题给的是"机制概览"，附录给的是"<strong>指令级/数据结构级/编译器 pass 级的落点，性能模型怎么算，开源栈怎么对照读</strong>"。<br>
+每题固定五段：<strong>定位（仓库/符号/指令）→ 机制或数值路径 → 数据结构与常量 → 自行验证 → 版本差异与易错</strong>；<code>M-Qxx</code> 与正文 <code>Qxx</code> 一一对应。<br>
+边界声明：ANE/Espresso/ANECompilerService 为闭源，只给公开 API、产物结构与可观测符号；NNAPI/AAOS/OpenHarmony 给 AOSP 路径；llama.cpp/MNN/NCNN/TFLite/ORT/TVM 给文件与函数。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-a--逐题微架构与编译器精读对应-q01q25"></a>附录 A · 逐题微架构与编译器精读（对应 Q01~Q25）</h2>
+<details class="q" id="a1-加速器微架构q01q05"><summary><span class="qt">A.1 加速器微架构（Q01~Q05）</span><span class="chev"></span></summary><div class="qb md"><h4 id="m-q01--ane-架构与算子映射的精读">M-Q01 · ANE 架构与算子映射的精读</h4>
+<p><strong>定位（可观测边界）</strong></p>
+<ul>
+<li>闭源组件：<code>Espresso</code>（网络执行）、<code>ANECompilerService</code>（编译）、<code>H11ANEServices</code>（硬件服务）</li>
+<li>公开 API：<code>MLModel</code>/<code>MLComputePlan</code>/<code>MLNeuralEngineComputeDevice</code></li>
+<li>产物：<code>model.espresso.net</code> / <code>.shape</code> / <code>.weights</code>（编译后的网络描述与权重）</li>
+</ul>
+<p><strong>机制（数据流 + 权重驻留）</strong></p>
+<pre><code>编译期
+  espresso 网络描述（layer 序列 + tile 划分 + 内存布局）
+  → ANECompilerService 生成微码与权重排布
+  → 权重常驻专用缓存/片上，激活按 tile 流动
+运行期
+  → 输入 tile 流入 MAC 阵列 → 逐层流水 → 输出 tile 流出
+  → 无通用取指/分支预测，控制开销极低
+算子映射
+  原生：Conv / FC / MatMul / Pool / LN / 常见激活
+  不映射：动态控制流、动态 shape、稀疏随机访问、部分 reduce/slice
+</code></pre>
+<p><strong>性能模型</strong></p>
+<ul>
+<li>算力上界 <code>P_ane</code>；带宽上界由片上缓存与 DDR 共同决定</li>
+<li>能效优势来自"少 DDR 往返 + 无取指开销 + 定点/FP16 单元"</li>
+<li>装载成本：每段子图切换要重载微码/权重 → 异构算子多时收益被吞</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash"># 计算计划（iOS 17+）枚举 device
+# Instruments Core ML 模板看 ANE track 是否为空
+xctrace record --template 'Core ML' --attach &lt;pid&gt; --output /tmp/ml.trace --time-limit 10s
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>芯片代际决定支持算子集与量化支持（INT8 在老 ANE 上常不可用）。</li>
+<li>OS 版本升级会改变编译策略（同一模型可能从 ANE 掉到 GPU）。</li>
+<li>把"ANE 峰值 TOPS"当实际可达性能，忽略 DDR 与装载成本。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么 ANE 能效高一个量级？—— 固定数据流免去取指/寄存器/缓存开销。② 为什么算子杂乱会变慢？—— 每段都要重新装载微码与权重。</p>
+</blockquote>
+<h4 id="m-q02--ane-回退-cpu-判定与定位的精读">M-Q02 · ANE 回退 CPU 判定与定位的精读</h4>
+<p><strong>定位（日志与工具）</strong></p>
+<ul>
+<li><code>MLComputePlan</code>（per-operation device）</li>
+<li><code>log stream</code> 抓 <code>ANECompilerService</code> / <code>espresso</code> 日志</li>
+<li>Instruments Core ML 模板（ANE/GPU/CPU 轨道）</li>
+<li>产物侧：<code>model.espresso.*</code> 的层划分反映编译期决策</li>
+</ul>
+<p><strong>判定分层</strong></p>
+<pre><code>编译期（coremlc / 首次加载）
+  → 算子不在支持列表 → 标记该段不可 ANE
+  → 形状非静态/超特化假设 → 编译失败 → 整段回退
+运行期（每次 prediction）
+  → 输入布局/对齐不符 → 拷贝或回退
+  → 内存压力/热约束 → 系统改派 GPU/CPU
+  → 多任务并发 → 资源竞争导致降级
+</code></pre>
+<p><strong>常见失败原因清单</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>原因</th>
+<th>现象</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>动态 shape</td>
+<td>编译期直接不可 ANE</td>
+<td>固定 batch/分辨率</td>
+</tr>
+<tr>
+<td>FP32 输入</td>
+<td>段落回退</td>
+<td>转 FP16</td>
+</tr>
+<tr>
+<td>不支持算子</td>
+<td>子图被切断</td>
+<td>改写等价原生组合</td>
+</tr>
+<tr>
+<td>布局/对齐</td>
+<td>隐式拷贝变慢</td>
+<td>用 <code>CVPixel<wbr>Buffer</code> 匹配格式</td>
+</tr>
+<tr>
+<td>量化图老芯片</td>
+<td>更彻底回退</td>
+<td>关量化或换模型</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">log stream --predicate 'process == &quot;&lt;app&gt;&quot;' --level debug | grep -i &quot;ANECompilerService\|espresso&quot; | head -20
+# 对照：computeUnits=.cpuOnly 与 .all 的 P50 差异
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>只看一次运行结论：热态/内存压力下判定会变。</li>
+<li>认为"报错才是回退"：回退是静默的，只在性能上体现。</li>
+<li>改 batch 后不重测：特化失效，整段回退。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么改 batch 会掉出 ANE？—— 编译期按具体形状特化微码与 tile。② 为什么回退不报错？—— 合法降级路径。</p>
+</blockquote>
+<h4 id="m-q03--gpu-tbdr-架构对卷积影响的精读">M-Q03 · GPU TBDR 架构对卷积影响的精读</h4>
+<p><strong>定位（Metal 与硬件概念）</strong></p>
+<ul>
+<li><code>MTLStorageMode</code>（<code>shared</code> / <code>private</code> / <code>memoryless</code>）</li>
+<li><code>MTLRenderPassDescriptor</code> 的 <code>storeAction</code>（<code>dontCare</code> 可省写回）</li>
+<li>tile memory（片上），<code>MTLComputeCommandEncoder</code> 的 threadgroup memory</li>
+<li>MPS/MPSGraph 在 Metal 之上的实现</li>
+</ul>
+<p><strong>机制（tile 内完成，避免 DDR 往返）</strong></p>
+<pre><code>TBDR：
+  屏幕/输出分 tile → 每 tile 在片上完成光栅与混合 → 一次性写回
+推理映射：
+  卷积/激活的中间张量若能留在 threadgroup/tile memory
+  → 免去&quot;写 DDR 再读回&quot;
+  工作集 &gt; 片上容量 → 溢出到 DDR，带宽成瓶颈
+  与渲染共存：
+  compute 与 render pass 交替 → tile 内容可能被 flush
+</code></pre>
+<p><strong>性能模型</strong></p>
+<ul>
+<li>上界：<code>min(P_gpu, B_ddr × AI)</code>；tile 内复用提高有效 AI</li>
+<li>片上容量（threadgroup memory，常见 32KB 级）是硬约束</li>
+<li>pass 切换 = flush + 重新装载，成本与 tile 数相关</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash"># Metal System Trace 看 kernel 时长、拷贝、pass 切换
+xctrace record --template 'Metal System Trace' --attach &lt;pid&gt; --output /tmp/m.trace --time-limit 10s
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li><code>storageMode=shared</code> 在 Apple Silicon 上可零拷贝，但旧设备语义不同。</li>
+<li>中间结果写回全局内存 → tile 优势消失。</li>
+<li>推理与 UI 交替 pass → 频繁 flush，长尾变差。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么 tile 能省带宽？—— 中间结果不落 DDR。② 什么时候优势消失？—— 工作集超片上容量或 pass 频繁切换。</p>
+</blockquote>
+<h4 id="m-q04--roofline-定位端侧算子瓶颈的精读">M-Q04 · Roofline 定位端侧算子瓶颈的精读</h4>
+<p><strong>定位（模型与工具）</strong></p>
+<ul>
+<li>公式：<code>AI = FLOPs / Bytes</code>；<code>attainable = min(P_peak, B_eff × AI)</code>；分界 <code>AI* = P/B</code></li>
+<li>工具：<code>benchmark_model --enable_op_profiling</code>、Perfetto counters、厂商 profiler</li>
+<li>输入：算子 FLOPs（可由 shape 推算）、实测有效带宽</li>
+</ul>
+<p><strong>计算与判据</strong></p>
+<pre><code>例：Conv 3x3, C_in=64, C_out=64, H=W=56
+  FLOPs ≈ 2 × 56×56×64×64×9 ≈ 231 MFLOP
+  Bytes ≈ (输入 56×56×64 + 权重 64×64×9 + 输出 56×56×64) × 4 ≈ 3.2 MB
+  AI ≈ 72 FLOP/Byte
+  若 P=1 TOPS、B=50 GB/s → AI*=20 → 算力受限
+  若 depthwise（AI≈2）→ 带宽受限
+</code></pre>
+<p><strong>判据</strong></p>
+<ul>
+<li><code>AI &lt; AI*</code> → 优化复用/融合/降位宽/权重常驻</li>
+<li><code>AI &gt; AI*</code> → 优化减计算（Winograd/更低比特/剪枝）</li>
+<li>实测远低于可达 → 存在 launch/同步/拷贝/降频等非 roofline 成本</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">adb shell /data/local/tmp/benchmark_model --graph=m.tflite --enable_op_profiling=true --num_runs=20
+python3 -c &quot;P,B=1e12,50e9; print('AI* =', P/B)&quot;
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>用规格带宽当有效带宽（实际常只有 60~70%）。</li>
+<li>只算单算子，忽略端到端预处理/后处理拷贝。</li>
+<li>热态下 P 与 B 同时下降，冷机标定失效。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么 roofline 是上界？—— 不含启动/同步/拷贝/降频。② 为什么 Q4 能提速 LLM？—— decode 带宽受限，位宽下降直接减访存。</p>
+</blockquote>
+<h4 id="m-q05--npu-图编译器ir驱动的精读">M-Q05 · NPU 图编译器（IR/驱动）的精读</h4>
+<p><strong>定位（分层与符号）</strong></p>
+<ul>
+<li>框架层：TFLite delegate / ORT EP / 厂商 SDK（如 QNN、CoreML）</li>
+<li>编译层：图 IR（算子 + 张量 + 属性）→ 优化 pass → 设备 IR → 微码/二进制</li>
+<li>驱动层：<code>IDevice::prepareModel</code> / <code>execute</code>（NNAPI 路径）或厂商私有 HAL</li>
+</ul>
+<p><strong>编译流程</strong></p>
+<pre><code>① 导入：框架图 → 编译器 IR（算子规范化、shape 推断）
+② 优化：常量折叠、算子融合、布局转换（NHWC→内部布局）、量化标注
+③ 划分：按设备支持切成 NPU 段 / CPU 段
+④ lowers：算子映射到硬件指令/微码，确定 tile 与内存布局
+⑤ 分配：静态内存规划（权重重排、激活复用）
+⑥ 产物：设备二进制 / 序列化模型（可按 model+driver 缓存）
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li>IR 里的关键属性：<code>dtype</code>、<code>shape</code>、<code>layout</code>、<code>quant</code>（scale/zp）、<code>padding</code></li>
+<li>划分粒度：算子级（不是子图级）→ 连续段才合并</li>
+<li>缓存键：<code>model_hash + driver_version + os_version</code></li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">adb shell dumpsys neuralnetworks | head -30
+adb logcat -s NeuralNetworks:V | grep -i &quot;prepare\|partition\|fallback&quot; | head -20
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>驱动升级可能改变划分结果（昨天 NPU、今天 CPU），需兼容矩阵。</li>
+<li>动态 shape 破坏静态规划 → 重编译/回退。</li>
+<li>编译期优化改变数值（融合/重结合）→ 精度回归必做。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么编译器要静态内存规划？—— 运行时不做分配决策，降延迟与碎片。② 为什么划分是算子级？—— 只有连续可接管段才值得合并，否则边界开销吃掉收益。</p>
+</blockquote></div></details>
+<details class="q" id="a2-低比特与-llm-推理系统q06q13"><summary><span class="qt">A.2 低比特与 LLM 推理系统（Q06~Q13）</span><span class="chev"></span></summary><div class="qb md"><h4 id="m-q06--neon-dotprod-int8-gemm-的指令路径精读">M-Q06 · NEON dotprod INT8 GEMM 的指令路径精读</h4>
+<p><strong>定位（指令与文件）</strong></p>
+<ul>
+<li>ARMv8.2-A <code>dotprod</code> 扩展：<code>SDOT</code>/<code>UDOT</code>（<code>vdotq_s32</code>）</li>
+<li>TFLite/gemmlowp：<code>tensorflow/lite/kernels/internal/optimized/neon_tensor_utils.cc</code>、<code>gemmlowp/internal/kernel_neon.h</code></li>
+<li>XNNPACK：<code>src/f32-gemm</code>、<code>src/qs8-gemm</code>（含 dotprod 变体）</li>
+<li>llama.cpp：<code>ggml-cpu</code> 的 <code>ggml_vec_dot_q4_K_q8_K</code> 等量化点积</li>
+</ul>
+<p><strong>指令路径</strong></p>
+<pre><code>无 dotprod（ARMv8.0）：
+  int8 → int16 扩展（vmovl_s8）→ vmlal_s16 累加到 int32
+  每 8 个元素：2 条指令（扩展 + 乘加），吞吐受限
+
+有 dotprod（ARMv8.2）：
+  vdotq_s32(acc, a, b)  // 一次 4 个 int8 乘加 → int32
+  同样 128bit 寄存器：4× 吞吐
+  分块：4×4 / 8×8 tile，权重预打包成连续块
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li>累加器 int32；<code>int8×int8</code> 乘积范围 <code>[-128×127, 16384]</code> 不溢出 int16，但累加需 int32</li>
+<li>预打包布局（如 <code>[K/4][4]</code> 交错）以配合 <code>vld1q_s8</code> 连续加载</li>
+<li>dotprod 需运行时检测（<code>getauxval(AT_HWCAP2)</code> 或 <code>cpuinfo</code>）</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">grep -rn &quot;vdotq_s32\|dotprod&quot; gemmlowp/internal/kernel_neon.h | head
+# 运行时能力
+adb shell cat /proc/cpuinfo | grep -i &quot;asimd\|dotprod&quot; | head
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>编译期未开 <code>-march=armv8.2-a+dotprod</code> → 走不到该路径（性能差 2~4 倍）。</li>
+<li>未做运行时检测 → 老设备上非法指令崩溃。</li>
+<li>布局未预打包 → 每次加载都要重排，dotprod 收益被抵消。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么 dotprod 能提吞吐？—— 一条指令完成 4 组 int8 乘加。② 为什么必须运行时检测？—— 指令集扩展不是所有设备都有。</p>
+</blockquote>
+<h4 id="m-q07--fp16-在-gpu-与-npu-上的路径与精度精读">M-Q07 · FP16 在 GPU 与 NPU 上的路径与精度精读</h4>
+<p><strong>定位（类型与实现）</strong></p>
+<ul>
+<li>Metal：<code>half</code> / <code>MTLPixelFormatRGBA16Float</code> / <code>simd_half</code></li>
+<li>ANE：FP16 为偏好精度</li>
+<li>TFLite：<code>kTfLiteFloat16</code>、<code>optimized_ops</code> 的 FP16 路径（部分算子）</li>
+<li>llama.cpp：<code>GGML_TYPE_F16</code>、<code>ggml_fp16_to_fp32</code></li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>收益：
+  存储减半 → 带宽减半（端侧多为带宽受限）
+  算力：FP16 单元吞吐通常 2× FP32（同面积）
+代价：
+  指数范围窄（max ~65504）→ 易溢出/下溢
+  有效位数少（10 bit 尾数）→ 累积误差
+  大 K 累加需 FP32 累加器（mixed precision）
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li>FP16：1 符号 + 5 指数 + 10 尾数；FP32：1 + 8 + 23</li>
+<li>典型做法：输入/权重 FP16，累加 FP32，输出 FP16</li>
+<li><code>GGML_TYPE_F16</code> 的块大小与转换宏</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">grep -rn &quot;ggml_fp16_to_fp32\|GGML_TYPE_F16&quot; ggml.c | head
+python3 -c &quot;import numpy as np; a=np.float16(60000); print(a, a*2)&quot;  # 溢出观察
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>全程 FP16 累加 → 长序列/大通道下误差显著。</li>
+<li>老 GPU 不支持 FP16 存储 → 隐式转 FP32，带宽优势消失。</li>
+<li>量化 + FP16 混用时，转换点插入开销。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么端侧偏好 FP16？—— 带宽与算力双收益，精度损失通常可接受。② 为什么累加要用 FP32？—— 尾数不足会导致累积误差。</p>
+</blockquote>
+<h4 id="m-q08--moe-端侧可行性的源码机制精读">M-Q08 · MoE 端侧可行性的源码机制精读</h4>
+<p><strong>定位（文件与符号）</strong></p>
+<ul>
+<li><code>llama.cpp</code>：<code>llm_build_moe_ffn</code>、<code>ggml_mul_mat_id</code>（按 expert 索引做矩阵乘）</li>
+<li><code>ggml</code>：<code>ggml_mul_mat_id</code> 的 <code>ids</code> 张量（每个 token 的 expert 选择）</li>
+<li>路由：<code>gate</code> 线性层 + <code>top_k</code> 选择</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>每层 MoE：
+  gate: x @ W_gate → logits over experts
+  top_k 选择（如 2/8）→ expert 索引 ids
+  for each selected expert:
+      y += expert_ffn(x) 的加权和（权重来自 gate 概率）
+内存
+  全部专家权重常驻 → 模型体积大（如 8×7B 的稀疏模型仍巨大）
+  但每 token 只算 top_k 个 → 计算量接近 dense 小模型
+端侧结论
+  → 计算省，但**内存装不下**是主要障碍（权重按专家分片）
+  → 需 expert offload/分层加载，带来随机 IO 与延迟抖动
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li><code>n_expert</code>、<code>n_expert_used</code>（top_k）、<code>expert_ffn</code> 维度</li>
+<li><code>ggml_mul_mat_id</code> 的 <code>ids</code> 形状 <code>[n_expert_used, n_tokens]</code></li>
+<li>权重内存 = <code>n_expert × 单专家 FFN 大小</code>（量化后仍大）</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">grep -rn &quot;llm_build_moe_ffn\|ggml_mul_mat_id&quot; llama.cpp ggml.c | head
+python3 -c &quot;n=8; per=2.0; print('专家权重合计 GiB ≈', n*per)&quot;
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>只看"激活参数少"就认为端侧可行，忽略常驻权重。</li>
+<li>expert offload 的按需加载造成延迟尖刺（比 dense 更不稳定）。</li>
+<li>top_k 路由不均衡 → 部分专家热点，缓存失效。</li>
+</ul>
+<blockquote>
+<p>追问链：① MoE 端侧最大障碍是什么？—— 权重总量与随机访存，不是算力。② 为什么路由不均衡有害？—— 热点专家反复加载，冷专家占内存。</p>
+</blockquote>
+<h4 id="m-q09--speculative-decoding-的实现机制精读">M-Q09 · Speculative decoding 的实现机制精读</h4>
+<p><strong>定位（文件与符号）</strong></p>
+<ul>
+<li><code>llama.cpp</code>：<code>common/speculative.cpp</code>（<code>speculative_init</code>、<code>speculative_decode</code>、<code>speculative_accept</code>）</li>
+<li>vLLM：<code>vllm/spec_decode/</code>（<code>proposer</code>、<code>rejection_sampler</code>、<code>top1_no_repetition</code>）</li>
+<li>核心：draft 模型提出候选，target 模型一次前向验证多个 token</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>① draft（小模型/草稿头）自回归生成 γ 个候选 token
+② target 模型一次前向，得到这 γ 个位置的 logits
+③ 逐个验证：
+   接受概率 = min(1, p_target(t) / p_draft(t))
+   接受则保留，遇到拒绝则在该位置按修正分布采样并停止
+④ 输出：接受的 token + 1 个修正 token
+收益：target 前向次数减少（γ+1 个 token 用 1 次前向验证）
+接受率是关键：draft 与 target 分布越接近，接受越多
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li><code>γ</code>（draft 长度，常见 4~8）；接受率 α</li>
+<li>期望加速 ≈ <code>(1-α^(γ+1)) / ((1-α)(1+cγ))</code>（c 为 draft 相对成本）</li>
+<li>需支持 batch/多序列验证（一次前向验多个候选）</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">grep -rn &quot;speculative_decode\|speculative_accept&quot; common/speculative.cpp | head
+# 实测：同 prompt 对比开/关投机解码的 tok/s 与接受率
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>draft 太弱 → 接受率低，反而多花 draft 计算。</li>
+<li>未做批量验证 → 每次只验 1 个，收益归零。</li>
+<li>采样参数（temp/top_p）不一致 → 验证分布错，输出质量下降。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么能加速？—— 用一次大模型前向验证多个候选。② 什么情况下变慢？—— 接受率过低 + draft 成本高。</p>
+</blockquote>
+<h4 id="m-q10--paging-kv-cachevllm-式的机制精读">M-Q10 · Paging KV cache（vLLM 式）的机制精读</h4>
+<p><strong>定位（Python/CUDA 符号）</strong></p>
+<ul>
+<li><code>vllm/core/block_manager.py</code>：<code>BlockSpaceManager</code>、<code>BlockTable</code>、<code>allocate/free</code></li>
+<li><code>vllm/attention/ops/paged_attn.py</code>：<code>paged_attention_v1/v2</code> kernel</li>
+<li>概念：逻辑块 → 物理块映射，按需分配，copy-on-write 支持分支</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>分页：
+  KV 切成固定 token 数的 block（如 16）
+  每个序列维护 block_table：逻辑块 i → 物理块 id
+  分配：按需申请物理块；释放：引用计数为 0 才回收
+  共享：分支（beam/并行采样）共享前缀块，写时复制
+attention：
+  kernel 按 block_table 索引物理块，做 gather 后计算
+  避免&quot;为最大长度预留连续内存&quot;
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li><code>block_size</code>（16/32）；<code>num_blocks = total_tokens / block_size</code></li>
+<li><code>block_table[seq][logical_idx] = physical_id</code></li>
+<li>碎片率 ≈ 最后一个未满块</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">grep -rn &quot;class BlockSpaceManager\|block_table&quot; vllm/core/block_manager.py | head
+grep -rn &quot;paged_attention&quot; vllm/attention/ops/paged_attn.py | head
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>块表本身有开销，短上下文反而更差。</li>
+<li>kernel 需支持 gather（非连续物理块）→ 不是所有后端都实现。</li>
+<li>端侧借鉴时要注意：分页省碎片，但索引查询增加访存。</li>
+</ul>
+<blockquote>
+<p>追问链：① 分页解决什么？—— 预留浪费与并发受限。② 端侧借鉴的代价？—— 索引间接访问，可能降低带宽利用率。</p>
+</blockquote>
+<h4 id="m-q11--llamacpp-metal-后端的机制精读">M-Q11 · llama.cpp Metal 后端的机制精读</h4>
+<p><strong>定位（文件与符号）</strong></p>
+<ul>
+<li><code>ggml-metal.m</code>（Objective-C）：<code>ggml_backend_metal_buffer</code>、<code>ggml_metal_graph_compute</code></li>
+<li><code>ggml-metal.metal</code>：Metal Shading Language kernel（<code>kernel_mul_mm</code>、<code>kernel_mul_mv</code> 等）</li>
+<li><code>ggml-backend.c</code>：<code>ggml_backend_sched</code> 调度到 Metal</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>初始化
+  → 创建设备/命令队列，编译 Metal 库（首次有编译开销）
+  → 权重 buffer（`MTLStorageModePrivate`，GPU 独占）
+图执行
+  → ggml 图按 buffer 类型切分 → Metal 段
+  → 每个节点选 kernel（matmul/mul_mv/softmax/rope…）
+  → encode 到 command buffer → commit → wait（可 pipeline）
+关键优化
+  → simdgroup matrix（Apple GPU 的矩阵乘指令）
+  → 权重布局预转（避免每步重排）
+  → 异步 encode 与多 command buffer 重叠
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li><code>MTLStorageModePrivate</code>（GPU 私有）vs <code>Shared</code>（CPU 可见，零拷贝但慢）</li>
+<li><code>simdgroup_float8x8</code> 等矩阵片段；threadgroup memory 大小限制</li>
+<li>首次编译 Metal library 数百 ms → 预热</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">grep -rn &quot;ggml_metal_graph_compute\|kernel_mul_mm&quot; ggml-metal.m ggml-metal.metal | head
+# Metal System Trace 看 kernel 与拷贝
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>首次运行含 Metal 库编译，基准必须预热。</li>
+<li><code>Shared</code> 模式在部分设备上更慢（要走系统内存）。</li>
+<li>不支持的算子会退回 CPU，跨后端拷贝拖慢整体。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么权重用 Private？—— GPU 独占内存带宽更高，CPU 访问少。② 为什么首次慢？—— Metal 库编译 + 权重上传。</p>
+</blockquote>
+<h4 id="m-q12--mlc-llm--tvm-编译栈的机制精读">M-Q12 · MLC-LLM / TVM 编译栈的机制精读</h4>
+<p><strong>定位（仓库与符号）</strong></p>
+<ul>
+<li>TVM：<code>tvm/src/relax/</code>（图级 IR）、<code>tvm/src/tir/</code>（张量级 IR）、<code>tvm/src/target/source/codegen_metal.cc</code>、<code>codegen_opencl.cc</code></li>
+<li>MLC-LLM：<code>mlc_llm/core.py</code>、<code>mlc_llm/model/</code>（模型定义 → Relax）、<code>mlc_llm/relax_model/</code></li>
+<li>运行时：TVM Runtime + WebGPU/Metal/Vulkan 后端</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>① 模型定义（Python）→ Relax 图（算子 + 张量 + 量化标注）
+② 图优化：算子融合、常量折叠、布局变换、量化 lowering
+③ TIR lowering：循环切分/向量化/线程绑定（GPU 的 thread/block 映射）
+④ codegen：生成 Metal/OpenCL/CUDA 源码 → 编译为设备二进制
+⑤ 运行时：按图调度 kernel，管理 KV cache 与采样
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li>Relax 的 <code>call_tir</code>（图调张量级函数）、<code>ShapeStructInfo</code></li>
+<li>TIR 的 <code>schedule</code>（split/reorder/bind/vectorize）</li>
+<li>量化：<code>q4f16_1</code> 等（权重 4bit + 激活 FP16）</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">grep -rn &quot;codegen_metal\|codegen_opencl&quot; tvm/src/target/source/ | head
+python3 -c &quot;import mlc_llm; print(mlc_llm.__file__)&quot; 2&gt;/dev/null
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>编译产物与目标设备/驱动强绑定，需按设备编译。</li>
+<li>自动调度生成 kernel 的性能常不如手写（llama.cpp 的手写 kernel 更强）。</li>
+<li>首次编译时间长，端上不适合做 JIT。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么用编译器栈？—— 一套模型定义跨多后端生成代码。② 代价是什么？—— 编译时间长、极致性能需手调 schedule。</p>
+</blockquote>
+<h4 id="m-q13--logits-蒸馏的实现机制精读">M-Q13 · logits 蒸馏的实现机制精读</h4>
+<p><strong>定位（实现与符号）</strong></p>
+<ul>
+<li>PyTorch：<code>F.kl_div(log_softmax(student/T), softmax(teacher/T)) * T²</code></li>
+<li>常见实现：<code>torch.nn.KLDivLoss(reduction="batchmean")</code></li>
+<li>端侧：学生模型导出（ONNX/TFLite/Core ML）</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>教师前向（大模型/云端）→ logits_t
+学生前向 → logits_s
+loss = α · CE(y, logits_s) + (1-α) · T² · KL( p_t(T) ‖ p_s(T) )
+  p_t(T) = softmax(logits_t / T)，p_s(T) = log_softmax(logits_s / T)
+梯度：T² 补偿软化后 1/T² 的梯度缩放
+端侧收益：小模型学到类间相似度（暗知识），精度逼近大模型
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li><code>T</code>（温度，常 2~10）；<code>α</code>（硬标签权重，常 0.1~0.5）</li>
+<li>logits 维度 = 类别数；大词表 LLM 蒸馏需 top-k logits 近似（全量太大）</li>
+<li>端侧输入输出契约不变（蒸馏只改训练）</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-python">import torch, torch.nn.functional as F
+z_t = torch.tensor([[3., 1., 0.2]]); z_s = torch.tensor([[2., 1.5, 0.5]])
+for T in (1, 4):
+    loss = F.kl_div(F.log_softmax(z_s/T, -1), F.softmax(z_t/T, -1), reduction=&quot;batchmean&quot;) * T*T
+    print(T, loss.item())
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>漏乘 <code>T²</code> → 蒸馏项权重失衡（等价于调小 α）。</li>
+<li>教师与学生预处理不一致 → 软标签分布错位。</li>
+<li>只用 top-1 硬标签 → 退化为普通训练，拿不到暗知识。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么乘 T²？—— 软化后梯度按 <code>1/T²</code> 缩小，需补偿。② 为什么 LLM 蒸馏要用 top-k？—— 全词表 logits 传输与存储代价过高。</p>
+</blockquote></div></details>
+<details class="q" id="a3-压缩联邦与隐私q14q17"><summary><span class="qt">A.3 压缩、联邦与隐私（Q14~Q17）</span><span class="chev"></span></summary><div class="qb md"><h4 id="m-q14--结构化与非结构化剪枝的实现精读">M-Q14 · 结构化与非结构化剪枝的实现精读</h4>
+<p><strong>定位（库与文件）</strong></p>
+<ul>
+<li>PyTorch：<code>torch.nn.utils.prune</code>（<code>l1_unstructured</code>、<code>ln_structured</code>、<code>random_unstructured</code>）、<code>prune.remove</code>（固化 mask）</li>
+<li>稀疏推理：TFLite <code>tensorflow/lite/experimental/sparse/</code>（稀疏张量表示与 kernel）</li>
+<li>结构化：直接改权重 shape（删通道/滤波器），无需稀疏 kernel</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>非结构化（元素级）
+  → 按 |w| 排序去掉最小的 p%
+  → 生成 mask（0/1），weight *= mask
+  → 推理需稀疏格式（CSR/block sparse）+ 稀疏 kernel，否则仍按 dense 计算
+  → 通用 GEMM 不加速，需专用 kernel 才有效益
+
+结构化（通道/滤波器级）
+  → 按 L2 norm 排序删整个 filter/channel
+  → 直接改变张量 shape → 通用 kernel 天然受益
+  → 精度损失略大，但端侧加速确定
+
+半结构化（N:M）
+  → 每 M 个权重保留 N 个（如 2:4）
+  → 硬件/库支持时收益高（如 NVIDIA sparse tensor core）
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li>mask 存储：bitmask 或 CSR <code>indices/values</code>（元数据开销）</li>
+<li>稀疏率 p；结构化剪枝率决定新 shape（<code>out_channels × (1-p)</code>）</li>
+<li><code>prune.remove</code> 后才真正减少参数（此前是 mask 叠加）</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-python">import torch, torch.nn.utils.prune as prune
+lin = torch.nn.Linear(256, 128)
+prune.l1_unstructured(lin, name=&quot;weight&quot;, amount=0.5)
+print((lin.weight == 0).float().mean())     # 0.5
+prune.remove(lin, &quot;weight&quot;)                 # 固化
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>只剪不固化（未 <code>remove</code>）→ 导出后 mask 丢失，模型回到 dense。</li>
+<li>非结构化剪枝没有稀疏 kernel → 端侧不加速（常见误判）。</li>
+<li>剪枝后未微调 → 精度掉点明显。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么非结构化常不加速？—— 通用 GEMM 仍按密集算。② 为什么结构化更实用？—— 改变 shape，所有 kernel 都受益。</p>
+</blockquote>
+<h4 id="m-q15--联邦聚合服务端的实现精读">M-Q15 · 联邦聚合服务端的实现精读</h4>
+<p><strong>定位（框架与符号）</strong></p>
+<ul>
+<li>TFF：<code>tff.learning.algorithms.build_weighted_fed_avg</code>、<code>tff.aggregators.MeanFactory</code>、<code>tff.learning.ModelDelta</code></li>
+<li>Flower：<code>flwr/server/strategy/fedavg.py</code>（<code>FedAvg.aggregate_fit</code>）、<code>fedprox.py</code>（<code>proximal_mu</code>）、<code>fedadagrad.py</code></li>
+<li>聚合数学：<code>W = Σ (n_k / Σn) · W_k</code></li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>服务端一轮：
+  ① 采样：按策略选 K 个客户端（随机/分层/按能力）
+  ② 下发：全局参数 W_t + 训练配置（epochs/batch/lr）
+  ③ 收集：各端 (W_k, n_k, metrics)
+  ④ 聚合：
+      FedAvg：按 n_k 加权平均
+      FedProx：客户端损失加 μ/2·‖w - W_t‖²（抑制漂移）
+      SCAFFOLD：维护控制变量 c（端）/C（服务端）修正梯度
+  ⑤ 评估/落盘/下一轮
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li><code>num_examples</code> 权重；<code>min_clients</code>（最少参与数）；<code>fraction_fit</code>（采样比例）</li>
+<li>FedProx 的 <code>μ</code>（近端项强度）；SCAFFOLD 的两级控制变量</li>
+<li>超时与掉线：<code>min_available_clients</code>、<code>timeout</code></li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-python">w = [(0.8, 100), (1.2, 60), (0.4, 40)]
+print(sum(x*n for x, n in w) / sum(n for _, n in w))   # 加权平均
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>简单平均（不加权）→ 小样本客户端被放大。</li>
+<li>用模拟器验证收敛，真机掉线导致轮次失败。</li>
+<li>只做 FedAvg 未考虑 Non-IID 漂移 → 收敛慢/震荡。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么加权？—— 样本多的客户端梯度更可靠。② 为什么要 FedProx/SCAFFOLD？—— 抑制非独立同分布下的客户端漂移。</p>
+</blockquote>
+<h4 id="m-q16--安全多方计算mpc边界与机制的精读">M-Q16 · 安全多方计算（MPC）边界与机制的精读</h4>
+<p><strong>定位（协议与实现）</strong></p>
+<ul>
+<li>秘密分享：加法分享（mod 2^k）；乘法需 Beaver triple</li>
+<li>框架：ABY（Arithmetic/Binary/Yao 混合）、MOTION（OT 基元）、EMP-toolkit</li>
+<li>应用：隐私求交（PSI）、联邦统计、模型推理外包</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>加法分享：
+  x = x1 + x2 + x3 (mod 2^k)，三方各持一份
+  → 加法/线性运算本地完成，无需通信
+乘法（Beaver triple）：
+  预生成 (a,b,c=a·b) 的分享
+  → 在线阶段用一次交互完成乘法
+通信：
+  每轮乘法 O(1) 轮交互；深度网络 → 轮次爆炸
+</code></pre>
+<p><strong>边界与常量</strong></p>
+<ul>
+<li>通信轮次 ∝ 乘法深度（不是算子数）</li>
+<li>半诚实（semi-honest）vs 恶意（malicious）安全：后者开销高一个量级</li>
+<li>参与方数量、门限 t、带宽</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-python"># 加法分享的最小演示
+x, y = 7, 5
+x1, x2 = 3, x1_ := 4      # x = x1+x2
+y1, y2 = 1, 4             # y = y1+y2
+print((x1+y1) + (x2+y2) == x+y)   # True
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>认为"MPC 能跑任意大模型"：通信轮次与延迟不可接受。</li>
+<li>忽略恶意模型开销（半诚实协议在恶意场景不安全）。</li>
+<li>预处理（triple 生成）成本常被低估。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么 MPC 不适合端侧大模型推理？—— 乘法深度带来海量交互轮次。② 半诚实与恶意差多少？—— 通常一个数量级以上。</p>
+</blockquote>
+<h4 id="m-q17--同态加密he的概念与代价精读">M-Q17 · 同态加密（HE）的概念与代价精读</h4>
+<p><strong>定位（方案与库）</strong></p>
+<ul>
+<li>BFV：整数运算（精确），适合计数/统计</li>
+<li>CKKS：近似实数（浮点），适合 ML</li>
+<li>库：Microsoft SEAL（<code>seal/evaluator.cpp</code>、<code>seal/ckks/</code>、<code>seal/bfv/</code>）、OpenFHE、HElib</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>密钥：私钥 sk、公钥 pk、评估密钥（重线性化/旋转）
+加密：ct = Enc(pk, m)
+运算：ct_add = ct1 + ct2；ct_mul = ct1 × ct2（需 relinearization）
+解密：m = Dec(sk, ct)
+CKKS 关键：
+  → 每次乘法消耗噪声预算（noise budget）
+  → 乘法深度受限（需 bootstrap 才能继续，代价极高）
+  → 打包（batching）：一个密文装 N 个槽（SIMD）
+</code></pre>
+<p><strong>代价</strong></p>
+<ul>
+<li>密文膨胀：单密文数十~数百 KB；乘法后更大</li>
+<li>计算开销：比明文慢 3~6 个数量级</li>
+<li>通信：密文传输成本高</li>
+<li>端侧结论：只适合小规模线性/统计，不适合大模型前向</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-python"># SEAL 概念验证（伪码）
+# enc = encryptor.encrypt(x); enc2 = evaluator.multiply(enc, enc)
+# print(decryptor.invariant_noise_budget(enc2))   # 随乘法下降
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>用 BFV 做浮点 → 需要定点缩放，精度与溢出难控。</li>
+<li>忽略噪声预算 → 解密失败（结果乱码）。</li>
+<li>认为 HE 能"直接跑 CNN"：乘法深度与膨胀使端侧不可行。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么 CKKS 适合 ML？—— 支持近似实数运算。② 端侧为什么不可行？—— 密文膨胀 + 3~6 个数量级开销。</p>
+</blockquote></div></details>
+<details class="q" id="a4-编译器与系统调度q18q21"><summary><span class="qt">A.4 编译器与系统调度（Q18~Q21）</span><span class="chev"></span></summary><div class="qb md"><h4 id="m-q18--方舟-aot-编译优化-pass-的精读">M-Q18 · 方舟 AOT 编译优化 pass 的精读</h4>
+<p><strong>定位（仓库与符号）</strong></p>
+<ul>
+<li>前端：<code>arkcompiler/ets_frontend/es2panda</code>（ArkTS → 字节码 <code>.abc</code>）</li>
+<li>运行时 AOT：<code>arkcompiler/ets_runtime</code> 的 AOT 编译（<code>--aot</code>，<code>ark_js_vm</code>）</li>
+<li>优化 pass：类型推断、内联、逃逸分析、死代码消除、寄存器分配（在 AOT 编译器中）</li>
+</ul>
+<p><strong>Pass 概览</strong></p>
+<pre><code>① 解析 .abc → IR（静态类型信息来自 ArkTS）
+② 类型推断/虚调用去虚化（devirtualization）：方法调用变直接调用
+③ 内联：小函数展开（静态类型使内联更激进）
+④ 逃逸分析/标量替换：减少堆分配
+⑤ 死代码消除：不可达分支/未用变量
+⑥ 寄存器分配与指令选择 → 机器码
+⑦ 常量池/字符串驻留优化
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li><code>.abc</code> 字节码（ArkTS 编译产物）；AOT 产物为机器码（可缓存）</li>
+<li>对象形状固定 → 字段访问编译为基址+固定偏移</li>
+<li>禁止动态特性（<code>any</code>/<code>eval</code>/运行期增删属性）是 AOT 前提</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">grep -rn &quot;aot&quot; arkcompiler/ets_runtime/ | grep -i &quot;compiler\|pass&quot; | head
+# 端上查看 AOT 产物与启动耗时
+hdc shell ls /data/storage/el2/base/ | head
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>Debug 解释执行数据不能代表 AOT 性能。</li>
+<li>反射/字符串 key 调用绕开静态优化 → 局部解释执行。</li>
+<li>工具链升级改变浮点重结合 → 精度/性能双回归。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么静态类型是关键？—— 去虚化与固定偏移都依赖可证明的类型。② 为什么 AOT 赢在启动？—— 无运行时编译与预热。</p>
+</blockquote>
+<h4 id="m-q19--软总线-qos-与多通道复用的精读">M-Q19 · 软总线 QoS 与多通道复用的精读</h4>
+<p><strong>定位（仓库与符号）</strong></p>
+<ul>
+<li><code>foundation/communication/dsoftbus/core/transmission/</code>：<code>trans_session_manager</code>、<code>SessionImpl</code></li>
+<li><code>core/connection/</code>：<code>ConnectionAddr</code>、链路选择（Wi-Fi P2P / 蓝牙 / LAN）</li>
+<li><code>core/transmission/trans_channel/</code>：多通道（<code>TransChannel</code>）</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>会话属性（SessionAttribute）
+  → dataType（BYTES/MESSAGE/STREAM）
+  → linkType（Wi-Fi/蓝牙）
+  → qos（优先级/带宽/时延）
+链路选择
+  → 按 qos + 可用链路挑选（Wi-Fi 高带宽、蓝牙低功耗）
+多通道复用
+  → 同一设备可并行多条通道（不同 session）
+  → 高优 session 抢占/优先调度
+流控
+  → STREAM 有滑动窗口/拥塞控制；BYTES 按包重传
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li><code>SessionAttribute</code>：<code>dataType</code>、<code>linkTypeNum</code>、<code>qos</code></li>
+<li>QoS 分级影响调度队列与缓冲</li>
+<li>链路质量（RSSI/带宽）反馈驱动切换</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">grep -rn &quot;SessionAttribute\|qos&quot; foundation/communication/dsoftbus/core/transmission/ | head
+hdc shell hilog | grep -i &quot;dsoftbus.*qos\|channel&quot; | head
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>大流量走 BYTES → 分片/重传开销高，应走 STREAM。</li>
+<li>忽略 QoS → 控制消息被大文件传输阻塞（队头阻塞）。</li>
+<li>链路切换不重传 → 数据丢失。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么要 QoS？—— 控制流与大流量需求不同，需分级调度。② 为什么多通道？—— 避免不同业务互相阻塞。</p>
+</blockquote>
+<h4 id="m-q20--分布式算力卸载dms调度的精读">M-Q20 · 分布式算力卸载（DMS）调度的精读</h4>
+<p><strong>定位（仓库与符号）</strong></p>
+<ul>
+<li><code>foundation/distributedschedule/dmsfwk/</code>：<code>DistributedSchedService</code>、<code>DMS</code></li>
+<li>相关：<code>StartRemoteAbility</code>（跨设备启动）、<code>Continuation</code>（流转）</li>
+<li>能力发现：设备信息（CPU/内存/负载）经软总线同步</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>① 能力发现：设备列表 + 能力（算力/内存/网络）
+② 决策：任务画像（算力需求/数据量/时延）vs 设备状态
+   → 本地 vs 远端（见代价模型）
+③ 调度：跨设备启动 Ability / 迁移任务
+   → 序列化状态（continuation）→ 目标端重建
+④ 回传：结果/句柄回传；失败则本地接管
+</code></pre>
+<p><strong>代价模型</strong></p>
+<pre><code>T_offload = 序列化 + 传输(上行+下行) + 排队 + 远端计算 + 回传
+仅当 T_local - T_offload &gt; 额外代价（隐私/能耗/失败风险）时卸载
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li>设备能力字段：<code>deviceType</code>、<code>cpu/memory/load</code></li>
+<li>迁移状态：可序列化数据（不能带线程/句柄）</li>
+<li>超时与回退阈值</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">grep -rn &quot;DistributedSchedService&quot; foundation/distributedschedule/dmsfwk/ | head
+hdc shell hilog | grep -i &quot;dms\|distributedsched&quot; | head
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>只算远端算力不算传输/排队 → 卸载反而更慢。</li>
+<li>状态不可序列化 → 迁移失败。</li>
+<li>断连无本地接管 → 功能不可用。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么卸载常不划算？—— 传输与排队吃掉算力优势。② 为什么状态要可序列化？—— 跨进程/跨设备只传数据。</p>
+</blockquote>
+<h4 id="m-q21--aaos-多屏渲染栈的精读">M-Q21 · AAOS 多屏渲染栈的精读</h4>
+<p><strong>定位（AOSP 路径与符号）</strong></p>
+<ul>
+<li><code>frameworks/native/services/surfaceflinger/</code>：多 <code>Display</code>、<code>Layer</code>、<code>LayerStack</code></li>
+<li><code>packages/services/Car/</code>：<code>CarService</code>、<code>CarUxRestrictionsManagerService</code>、<code>VehicleHal</code></li>
+<li><code>frameworks/base/services/core/java/com/android/server/display/</code>：<code>DisplayManagerService</code></li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>多屏：
+  DisplayManager 管理多个 Display（中控/仪表/后排/HUD）
+  SurfaceFlinger 为每个 Display 维护独立 LayerStack 与合成
+  应用显式指定 displayId 创建窗口
+限制：
+  CarUxRestrictionsManagerService 依据车速/档位下发限制
+  → 应用监听变化，重新裁剪 UI（对驾驶员可见的屏更严格）
+车辆信号：
+  CarService ↔ VehicleHal ↔ 车辆总线（CAN）
+  AI 只能做增强，安全关键信息必须来自信号
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li><code>Display</code>：<code>displayId</code>、<code>layerStack</code>、刷新率、密度</li>
+<li><code>CarUxRestrictions</code>：<code>uxrDistractionOptimized</code>、限制等级</li>
+<li><code>VehicleProperty</code>：车速/档位/灯光等属性 id</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">adb shell dumpsys display | grep -i &quot;displayId\|layerStack&quot; | head
+adb shell dumpsys activity service CarService | head -30
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>用单 Display 假设写多屏逻辑 → 仪表/后排渲染错乱。</li>
+<li>一次性判断 UX 限制 → 行驶中未裁剪（安全缺陷）。</li>
+<li>AI 结果进入仪表安全路径 → 误判即事故。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么每屏独立 LayerStack？—— 各自刷新率/分辨率/合成策略不同。② 为什么限制要动态？—— 车辆状态随时变化。</p>
+</blockquote></div></details>
+<details class="q" id="a5-边缘与治理q22q25"><summary><span class="qt">A.5 边缘与治理（Q22~Q25）</span><span class="chev"></span></summary><div class="qb md"><h4 id="m-q22--穿戴协处理器推理路径的精读">M-Q22 · 穿戴协处理器推理路径的精读</h4>
+<p><strong>定位（平台概念与符号）</strong></p>
+<ul>
+<li>Android 侧：Sensor Hub（低功耗岛，如 Hexagon low-power island）、<code>SensorManager</code> 的 wake-up/non-wake-up sensor</li>
+<li>Apple：协处理器（M 系列/S 系列）+ <code>CoreMotion</code>（<code>CMMotionActivityManager</code> 等）</li>
+<li>低功耗 DSP：定点小模型（CMSIS-NN/厂商 NN SDK）</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>常开链路（毫瓦级）
+  传感器 → Sensor Hub（DSP/MCU）采样
+  → 特征提取 + 小模型（INT8，定点）
+  → 命中候选 → 唤醒主 CPU（百毫瓦级）
+主 CPU
+  → 复杂模型复核 → 通知/上报/落库
+功耗账
+  优化目标 = 降低唤醒次数（而非单次推理耗时）
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li>采样率（Hz）与功耗正相关；non-wake-up sensor 不唤醒 AP</li>
+<li>小模型约束：INT8、静态 shape、常驻不重载</li>
+<li>唤醒成本 ≈ 数百 ms 的 AP 启动 + 外设初始化</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">adb shell dumpsys sensorservice | grep -i &quot;wake\|rate&quot; | head
+adb shell dumpsys batterystats | grep -i &quot;wakelock\|sensor&quot; | head
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>用手机分档策略套穿戴 → 忽略唤醒成本主导。</li>
+<li>常驻 WakeLock → 主芯片无法休眠，续航崩。</li>
+<li>原始生理数据直传 → 流量/功耗/隐私三重问题。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么优化唤醒次数？—— 每次唤醒的固定成本远大于小模型计算。② 为什么小模型必须定点？—— DSP/MCU 无浮点单元或浮点极慢。</p>
+</blockquote>
+<h4 id="m-q23--多区域数据驻留架构的精读">M-Q23 · 多区域数据驻留架构的精读</h4>
+<p><strong>定位（架构组件）</strong></p>
+<ul>
+<li>区域判定：账号注册地/支付地/用户选择/IP（需唯一优先级）</li>
+<li>路由层：按 region 选存储桶/上报域名/模型版本</li>
+<li>数据分区：主库、日志、数仓、备份、评测样本</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>请求进入
+  → region 解析（优先级：账号 &gt; 支付 &gt; 用户选择 &gt; IP）
+  → 路由：存储桶/上报域名/模型版本/同意文案
+  → 写入：数据落对应区域分区
+  → 派生：日志/埋点/备份/评测同样按 region 隔离
+  → 审计：血缘台账（数据在哪、流向哪）
+</code></pre>
+<p><strong>难点</strong></p>
+<ul>
+<li>衍生链路最易漏：日志、崩溃附件、客服工单、备份</li>
+<li>跨区调用需合法性依据（同意/SCC/本地化要求）</li>
+<li>删除请求要联动所有区域与备份（分层策略）</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">grep -RniE &quot;https?://|s3://|oss://&quot; ./src | head -20   # 扫硬编码域名/桶
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>只改客户端域名 → 后端/数仓仍默认区（假合规）。</li>
+<li>多来源判定冲突 → 数据落错区。</li>
+<li>备份未纳入 → 删除请求无法闭环。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么驻留难点在衍生链路？—— 日志/备份/数仓最易漏。② 为什么判定要唯一优先级？—— 多源冲突会导致落区不一致。</p>
+</blockquote>
+<h4 id="m-q24--模型资产治理机制的精读">M-Q24 · 模型资产治理机制的精读</h4>
+<p><strong>定位（平台组件）</strong></p>
+<ul>
+<li>模型注册中心：元数据（版本/契约/指标/血缘）、产物存储、审批流</li>
+<li>血缘：训练数据 → 训练任务 → 模型版本 → 部署记录</li>
+<li>回滚：多版本共存 + 配置切流</li>
+</ul>
+<p><strong>机制</strong></p>
+<pre><code>注册
+  → 上传产物（hash/签名/大小）
+  → 写元数据（输入输出契约、预处理版本、指标、训练数据版本）
+版本
+  → 语义化版本 + 不可变（同版本不可覆盖）
+  → 状态机：草稿 → 评测 → 灰度 → 全量 → 归档
+部署
+  → 灰度比例/分桶 → 监控 → 扩量/回滚
+回滚
+  → 配置切流到 fallback 版本（不重新下载）
+</code></pre>
+<p><strong>数据结构与常量</strong></p>
+<ul>
+<li>模型卡：适用场景、已知偏差、失效条件、复核周期</li>
+<li>血缘字段：<code>data_version</code>、<code>train_job_id</code>、<code>eval_report_id</code></li>
+<li>回滚 SLA：分钟级（配置级），不依赖发版</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash"># 校验产物与元数据一致性
+shasum -a 256 model.bin &amp;&amp; grep -i &quot;hash&quot; manifest.json
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>版本可覆盖 → 线上无法复现。</li>
+<li>缺契约字段 → 换模型后前后处理错配。</li>
+<li>回滚依赖发版 → 止损以天计。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么版本要不可变？—— 复现与审计的前提。② 为什么回滚要配置级？—— 止损速度决定影响面。</p>
+</blockquote>
+<h4 id="m-q25--开源推理栈源码结构对比的精读">M-Q25 · 开源推理栈源码结构对比的精读</h4>
+<p><strong>定位（仓库结构对照）</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项目</th>
+<th>核心目录</th>
+<th>后端抽象</th>
+<th>量化</th>
+<th>LLM</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TFLite</td>
+<td><code>tensorflow/<wbr>lite/<wbr>core</code>、<code>kernels</code>、<code>delegates</code></td>
+<td><code>Tf<wbr>Lite<wbr>Delegate</code></td>
+<td>成熟（PTQ/QAT、per-channel）</td>
+<td>弱（无 KV/采样）</td>
+</tr>
+<tr>
+<td>ONNX Runtime</td>
+<td><code>onnxruntime/<wbr>core/<wbr>session</code>、<code>providers</code></td>
+<td><code>Execution<wbr>Provider</code></td>
+<td>支持（QDQ/动态）</td>
+<td>有（GenAI 扩展）</td>
+</tr>
+<tr>
+<td>llama.cpp</td>
+<td><code>llama.<wbr>cpp</code>、<code>ggml*.<wbr>c</code>、<code>gguf.<wbr>cpp</code></td>
+<td><code>ggml_<wbr>backend</code></td>
+<td>GGUF 多等级（Q4_K 等）</td>
+<td>原生（KV/采样/投机）</td>
+</tr>
+<tr>
+<td>MNN</td>
+<td><code>source/<wbr>core</code>、<code>source/<wbr>backend</code></td>
+<td><code>Backend</code>/<code>Executor</code></td>
+<td>支持</td>
+<td>有（llm 模块）</td>
+</tr>
+<tr>
+<td>NCNN</td>
+<td><code>src/<wbr>net.<wbr>cpp</code>、<code>src/<wbr>layer</code></td>
+<td><code>Layer</code> + <code>Vulkan</code></td>
+<td>支持</td>
+<td>有（llm 示例）</td>
+</tr>
+<tr>
+<td>MLC/TVM</td>
+<td><code>tvm/<wbr>src/<wbr>relax</code>、<code>mlc_<wbr>llm</code></td>
+<td>编译目标（Metal/Vulkan）</td>
+<td>支持（q4f16）</td>
+<td>原生</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>抽象层对比</strong></p>
+<pre><code>TFLite：Interpreter + Delegate（图分割、替换子图）
+ORT：Session + ExecutionProvider（GetCapability 分区）
+llama.cpp：ggml_backend + sched（按 buffer 切图）
+MNN：Interpreter/Session/Backend（Pipeline 优化）
+NCNN：Net + Layer（每层 forward，Vulkan 可换后端）
+MLC：Relax 图 → TIR → codegen（编译式）
+</code></pre>
+<p><strong>选型判据（源码视角）</strong></p>
+<ul>
+<li>要移动端通用 CV：TFLite/Core ML（算子覆盖 + delegate 生态）</li>
+<li>要端侧 LLM：llama.cpp/MNN（KV/量化/采样完整）</li>
+<li>要跨端一致：ORT（EP 抽象统一）</li>
+<li>要极致定制/新硬件：MLC/TVM（编译式可生成代码）</li>
+</ul>
+<p><strong>自行验证</strong></p>
+<pre><code class="language-bash">for d in tensorflow/lite onnxruntime/core llama.cpp; do echo &quot;== $d&quot;; ls $d 2&gt;/dev/null | head -5; done
+</code></pre>
+<p><strong>版本差异与易错</strong></p>
+<ul>
+<li>用"star 数"选型而不看算子覆盖与授权。</li>
+<li>忽略 LLM 与 CV 的能力边界（TFLite 不适合 LLM，llama.cpp 不适合通用 CV）。</li>
+<li>忽略维护活跃度与商业支持。</li>
+</ul>
+<blockquote>
+<p>追问链：① 为什么 LLM 与 CV 框架分野明显？—— LLM 需要 KV/采样/长上下文，CV 需要算子覆盖与 delegate。② 为什么编译式栈适合新硬件？—— 可从 IR 生成目标代码，不必手写 kernel。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-b--补充源码题-16-道l3-微架构编译器专项"></a>附录 B · 补充源码题 16 道（L3 微架构/编译器专项）</h2>
+<div class="md"><blockquote>
+<p>用法：盖住"要点"自答，答不出打 <code>✗</code>。这 16 题专攻"<strong>为什么这样设计、代价在哪、源码怎么证实</strong>"。</p>
+</blockquote></div>
+<details class="q" id="b-q01-ane-与-gpu-在片上复用上的根本差别"><summary><span class="qt">B-Q01. ANE 与 GPU 在&quot;片上复用&quot;上的根本差别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① ANE 是固定数据流，权重常驻、tile 流动，无取指；② GPU 是通用 SIMT，靠 cache/threadgroup memory 复用；③ ANE 复用更彻底但只能跑规整算子。</p>
+<blockquote>
+<p>追问：为什么 ANE 算子支持窄？—— 硬件数据通路固定，非规整访问无法映射。</p>
+</blockquote></div></details>
+<details class="q" id="b-q02-为什么-ane-不支持动态-shape"><summary><span class="qt">B-Q02. 为什么 ANE 不支持动态 shape？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① 编译期按具体 shape 特化 tile 与微码；② 内存布局与调度序列静态化；③ shape 变即编译失败 → 回退。</p>
+<blockquote>
+<p>追问：为什么不在运行时重新编译？—— 端侧编译代价高且不可控。</p>
+</blockquote></div></details>
+<details class="q" id="b-q03-tbdr-的-tile-memory-容量为什么是硬约束"><summary><span class="qt">B-Q03. TBDR 的 tile memory 容量为什么是硬约束？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① 中间结果必须留在片上才能省 DDR；② 容量固定（threadgroup memory 级）；③ 溢出即落 DDR，带宽成瓶颈。</p>
+<blockquote>
+<p>追问：为什么不加大片上容量？—— 面积/功耗/成本权衡。</p>
+</blockquote></div></details>
+<details class="q" id="b-q04-ai--pb-的物理含义"><summary><span class="qt">B-Q04. AI = P/B 的物理含义？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① 算力与带宽的平衡点；② 低于它带宽受限，高于它算力受限；③ 优化方向完全相反。</p>
+<blockquote>
+<p>追问：为什么移动端更容易带宽受限？—— 带宽增长慢于算力，且被多任务共享。</p>
+</blockquote></div></details>
+<details class="q" id="b-q05-图编译器的分区粒度为什么是算子级"><summary><span class="qt">B-Q05. 图编译器的分区粒度为什么是算子级？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① 只有连续可接管段才能合并；② 中间夹 CPU 算子会切断；③ 边界 = 两次搬运 + 同步。</p>
+<blockquote>
+<p>追问：为什么边界比"接管节点数"更重要？—— 收益被边界开销吃掉。</p>
+</blockquote></div></details>
+<details class="q" id="b-q06-sdot-与-vmlal_s16-的吞吐差多少"><summary><span class="qt">B-Q06. SDOT 与 vmlal_s16 的吞吐差多少？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① SDOT 一条指令 4 组 int8 乘加；② vmlal_s16 需先扩展到 int16 再乘加；③ 同寄存器宽度下约 2~4 倍。</p>
+<blockquote>
+<p>追问：为什么还要保留 vmlal 路径？—— 老设备无 dotprod 扩展。</p>
+</blockquote></div></details>
+<details class="q" id="b-q07-为什么-fp16-不能全程累加"><summary><span class="qt">B-Q07. 为什么 FP16 不能全程累加？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① 10 bit 尾数，长累加误差累积；② 指数范围窄，易溢出/下溢；③ 需 FP32 累加器（mixed precision）。</p>
+<blockquote>
+<p>追问：为什么存储仍用 FP16？—— 带宽减半收益大，精度损失可控。</p>
+</blockquote></div></details>
+<details class="q" id="b-q08-moe-端侧最大障碍是什么"><summary><span class="qt">B-Q08. MoE 端侧最大障碍是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① 专家权重总量（内存装不下）；② 按需加载带来随机 IO 与延迟尖刺；③ 路由不均衡导致热点。</p>
+<blockquote>
+<p>追问：为什么"激活参数少"不等于可行？—— 权重仍需常驻或频繁换入。</p>
+</blockquote></div></details>
+<details class="q" id="b-q09-投机解码的接受率怎么估"><summary><span class="qt">B-Q09. 投机解码的接受率怎么估？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① draft 与 target 分布的接近程度；② 温度/采样参数一致性；③ 实测统计接受 token / 总提议。</p>
+<blockquote>
+<p>追问：接受率低时为什么反而慢？—— draft 计算白费 + target 仍要前向。</p>
+</blockquote></div></details>
+<details class="q" id="b-q10-paging-kv-的-block_table-查什么"><summary><span class="qt">B-Q10. Paging KV 的 block_table 查什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① 逻辑块 → 物理块 id；② attention kernel 按表 gather；③ 分支共享前缀块（写时复制）。</p>
+<blockquote>
+<p>追问：为什么要分页？—— 不为最大长度预留连续内存，减少碎片。</p>
+</blockquote></div></details>
+<details class="q" id="b-q11-metal-的-simdgroup-是什么"><summary><span class="qt">B-Q11. Metal 的 simdgroup 是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① GPU 上的一簇执行线程（类似 warp）；② 矩阵乘用 <code>simdgroup_matrix</code> 指令；③ 决定 kernel 的分块与数据复用。</p>
+<blockquote>
+<p>追问：为什么矩阵乘要按 simdgroup 分块？—— 数据在寄存器/片上复用，减少访存。</p>
+</blockquote></div></details>
+<details class="q" id="b-q12-tvm-的-schedule-做什么"><summary><span class="qt">B-Q12. TVM 的 schedule 做什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① 决定循环切分/重排/向量化/线程绑定；② 把算子映射到目标硬件；③ 自动调度性能常不如手写。</p>
+<blockquote>
+<p>追问：为什么手写 kernel 更强？—— 针对具体硬件做了极致 tiling 与指令选择。</p>
+</blockquote></div></details>
+<details class="q" id="b-q13-蒸馏损失为什么要乘-t²"><summary><span class="qt">B-Q13. 蒸馏损失为什么要乘 T²？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① 温度软化后梯度按 <code>1/T²</code> 缩小；② 不补偿则蒸馏项权重失衡；③ 等价于隐式调小 α。</p>
+<blockquote>
+<p>追问：为什么软标签更有信息？—— 含类间相似度（暗知识）。</p>
+</blockquote></div></details>
+<details class="q" id="b-q14-结构化剪枝为什么天然加速"><summary><span class="qt">B-Q14. 结构化剪枝为什么天然加速？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① 直接改变张量 shape；② 通用 GEMM/卷积 kernel 无需稀疏支持；③ 非结构化需专用稀疏 kernel 才有效益。</p>
+<blockquote>
+<p>追问：非结构化为什么不加速？—— 通用 kernel 仍按密集矩阵计算。</p>
+</blockquote></div></details>
+<details class="q" id="b-q15-he-的噪声预算是什么"><summary><span class="qt">B-Q15. HE 的&quot;噪声预算&quot;是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① 每次乘法消耗噪声预算；② 预算耗尽则解密失败；③ 限制乘法深度，需 bootstrap 才能继续。</p>
+<blockquote>
+<p>追问：为什么 HE 不适合深网络？—— 乘法深度受限，bootstrap 代价极高。</p>
+</blockquote></div></details>
+<details class="q" id="b-q16-方舟-aot-的去虚化依赖什么"><summary><span class="qt">B-Q16. 方舟 AOT 的&quot;去虚化&quot;依赖什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D18</code> <code>L3</code> <strong>要点</strong>：① 静态类型可证明（ArkTS 禁动态特性）；② 对象形状编译期确定；③ 方法调用可编译为直接调用。</p>
+<blockquote>
+<p>追问：什么会破坏去虚化？—— <code>any</code>/反射/运行期改属性。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-c--源码阅读路线与生态对比"></a>附录 C · 源码阅读路线与生态对比</h2>
+<details class="q" id="c1-按目标选阅读路线"><summary><span class="qt">C.1 按目标选阅读路线</span><span class="chev"></span></summary><div class="qb md"><p><strong>路线 A：CV 模型端侧部署（Android/iOS）</strong></p>
+<pre><code>TFLite: interpreter.cc → subgraph.cc → kernels/conv.cc → delegates/gpu/delegate.cc
+Core ML: MLModel 公开 API → mlmodelc 产物 → compute plan
+关键问题：图怎么执行、内存怎么排、delegate 怎么切、算子怎么算
+</code></pre>
+<p><strong>路线 B：端侧 LLM</strong></p>
+<pre><code>llama.cpp: llama.cpp（模型加载/解码）→ ggml.c（图计算）→ gguf.cpp（格式）
+           → sampling（采样链）→ common/speculative.cpp（投机）
+关键问题：KV 布局、量化点积、采样链、上下文管理
+</code></pre>
+<p><strong>路线 C：硬件加速与编译器</strong></p>
+<pre><code>NNAPI: frameworks/ml/nn/runtime → HAL 接口 → 驱动
+TVM/MLC: relax → tir → codegen_metal/opencl → runtime
+关键问题：IR 怎么 lowers、分区怎么定、内存怎么静态规划
+</code></pre>
+<p><strong>路线 D：隐私与联邦</strong></p>
+<pre><code>Opacus: privacy_engine → grad_sample → DPOptimizer → accountant
+TFF: federated_computation → aggregators（SecAgg/DP）
+SEAL: evaluator（BFV/CKKS）→ 噪声预算
+关键问题：敏感度、预算、通信轮次
+</code></pre></div></details>
+<details class="q" id="c2-生态对比矩阵源码视角"><summary><span class="qt">C.2 生态对比矩阵（源码视角）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>TFLite</th>
+<th>ORT</th>
+<th>llama.cpp</th>
+<th>MNN</th>
+<th>NCNN</th>
+<th>MLC/TVM</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>图执行</td>
+<td>解释 + delegate 替换</td>
+<td>Session + EP 分区</td>
+<td>ggml 图 + backend sched</td>
+<td>Pipeline 优化</td>
+<td>Net 逐层 forward</td>
+<td>编译为设备代码</td>
+</tr>
+<tr>
+<td>扩展方式</td>
+<td>自定义算子/Delegate</td>
+<td>自定义 EP</td>
+<td>自定义 backend</td>
+<td>Backend/算子</td>
+<td>Layer</td>
+<td>Schedule/codegen</td>
+</tr>
+<tr>
+<td>量化</td>
+<td>PTQ/QAT/per-channel</td>
+<td>QDQ/动态</td>
+<td>GGUF Q4_K 等</td>
+<td>支持</td>
+<td>支持</td>
+<td>q4f16</td>
+</tr>
+<tr>
+<td>LLM 能力</td>
+<td>弱</td>
+<td>有（GenAI）</td>
+<td>强（原生）</td>
+<td>有</td>
+<td>有示例</td>
+<td>强</td>
+</tr>
+<tr>
+<td>学习曲线</td>
+<td>中</td>
+<td>中高</td>
+<td>中</td>
+<td>中</td>
+<td>低</td>
+<td>高</td>
+</tr>
+<tr>
+<td>典型场景</td>
+<td>移动 CV</td>
+<td>跨端统一</td>
+<td>端侧 LLM</td>
+<td>国产设备</td>
+<td>无 GMS/轻量</td>
+<td>新硬件/极致定制</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c3-源码阅读五条纪律"><summary><span class="qt">C.3 源码阅读五条纪律</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li><strong>先找注册点/入口</strong>（<code>Register_*</code>、<code>GetCapability</code>、<code>ggml_backend</code>），顺调用链向下，别从文件名猜。</li>
+<li><strong>每层记三件事</strong>：输入是什么、输出是什么、谁释放内存。</li>
+<li><strong>版本先行</strong>：<code>git log -S "&lt;symbol&gt;"</code> 确认符号存在（TFLite 迁 <code>core/</code>、llama.cpp 从 <code>ggml_graph_compute</code> 到 <code>ggml_backend_sched</code>）。</li>
+<li><strong>闭源只到可观测边界</strong>：Apple 私有层用公开 API + 产物 + <code>nm</code>/<code>log stream</code>，不臆造实现。</li>
+<li><strong>结论落到文件/函数/字段</strong>，否则只是复述文档。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-d--高频失分清单与速记卡"></a>附录 D · 高频失分清单与速记卡</h2>
+<details class="q" id="d1-l3-源码面高频失分"><summary><span class="qt">D.1 L3 源码面高频失分</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>失分现象</th>
+<th>根因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>把 <code>.<wbr>all</code> 当成"跑在 ANE"</td>
+<td>配置只是允许，执行由系统定</td>
+</tr>
+<tr>
+<td>认为 ANE 支持任意算子</td>
+<td>数据通路固定，非规整算子无法映射</td>
+</tr>
+<tr>
+<td>只看 <code>ggml_<wbr>graph_<wbr>compute</code></td>
+<td>新版本已走 <code>ggml_<wbr>backend_<wbr>sched</code></td>
+</tr>
+<tr>
+<td>用 P50 评估大模型</td>
+<td>长尾与热态才是体验</td>
+</tr>
+<tr>
+<td>说"FP16 全程更快"</td>
+<td>累加精度不足，需 FP32 累加器</td>
+</tr>
+<tr>
+<td>认为 MoE 端侧可行因为激活参数少</td>
+<td>权重总量与随机访存才是障碍</td>
+</tr>
+<tr>
+<td>把 Paging KV 当"省计算"</td>
+<td>它省的是碎片与并发内存</td>
+</tr>
+<tr>
+<td>说"MPC 能跑大模型"</td>
+<td>通信轮次随乘法深度爆炸</td>
+</tr>
+<tr>
+<td>认为 HE 能直接跑 CNN</td>
+<td>乘法深度 + 密文膨胀</td>
+</tr>
+<tr>
+<td>选型只看 star 数</td>
+<td>忽略算子覆盖、授权、维护活跃度</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-速记卡"><summary><span class="qt">D.2 速记卡</span><span class="chev"></span></summary><div class="qb md"><pre><code>三个抽象：TfLiteDelegate（替换子图）｜ ExecutionProvider（分区）｜ ggml_backend_sched（按 buffer 切图）
+三个内存：arena（生命周期复用）｜ KV cache（2·L·n_ctx·kv_heads·head_dim·B）｜ 分页（block_table）
+三个指令：SDOT/UDOT（4×int8）｜ vmlal_s16（扩展后乘加）｜ simdgroup_matrix（Apple GPU）
+三个上界：min(P, B×AI) ｜ tile/threadgroup 容量 ｜ HE 噪声预算
+三个&quot;不等于&quot;：配置 ≠ 实际执行设备 ｜ 稀疏率 ≠ 加速 ｜ 激活参数少 ≠ 端侧可行
+</code></pre></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q05</td>
+<td>ANE 微架构/回退/TBDR/roofline/NPU 编译器</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q06~Q11</td>
+<td>dotprod/FP16/MoE/投机解码/paging/Metal 后端</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q12~Q13</td>
+<td>TVM 编译栈/logits 蒸馏</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q14~Q17</td>
+<td>剪枝/联邦聚合/MPC/HE</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q18~Q21</td>
+<td>方舟 AOT/软总线 QoS/DMS/AAOS</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q22~Q25</td>
+<td>协处理器/数据驻留/模型治理/生态对比</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A</td>
+<td>逐题微架构/编译器精读 M-Q01~M-Q25（指令/结构/验证/版本差异）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B</td>
+<td>补充源码题 16 道（微架构/编译器/隐私专项）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C</td>
+<td>源码阅读路线（CV/LLM/编译器/隐私）与生态对比矩阵</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 D</td>
+<td>高频失分清单与速记卡</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s4-d19-f01.html">L1 初级</a> ｜ <a href="s4-d19-f02.html">L2 中级</a> ｜ <a href="s1-d19-f03.html">基础题库</a> ｜ <a href="s2-d19-f01.html">机制题库</a> ｜ <a href="s3-d19-f01.html">实战题库</a> ｜ <a href="../s4/index.html">源码题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s4-d19-f02.html"><i>上一篇</i><b>端侧AI 中级</b></a><a class="home" href="../s4/index.html">目录</a><a href="s4-d20-f01.html" class="nx"><i>下一篇</i><b>求职 综合</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,2201 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>iOS 面试题库 · 源码 · L2 中级（2 ~ 5 年） · 源码题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s4/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">iOS 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s4-d01-f01.html">初级</a><a href="s4-d01-f03.html">高级</a></div>
+<h1 class="pt">iOS 面试题库 · 源码 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">源码题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题 + 附录 20 题</strong> ｜ 目标岗位：iOS 高级 / 基础架构<br>
+<strong>考察重点：</strong> 一条完整实现路径——事件循环与队列、Block 与转发、集合与文本、UI 渲染、网络与持久化<br>
+<strong>配套：</strong> <a href="s4-d01-f01.html">L1 初级</a> ｜ <a href="s4-d01-f03.html">L3 高级</a> ｜ <a href="s1-d01-f02.html">基础题库 iOS</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 11 节 / 64 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、事件循环与队列</span><i>6</i></a><a href="#s3"><span>二、Block 与转发</span><i>6</i></a><a href="#s4"><span>三、集合与文本</span><i>6</i></a><a href="#s5"><span>四、UI 与渲染</span><i>6</i></a><a href="#s6"><span>五、网络与持久化</span><i>6</i></a><a href="#s7"><span>附录 A · 逐题时序与状态机拆解（对应 Q01~Q30）</span><i>5</i></a><a href="#s8"><span>附录 B · 补充源码题 20 道（换问法专项）</span><i>20</i></a><a href="#s9"><span>附录 C · 调试开关与速查卡</span><i>5</i></a><a href="#s10"><span>附录 D · 二刷路径与画图模板</span><i>4</i></a><a href="#s11"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档判据：<strong>能指出关键函数并解释"为什么这样写"</strong>，不是罗列 API</li>
+<li>与基础题库的分工：基础题库讲 RunLoop 的四个 Source、Block 的三种类型；本档讲 <code>__CFRunLoopRun</code> 的循环体与 <code>_Block_copy</code> 的转发</li>
+<li>通过线：30 题答对 21 题（70%），Q01、Q07 必须能画时序</li>
+<li><strong>附录 A</strong> 按「时序 / 状态机 / 位布局」逐题拆到源码级；<strong>附录 B</strong> 20 道换问法补充；<strong>附录 C</strong> 调试开关与数量级速查；<strong>附录 D</strong> 二刷路径与作图模板</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一事件循环与队列"></a>一、事件循环与队列</h2>
+<details class="q" id="__cfrunlooprun-的主循环是怎么阻塞与唤醒的"><summary><span class="qn">Q01</span><span class="qt">__CFRunLoopRun 的主循环是怎么阻塞与唤醒的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>循环体：Entry → BeforeTimers/DoTimers → BeforeSources/DoSources0 → BeforeWaiting → <code>mach_msg</code> 阻塞 → AfterWaiting → 处理 Source1</li>
+<li>阻塞点 <code>__CFRunLoopServiceMachPort</code> 调 <code>mach_msg(MACH_RCV_MSG|MACH_RCV_TIMEOUT)</code>，超时取最近 timer</li>
+<li>唤醒：Source1 端口、<code>CFRunLoopWakeUp</code> 往 <code>_wakeUpPort</code> 发空消息、timer 超时</li>
+<li><code>CFRunLoopMode</code> 有四个 <code>CFSet</code>；common mode 会在注册时同步到所有 common mode</li>
+</ol>
+<blockquote>
+<p>追问：为什么主队列任务在滑动时仍执行？—— 主队列挂在 common mode 的 Source1 上，<code>Tracking</code> 也包含它；而 <code>NSTimer</code> 默认只在 Default。</p>
+</blockquote></div></details>
+<details class="q" id="dispatch_async-到执行libdispatch-内部做了什么"><summary><span class="qn">Q02</span><span class="qt">dispatch_async 到执行，libdispatch 内部做了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>dispatch_queue_s</code>：<code>dq_running</code>、<code>dq_width</code>（串行=1、并发=极大）、<code>dq_items_head/tail</code>（无锁链表）</li>
+<li>路径：<code>_dispatch_continuation_alloc</code> → <code>_dispatch_continuation_init</code>（保存 block + invoke）→ <code>_dispatch_enqueue</code> → <code>_dispatch_queue_wakeup</code></li>
+<li>执行：<code>_dispatch_queue_invoke</code> pop，<code>dq_running++</code>；线程来自 root queue 的线程池（不随队列数增长）</li>
+<li><code>dispatch_sync</code> 有空闲队列的 inline 快路径（当前线程直接执行），忙则阻塞</li>
+</ol>
+<blockquote>
+<p>追问：为什么"每个任务一个串行队列"不会创建线程？—— 队列只是数据结构；<code>dq_width=1</code> 限制并发，执行者始终是 root queue 的线程池。</p>
+</blockquote></div></details>
+<details class="q" id="cfrunloopsource-的-signal-与-wakeup-有什么区别"><summary><span class="qn">Q03</span><span class="qt">CFRunLoopSource 的 signal 与 wakeup 有什么区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>CFRunLoopSourceSignal(source)</code> 只把 source 标记为 <code>signaled</code>（置位），不唤醒 RunLoop</li>
+<li><code>CFRunLoopWakeUp(rl)</code> 向 <code>_wakeUpPort</code> 发消息，让阻塞的 <code>mach_msg</code> 立即返回</li>
+<li>Source0 被 signal 后，需要 wakeup 才能在下一轮 <code>DoSources0</code> 被处理</li>
+<li>Source1（Mach port）由内核直接唤醒，不需要额外 wakeup</li>
+<li>这就是"<code>performSelector:onThread:</code> 卡住不动"的常见原因</li>
+</ol>
+<blockquote>
+<p>追问：为什么在子线程 <code>performSelector:onThread:</code> 有时不执行？—— 目标线程的 RunLoop 未运行或未被唤醒；需要先 <code>CFRunLoopWakeUp</code>。</p>
+</blockquote></div></details>
+<details class="q" id="dispatch_group-是怎么知道全部完成的"><summary><span class="qn">Q04</span><span class="qt">dispatch_group 是怎么知道&quot;全部完成&quot;的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D3</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>dispatch_group_s</code> 用 <code>dg_bits</code> 存"未完成计数 + 等待者数量"</li>
+<li><code>dispatch_group_enter</code> 加 1，<code>leave</code> 减 1；归零时 <code>_dispatch_group_wake</code> 唤醒等待者</li>
+<li><code>notify</code> 把 continuation 挂到 group 的链表，归零时批量提交</li>
+<li><code>wait</code> 阻塞当前线程（可用超时），主线程调用会卡 UI</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>enter</code>/<code>leave</code> 不配对会导致 <code>notify</code> 永不触发？—— 计数永远不归零；多调 <code>leave</code> 则计数为负，可能提前触发或崩溃。</p>
+</blockquote></div></details>
+<details class="q" id="dispatch_semaphore-的实现与死锁边界"><summary><span class="qn">Q05</span><span class="qt">dispatch_semaphore 的实现与死锁边界？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D3</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>dispatch_semaphore_s</code> 有 <code>dsema_value</code>（当前值）与 <code>dsema_orig</code>（初值）</li>
+<li><code>signal</code>：<code>os_atomic_inc</code>，若有等待者则 <code>__ulock_wake</code></li>
+<li><code>wait</code>：值 &gt; 0 则减 1 返回；否则 <code>__ulock_wait</code> 睡眠</li>
+<li>死锁：在主线程 <code>wait</code> 一个只能由主线程 <code>signal</code> 的信号</li>
+<li>在协作线程池里 <code>wait</code> 会占住线程，数量多则饿死</li>
+</ol>
+<blockquote>
+<p>追问：为什么"用信号量控制并发数"在 Swift 并发里危险？—— 协程池宽度≈核数，阻塞几个就可能导致所有任务无法推进。</p>
+</blockquote></div></details>
+<details class="q" id="dispatch_barrier-是怎么实现读并发写独占的"><summary><span class="qn">Q06</span><span class="qt">dispatch_barrier 是怎么实现读并发/写独占的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D3</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>dispatch_barrier_async/sync</code> 给 continuation 打 barrier 标记</li>
+<li>队列 drain 到 barrier 时，先等 <code>dq_running == 0</code>（已开始的读全部完成）</li>
+<li>然后独占执行 barrier 任务（<code>dq_running</code> 置为独占态），完成后再放行后续</li>
+<li>只对<strong>并发队列</strong>有意义；对全局队列使用 barrier 等价于普通 async</li>
+</ol>
+<blockquote>
+<p>追问：为什么"在全局队列上用 barrier"不生效？—— 全局队列是共享的，系统不允许独占；必须自己 <code>dispatch_queue_create(..., DISPATCH_QUEUE_CONCURRENT)</code>。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二block-与转发"></a>二、Block 与转发</h2>
+<details class="q" id="block-的结构体与-__block-变量是怎么从栈搬到堆的"><summary><span class="qn">Q07</span><span class="qt">Block 的结构体与 __block 变量是怎么&quot;从栈搬到堆&quot;的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>Block_layout</code>：<code>isa</code>、<code>flags</code>、<code>reserved</code>、<code>invoke</code>、<code>descriptor</code>、捕获变量</li>
+<li><code>descriptor_1{reserved,size}</code>、<code>descriptor_2{copy,dispose}</code>、<code>descriptor_3{signature,layout}</code></li>
+<li><code>_Block_copy</code>：malloc + memmove + <code>flags |= BLOCK_NEEDS_FREE</code> + 调 <code>descriptor-&gt;copy</code></li>
+<li><code>__block</code> 被包成 <code>__block_byref_x</code>：<code>forwarding</code> 栈上指向自己，copy 后堆副本指自己、栈原件指堆副本</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>__block</code> 变量在 Block 里能改？—— 访问被编译成 <code>x-&gt;forwarding-&gt;x</code>，栈堆共享同一份数据。</p>
+</blockquote></div></details>
+<details class="q" id="消息转发在源码层的完整流程"><summary><span class="qn">Q08</span><span class="qt">消息转发在源码层的完整流程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D01</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>objc_msgSend</code> 未命中 → <code>__objc_msgForward_impcache</code> → <code>_objc_msgForward</code> → <code>__CF_forwarding_prep_0/1/2</code></li>
+<li><code>___forwarding___</code> 四步：<code>forwardingTargetForSelector:</code> → <code>methodSignatureForSelector:</code> → 建 <code>NSInvocation</code> → <code>forwardInvocation:</code></li>
+<li>快速转发返回非 nil 且非 self 时直接 <code>objc_msgSend</code> 转发</li>
+<li>签名为 nil → <code>doesNotRecognizeSelector:</code> 崩溃</li>
+<li><code>NSInvocation</code> 需要 <code>retainArguments</code> 才能安全保存对象参数</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>forwardingTargetForSelector:</code> 返回 self 会被跳过？—— runtime 判定为"目标是自己"会无限递归，直接进入完整转发。</p>
+</blockquote></div></details>
+<details class="q" id="nsproxy-为什么适合做多播代理"><summary><span class="qn">Q09</span><span class="qt">NSProxy 为什么适合做多播代理？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>NSProxy</code> 是根类（不继承 <code>NSObject</code>），只实现 <code>forwardInvocation:</code> 与 <code>methodSignatureForSelector:</code></li>
+<li>比继承 <code>NSObject</code> 更轻（没有完整的方法表与内存布局开销）</li>
+<li>多播：遍历 target 列表，逐个 <code>invokeWithTarget:</code>；返回值取最后一个/按约定</li>
+<li>需要处理 <code>respondsToSelector:</code> 与线程安全</li>
+<li>与 <code>Protocol</code> 配合：<code>conformsToProtocol:</code> 返回 YES 才能通过类型检查</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>NSProxy</code> 子类必须实现 <code>methodSignatureForSelector:</code>？—— 没有签名就无法构造 <code>NSInvocation</code>，转发链直接走到 <code>doesNotRecognizeSelector:</code>。</p>
+</blockquote></div></details>
+<details class="q" id="nsmethodsignature-的类型编码是怎么解析的"><summary><span class="qn">Q10</span><span class="qt">NSMethodSignature 的类型编码是怎么解析的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L1</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>类型编码串如 <code>v@:@</code>：返回 void、self、_cmd、一个对象</li>
+<li><code>+signatureWithObjCTypes:</code> 逐字符解析，用 <code>NSGetSizeAndAlignment</code> 计算每个参数的大小与对齐</li>
+<li><code>_frameLength</code> = 所有参数（含返回值空间）按对齐规则排布后的总长</li>
+<li>结构体/联合体用 <code>{name=...}</code>/<code>(name=...)</code> 编码，数组 <code>[nT]</code>、指针 <code>^T</code></li>
+<li><code>NSInvocation</code> 按这些 offset 读写参数</li>
+</ol>
+<blockquote>
+<p>追问：为什么"参数类型写错"会导致 <code>NSInvocation</code> 取到垃圾值？—— 编组按类型编码算偏移；编码与真实类型不一致时读错位置。</p>
+</blockquote></div></details>
+<details class="q" id="_objc_msgforward-桩与-_cf_forwarding_prep_0-的关系"><summary><span class="qn">Q11</span><span class="qt">_objc_msgForward 桩与 _CF_forwarding_prep_0 的关系？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L1</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>objc_msgSend</code> 查不到实现时返回 <code>_objc_msgForward_impcache</code>（汇编标记）</li>
+<li>汇编跳板最终进入 <code>_objc_msgForward</code>（对外符号），由 CoreFoundation/Foundation 接管</li>
+<li><code>__CF_forwarding_prep_0/1/2</code> 按"是否有返回值/是否浮点"分版本，统一调 <code>___forwarding___</code></li>
+<li>这条路径比普通消息慢几十倍（建 invocation、编组参数）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"用转发做 AOP"会影响启动？—— 每次未命中都走完整转发；若大量方法依赖转发（如 JS 桥接），启动期调用开销会被放大。</p>
+</blockquote></div></details>
+<details class="q" id="forwardingtargetforselector-的源码判定细节"><summary><span class="qn">Q12</span><span class="qt">forwardingTargetForSelector: 的源码判定细节？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>取 target 后检查"非 nil、非 self、能响应 selector"</li>
+<li><code>respondsToSelector:</code> 会触发完整的查找（包括转发链），有额外开销</li>
+<li>通过后直接 <code>objc_msgSend(target, sel, ...)</code>，保留原始参数</li>
+<li><code>___forwarding___</code> 里对 <code>NSInvocation</code> 的返回值做写回</li>
+</ol>
+<blockquote>
+<p>追问：为什么快速转发不能改变参数？—— 它只是"换一个接收者"重发原消息；要改参数/吞消息必须走完整转发的 <code>NSInvocation</code>。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三集合与文本"></a>三、集合与文本</h2>
+<details class="q" id="tagged-pointer-的位是怎么用的"><summary><span class="qn">Q13</span><span class="qt">Tagged Pointer 的位是怎么用的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>D1</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>64 位下 bit63 为 1 表示 tagged；<code>objc_isTaggedPointer</code> 只判这一位</li>
+<li>tag 位（bit 60~62）索引 <code>objc_debug_taggedpointer_classes[]</code> 得到类</li>
+<li>剩余 60 位存 payload（数值/时间戳/短字符串字符）</li>
+<li>iOS 12+ 对指针做混淆（<code>objc_debug_taggedpointer_mask</code> 异或）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 tagged pointer 的 <code>retain</code> 是空操作？—— 它不是堆对象，没有引用计数；<code>retain/release</code> 在快路径直接返回。</p>
+</blockquote></div></details>
+<details class="q" id="__nscfstringnstaggedpointerstring__nscfconstantstring-的区别"><summary><span class="qn">Q14</span><span class="qt">__NSCFString、NSTaggedPointerString、__NSCFConstantString 的区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D1</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>__NSCFConstantString</code>：字面量，编译进 <code>__DATA,__cfstring</code>，进程常驻</li>
+<li><code>NSTaggedPointerString</code>：短串（≤7 字节 ASCII/≤3 UTF-16），值内联</li>
+<li><code>__NSCFString</code>：堆上的 CFString，支持可变（<code>__NSCFString</code> 与 <code>NSMutableString</code> 类簇）</li>
+<li><code>NSString</code> 是类簇，<code>alloc</code> 后实际类型由长度/内容决定</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>@"abc"</code> 的 <code>retainCount</code> 是很大值？—— 常量串的引用计数被设为 <code>NSUIntegerMax</code>，<code>retain/release</code> 无效。</p>
+</blockquote></div></details>
+<details class="q" id="nscache-与-nsmutabledictionary-的差别在哪"><summary><span class="qn">Q15</span><span class="qt">NSCache 与 NSMutableDictionary 的差别在哪？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>D3</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>线程安全（内部加锁），<code>NSMutableDictionary</code> 不是</li>
+<li>自动淘汰：内存压力时清空；可设 <code>countLimit</code>/<code>totalCostLimit</code>，按 <code>cost</code> 淘汰</li>
+<li>不复制 key（<code>NSMutableDictionary</code> copy key），key 需实现 <code>NSCopying</code></li>
+<li>可能随时丢弃对象（不能存唯一数据）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>NSCache</code> 里取出的对象"突然没了"？—— 内存警告或超限被淘汰；缓存语义允许丢弃，业务要能重建。</p>
+</blockquote></div></details>
+<details class="q" id="nsmaptable-的强弱语义怎么配"><summary><span class="qn">Q16</span><span class="qt">NSMapTable 的强弱语义怎么配？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D4</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>keyOptions</code>/<code>valueOptions</code>：<code>StrongMemory</code>/<code>WeakMemory</code>/<code>CopyIn</code>/<code>ObjectPointerPersonality</code></li>
+<li><code>weakToStrongObjectsMapTable</code> 常用于"对象 → 附加数据"（key 释放即移除）</li>
+<li>弱引用需要 <code>NSObject</code> 协议支持（<code>NSMapTable</code> 用 <code>NSNonRetainedObjectValue</code> 实现）</li>
+<li>遍历时注意并发修改</li>
+</ol>
+<blockquote>
+<p>追问：为什么不用 <code>objc_setAssociatedObject</code> 做"对象附加数据"？—— 可以，但 <code>NSMapTable</code> 更易批量清理与调试；关联对象在对象释放时也会自动清理。</p>
+</blockquote></div></details>
+<details class="q" id="nsattributedstring-内部是怎么存属性的"><summary><span class="qn">Q17</span><span class="qt">NSAttributedString 内部是怎么存属性的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D2</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>NSAttributedString</code> 由"纯文本 + 属性 run 数组"组成</li>
+<li><code>NSMutableAttributedString</code> 用 <code>NSRLEArray</code>（行程编码）存属性，避免每个字符一份字典</li>
+<li><code>attribute:atIndex:effectiveRange:</code> 按 run 查找</li>
+<li>排版时（CoreText）再转成 <code>CTLine</code>/<code>CTRun</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么"给长文逐字符设属性"会慢？—— 每次 set 都可能拆分/合并 run，RLE 结构退化；应批量按范围设置。</p>
+</blockquote></div></details>
+<details class="q" id="nsjsonserialization-的解析流程与限制"><summary><span class="qn">Q18</span><span class="qt">NSJSONSerialization 的解析流程与限制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>逐字符解析（手写状态机），产出 <code>NSDictionary</code>/<code>NSArray</code>/<code>NSString</code>/<code>NSNumber</code>/<code>NSNull</code></li>
+<li>默认返回不可变对象；<code>NSJSONReadingMutableContainers</code> 可返回可变</li>
+<li>顶层必须是数组/字典（除非 <code>fragmentsAllowed</code>）</li>
+<li>数字统一转 <code>NSNumber</code>（可能丢精度）；<code>NSDecimalNumber</code> 需自定义</li>
+<li>不支持注释、尾随逗号</li>
+</ol>
+<blockquote>
+<p>追问：为什么大 JSON 解析会卡主线程？—— 解析是 CPU 密集且一次性完成；应放后台，或改用流式解析（<code>NSJSONSerialization</code> 不支持，需第三方）。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四ui-与渲染"></a>四、UI 与渲染</h2>
+<details class="q" id="kvo-的-nskvonotifying_-子类里到底重写了什么"><summary><span class="qn">Q19</span><span class="qt">KVO 的 NSKVONotifying_ 子类里到底重写了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D01</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>首次 <code>addObserver</code> 时 <code>objc_allocateClassPair</code> 建 <code>NSKVONotifying_XXX</code> 并 <code>object_setClass</code></li>
+<li>重写 <code>set&lt;Key&gt;:</code>（<code>_NSSetXxxValueAndNotify</code>）、<code>class</code>（返回原类）、<code>dealloc</code>、<code>_isKVOA</code></li>
+<li>setter 内部：<code>willChangeValueForKey:</code> → 原类 setter → <code>didChangeValueForKey:</code></li>
+<li>通知链遍历 <code>_NSKeyValueObservationInfo</code>，组装 <code>change</code> 字典</li>
+</ol>
+<blockquote>
+<p>追问：为什么 KVO 只对 <code>@objc dynamic</code> 生效？—— 需要走 <code>objc_msgSend</code> 才能命中动态子类的 setter；纯 Swift 属性走 vtable/静态派发。</p>
+</blockquote></div></details>
+<details class="q" id="calayercontents-到上屏中间发生了什么"><summary><span class="qn">Q20</span><span class="qt">CALayer.contents 到上屏，中间发生了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>contents</code> 赋 <code>CGImage</code> 后，CoreAnimation 打包成 <code>CA::Render::Image</code>（纹理）</li>
+<li><code>CA::Transaction.commit</code> 编码 layer 树（属性、动画、图片引用）</li>
+<li>通过 XPC 发给 <code>RenderServer</code>，由它做合成（<code>CA::Render::Server</code>）</li>
+<li>合成结果进 framebuffer，VSYNC 时扫描上屏</li>
+</ol>
+<blockquote>
+<p>追问：为什么"图片设置 <code>contents</code> 后内存翻倍"？—— <code>CGImage</code> 与上传的纹理各占一份；大图要降采样后再设置。</p>
+</blockquote></div></details>
+<details class="q" id="uiview-的-layerclass-与-layer-是怎么协作的"><summary><span class="qn">Q21</span><span class="qt">UIView 的 +layerClass 与 +layer 是怎么协作的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D3</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>UIView</code> 初始化时根据 <code>[self.class layerClass]</code> 创建 <code>CALayer</code> 子类</li>
+<li>子类重写 <code>+layerClass</code> 可换 layer 类型（如 <code>AVPlayerLayer</code>、<code>CATiledLayer</code>）</li>
+<li><code>+layer</code> 是 <code>CALayer</code> 的工厂方法（<code>layer</code> 返回 autorelease 实例）</li>
+<li><code>UIView</code> 是 layer 的 delegate，负责 <code>displayLayer:</code>/<code>drawLayer:inContext:</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么"给 UIView 换 layer 类型"必须重写 <code>+layerClass</code> 而不是改 <code>layer</code>？—— <code>layer</code> 是只读属性且由 view 创建；重写 <code>+layerClass</code> 才能在初始化时用对类型。</p>
+</blockquote></div></details>
+<details class="q" id="uitableview-的复用池是怎么管理的"><summary><span class="qn">Q22</span><span class="qt">UITableView 的复用池是怎么管理的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D3</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>_reusableCells</code>（按 reuseIdentifier 分组的集合）与 <code>_visibleCells</code></li>
+<li>滚动时移出可视区的 cell 放入复用池；<code>dequeueReusableCellWithIdentifier:</code> 优先取池，空则创建</li>
+<li><code>prepareForReuse</code> 在复用前调用（重置状态、取消图片请求）</li>
+<li><code>reloadData</code> 清空可见 cell 并重新布局，不复用旧实例</li>
+</ol>
+<blockquote>
+<p>追问：为什么"在 <code>cellForRow</code> 里 <code>addSubview</code>"会越来越卡？—— 复用 cell 上不断叠加新子视图，层级膨胀；应在 <code>init</code> 建一次，<code>prepareForReuse</code> 只改内容。</p>
+</blockquote></div></details>
+<details class="q" id="uicollectionviewlayout-的-prepare-与-layoutattributes-关系"><summary><span class="qn">Q23</span><span class="qt">UICollectionViewLayout 的 prepare 与 layoutAttributes 关系？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D3</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>prepareLayout</code> 在布局前调用，用于预计算所有/可视区的 <code>UICollectionViewLayoutAttributes</code></li>
+<li><code>layoutAttributesForElementsInRect:</code> 返回与 rect 相交的属性</li>
+<li><code>invalidateLayout</code>/<code>invalidateLayout(with:)</code> 触发重算（数据变更、尺寸变化）</li>
+<li><code>collectionViewContentSize</code> 返回总尺寸</li>
+</ol>
+<blockquote>
+<p>追问：为什么"自定义布局滚动时卡"？—— 在 <code>layoutAttributesForElementsInRect:</code> 里现场计算（每次滚动都算）；应在 <code>prepareLayout</code> 缓存。</p>
+</blockquote></div></details>
+<details class="q" id="traitcollection-是怎么传递的"><summary><span class="qn">Q24</span><span class="qt">traitCollection 是怎么传递的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D3</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>UITraitEnvironment</code> 自上而下传递（window → VC → view → 子视图）</li>
+<li><code>traitCollectionDidChange(_:)</code> 在特征变化时调用（尺寸类、显示缩放、暗色、动态字体）</li>
+<li><code>UITraitCollection.current</code> 在 <code>draw</code>/<code>layout</code> 期间被设置，供 <code>UIColor</code> 动态解析</li>
+<li><code>setOverrideTraitCollection</code> 可局部覆盖（容器 VC）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"在 <code>init</code> 里读动态色"拿到的是错的？—— 此时 <code>traitCollection</code> 尚未确定；动态色应在 <code>layoutSubviews</code>/<code>draw</code> 或 <code>traitCollectionDidChange</code> 后解析。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五网络与持久化"></a>五、网络与持久化</h2>
+<details class="q" id="nsurlsessiontask-内部结构大致是什么"><summary><span class="qn">Q25</span><span class="qt">NSURLSessionTask 内部结构大致是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D3</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>__NSCFURLSessionTask</code> 持有 <code>_taskIdentifier</code>、<code>_state</code>、<code>_error</code>、<code>_response</code>、<code>_originalRequest</code>、<code>_currentRequest</code></li>
+<li><code>delegate</code> 与 <code>session</code> 由 <code>__NSCFURLSession</code> 管理；delegate 回调在 <code>delegateQueue</code></li>
+<li><code>URLSessionTaskMetrics</code> 记录各阶段时间戳</li>
+<li>任务状态机：suspended → running → completed/failed</li>
+</ol>
+<blockquote>
+<p>追问：为什么"同一 session 的 task 回调顺序与创建顺序不一致"？—— 回调按完成顺序到达，不保证 FIFO；需按 <code>taskIdentifier</code> 自己关联。</p>
+</blockquote></div></details>
+<details class="q" id="nsurlcache-的存储结构与淘汰策略"><summary><span class="qn">Q26</span><span class="qt">NSURLCache 的存储结构与淘汰策略？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D3</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>内存缓存（<code>NSCache</code> 风格）+ 磁盘（<code>Library/Caches/.../Cache.db</code>，SQLite）</li>
+<li>key = 请求方法 + URL + <code>Vary</code> 头；value = <code>CachedURLResponse</code>（含 headers/data）</li>
+<li>容量上限 <code>memoryCapacity</code>/<code>diskCapacity</code>，超限按 LRU 淘汰</li>
+<li>默认策略 <code>useProtocolCachePolicy</code> 遵循 HTTP 缓存头</li>
+</ol>
+<blockquote>
+<p>追问：为什么"服务端改了内容客户端还是旧的"？—— <code>Cache-Control: max-age</code> 未过期，客户端直接用缓存；需要版本号/<code>no-cache</code> 或主动清缓存。</p>
+</blockquote></div></details>
+<details class="q" id="http-缓存头的决策流程"><summary><span class="qn">Q27</span><span class="qt">HTTP 缓存头的决策流程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>先看 <code>Cache-Control</code>：<code>no-store</code> 不缓存、<code>no-cache</code> 必须校验、<code>max-age</code> 新鲜期</li>
+<li>强缓存命中直接返回；过期后带 <code>If-None-Match</code>（ETag）或 <code>If-Modified-Since</code></li>
+<li>服务端 304 → 用本地副本并更新新鲜期</li>
+<li><code>Vary</code> 决定 key 的维度（如 <code>Accept-Encoding</code>）</li>
+<li><code>Expires</code> 是 HTTP/1.0 的绝对时间，优先级低于 <code>max-age</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么"加了 CDN 后接口返回旧数据"？—— CDN 按 <code>Cache-Control</code> 缓存；动态接口需要 <code>no-cache</code>/短 <code>max-age</code> 或带版本参数。</p>
+</blockquote></div></details>
+<details class="q" id="core-data-的-context-队列与合并实现"><summary><span class="qn">Q28</span><span class="qt">Core Data 的 context 队列与合并实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D3</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>NSManagedObjectContext</code> 有私有串行队列（<code>_queue</code>），<code>performBlock</code> 投递</li>
+<li>保存时写 <code>NSPersistentStoreCoordinator</code>，发 <code>NSManagedObjectContextDidSave</code> 通知</li>
+<li>父 context 通过 <code>automaticallyMergesChangesFromParent</code> 把变更合并（<code>mergeChangesFromContextDidSaveNotification:</code>）</li>
+<li><code>NSManagedObject</code> 绑定 context，跨队列用 <code>objectID</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么"后台保存后主线程 <code>fetch</code> 仍返回旧对象"？—— 主 context 有行缓存，未合并时返回旧实例；要么开启自动合并，要么 <code>refreshObject:mergeChanges:</code>。</p>
+</blockquote></div></details>
+<details class="q" id="nsfilecoordinator-解决什么问题"><summary><span class="qn">Q29</span><span class="qt">NSFileCoordinator 解决什么问题？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D3</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>协调多个进程/多个 presenter 对同一文件的读写（iCloud Drive、文件提供者扩展）</li>
+<li><code>coordinateReadingItemAtURL:options:error:byAccessor:</code> 在安全窗口内读</li>
+<li>配合 <code>NSFilePresenter</code> 接收"文件将变/已变"通知</li>
+<li>普通沙盒内文件可不用；跨 App/云盘必须用</li>
+</ol>
+<blockquote>
+<p>追问：为什么"直接写 iCloud 文件"会偶发失败？—— 文件可能被其他进程占用或正在同步；必须走 coordinator 获取访问窗口。</p>
+</blockquote></div></details>
+<details class="q" id="uigraphicsimagerenderer-是怎么创建上下文的"><summary><span class="qn">Q30</span><span class="qt">UIGraphicsImageRenderer 是怎么创建上下文的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>D3</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>UIGraphicsImageRendererFormat</code> 控制 <code>scale</code>、<code>opaque</code>、<code>preferredRange</code>（sRGB/P3）</li>
+<li><code>image { ctx in }</code> 内部创建 <code>CGContext</code>（位图上下文），并翻转坐标系（UIKit 左上原点）</li>
+<li><code>ctx.cgContext</code> 暴露底层；<code>ctx.currentImage</code> 可取当前快照</li>
+<li>生成的 <code>UIImage</code> 的 scale 与 format 一致</li>
+</ol>
+<blockquote>
+<p>追问：为什么"截图在高分屏上模糊"？—— format 的 <code>scale</code> 用了 1.0；应设 <code>UIScreen.main.scale</code> 或直接用 <code>format(for: traitCollection)</code>。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-a--逐题时序与状态机拆解对应-q01q30"></a>附录 A · 逐题时序与状态机拆解（对应 Q01~Q30）</h2>
+<div class="md"><blockquote>
+<p>正文回答「关键函数 + 为什么这样写」；本附录回答「<strong>时序图上第几步、状态机在哪个态、改一位会怎样</strong>」。<br>
+每题固定四段：源码位置 → 时序/状态 → 验证实验 → 失效边界（+ 面试话术）。</p>
+</blockquote></div>
+<details class="q" id="a1-事件循环与队列q01q06"><summary><span class="qt">A.1 事件循环与队列（Q01~Q06）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--__cfrunlooprun-的循环体与-mach_msg-超时">A-Q01 · <code>__CFRunLoopRun</code> 的循环体与 <code>mach_msg</code> 超时</h4>
+<p><strong>源码位置</strong>：CF 的 <code>CFRunLoop.c</code>（<code>__CFRunLoopRun</code>、<code>__CFRunLoopServiceMachPort</code>、<code>__CFRunLoopDoTimers</code>、<code>__CFRunLoopDoSources0</code>）</p>
+<p><strong>一轮循环的固定顺序</strong>（这是必背的时序）：</p>
+<pre><code class="language-c">do {
+    // ① 通知观察者&quot;timer 要来了&quot;
+    __CFRunLoopDoObservers(rl, rlm, kCFRunLoopBeforeTimers);
+    // ② 执行到期 timer
+    __CFRunLoopDoTimers(rl, rlm, mach_absolute_time());
+    // ③ 通知&quot;source 要来了&quot;
+    __CFRunLoopDoObservers(rl, rlm, kCFRunLoopBeforeSources);
+    // ④ 执行 Source0（非端口驱动，需手动 signal + wakeup）
+    __CFRunLoopDoSources0(rl, rlm, stopAfterHandle);
+    // ⑤ 执行本轮的 block（dispatch_async 到主队列最终走这里）
+    __CFRunLoopDoBlocks(rl, rlm);
+    // ⑥ 即将睡眠
+    __CFRunLoopDoObservers(rl, rlm, kCFRunLoopBeforeWaiting);
+    // ⑦ 阻塞：超时 = 最近一个 timer 的到期时间
+    __CFRunLoopServiceMachPort(port, &amp;msg, &amp;livePort, timeout, ...);
+    // ⑧ 被唤醒
+    __CFRunLoopDoObservers(rl, rlm, kCFRunLoopAfterWaiting);
+    // ⑨ Source1：端口消息（触摸、Mach port、dispatch 唤醒）
+    __CFRunLoopDoSource1(rl, rlm, rls, msg, ...);
+} while (!stop &amp;&amp; ...);
+__CFRunLoopDoObservers(rl, rlm, kCFRunLoopExit);
+</code></pre>
+<p><strong><code>__CFRunLoopMode</code> 的四个集合 + 一个端口集</strong>：</p>
+<pre><code class="language-c">struct __CFRunLoopMode {
+    CFStringRef _name;
+    CFMutableSetRef _sources0;      // 手工 signal 的 source
+    CFMutableSetRef _sources1;      // 基于 Mach port 的 source
+    CFMutableArrayRef _observers;   // 观察者
+    CFMutableArrayRef _timers;      // 定时器
+    CFMutableDictionaryRef _portToV1SourceMap;
+    __CFPortSet _portSet;           // 所有 source1 端口的集合，交给 mach_msg 一次监听
+};
+</code></pre>
+<p><strong>阻塞的实现</strong>：</p>
+<pre><code class="language-c">mach_msg_return_t r = mach_msg(&amp;msg, MACH_RCV_MSG | MACH_RCV_TIMEOUT | MACH_RCV_VOUCHER,
+                               0, sizeof(msg), portSet, timeout, MACH_PORT_NULL);
+</code></pre>
+<p><code>timeout</code> 单位是毫秒，<code>MACH_RCV_TIMEOUT</code> 到点返回 <code>MACH_RCV_TIMED_OUT</code>；没有 timer 时用 <code>MACH_MSG_TIMEOUT_NONE</code> 永久阻塞。</p>
+<p><strong>common modes 的机制</strong>：<code>CFRunLoopAddCommonMode</code> 把 mode 名登记到 <code>_commonModes</code>，之后<strong>每个</strong> common mode 注册 source/timer 时，都会同步注册到所有 common mode。主队列的 <code>_dispatch_main_queue_callback_4CF</code> 就挂在 <code>kCFRunLoopCommonModes</code> 上，所以滑动时（<code>UITrackingRunLoopMode</code>）主队列任务照跑。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash"># 1) 观察循环体顺序：在 __CFRunLoopDoObservers 上打断点，看第几个参数
+(lldb) br set -n __CFRunLoopDoObservers
+# 2) 观察 timeout 计算
+(lldb) br set -n __CFRunLoopServiceMachPort
+(lldb) expr $arg6     # timeout（毫秒）
+# 3) 主线程被阻塞时定时器延后
+#    在按钮回调里 sleep 3s，观察 NSTimer 打印出现 3s 空档
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>CFRunLoopRunInMode(mode, 0.0, true)</code> 的"跑一轮"不会睡眠，但会执行 Source0 与 block；<code>returnAfterSourceHandled</code> 为真时处理完一个 source 就返回。</li>
+<li><code>kCFRunLoopBeforeWaiting</code> 的观察者里做耗时操作，会推迟睡眠、压低 CPU 空闲率（卡顿检测常用这个点）。</li>
+<li><code>mach_msg</code> 只监听 <code>_portSet</code> 里的端口；<code>performSelector:onThread:</code> 用的是 <code>_wakeUpPort</code> 之外的自建端口，必须显式 wakeup。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「主循环一轮是 BeforeTimers → DoTimers → BeforeSources → DoSources0 → DoBlocks → BeforeWaiting → <code>mach_msg</code> 阻塞 → AfterWaiting → DoSource1。阻塞点用 <code>MACH_RCV_TIMEOUT</code>，超时取最近 timer 的到期时间。common mode 是在注册时把 source 复制到所有 common mode，主队列就是这样在滑动时仍能跑。」</p>
+</blockquote>
+<h4 id="a-q02--dispatch_async-到执行continuation-与-drain">A-Q02 · <code>dispatch_async</code> 到执行：continuation 与 drain</h4>
+<p><strong>源码位置</strong>：libdispatch 的 <code>src/queue.c</code>（<code>_dispatch_continuation_init</code>、<code>_dispatch_enqueue</code>、<code>_dispatch_queue_invoke</code>）、<code>src/object.m</code>（<code>dispatch_async</code> 的入口）</p>
+<p><strong>三个对象</strong>：</p>
+<pre><code>dispatch_queue_s
+ ├─ dq_items_head / dq_items_tail    // 无锁链表（continuation 队列）
+ ├─ dq_state                          // 原子状态：running / suspended / drain 排队中
+ ├─ dq_width                          // 串行 = 1，并发 = DISPATCH_QUEUE_WIDTH_MAX
+ └─ dq_serialnum                      // 调试用编号
+
+dispatch_continuation_t
+ ├─ dc_flags      // ASYNC / BARRIER / GROUP / 有 group 等位
+ ├─ dc_func       // 通常是 _dispatch_call_block_and_release
+ ├─ dc_ctxt       // Block 指针
+ └─ dc_data[]     // 内联存储（group、voucher 等）
+</code></pre>
+<p><strong>异步路径五步</strong>：</p>
+<pre><code class="language-c">dispatch_async(q, block):
+  ① _dispatch_continuation_alloc()        // 从 thread-local 的 continuation 缓存取
+  ② _dispatch_continuation_init()         // dc_func = _dispatch_call_block_and_release
+                                          // dc_flags |= DISPATCH_OBJ_ASYNC_BIT
+  ③ _dispatch_enqueue(q, dc, ...)         // os_atomic_xchg 挂到 dq_items_tail
+  ④ _dispatch_queue_wakeup(q)             // 若队列空闲且未 suspend，唤醒一个 worker
+  ⑤ worker: _dispatch_queue_invoke()      // pop 链表头 → dc_func(dc_ctxt) → 释放 continuation
+</code></pre>
+<p><code>_dispatch_queue_invoke</code> 里 <code>dq_running++</code>，串行队列靠 <code>dq_width = 1</code> 保证同时只有一个 running；并发队列靠 <code>dq_width</code> 与实际并发度比较来放行。</p>
+<p><strong><code>dispatch_sync</code> 的快路径</strong>：</p>
+<pre><code class="language-c">dispatch_sync(q, block):
+  if (q 空闲且没有 owner) → _dispatch_sync_invoke_and_complete()  // 当前线程直接执行，不切换
+  else                     → _dispatch_sync_wait()                // 阻塞当前线程，等队列空
+</code></pre>
+<p>这也解释了「<code>dispatch_sync</code> 到主队列会死锁」：主队列的 owner 是主线程，主线程在等自己。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">(lldb) br set -n _dispatch_queue_invoke
+(lldb) br set -n _dispatch_continuation_init
+# 观察 dc_flags：0x2 是 ASYNC 位，0x10 是 BARRIER 位（不同版本略有差异，以头文件为准）
+(lldb) expr ((dispatch_continuation_t)$arg1)-&gt;dc_flags
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>队列不是线程：1000 个串行队列不会创建 1000 个线程，执行者始终是 root queue 的线程池（宽度约等于核数 + 少量）。</li>
+<li><code>dispatch_async</code> 的 block 会被 <code>Block_copy</code> 到堆；捕获 <code>self</code> 会延长生命周期，弱引用要在 block 内 <code>strongify</code>。</li>
+<li>线程池宽度有限，<code>dispatch_sync</code> 里再做 <code>dispatch_sync</code> 到另一个被占满的队列，可能饿死（线程爆炸反而更慢）。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>dispatch_async</code> 是把 block 包成 continuation 挂到队列的无锁链表尾，再唤醒一个 worker；worker 在 <code>_dispatch_queue_invoke</code> 里 pop 出来执行。队列只是数据结构，<code>dq_width = 1</code> 限制串行，真正的线程来自 root queue 的线程池。<code>dispatch_sync</code> 有空闲快路径，可以当前线程直接执行。」</p>
+</blockquote>
+<h4 id="a-q03--cfrunloopsourcesignal-与-cfrunloopwakeup-的分工">A-Q03 · <code>CFRunLoopSourceSignal</code> 与 <code>CFRunLoopWakeUp</code> 的分工</h4>
+<p><strong>源码位置</strong>：CF 的 <code>CFRunLoop.c</code>（<code>CFRunLoopSourceSignal</code>、<code>CFRunLoopWakeUp</code>、<code>__CFRunLoopDoSources0</code>）</p>
+<pre><code class="language-c">void CFRunLoopSourceSignal(CFRunLoopSourceRef rls) {
+    __CFRunLoopSourceSignal(rls);      // ① 只置 rls-&gt;_signaled = true（在锁内）
+}                                       // 不唤醒、不排队
+
+void CFRunLoopWakeUp(CFRunLoopRef rl) {
+    __CFSendTrivialMachMessage(rl-&gt;_wakeUpPort, 0, MACH_SEND_TIMEOUT, 0);  // ② 发空消息
+}
+</code></pre>
+<p><strong>为什么必须两个都调</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>只做</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>只 signal</td>
+<td>source 标记为待处理，但 RunLoop 还在 <code>mach_<wbr>msg</code> 里睡着，没人处理</td>
+</tr>
+<tr>
+<td>只 wakeup</td>
+<td><code>mach_<wbr>msg</code> 返回，<code>Do<wbr>Sources0</code> 检查 <code>_<wbr>signaled</code> 为假，什么也不做，白醒一次</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Source1 为什么不用 wakeup</strong>：Source1 本身就是 Mach port，消息到达内核直接让 <code>mach_msg</code> 返回，<code>_portSet</code> 里已包含它。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-objc">// 子线程的 RunLoop 没跑 → 永远不执行
+[self performSelector:@selector(doWork) onThread:thread withObject:nil waitUntilDone:NO];
+// 修复：确保 thread 的 RunLoop 已 run，且必要时 CFRunLoopWakeUp(CFRunLoopGetCurrent())
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>CFRunLoopSourceSignal</code> 对已销毁的 source 调用是未定义行为（source 必须先 <code>CFRunLoopRemoveSource</code> 再释放）。</li>
+<li>自定义 Source0 的 <code>perform</code> 回调里不能假设只被调一次（可能合并多次 signal）。</li>
+<li><code>CFRunLoopWakeUp</code> 在 RunLoop 已退出后调用是安全的空操作。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「signal 只是把 source 标记成待处理，wakeup 是往 <code>_wakeUpPort</code> 发一条空 Mach 消息把 <code>mach_msg</code> 叫醒。两个动作分工明确：只 signal 没人处理，只 wakeup 白醒一次。Source1 自己就是端口，消息到达内核直接唤醒，不需要额外 wakeup。」</p>
+</blockquote>
+<h4 id="a-q04--dispatch_group-的-dg_bits-与唤醒">A-Q04 · <code>dispatch_group</code> 的 <code>dg_bits</code> 与唤醒</h4>
+<p><strong>源码位置</strong>：libdispatch 的 <code>src/semaphore.c</code>（group 实现）、<code>src/queue.c</code>（<code>_dispatch_group_wake</code>）</p>
+<pre><code class="language-c">struct dispatch_group_s {
+    dispatch_unfair_lock_s dg_lock;
+    uint64_t dg_state;        // 低 24 位 = 未完成计数，高位 = 等待者/唤醒标志
+    dispatch_queue_t dg_root; // notify 的目标队列
+    ...
+};
+</code></pre>
+<p>计数的三个动作：</p>
+<pre><code class="language-c">dispatch_group_enter(g):  os_atomic_add(&amp;g-&gt;dg_state, 1)         // 计数 +1
+dispatch_group_leave(g):  os_atomic_sub(&amp;g-&gt;dg_state, 1)         // 计数 -1
+                          if (归零) _dispatch_group_wake(g)      // 唤醒所有等待者
+dispatch_group_notify(g, q, block):
+                          if (计数为 0) 直接 async(block)
+                          else 挂到 group 的链表，等 leave 归零时批量提交
+</code></pre>
+<p><strong><code>notify</code> 不会被"丢"的原因</strong>：<code>enter</code>/<code>leave</code> 改的是同一个原子量（老版本叫 <code>dg_bits</code>，新版本拆成 <code>dg_state</code>），<code>leave</code> 递减到 0 的那一次负责 <code>_dispatch_group_wake</code>，把链表里的所有 notify block 一次性 <code>dispatch_async</code> 到各自目标队列。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-objc">dispatch_group_t g = dispatch_group_create();
+for (int i = 0; i &lt; 3; i++) {
+    dispatch_group_enter(g);
+    dispatch_async(queue, ^{ /* ... */ dispatch_group_leave(g); });
+}
+dispatch_group_notify(g, dispatch_get_main_queue(), ^{ NSLog(@&quot;all done&quot;); });
+// 故意多调一次 leave → 计数为负，notify 可能提前触发或崩溃
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>enter</code>/<code>leave</code> 必须严格配对；多 <code>leave</code> 会让计数变成负数（无符号回绕），行为未定义。</li>
+<li><code>dispatch_group_wait</code> 会阻塞当前线程，主线程调用直接卡 UI；用 <code>notify</code> 代替。</li>
+<li>group 不持有 block 里的对象，block 里的 <code>self</code> 循环引用要自己断。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「group 用一个 64 位原子量记『未完成计数 + 等待者标志』，<code>enter</code> 加一、<code>leave</code> 减一，减到 0 时 <code>_dispatch_group_wake</code> 把挂着的 notify block 批量提交。所以 enter/leave 不配对就会永远不触发，多 leave 会让计数回绕。」</p>
+</blockquote>
+<h4 id="a-q05--dispatch_semaphore-的-__ulock_wait-与死锁边界">A-Q05 · <code>dispatch_semaphore</code> 的 <code>__ulock_wait</code> 与死锁边界</h4>
+<p><strong>源码位置</strong>：libdispatch 的 <code>src/semaphore.c</code>（<code>dispatch_semaphore_wait/signal</code>）、<code>os/ulock</code> 的 <code>__ulock_wait/__ulock_wake</code></p>
+<pre><code class="language-c">struct dispatch_semaphore_s {
+    dispatch_atomic_t dsema_value;   // 当前值
+    dispatch_atomic_t dsema_orig;    // 初值（调试用）
+    ...
+};
+
+long dispatch_semaphore_signal(sem) {
+    if (os_atomic_inc_orig(&amp;sem-&gt;dsema_value, release) &gt; 0) return 0;  // 没有等待者，直接返回
+    return _dispatch_sema4_signal(&amp;sem-&gt;dsema_orig, 1);                 // 有等待者 → __ulock_wake
+}
+
+long dispatch_semaphore_wait(sem, timeout) {
+    if (os_atomic_dec_orig(&amp;sem-&gt;dsema_value, acquire) &gt;= 0) return 0;  // 值 &gt; 0，直接拿到
+    return _dispatch_sema4_wait(&amp;sem-&gt;dsema_orig, timeout);             // 否则 __ulock_wait 睡眠
+}
+</code></pre>
+<p><code>__ulock_wait</code> 是 Darwin 的"用户态锁"系统调用（<code>UL_COMPARE_AND_WAIT</code>），比 <code>pthread_cond</code> 少一次 futex 语义的封装，但<strong>仍然是系统调用</strong>，无竞争时走原子指令快路径。</p>
+<p><strong>死锁的三种形态</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>形态</th>
+<th>机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主线程 wait 一个只有主线程能 signal 的信号</td>
+<td>主线程睡死，没人 signal</td>
+</tr>
+<tr>
+<td>串行队列里 wait，signal 在同一个队列的后续任务</td>
+<td>队列被当前任务占住，后续任务永远不跑</td>
+</tr>
+<tr>
+<td>协作线程池里大量 wait</td>
+<td>池宽≈核数，阻塞几个就没人推进其他任务</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">(lldb) br set -n _dispatch_sema4_wait
+(lldb) bt          # 看是哪个队列/线程在等
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>dispatch_semaphore_signal</code> 的返回值是"被唤醒的等待者数量"，不是错误码。</li>
+<li>超时返回非 0（<code>dispatch_time</code> 相关的错误码），业务代码必须检查，否则会误以为拿到了资源。</li>
+<li>信号量不能替代锁做"互斥"（没有 owner 概念，无法做优先级继承）。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「信号量就是一个原子计数：<code>signal</code> 先自增，若发现原来 ≤0 说明有等待者，就 <code>__ulock_wake</code>；<code>wait</code> 先自减，若结果 ≥0 说明拿到了，否则 <code>__ulock_wait</code> 睡眠。它在无竞争时只有原子指令，但阻塞会占住线程，所以在主线程或协作线程池里用要非常小心。」</p>
+</blockquote>
+<h4 id="a-q06--dispatch_barrier-的独占窗口">A-Q06 · <code>dispatch_barrier</code> 的独占窗口</h4>
+<p><strong>源码位置</strong>：libdispatch 的 <code>src/queue.c</code>（<code>_dispatch_lane_barrier_sync_invoke_and_complete</code>、<code>dx_barrier</code>）</p>
+<pre><code class="language-c">dispatch_barrier_async(q, block):
+  ① continuation 打上 DISPATCH_OBJ_BARRIER_BIT
+  ② enqueue 到同一个链表（barrier 任务与普通任务同链）
+  ③ worker drain 到 barrier 时：
+       等 dq_running == 0        // 已经开始的读任务全部完成
+       独占执行 barrier          // dq_state 标记为 barrier 独占
+       完成后放行后续任务
+</code></pre>
+<p><strong>关键点</strong>：barrier 的"独占"是<strong>队列级别</strong>的，不是线程级别。它保证的是「barrier 之前提交的并发任务全部完成，且 barrier 完成前不开始新任务」。</p>
+<p><strong>为什么全局队列上无效</strong>：全局队列是系统共享的，多个 App/框架的队列都 target 到它，系统不允许任何一方独占；<code>dispatch_barrier_async</code> 到全局队列会<strong>退化成普通 async</strong>。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-objc">dispatch_queue_t q = dispatch_queue_create(&quot;rw&quot;, DISPATCH_QUEUE_CONCURRENT);
+for (int i = 0; i &lt; 5; i++) dispatch_async(q, ^{ printf(&quot;R%d\n&quot;, i); });
+dispatch_barrier_async(q, ^{ printf(&quot;W\n&quot;); });
+dispatch_async(q, ^{ printf(&quot;R5\n&quot;); });
+// 输出必然：5 个 R 任意顺序 → W → R5
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>并发队列上"读"任务如果内部再 <code>dispatch_sync</code> 到别的队列，barrier 等待 <code>dq_running == 0</code> 会被拖长。</li>
+<li>barrier 只对<strong>自己创建的并发队列</strong>有效；串行队列上 barrier 等价于普通任务。</li>
+<li><code>dispatch_barrier_sync</code> 在主队列上调用要小心（等价于 sync 到主队列，可能死锁）。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「barrier 是给 continuation 打标记，drain 到它时先等 <code>dq_running</code> 归零（已开始的读全部完成），再独占执行，然后放行后续。独占是队列级的，所以只对自己 <code>dispatch_queue_create(..., CONCURRENT)</code> 创建的队列有效，全局队列上会退化成普通 async。」</p>
+</blockquote></div></details>
+<details class="q" id="a2-block-与转发q07q12"><summary><span class="qt">A.2 Block 与转发（Q07~Q12）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q07--block_layout-与-_block_copy-的搬运过程">A-Q07 · <code>Block_layout</code> 与 <code>_Block_copy</code> 的搬运过程</h4>
+<p><strong>源码位置</strong>：libclosure 的 <code>src/Block.h</code>（<code>struct Block_layout</code>、<code>struct Block_descriptor_1/2/3</code>）、<code>src/runtime.c</code>（<code>_Block_copy</code>、<code>_Block_object_assign</code>）</p>
+<pre><code class="language-c">struct Block_layout {
+    void *isa;              // _NSConcreteStackBlock / _NSConcreteMallocBlock / _NSConcreteGlobalBlock
+    volatile int32_t flags; // BLOCK_HAS_COPY_DISPOSE / HAS_CTOR / IS_GLOBAL / HAS_STRET / HAS_SIGNATURE
+    int32_t reserved;
+    BlockInvokeFunction invoke;   // 函数指针
+    struct Block_descriptor_1 *descriptor;
+    /* 捕获变量跟在后面 */
+};
+
+struct Block_descriptor_1 { uintptr_t reserved; uintptr_t size; };
+struct Block_descriptor_2 { BlockCopyFunction copy; BlockDisposeFunction dispose; };  // flags &amp; HAS_COPY_DISPOSE
+struct Block_descriptor_3 { const char *signature; const char *layout; };             // flags &amp; HAS_SIGNATURE
+</code></pre>
+<p><code>descriptor_2/3</code> <strong>不一定存在</strong>，要按 <code>flags</code> 往后算偏移才能拿到——这是"读 block 结构容易错"的第一个坑。</p>
+<p><strong><code>_Block_copy</code> 的三种输入</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>输入</th>
+<th>行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全局 block（<code>BLOCK_<wbr>IS_<wbr>GLOBAL</code>）</td>
+<td>直接返回，不复制</td>
+</tr>
+<tr>
+<td>堆 block（已有 <code>BLOCK_<wbr>NEEDS_<wbr>FREE</code>）</td>
+<td>引用计数 +1（<code>latching_<wbr>incr_<wbr>int</code>）</td>
+</tr>
+<tr>
+<td>栈 block</td>
+<td><code>malloc(size)</code> + <code>memmove</code> + 把 <code>BLOCK_<wbr>NEEDS_<wbr>FREE</code> 位上 + 引用计数置 1 + 调 <code>descriptor-<wbr>&gt;copy</code> 逐个搬运捕获变量</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong><code>__block</code> 变量的两次搬运</strong>：</p>
+<pre><code class="language-c">struct __block_byref_x {
+    void *__isa;
+    __block_byref_x *__forwarding;   // ① 栈上指向自己，堆上指向堆副本
+    int32_t __flags;
+    int32_t __size;
+    /* 变量本体 */
+};
+</code></pre>
+<p>copy 时新建堆副本，把<strong>栈副本的 <code>__forwarding</code> 改成指向堆副本</strong>，堆副本的 <code>__forwarding</code> 指向自己。之后 <code>x-&gt;__forwarding-&gt;x</code> 无论从栈还是堆访问，都落到同一份数据——这就是"block 里能改外部变量"的机制。</p>
+<p><strong><code>_Block_object_assign</code> 的 flags</strong>：<code>BLOCK_FIELD_IS_OBJECT(3)</code> 保留对象、<code>BLOCK_FIELD_IS_BLOCK(7)</code> 对 block 再 <code>_Block_copy</code>、<code>BLOCK_FIELD_IS_BYREF(8)</code> 搬运 <code>__block</code> 结构；三者可或上 <code>BLOCK_BYREF_CALLER(1&lt;&lt;7)</code> 表示"在 byref 内部"。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">(lldb) expr -l objc++ -- (void*)someBlock          # 看 isa
+# _NSConcreteStackBlock → copy 后变 _NSConcreteMallocBlock
+(lldb) expr -l objc++ -- ((struct Block_layout*)someBlock)-&gt;flags
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>栈 block 在函数返回后<strong>立即失效</strong>，<code>dispatch_async</code> 内部会 copy，但自己保存到 <code>void *</code> 里不会。</li>
+<li><code>__block</code> 对象在 MRC 下不 retain（<code>BLOCK_BYREF_CALLER</code> 分支），ARC 下才按 strong 处理。</li>
+<li><code>BLOCK_HAS_STRET</code> 决定返回值是否走结构体返回约定（x8），签名不匹配会拿到垃圾。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「Block 是 <code>isa + flags + invoke + descriptor + 捕获变量</code>，descriptor 的 copy/dispose 和 signature 是可选段，按 flags 偏移取。<code>_Block_copy</code> 对栈 block 做 malloc + memmove，置 <code>BLOCK_NEEDS_FREE</code>，再调 descriptor 的 copy 搬运捕获变量；<code>__block</code> 变量被包成 byref，<code>forwarding</code> 指针在 copy 后从指向栈改成指向堆，所以两边访问同一份数据。」</p>
+</blockquote>
+<h4 id="a-q08--消息转发的四步与-__cf_forwarding_prep_0">A-Q08 · 消息转发的四步与 <code>__CF_forwarding_prep_0</code></h4>
+<p><strong>源码位置</strong>：<code>objc4/runtime/objc-msg-arm64.s</code>（<code>__objc_msgForward_impcache</code>）、CF 的 <code>CFRuntime.c</code>（<code>__CF_forwarding_prep_0/1/2</code>）、Foundation 的 <code>NSForwarding.m</code>（<code>___forwarding___</code>）</p>
+<pre><code>objc_msgSend 未命中
+  → __objc_msgForward_impcache（汇编标记）
+      → _objc_msgForward（桩，经 objc_forward_handler 跳到 CF）
+          → __CF_forwarding_prep_0/1/2（按&quot;返回值/参数是否浮点&quot;分版本）
+              → ___forwarding___(cf, Sel, args...)
+                   ① forwardingTargetForSelector:   → 快速转发
+                   ② methodSignatureForSelector:    → 拿类型编码
+                   ③ +[NSInvocation invocationWithMethodSignature:]
+                   ④ forwardInvocation:             → 完整转发
+                  ⑤ 都不行 → doesNotRecognizeSelector: → 崩溃
+</code></pre>
+<p><strong><code>__CF_forwarding_prep_0/1/2</code> 为什么要分版本</strong>：OC 方法调用的返回值/参数可能是浮点（<code>d0~d7</code>）或结构体，转发桩必须用<strong>完全相同的 ABI</strong> 接收参数再组 <code>NSInvocation</code>。所以有 <code>_prep_0</code>（无浮点返回）、<code>_prep_1</code>（浮点返回）、<code>_prep_2</code>（结构体返回）等变体。</p>
+<p><strong>性能量级</strong>：命中缓存 ~几 ns，慢路径查找 ~百 ns，完整转发 ~μs 级（建 invocation + 编组参数 + 两次消息发送）。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-objc">@interface Foo : NSObject @end
+@implementation Foo
++ (BOOL)resolveInstanceMethod:(SEL)sel { NSLog(@&quot;1 resolve %@&quot;, NSStringFromSelector(sel)); return NO; }
+- (id)forwardingTargetForSelector:(SEL)sel { NSLog(@&quot;2 fast %@&quot;, NSStringFromSelector(sel)); return nil; }
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)sel { NSLog(@&quot;3 sig&quot;); return [NSMethodSignature signatureWithObjCTypes:&quot;v@:&quot;]; }
+- (void)forwardInvocation:(NSInvocation *)inv { NSLog(@&quot;4 full&quot;); }
+@end
+[(id)[Foo new] performSelector:@selector(foo)];   // 依次打印 1 2 3 4
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>forwardingTargetForSelector:</code> 返回 <code>self</code> 会被跳过（防无限递归），直接进完整转发。</li>
+<li><code>methodSignatureForSelector:</code> 返回 nil → 直接 <code>doesNotRecognizeSelector:</code>，不会有第 4 步。</li>
+<li><code>NSInvocation</code> 默认不 retain 参数，跨 runloop 保存要 <code>retainArguments</code>，否则对象参数变野指针。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「未命中先走 <code>_objc_msgForward</code> 桩，经 <code>objc_forward_handler</code> 到 CF 的 <code>__CF_forwarding_prep_0/1/2</code>（按 ABI 分版本），再进 <code>___forwarding___</code> 四步：快速转发、取方法签名、建 <code>NSInvocation</code>、<code>forwardInvocation:</code>；签名拿不到就直接 <code>doesNotRecognizeSelector:</code>。」</p>
+</blockquote>
+<h4 id="a-q09--nsproxy-作为根类省掉了什么">A-Q09 · <code>NSProxy</code> 作为根类省掉了什么</h4>
+<p><strong>源码位置</strong>：<code>objc4/runtime/NSObject.mm</code> 与 Foundation 的 <code>NSProxy.m</code></p>
+<pre><code class="language-objc">@interface NSProxy &lt;NSObject&gt; {
+    Class isa;
+}
++ (id)alloc;
++ (id)allocWithZone:(NSZone *)zone;
++ (Class)class;
+- (void)forwardInvocation:(NSInvocation *)invocation;
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)sel;
+- (void)dealloc;
+@end
+</code></pre>
+<p><strong>与 <code>NSObject</code> 的差异</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th><code>NSObject</code></th>
+<th><code>NSProxy</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>方法表</td>
+<td>完整（<code>init</code>/<code>description</code>/<code>is<wbr>Equal:</code>…）</td>
+<td>只有 <code>NSObject</code> 协议必需项</td>
+</tr>
+<tr>
+<td>内存布局</td>
+<td><code>isa</code> + 无（继承者加字段）</td>
+<td>只有 <code>isa</code></td>
+</tr>
+<tr>
+<td><code>-<wbr>class</code></td>
+<td>返回 <code>object_<wbr>get<wbr>Class(self)</code></td>
+<td>通常需自己实现（转发到 target）</td>
+</tr>
+<tr>
+<td><code>responds<wbr>To<wbr>Selector:</code></td>
+<td>走完整查找</td>
+<td>默认走 <code>NSObject</code> 协议实现，多播时要重写</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>多播代理的典型实现</strong>：</p>
+<pre><code class="language-objc">- (NSMethodSignature *)methodSignatureForSelector:(SEL)sel {
+    for (id t in _targets) {
+        NSMethodSignature *sig = [t methodSignatureForSelector:sel];
+        if (sig) return sig;               // 取第一个能响应的签名
+    }
+    return [super methodSignatureForSelector:sel];
+}
+- (void)forwardInvocation:(NSInvocation *)inv {
+    for (id t in _targets) {
+        if ([t respondsToSelector:inv.selector]) [inv invokeWithTarget:t];
+    }
+}
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>NSProxy</code> 没有 <code>-init</code>，子类要自己定义；<code>+alloc</code> 也被重写过（不返回 <code>NSObject</code> 的实例）。</li>
+<li><code>conformsToProtocol:</code> 默认返回 NO，走协议类型检查时要重写。</li>
+<li>多播时同一个 <code>NSInvocation</code> 被多次 <code>invokeWithTarget:</code>，返回值只保留最后一次，<code>retainArguments</code> 要提前调。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>NSProxy</code> 是另一个根类，只实现 <code>NSObject</code> 协议必需的方法和转发两条，没有 <code>NSObject</code> 那一堆方法表，所以更轻。多播代理就是 <code>methodSignatureForSelector:</code> 遍历 target 找签名、<code>forwardInvocation:</code> 遍历 target 逐个 <code>invokeWithTarget:</code>，比继承 <code>NSObject</code> 少一层方法查找开销。」</p>
+</blockquote>
+<h4 id="a-q10--nsmethodsignature-的-_framelength-与参数偏移">A-Q10 · <code>NSMethodSignature</code> 的 <code>_frameLength</code> 与参数偏移</h4>
+<p><strong>源码位置</strong>：Foundation 的 <code>NSMethodSignature.m</code>（<code>+signatureWithObjCTypes:</code>、<code>-getArgumentTypeAtIndex:</code>、<code>_frameLength</code>）、<code>objc4/runtime/objc-typeencoding.mm</code></p>
+<pre><code class="language-objc">NSMethodSignature *sig = [NSMethodSignature signatureWithObjCTypes:&quot;v@:@&quot;];
+sig.numberOfArguments;      // 4：self、_cmd、一个对象参数（返回值不算）
+sig.methodReturnType;       // &quot;v&quot;
+[sig getArgumentTypeAtIndex:2];  // &quot;@&quot;
+sig.frameLength;            // 所有参数按对齐规则排布后的总长
+</code></pre>
+<p><strong>类型编码速查</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>编码</th>
+<th>类型</th>
+<th>编码</th>
+<th>类型</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>v</code></td>
+<td>void</td>
+<td><code>@</code></td>
+<td>对象</td>
+</tr>
+<tr>
+<td><code>:</code></td>
+<td>SEL</td>
+<td><code>#</code></td>
+<td>Class</td>
+</tr>
+<tr>
+<td><code>c/<wbr>i/<wbr>s/<wbr>l/<wbr>q</code></td>
+<td>有符号整数</td>
+<td><code>C/<wbr>I/<wbr>S/<wbr>L/<wbr>Q</code></td>
+<td>无符号整数</td>
+</tr>
+<tr>
+<td><code>f/<wbr>d</code></td>
+<td>float/double</td>
+<td><code>B</code></td>
+<td>BOOL</td>
+</tr>
+<tr>
+<td><code>*</code></td>
+<td>char*</td>
+<td><code>^T</code></td>
+<td>指针</td>
+</tr>
+<tr>
+<td><code>{name=.<wbr>.<wbr>.<wbr>}</code></td>
+<td>结构体</td>
+<td><code>(name=.<wbr>.<wbr>.<wbr>)</code></td>
+<td>联合体</td>
+</tr>
+<tr>
+<td><code>[n<wbr>T]</code></td>
+<td>数组</td>
+<td><code>@?</code></td>
+<td>block</td>
+</tr>
+<tr>
+<td><code>b</code></td>
+<td>位域</td>
+<td><code>?</code></td>
+<td>未知/函数指针</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>NSGetSizeAndAlignment(types, &amp;size, &amp;align)</code> 是解析的核心：它按编码推进指针，返回该类型的 size/align，<code>_frameLength</code> 就是把每个参数的 <code>align(size)</code> 累加。</p>
+<p><strong><code>NSInvocation</code> 的读写</strong>：</p>
+<pre><code class="language-objc">[inv setArgument:&amp;obj atIndex:2];     // 按 offset 写进 _frame
+[inv getArgument:&amp;out atIndex:2];     // 按 offset 读
+[inv getReturnValue:&amp;ret];            // 返回值单独一块空间（_retframe）
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>编码写错（比如把 <code>d</code> 写成 <code>f</code>）→ 偏移算错，取到垃圾值或崩在浮点寄存器。</li>
+<li>方法签名里 <code>@?</code>（block）参数的 size 是 8，但调用约定可能不一致，跨 ABI 转发要小心。</li>
+<li><code>frameLength</code> 不含返回值空间，返回大结构体时 <code>NSInvocation</code> 会另开 <code>_retframe</code>。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>NSMethodSignature</code> 就是类型编码串的解析结果，<code>+signatureWithObjCTypes:</code> 用 <code>NSGetSizeAndAlignment</code> 逐个算 size/align，累加出 <code>frameLength</code>；<code>NSInvocation</code> 按这些 offset 在 <code>_frame</code> 里读写参数，返回值单独一块。编码写错，偏移就错，取到的是垃圾。」</p>
+</blockquote>
+<h4 id="a-q11--_objc_msgforward-桩的三种入口">A-Q11 · <code>_objc_msgForward</code> 桩的三种入口</h4>
+<p><strong>源码位置</strong>：<code>objc4/runtime/objc-msg-arm64.s</code>（<code>__objc_msgForward_impcache</code>、<code>_objc_msgForward</code>）、<code>objc4/runtime/objc-runtime-new.mm</code>（<code>_objc_forward_handler</code>）</p>
+<pre><code class="language-asm">STATIC_ENTRY __objc_msgForward_impcache
+    b   __objc_msgForward          // 直接跳到对外符号
+END_ENTRY __objc_msgForward_impcache
+
+ENTRY __objc_msgForward
+    adrp    x9, _objc_forward_handler@PAGE
+    ldr p9, [x9, _objc_forward_handler@PAGEOFF]
+    br  p9                          // 跳到当前注册的 handler
+END_ENTRY __objc_msgForward
+</code></pre>
+<p><code>_objc_forward_handler</code> 默认是 <code>_objc_defaultForwardHandler</code>（直接崩），CF/Foundation 初始化时把它替换成 <code>__CF_forwarding_prep_0</code> 等入口。</p>
+<p><strong>三种入口的分工</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>入口</th>
+<th>场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>_<wbr>_<wbr>CF_<wbr>forwarding_<wbr>prep_<wbr>0</code></td>
+<td>无浮点返回、无结构体返回</td>
+</tr>
+<tr>
+<td><code>_<wbr>_<wbr>CF_<wbr>forwarding_<wbr>prep_<wbr>1</code></td>
+<td>浮点返回（走 d0）</td>
+</tr>
+<tr>
+<td><code>_<wbr>_<wbr>CF_<wbr>forwarding_<wbr>prep_<wbr>2</code></td>
+<td>结构体返回（走 x8 间接）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>为什么慢</strong>：一次完整转发要 ① 组 <code>NSInvocation</code>（malloc + 拷贝参数）② 两次 <code>objc_msgSend</code>（<code>methodSignatureForSelector:</code>、<code>forwardInvocation:</code>）③ 若走 <code>invokeWithTarget:</code> 再编组一次。JS 桥、RPC、动态代理的调用密集时，这条路径会成为热点。</p>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>_objc_forward_handler</code> 被替换后，<code>__objc_msgForward_impcache</code> 的所有使用者共享同一个 handler（进程级全局）。</li>
+<li>直接调用 <code>_objc_msgForward</code> 而不改 handler，等于调用默认处理器（崩溃）。</li>
+<li>转发的 <code>SEL</code> 在 <code>NSInvocation</code> 里保留，但参数对象不 retain（除非 <code>retainArguments</code>）。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>__objc_msgForward_impcache</code> 只是个标记，跳到 <code>_objc_msgForward</code> 桩，桩再经 <code>_objc_forward_handler</code> 跳到 CF 的 <code>__CF_forwarding_prep_0/1/2</code>——按返回类型分三个 ABI 入口。这条路径要建 <code>NSInvocation</code>、拷贝参数、再发两次消息，所以比正常调用慢几十倍。」</p>
+</blockquote>
+<h4 id="a-q12--forwardingtargetforselector-的判定细节">A-Q12 · <code>forwardingTargetForSelector:</code> 的判定细节</h4>
+<p><strong>源码位置</strong>：Foundation 的 <code>NSForwarding.m</code>（<code>___forwarding___</code> 中的快速转发分支）</p>
+<pre><code class="language-c">// 伪码，对应 ___forwarding___ 的快速转发段
+id target = [receiver forwardingTargetForSelector:sel];
+if (target &amp;&amp; target != receiver &amp;&amp; [target respondsToSelector:sel]) {
+    return objc_msgSend(target, sel, ...);   // 用原始参数重发，不改一个字节
+}
+// 否则继续完整转发
+</code></pre>
+<p>三个判定条件缺一不可：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>条件</th>
+<th>缺了会怎样</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>非 nil</td>
+<td>返回 nil 表示"我不处理"，继续完整转发</td>
+</tr>
+<tr>
+<td>非 self</td>
+<td>返回 self 会无限递归，runtime 直接跳过</td>
+</tr>
+<tr>
+<td><code>responds<wbr>To<wbr>Selector:</code> 为真</td>
+<td>目标也不响应就没有意义，继续完整转发</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>代价</strong>：<code>respondsToSelector:</code> 本身是一次完整查找（含父类、分类、动态解析），比直接 <code>objc_msgSend</code> 贵；热路径上"每次都转发"不如缓存 target。</p>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>快速转发<strong>不能改参数</strong>，也不能吞掉返回值；要改参数必须走 <code>forwardInvocation:</code> 的 <code>NSInvocation</code>。</li>
+<li><code>respondsToSelector:</code> 返回 YES 但实现是转发来的（目标自己也不响应），仍会在目标上崩。</li>
+<li>返回值语义：快速转发是原样透传，浮点/结构体返回由 <code>__CF_forwarding_prep_*</code> 的 ABI 决定。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「快速转发就三条件：target 非 nil、不是 self、能响应 selector；满足就直接用原始参数 <code>objc_msgSend</code> 到新目标。它是『换接收者』而不是『改消息』，所以不能改参数、不能吞返回值，要这些能力必须走完整转发的 <code>NSInvocation</code>。」</p>
+</blockquote></div></details>
+<details class="q" id="a3-集合与文本q13q18"><summary><span class="qt">A.3 集合与文本（Q13~Q18）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q13--tagged-pointer-的完整位布局与混淆">A-Q13 · Tagged Pointer 的完整位布局与混淆</h4>
+<p><strong>源码位置</strong>：<code>objc4/runtime/objc-object.h</code>（<code>objc_isTaggedPointer</code>、<code>_objc_getTaggedPointerTag</code>）、<code>objc-runtime-new.mm</code>（tag 表与混淆变量）</p>
+<pre><code class="language-cpp">static inline bool objc_isTaggedPointer(const void *ptr) {
+    return ((uintptr_t)ptr &amp; OBJC_TAG_MASK) == OBJC_TAG_MASK;   // OBJC_TAG_MASK = 1UL &lt;&lt; 63
+}
+
+static inline objc_tag_index_t _objc_getTaggedPointerTag(const void *ptr) {
+    uintptr_t basicTag = ((uintptr_t)ptr &gt;&gt; OBJC_TAG_SHIFT) &amp; OBJC_TAG_MASK_3;  // bit60~62
+    if (basicTag == OBJC_TAG_EXTENDED) {                                       // tag == 7
+        return ((uintptr_t)ptr &gt;&gt; OBJC_TAG_EXT_SHIFT) &amp; OBJC_TAG_EXT_MASK;     // bit52~59
+    }
+    return (objc_tag_index_t)basicTag;
+}
+</code></pre>
+<p><strong>payload 的三种编码</strong>（以 <code>NSNumber</code> 为例）：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>编码方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>小整数</td>
+<td>payload 直接存值（有符号扩展）</td>
+</tr>
+<tr>
+<td>部分浮点</td>
+<td>用 60 位自定义格式（不是 IEEE 754）</td>
+</tr>
+<tr>
+<td>超出范围</td>
+<td>落到 <code>_<wbr>_<wbr>NSCFNumber</code> 堆对象</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>iOS 14 的混淆</strong>：<code>objc_debug_taggedpointer_obfuscator</code> 是进程启动时生成的随机数，指针在"对外表示"与"内部表示"之间 XOR 一次。所以：</p>
+<pre><code class="language-objc">uintptr_t raw = (uintptr_t)(__bridge void *)@1;   // 对外值，已混淆
+// 不能直接 raw &gt;&gt; 3 拿数值，必须走 [@1 intValue]
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">(lldb) expr -l objc++ -- (uintptr_t)(__bridge void*)@&quot;abc&quot;      # 最高位 1
+(lldb) expr -l objc++ -- (uintptr_t)(__bridge void*)@(1)        # 最高位 1
+(lldb) expr -l objc++ -- (uintptr_t)(__bridge void*)@(1ULL&lt;&lt;40) # 可能已是 __NSCFNumber
+(lldb) expr -l objc++ -- (const char *)object_getClassName(@1)
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>tagged pointer <strong>不能</strong> <code>weak</code>（没有 SideTable 条目）、<strong>不能</strong>加关联对象（没有稳定堆地址）。</li>
+<li><code>object_getClass</code> 对 tagged 走 <code>objc_getTaggedPointerClass</code>，返回的是 tag 对应的类，不是"真实 isa"。</li>
+<li>混淆后 <code>pointer</code> 的数值不能用于哈希/持久化，跨进程也不稳定。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「bit63 为 1 是 tagged，bit60~62 是基础 tag，等于 7 时再用 bit52~59 当扩展 tag，剩下是 payload。iOS 14 起还和 <code>objc_debug_taggedpointer_obfuscator</code> 异或，所以不能直接读位算数值。它是"把值编进指针"，所以没有堆对象、retain/release 空操作，但也不能 weak、不能关联对象。」</p>
+</blockquote>
+<h4 id="a-q14--四种字符串实现的判定与切换">A-Q14 · 四种字符串实现的判定与切换</h4>
+<p><strong>源码位置</strong>：CF 的 <code>CFString.c</code>（<code>__NSCFString</code>、<code>__NSCFConstantString</code>）、Foundation 的 <code>NSString.m</code>（<code>NSTaggedPointerString</code>、<code>NSPlaceholderString</code>）</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类</th>
+<th>何时产生</th>
+<th>存储</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>_<wbr>_<wbr>NSCFConstant<wbr>String</code></td>
+<td>字面量 <code>@"abc"</code>、编译期常量</td>
+<td><code>_<wbr>_<wbr>DATA,_<wbr>_<wbr>cfstring</code>，进程常驻</td>
+</tr>
+<tr>
+<td><code>NSTagged<wbr>Pointer<wbr>String</code></td>
+<td>短串（≤7 字节 ASCII / ≤3 个 UTF-16）</td>
+<td>值内联在指针里</td>
+</tr>
+<tr>
+<td><code>_<wbr>_<wbr>NSCFString</code></td>
+<td><code>string<wbr>With<wbr>Format:</code>、拼接、长串</td>
+<td>堆上的 CFString（可能内联 8 位/16 位）</td>
+</tr>
+<tr>
+<td><code>NSPlaceholder<wbr>String</code></td>
+<td><code>[NSString alloc]</code> 后未 init</td>
+<td>占位，<code>init</code> 时替换</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判定顺序</strong>（<code>+[NSString stringWithString:]</code> 之类）：</p>
+<pre><code>长度 ≤ tagged 上限 且 全 ASCII（或 ≤3 个 UTF-16） → NSTaggedPointerString
+否则                                            → __NSCFString
+字面量                                           → __NSCFConstantString（编译期已定）
+</code></pre>
+<p><strong>常量串的引用计数</strong>：<code>__NSCFConstantString</code> 的 <code>retain</code>/<code>release</code> 是空操作，<code>retainCount</code> 返回 <code>NSUIntegerMax</code>（<code>CFGetRetainCount</code> 也是极大值）。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">(lldb) expr -l objc++ -- (const char *)object_getClassName(@&quot;abc&quot;)          # __NSCFConstantString
+(lldb) expr -l objc++ -- (const char *)object_getClassName([NSString stringWithFormat:@&quot;abc&quot;])   # NSTaggedPointerString
+(lldb) expr -l objc++ -- (const char *)object_getClassName([NSString stringWithFormat:@&quot;a long string ...&quot;])  # __NSCFString
+(lldb) expr -l objc++ -- (unsigned long)[@&quot;abc&quot; retainCount]                # 极大值
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>[NSString stringWithFormat:@"%@", obj]</code> 的结果类型取决于 <code>obj</code> 的 <code>description</code> 长度，不能假设是哪种实现。</li>
+<li><code>mutableCopy</code> 一定得到 <code>__NSMutableString</code>（<code>__NSCFString</code> 的可变子类），不再是 tagged。</li>
+<li><code>isEqualToString:</code> 比 <code>isEqual:</code> 快（跳过类检查），但两者对不同实现都成立。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「字符串有四种实现：字面量是 <code>__NSCFConstantString</code> 放 <code>__cfstring</code> 段、短串是 <code>NSTaggedPointerString</code> 把字符编进指针、其余是堆上的 <code>__NSCFString</code>、<code>alloc</code> 未 init 时是 placeholder。常量串的 retain/release 是空操作，retainCount 是极大值。」</p>
+</blockquote>
+<h4 id="a-q15--nscache-的淘汰触发点">A-Q15 · <code>NSCache</code> 的淘汰触发点</h4>
+<p><strong>源码位置</strong>：Foundation 的 <code>NSCache.m</code>（<code>__NSCache</code> 私有实现，符号可见）</p>
+<pre><code class="language-objc">@interface NSCache : NSObject
+@property (readonly) NSUInteger totalCostLimit;   // 成本上限
+@property (readonly) NSUInteger countLimit;       // 数量上限
+@property BOOL evictsObjectsWithDiscardedContent; // 是否随可丢弃内容淘汰
+- (void)setObject:(id)obj forKey:(id)key cost:(NSUInteger)g;
+@end
+</code></pre>
+<p>四个触发点：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>触发</th>
+<th>行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>count &gt; count<wbr>Limit</code></td>
+<td>立刻淘汰（不保证淘汰谁）</td>
+</tr>
+<tr>
+<td><code>total<wbr>Cost &gt; total<wbr>Cost<wbr>Limit</code></td>
+<td>按 cost 淘汰直到低于上限</td>
+</tr>
+<tr>
+<td>内存警告（<code>did<wbr>Receive<wbr>Memory<wbr>Warning</code>）</td>
+<td>清空（系统通知内部注册）</td>
+</tr>
+<tr>
+<td>App 进入后台</td>
+<td>可能被系统回收</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>与 <code>NSMutableDictionary</code> 的四个差异</strong>：线程安全、可能随时丢对象、key 不 copy（要求 <code>NSCopying</code> 但内部用强引用）、可设 cost。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-objc">NSCache *c = [NSCache new];
+c.countLimit = 2;
+[c setObject:@1 forKey:@&quot;a&quot;]; [c setObject:@2 forKey:@&quot;b&quot;]; [c setObject:@3 forKey:@&quot;c&quot;];
+NSLog(@&quot;%@&quot;, [c objectForKey:@&quot;a&quot;]);   // 大概率 nil（被淘汰）
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>NSCache</code> 的 key 不 copy，用可变对象做 key 会因 hash 变化而取不到。</li>
+<li>淘汰策略不公开、不保证 LRU，别用它做"有确定生命周期"的缓存。</li>
+<li>内存警告时清空是"全清"，不是按 cost 逐步清。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>NSCache</code> 比字典多了线程安全、自动淘汰和 cost 计数：超过 <code>countLimit</code> 或 <code>totalCostLimit</code> 就淘汰，收到内存警告直接清空。它随时可能丢对象，所以只能存"可以重建"的数据；key 不做 copy，可变对象当 key 会取不到。」</p>
+</blockquote>
+<h4 id="a-q16--nsmaptable-的强弱语义与实现">A-Q16 · <code>NSMapTable</code> 的强弱语义与实现</h4>
+<p><strong>源码位置</strong>：Foundation 的 <code>NSMapTable.m</code>（<code>NSConcreteMapTable</code>）、<code>NSNonRetainedObjectValue</code></p>
+<pre><code class="language-objc">NSMapTable *t = [NSMapTable weakToStrongObjectsMapTable];
+[t setObject:value forKey:key];      // key 释放 → 条目自动移除
+</code></pre>
+<p>四个 option：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>option</th>
+<th>语义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>NSPointer<wbr>Functions<wbr>Strong<wbr>Memory</code></td>
+<td>强引用（默认）</td>
+</tr>
+<tr>
+<td><code>NSPointer<wbr>Functions<wbr>Weak<wbr>Memory</code></td>
+<td>弱引用（key 释放即移除）</td>
+</tr>
+<tr>
+<td><code>NSPointer<wbr>Functions<wbr>Copy<wbr>In</code></td>
+<td>存入时 copy</td>
+</tr>
+<tr>
+<td><code>NSPointer<wbr>Functions<wbr>Object<wbr>Pointer<wbr>Personality</code></td>
+<td>用指针判等/哈希（不调 <code>is<wbr>Equal:</code>）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>弱 key 的实现</strong>：内部把 key 包成 <code>NSNonRetainedObjectValue</code>（一个只存指针的盒子），并在对象 dealloc 时通过 weak 机制清条目——本质还是走 <code>objc_storeWeak</code>，只是包装在盒子层。</p>
+<p><strong>与关联对象的分工</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>需求</th>
+<th>选择</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>给单个对象挂附加数据</td>
+<td>关联对象（自动随对象释放）</td>
+</tr>
+<tr>
+<td>一张"对象 → 数据"的表</td>
+<td><code>NSMap<wbr>Table</code>（可批量遍历/清理）</td>
+</tr>
+<tr>
+<td>需要弱 key 且要遍历</td>
+<td><code>NSMap<wbr>Table</code>（关联对象不能遍历）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>NSMapTable</code> 不是线程安全的，多线程要加锁。</li>
+<li>弱 key 的条目在 key 释放后<strong>可能延迟移除</strong>（下次访问时才清），遍历时可能看到已失效条目。</li>
+<li>遍历中修改会抛异常（与 <code>NSMutableDictionary</code> 一致）。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>NSMapTable</code> 的强弱语义由 keyOptions/valueOptions 控制，<code>weakToStrongObjectsMapTable</code> 就是弱 key 强 value，key 释放后条目自动移除。弱 key 内部包成 <code>NSNonRetainedObjectValue</code> 再走 weak 机制。它比关联对象强在可以遍历、可以批量清，但线程不安全。」</p>
+</blockquote>
+<h4 id="a-q17--nsattributedstring-的-nsrlearray-与-run-合并">A-Q17 · <code>NSAttributedString</code> 的 <code>NSRLEArray</code> 与 run 合并</h4>
+<p><strong>源码位置</strong>：Foundation 的 <code>NSAttributedString.m</code>（<code>NSRLEArray</code>、<code>NSMutableAttributedString</code> 的 <code>replaceCharactersInRange:</code>）</p>
+<pre><code class="language-objc">NSMutableAttributedString *s = [[NSMutableAttributedString alloc] initWithString:@&quot;HelloWorld&quot;];
+[s addAttribute:NSForegroundColorAttributeName value:UIColor.redColor range:NSMakeRange(0, 5)];
+[s addAttribute:NSFontAttributeName value:font range:NSMakeRange(0, 5)];
+// 内部：两个 run（0-4: {color, font}，5-9: 空属性），不是 10 份字典
+</code></pre>
+<p><strong><code>NSRLEArray</code> 的结构</strong>：<code>(range, attributes dict)</code> 的行程编码数组，插入/删除时：</p>
+<ol>
+<li>定位受影响的 run；</li>
+<li>拆分（split）出边界；</li>
+<li>修改中间段的属性字典；</li>
+<li>合并（coalesce）相邻且属性相等的 run。</li>
+</ol>
+<p>所以"逐字符设属性"会让 run 退化成 N 段（每次都是新字典），排版时 <code>CTLine</code> 要建 N 个 <code>CTRun</code>，性能骤降。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-objc">[s enumerateAttributesInRange:NSMakeRange(0, s.length) options:0
+                   usingBlock:^(NSDictionary *attrs, NSRange r, BOOL *stop) {
+    NSLog(@&quot;run %@ -&gt; %@&quot;, NSStringFromRange(r), attrs);
+}];
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>NSAttributedString</code> 默认<strong>不线程安全</strong>（可变版本），跨线程读要加锁或复制。</li>
+<li>属性字典的 value 必须实现 <code>NSCopying</code>（内部会 copy）。</li>
+<li><code>fixAttributesInRange:</code> 会修正段落样式/字体等依赖上下文属性，跨段设置后要调一次。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>NSMutableAttributedString</code> 用 <code>NSRLEArray</code> 做行程编码，存的是『区间 → 属性字典』的 run 数组；设属性时会拆分边界、改中间段、再合并相邻同属性 run。逐字符设属性会让 run 数量爆炸，CoreText 排版时每个 run 建一个 <code>CTRun</code>，所以慢。」</p>
+</blockquote>
+<h4 id="a-q18--nsjsonserialization-的解析限制">A-Q18 · <code>NSJSONSerialization</code> 的解析限制</h4>
+<p><strong>源码位置</strong>：CF 的 <code>CFJSON.c</code>（<code>CFJSONScanner</code> 状态机）、Foundation 的 <code>NSJSONSerialization.m</code></p>
+<pre><code class="language-objc">NSJSONReadingOptions:
+  NSJSONReadingMutableContainers = 1 &lt;&lt; 0,   // 数组/字典可变
+  NSJSONReadingMutableLeaves     = 1 &lt;&lt; 1,   // 字符串可变
+  NSJSONReadingFragmentsAllowed  = 1 &lt;&lt; 2,   // 允许顶层是标量
+  NSJSONReadingAllowFragments    = NSJSONReadingFragmentsAllowed
+</code></pre>
+<p><strong>解析器是一个手写状态机</strong>（<code>CFJSONScanner</code>）：逐字符扫描，遇到 <code>{</code>/<code>[</code> 递归下降，字符串处理 <code>\uXXXX</code> 转义，数字按 <code>strtod</code> 风格解析。没有 DOM 构建的中间层，直接产出 <code>CFDictionary</code>/<code>CFArray</code>。</p>
+<p><strong>四条硬限制</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>限制</th>
+<th>表现</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>顶层必须是数组/字典</td>
+<td>否则报 <code>NSProperty<wbr>List<wbr>Read<wbr>Corrupt<wbr>Error</code>（除非 <code>Fragments<wbr>Allowed</code>）</td>
+</tr>
+<tr>
+<td>不支持注释</td>
+<td><code>/<wbr>/</code>、<code>/<wbr>* */</code> 直接报错</td>
+</tr>
+<tr>
+<td>不支持尾随逗号</td>
+<td><code>[1,2,]</code> 报错</td>
+</tr>
+<tr>
+<td>数字统一转 <code>NSNumber</code></td>
+<td>大整数/高精度小数会丢精度</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-objc">// 大整数精度
+NSData *d = [@&quot;{\&quot;id\&quot;:9223372036854775807}&quot; dataUsingEncoding:NSUTF8StringEncoding];
+id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+NSLog(@&quot;%@&quot;, obj[@&quot;id&quot;]);   // 可能变成 9.223372036854776e+18
+// 需要精确：用 NSDecimalNumber 或自定义解析
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>解析是同步的 CPU 密集操作，大 JSON 放主线程会掉帧；放后台队列。</li>
+<li>内存峰值 ≈ 2~3 倍 JSON 大小（源数据 + 对象图）。</li>
+<li><code>NSJSONReadingMutableLeaves</code> 与 <code>MutableContainers</code> 同时开才会得到全可变的图，只开一个会有"半可变"陷阱。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>NSJSONSerialization</code> 是 CFJSON 里的手写状态机，逐字符扫描直接产出 CF 对象，不建中间 DOM。硬限制是顶层必须容器（除非 FragmentsAllowed）、不支持注释和尾随逗号、数字统一转 NSNumber 会丢精度。大 JSON 要放后台，内存峰值大约是源数据的 2~3 倍。」</p>
+</blockquote></div></details>
+<details class="q" id="a4-ui-与渲染q19q24"><summary><span class="qt">A.4 UI 与渲染（Q19~Q24）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q19--kvo-动态子类到底重写了哪几个方法">A-Q19 · KVO 动态子类到底重写了哪几个方法</h4>
+<p><strong>源码位置</strong>：Foundation 的 <code>NSKeyValueObserving.m</code>（<code>_NSKVONotifyingCreateInfo</code>、<code>NSKVONotifying_</code> 前缀、<code>_NSSetObjectValueAndNotify</code>）</p>
+<p>首次 <code>addObserver:forKeyPath:</code> 时：</p>
+<pre><code class="language-objc">Class original = object_getClass(obj);
+NSString *name = [@&quot;NSKVONotifying_&quot; stringByAppendingString:NSStringFromClass(original)];
+Class kvoCls = objc_allocateClassPair(original, name.UTF8String, 0);
+class_addMethod(kvoCls, @selector(setFoo:), (IMP)_NSSetFooValueAndNotify, &quot;v@:@&quot;);
+class_addMethod(kvoCls, @selector(class), (IMP)_NSKVOClass, &quot;#@:&quot;);
+class_addMethod(kvoCls, @selector(dealloc), (IMP)_NSKVODealloc, &quot;v@:&quot;);
+class_addMethod(kvoCls, @selector(_isKVOA), (IMP)_NSKVOIsKVOA, &quot;c@:&quot;);
+objc_registerClassPair(kvoCls);
+object_setClass(obj, kvoCls);
+</code></pre>
+<p><strong>setter 的三段式</strong>：</p>
+<pre><code class="language-objc">- (void)setFoo:(id)v {
+    [self willChangeValueForKey:@&quot;foo&quot;];   // ① 取旧值、发即将变更通知
+    [super setFoo:v];                     // ② 调原类实现
+    [self didChangeValueForKey:@&quot;foo&quot;];    // ③ 取新值、发变更通知（带 old/new）
+}
+</code></pre>
+<p><strong>为什么要重写 <code>-class</code></strong>：<code>object_getClass(obj)</code> 会暴露 <code>NSKVONotifying_Foo</code>，业务代码做 <code>isKindOfClass:</code>/<code>NSStringFromClass([obj class])</code> 时会拿到奇怪结果，所以 <code>-class</code> 返回原类。<code>_isKVOA</code> 是给 Foundation 自己判断"这个对象被 KVO 过"用的。</p>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>只对走 <code>objc_msgSend</code> 的 setter 生效（<code>@objc dynamic</code> 或 OC 属性）；Swift 静态派发的属性不会进动态子类。</li>
+<li>手动 KVO（<code>willChangeValueForKey:</code> + <code>didChangeValueForKey:</code>）时不会自动取旧值，需要 <code>NSKeyValueObservingOptionNew|Old</code> 且自己保证成对调用。</li>
+<li>集合属性（<code>NSMutableArray</code>）要用 <code>mutableArrayValueForKey:</code> 代理，否则 <code>addObject:</code> 不触发 KVO。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「KVO 首次 addObserver 时用 <code>objc_allocateClassPair</code> 建 <code>NSKVONotifying_Foo</code>，重写 setter（<code>_NSSetFooValueAndNotify</code>）、<code>class</code>、<code>dealloc</code>、<code>_isKVOA</code>，再 <code>object_setClass</code> 把 isa 换过去。setter 里是 willChange → 原实现 → didChange 三段，通知字典由 <code>_NSKeyValueObservationInfo</code> 组装。只对走消息派发的属性有效。」</p>
+</blockquote>
+<h4 id="a-q20--calayercontents-到上屏的四个阶段">A-Q20 · <code>CALayer.contents</code> 到上屏的四个阶段</h4>
+<p><strong>源码位置</strong>：QuartzCore 的 <code>CALayer.mm</code>（<code>setContents:</code>、<code>CA::Transaction::commit</code>）、<code>CA::Render::Encoder</code>、<code>backboardd</code> 的渲染服务</p>
+<pre><code>① 提交（App 进程）
+   layer.contents = cgImage
+     → CA::Render::Image 持有 CGImage（或 IOSurface）
+     → 隐式事务在 RunLoop 的 BeforeWaiting 提交
+
+② 编码（App 进程）
+   CA::Transaction::commit()
+     → 布局：layoutSublayers / layoutIfNeeded
+     → 显示：display / drawInContext（需要时）
+     → CA::Render::Encoder 把 layer 树（帧、变换、动画、纹理引用）编成二进制
+
+③ 传输（XPC）
+   → 通过 Mach port 发给渲染服务器（iOS 上是 backboardd）
+
+④ 合成 + 上屏（渲染服务器）
+   → 按 layer 树做合成（GPU）
+   → 结果写入 framebuffer，等待 VSYNC 扫描
+</code></pre>
+<p><strong><code>contents</code> 的两个成本</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>成本</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>内存</td>
+<td><code>CGImage</code> 一份 + 上传后的纹理一份（可能还有 IOSurface 的物理页）</td>
+</tr>
+<tr>
+<td>上传</td>
+<td>首次显示要把位图传给 GPU，大图会卡一帧</td>
+</tr>
+</tbody>
+</table></div>
+<p>所以"图片设置 <code>contents</code> 后内存翻倍"是真的；正确做法是先降采样到显示尺寸（<code>UIGraphicsImageRenderer</code> 指定 size）。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash"># 1) 看隐式事务提交时机
+CA_DEBUG_TRANSACTIONS=1 ./YourApp    # 控制台打印每次 commit 的耗时
+# 2) Color Offscreen-Rendered Yellow：看离屏渲染
+# 3) Color Blended Layers：看透明混合
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>在后台线程改 layer 属性不会立刻提交，主线程 RunLoop 的 observer 才触发 commit。</li>
+<li><code>contents</code> 设为 <code>nil</code> 会释放纹理，但 <code>CGImage</code> 仍被引用直到 layer 释放。</li>
+<li>离屏渲染（圆角+mask、阴影、<code>groupOpacity</code>）会额外分配 buffer，触发条件要在 Instruments 里看，不要凭"加了圆角就一定离屏"。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>contents</code> 赋 <code>CGImage</code> 后，CoreAnimation 在 RunLoop 的 BeforeWaiting 提交事务：先布局、再显示、再用 <code>CA::Render::Encoder</code> 把 layer 树编码成二进制，通过 XPC 发给渲染服务器（iOS 是 backboardd），由它合成上屏。位图和纹理各占一份内存，所以大图要先降采样。」</p>
+</blockquote>
+<h4 id="a-q21--layerclass-在初始化时的作用点">A-Q21 · <code>+layerClass</code> 在初始化时的作用点</h4>
+<p><strong>源码位置</strong>：UIKit 的 <code>UIView.m</code>（<code>-[UIView initWithFrame:]</code>、<code>+layerClass</code>、<code>-layer</code>）</p>
+<pre><code class="language-objc">+ (Class)layerClass { return [CALayer class]; }        // 默认
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    Class cls = [[self class] layerClass];             // ① 用&quot;实际类&quot;查
+    _layer = [[cls alloc] init];                       // ② 创建对应 layer
+    _layer.delegate = self;                            // ③ view 成为 layer 的 delegate
+    return self;
+}
+</code></pre>
+<p><strong>换 layer 类型的正确姿势</strong>：</p>
+<pre><code class="language-objc">@interface MyView : UIView @end
+@implementation MyView
++ (Class)layerClass { return [AVPlayerLayer class]; }   // 只重写这一个
+@end
+// 之后 self.layer 就是 AVPlayerLayer，可以直接 (AVPlayerLayer *)self.layer
+</code></pre>
+<p><strong>为什么不能改 <code>layer</code></strong>：<code>layer</code> 是只读属性，且由 view 在 init 时创建；重写 <code>layer</code> 的 getter 只能改返回值，不能改<strong>类型</strong>，也无法让 UIKit 内部（<code>drawRect:</code>、<code>displayLayer:</code>）用对类型。</p>
+<p><strong><code>UIView</code> 作为 layer delegate 的三个回调</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>回调</th>
+<th>触发</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>display<wbr>Layer:</code></td>
+<td>异步绘制（<code>draws<wbr>Asynchronously</code>），未实现时走 <code>draw<wbr>Layer:<wbr>in<wbr>Context:</code></td>
+</tr>
+<tr>
+<td><code>draw<wbr>Layer:<wbr>in<wbr>Context:</code></td>
+<td>调 <code>draw<wbr>Rect:</code>，用 <code>UIGraphics<wbr>Push<wbr>Context</code> 准备 CGContext</td>
+</tr>
+<tr>
+<td><code>layout<wbr>Sublayers<wbr>Of<wbr>Layer:</code></td>
+<td>触发 <code>layout<wbr>Subviews</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>在 <code>init</code> 之前访问 <code>self.layer</code> 会强制创建默认 <code>CALayer</code>，之后再重写 <code>+layerClass</code> 也无效。</li>
+<li>自定义 layer 子类要在 <code>+layerClass</code> 返回它，且 <code>init</code> 不能依赖 view（此时 view 还没完全初始化）。</li>
+<li><code>AVPlayerLayer</code>/<code>CATiledLayer</code> 等有自己的线程/尺寸语义，不要按普通 layer 假设 <code>contentsScale</code>。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>UIView</code> 在 <code>initWithFrame:</code> 里用 <code>[[self class] layerClass]</code> 创建 layer，并把自己设为 layer 的 delegate。要换 layer 类型只能重写 <code>+layerClass</code>，因为 <code>layer</code> 是只读且已经创建；重写 getter 只能改返回对象，改不了类型，也影响不到 UIKit 内部的绘制回调。」</p>
+</blockquote>
+<h4 id="a-q22--uitableview-复用池的两级结构">A-Q22 · <code>UITableView</code> 复用池的两级结构</h4>
+<p><strong>源码位置</strong>：UIKit 的 <code>UITableView.m</code>（<code>_cellReuseQueues</code>、<code>_reusableCells</code>、<code>_visibleCells</code>）</p>
+<pre><code>UITableView
+ ├─ _visibleCells        NSMutableArray（当前屏幕上的 cell，按 index 有序）
+ ├─ _cellReuseQueues     NSMutableDictionary&lt;reuseIdentifier, NSMutableArray&gt;（按标识分组）
+ └─ _reusableCells       NSMutableSet（没有标识的旧式复用池）
+</code></pre>
+<p><strong>出队逻辑</strong>：</p>
+<pre><code>dequeueReusableCellWithIdentifier:forIndexPath:
+  ① 从 _cellReuseQueues[identifier] 取最后一个（LIFO，热缓存友好）
+  ② 取不到 → 用 storyboard/注册的类创建
+  ③ 调 prepareForReuse（重置内容、取消图片请求、清选中态）
+</code></pre>
+<p><strong>滚动时的搬运</strong>：</p>
+<pre><code>cell 移出可视区 → 从 _visibleCells 移除 → 放入 _cellReuseQueues[identifier]
+新 cell 进入可视区 → 从队列取 → 加入 _visibleCells
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-objc">- (void)prepareForReuse {
+    [super prepareForReuse];
+    NSLog(@&quot;reuse %@&quot;, self.reuseIdentifier);
+}
+// 快速滑动，观察同一批 cell 被反复打印（数量 ≈ 屏幕可见数 + 1~2）
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>reloadData</code> 会清空可见 cell 并重新布局，<strong>不复用旧实例</strong>（全部重建），所以频繁 <code>reloadData</code> 会掉帧。</li>
+<li>在 <code>cellForRow</code> 里 <code>addSubview</code> 会让复用 cell 的子视图越叠越多（Q22 追问），应在 <code>init</code> 建一次。</li>
+<li>高度不固定时，<code>estimatedRowHeight</code> 设错会让 <code>contentSize</code> 跳动、滚动条抖动。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>UITableView</code> 内部是 <code>_visibleCells</code> + 按 reuseIdentifier 分组的 <code>_cellReuseQueues</code>：移出屏幕的 cell 进队列，出队时 LIFO 取最后一个，取不到再创建，取到后先 <code>prepareForReuse</code>。<code>reloadData</code> 不走复用，是清空重建，所以别频繁调。」</p>
+</blockquote>
+<h4 id="a-q23--uicollectionviewlayout-的-prepare-与属性缓存">A-Q23 · <code>UICollectionViewLayout</code> 的 <code>prepare</code> 与属性缓存</h4>
+<p><strong>源码位置</strong>：UIKit 的 <code>UICollectionViewLayout.m</code>（<code>prepareLayout</code>、<code>layoutAttributesForElementsInRect:</code>）、<code>UICollectionViewFlowLayout.m</code></p>
+<pre><code class="language-objc">- (void)prepareLayout {
+    [super prepareLayout];
+    _cache = [NSMutableArray array];
+    // 一次性算出所有（或可视区 + buffer）的 UICollectionViewLayoutAttributes
+}
+
+- (NSArray&lt;UICollectionViewLayoutAttributes *&gt; *)layoutAttributesForElementsInRect:(CGRect)rect {
+    return [_cache filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id attr, ...) {
+        return CGRectIntersectsRect(rect, ((UICollectionViewLayoutAttributes *)attr).frame);
+    }]];
+}
+
+- (BOOL)shouldInvalidateLayoutForBoundsChange:(CGRect)newBounds {
+    return NO;   // 滚动不重算（除非需要视差/吸顶）
+}
+</code></pre>
+<p><strong>四个失效入口</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>入口</th>
+<th>触发</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>invalidate<wbr>Layout</code></td>
+<td>数据源变化（reloadData/insert/delete）</td>
+</tr>
+<tr>
+<td><code>invalidate<wbr>Layout<wbr>With<wbr>Context:</code></td>
+<td>局部更新（<code>UICollection<wbr>View<wbr>Flow<wbr>Layout<wbr>Invalidation<wbr>Context</code>）</td>
+</tr>
+<tr>
+<td>bounds 变化</td>
+<td><code>should<wbr>Invalidate<wbr>Layout<wbr>For<wbr>Bounds<wbr>Change:</code> 返回 YES 时</td>
+</tr>
+<tr>
+<td>尺寸变化（旋转/分屏）</td>
+<td>自动触发</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong><code>UICollectionViewFlowLayout</code> 的实现要点</strong>：<code>prepareLayout</code> 里按 section 逐行排布、算 <code>contentSize</code>；<code>layoutAttributesForElementsInRect:</code> 只返回与 rect 相交的属性（不是全量），否则滚动会 O(n)。</p>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>在 <code>layoutAttributesForElementsInRect:</code> 里现场计算（每次滚动都算）是"自定义布局卡顿"的头号原因。</li>
+<li><code>invalidateLayout</code> 会触发 <code>prepareLayout</code> 全量重算，高频调用（如每帧）会打满 CPU。</li>
+<li>自定义 <code>UICollectionViewLayoutAttributes</code> 子类要重写 <code>copyWithZone:</code>，否则复用时会共享同一份。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「布局的核心是 <code>prepareLayout</code> 预计算属性、<code>layoutAttributesForElementsInRect:</code> 只返回相交的那部分。<code>invalidateLayout</code> 会清缓存并重新 <code>prepare</code>，所以数据变化才调；滚动卡顿基本都是因为在 <code>layoutAttributesForElementsInRect:</code> 里现场算而不是查缓存。」</p>
+</blockquote>
+<h4 id="a-q24--traitcollection-的自上而下传递">A-Q24 · <code>traitCollection</code> 的自上而下传递</h4>
+<p><strong>源码位置</strong>：UIKit 的 <code>UITraitCollection.m</code>（<code>_traitCollectionForChild</code>、<code>UITraitCollection.current</code>）、<code>UIColor.m</code>（动态色解析）</p>
+<pre><code class="language-objc">@interface UITraitCollection : NSObject &lt;NSCopying, NSSecureCoding&gt;
+@property (readonly) UIUserInterfaceSizeClass horizontalSizeClass;
+@property (readonly) UIUserInterfaceSizeClass verticalSizeClass;
+@property (readonly) CGFloat displayScale;
+@property (readonly) UIUserInterfaceStyle userInterfaceStyle;   // light/dark/unspecified
+@property (readonly) UIContentSizeCategory preferredContentSizeCategory;
+@end
+</code></pre>
+<p><strong>传递链</strong>：</p>
+<pre><code>UIScreen → UIWindow → rootViewController → view → subviews
+   每次变化（旋转、暗色切换、字体大小）→ 逐层调 traitCollectionDidChange:
+</code></pre>
+<p><strong>动态色的解析时机</strong>：<code>UIColor</code> 的动态变体（<code>colorWithDynamicProvider:</code>）在<strong>绘制时</strong>用 <code>UITraitCollection.current</code> 解析，而不是创建时。所以：</p>
+<pre><code class="language-objc">// 错：在 init 里取 cgColor
+self.layer.borderColor = [UIColor separatorColor].CGColor;   // 拿到的是&quot;当时&quot;的 trait
+
+// 对：在 traitCollectionDidChange / layoutSubviews 里重新取
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    self.layer.borderColor = [UIColor separatorColor].resolvedColorWithTraitCollection:self.traitCollection].CGColor;
+}
+</code></pre>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-objc">- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    NSLog(@&quot;style %ld -&gt; %ld&quot;, (long)previous.userInterfaceStyle, (long)self.traitCollection.userInterfaceStyle);
+}
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>init</code> 阶段 <code>traitCollection</code> 还是 <code>unspecified</code>，此时读动态色拿到默认值。</li>
+<li><code>setOverrideTraitCollection:forChildViewController:</code> 只影响该 VC 子树，不影响 window。</li>
+<li><code>UITraitCollection.current</code> 只在 <code>draw</code>/<code>layout</code>/<code>cellForRow</code> 等 UIKit 调用期间被设置，自己另起线程读是错的。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>traitCollection</code> 是从 window 逐层往下传的一组只读特征（尺寸类、scale、明暗、字号），变化时回调 <code>traitCollectionDidChange:</code>。动态色不是创建时解析，而是绘制时用 <code>UITraitCollection.current</code> 解析，所以在 <code>init</code> 里取 <code>CGColor</code> 会拿到过期值，要在 <code>layoutSubviews</code> 或 <code>traitCollectionDidChange:</code> 里重取。」</p>
+</blockquote></div></details>
+<details class="q" id="a5-网络与持久化q25q30"><summary><span class="qt">A.5 网络与持久化（Q25~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q25--nsurlsessiontask-的状态机与-metrics">A-Q25 · <code>NSURLSessionTask</code> 的状态机与 metrics</h4>
+<p><strong>源码位置</strong>：CFNetwork 的 <code>NSURLSessionTask.mm</code>（<code>__NSCFURLSessionTask</code>）、<code>NSURLSessionTaskMetrics.m</code></p>
+<pre><code class="language-objc">@interface __NSCFURLSessionTask : NSObject {
+    uint64_t _taskIdentifier;
+    NSURLSessionTaskState _state;      // Running / Suspended / Canceling / Completed
+    NSError *_error;
+    NSURLResponse *_response;
+    NSURLRequest *_originalRequest;
+    NSURLRequest *_currentRequest;     // 跟随重定向变化
+    NSURLSession *_session;
+    id&lt;NSURLSessionTaskDelegate&gt; _delegate;
+    ...
+}
+@end
+</code></pre>
+<p><strong>状态迁移</strong>：</p>
+<pre><code>created → running → (suspend → running) → canceling → completed
+                  ↘ completed / failed
+</code></pre>
+<p>只有 <code>resume</code> 才真正发起请求；<code>cancel</code> 之后 <code>_error</code> 是 <code>NSURLErrorCancelled</code>，但仍会回调 <code>didCompleteWithError:</code>。</p>
+<p><strong><code>URLSessionTaskMetrics</code> 的七个阶段</strong>（每次重定向一组 <code>transactionMetrics</code>）：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>关键字段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>资源获取</td>
+<td><code>resource<wbr>Fetch<wbr>Type</code>（network/local cache）</td>
+</tr>
+<tr>
+<td>域名解析</td>
+<td><code>domain<wbr>Lookup<wbr>Start<wbr>Date</code> / <code>domain<wbr>Lookup<wbr>End<wbr>Date</code></td>
+</tr>
+<tr>
+<td>TCP 连接</td>
+<td><code>connect<wbr>Start<wbr>Date</code> / <code>connect<wbr>End<wbr>Date</code>（含 <code>is<wbr>Cellular</code>/<code>is<wbr>Expensive</code>）</td>
+</tr>
+<tr>
+<td>TLS</td>
+<td><code>secure<wbr>Connection<wbr>Start<wbr>Date</code> / <code>secure<wbr>Connection<wbr>End<wbr>Date</code>（含 <code>negotiated<wbr>TLSProtocol<wbr>Version</code>）</td>
+</tr>
+<tr>
+<td>请求</td>
+<td><code>request<wbr>Start<wbr>Date</code> / <code>request<wbr>End<wbr>Date</code></td>
+</tr>
+<tr>
+<td>首字节</td>
+<td><code>response<wbr>Start<wbr>Date</code></td>
+</tr>
+<tr>
+<td>响应</td>
+<td><code>response<wbr>End<wbr>Date</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-objc">NSURLSessionTask *task = [[NSURLSession sharedSession] dataTaskWithURL:url
+    completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {}];
+[task resume];
+// 用 delegate 的 didFinishCollectingMetrics: 打印各阶段差值
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>回调按<strong>完成顺序</strong>到达，不保证与创建顺序一致；要关联请求得用 <code>taskIdentifier</code> 或 <code>task.taskDescription</code>。</li>
+<li><code>_currentRequest</code> 在重定向后变化，<code>_originalRequest</code> 才是最初那个。</li>
+<li>metrics 的字段可能为 nil（命中缓存时没有 DNS/TCP 阶段）。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>NSURLSessionTask</code> 内部是 <code>__NSCFURLSessionTask</code>，持有 identifier、state、error、original/current request 和 delegate。状态是 created → running → completed，只有 resume 才发请求。<code>URLSessionTaskMetrics</code> 按 DNS、TCP、TLS、请求、首字节、响应分阶段打时间戳，重定向会有多组 transactionMetrics。」</p>
+</blockquote>
+<h4 id="a-q26--nsurlcache-的-cachedb-与-lru">A-Q26 · <code>NSURLCache</code> 的 <code>Cache.db</code> 与 LRU</h4>
+<p><strong>源码位置</strong>：CFNetwork 的 <code>NSURLCache.mm</code>、<code>Cache.db</code> 的 SQLite schema（可用 <code>sqlite3</code> 直接打开）</p>
+<pre><code class="language-sql">-- Library/Caches/&lt;bundleid&gt;/Cache.db
+CREATE TABLE cfurl_cache_response (
+    entry_ID INTEGER PRIMARY KEY,
+    time_stamp REAL,           -- 写入时间（LRU 依据）
+    request_key TEXT,          -- 方法 + URL + Vary
+    partition TEXT
+);
+CREATE TABLE cfurl_cache_receiver_data (entry_ID, receiver_data BLOB);
+CREATE TABLE cfurl_cache_response_headers (entry_ID, ...);
+</code></pre>
+<p><strong>淘汰</strong>：内存缓存（<code>NSCache</code> 风格）先满先清；磁盘按 <code>time_stamp</code> 做 LRU，超过 <code>diskCapacity</code> 时删最老的条目。</p>
+<p><strong>默认值</strong>：<code>sharedURLCache</code> 的内存容量约 512KB、磁盘约 10MB（不同 OS 版本略有差异），大文件下载不该走 <code>NSURLCache</code>。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash"># 找到 Cache.db 并直接查
+find ~/Library/Developer/CoreSimulator -name Cache.db | head -1
+sqlite3 &lt;path&gt;/Cache.db &quot;select count(*), min(time_stamp), max(time_stamp) from cfurl_cache_response;&quot;
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>Cache-Control: no-store</code> 的响应不会落库；<code>no-cache</code> 会落库但每次都要校验。</li>
+<li>后台下载用 <code>URLSessionDownloadTask</code>，它走临时文件不走 <code>URLCache</code>。</li>
+<li>手动清缓存要 <code>removeAllCachedResponses</code>，只删 <code>Cache.db</code> 文件在运行中无效（有打开的句柄）。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>NSURLCache</code> 是内存 + 磁盘两级，磁盘就是 <code>Library/Caches</code> 下的 <code>Cache.db</code>（SQLite，三张表存响应、数据、头），key 是方法 + URL + Vary，按 <code>time_stamp</code> 做 LRU。默认容量很小，大文件别指望它；<code>no-store</code> 的响应根本不落库。」</p>
+</blockquote>
+<h4 id="a-q27--http-缓存头的决策树">A-Q27 · HTTP 缓存头的决策树</h4>
+<p><strong>源码位置</strong>：CFNetwork 的 <code>HTTPResponseCache</code> 逻辑（闭源）、RFC 7234</p>
+<pre><code>请求 → 有缓存条目?
+  ├─ 无 → 发请求
+  └─ 有 → 看 Cache-Control
+        ├─ no-store（响应或请求） → 不用缓存，也不存
+        ├─ no-cache → 必须带 If-None-Match / If-Modified-Since 校验
+        ├─ max-age=N 且 age &lt; N → 强缓存命中，直接用（不发请求）
+        └─ 过期 → 条件请求
+              ├─ 304 → 用本地副本，更新新鲜期
+              └─ 200 → 用新响应替换
+</code></pre>
+<p><strong>优先级</strong>：<code>Cache-Control: max-age</code> &gt; <code>Expires</code>；<code>s-maxage</code> 只对共享缓存（CDN）有效；<code>Vary</code> 决定 key 的维度。</p>
+<p><strong>启发式新鲜期</strong>：没有 <code>max-age</code>/<code>Expires</code> 但有 <code>Last-Modified</code> 时，客户端可能按 <code>(now - Last-Modified) * 10%</code> 估算——这就是"没设缓存头却拿到旧数据"的原因之一。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-bash">curl -I https://example.com/api     # 看 cache-control / etag / age
+# 二次请求带 If-None-Match，观察是否 304
+curl -H 'If-None-Match: &quot;&lt;etag&gt;&quot;' -i https://example.com/api | head -3
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>POST 默认不缓存（除非显式 <code>Cache-Control</code> + <code>Content-Location</code>）。</li>
+<li><code>Vary: *</code> 等价于不可缓存。</li>
+<li>CDN 边缘节点可能忽略 <code>no-cache</code> 的某些写法（如只在请求头写），要两边都写。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「决策树是先看 <code>no-store</code>（不存不用）、再看 <code>no-cache</code>（必须校验）、再看 <code>max-age</code>（未过期直接命中），过期后带 ETag/If-Modified-Since 做条件请求，304 就复用本地并更新新鲜期。没有 max-age 时可能走启发式（Last-Modified 的 10%），这是『没设头却有缓存』的常见原因。」</p>
+</blockquote>
+<h4 id="a-q28--core-data-的-context-队列与合并">A-Q28 · Core Data 的 context 队列与合并</h4>
+<p><strong>源码位置</strong>：CoreData 的 <code>NSManagedObjectContext.m</code>（<code>_queue</code>、<code>_parentContext</code>、<code>mergeChangesFromContextDidSaveNotification:</code>）</p>
+<pre><code class="language-objc">- (void)performBlock:(void (^)(void))block {
+    dispatch_async(self._queue, block);        // main 类型时 _queue = 主队列
+}
+
+- (void)save:(NSError **)error {
+    // ① 校验变更（validateForUpdate/Insert/Delete）
+    // ② 写入 parentContext 或 persistentStoreCoordinator
+    // ③ 发 NSManagedObjectContextDidSaveNotification（userInfo 带 inserted/updated/deleted）
+}
+</code></pre>
+<p><strong>合并的两条路</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方式</th>
+<th>机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>手动</td>
+<td>监听 <code>Did<wbr>Save</code>，在目标 context 的 <code>perform<wbr>Block</code> 里调 <code>merge<wbr>Changes<wbr>From<wbr>Context<wbr>Did<wbr>Save<wbr>Notification:</code></td>
+</tr>
+<tr>
+<td>自动</td>
+<td><code>automatically<wbr>Merges<wbr>Changes<wbr>From<wbr>Parent = YES</code>（iOS 10+），内部就是上面那条</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>跨队列传对象</strong>：<code>NSManagedObject</code> 绑定 context，<code>objectID</code> 是线程安全的；<code>existingObjectWithID:error:</code> 在目标 context 里取对应实例。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-objc">// 后台 context 保存 → 主 context 自动合并
+bg.performBlock(^{
+    NSManagedObject *m = [NSEntityDescription insertNewObjectForEntityForName:@&quot;Item&quot; inManagedObjectContext:bg];
+    m.name = @&quot;x&quot;;
+    [bg save:nil];
+});
+// main 上 fetch 应能看到新对象（前提：automaticallyMergesChangesFromParent = YES）
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>行缓存（row cache）让 fetch 返回旧实例，需 <code>refreshObject:mergeChanges:</code> 或设置 <code>stalenessInterval = 0</code>。</li>
+<li><code>performBlockAndWait:</code> 在 context 自己的队列里调用 → 死锁。</li>
+<li>父子 context 的 save 只是把变更推到父，<strong>没有落盘</strong>；最终要根 context save 到 store。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「context 有私有串行队列，<code>performBlock</code> 投递、<code>performBlockAndWait</code> 同步。保存时写 parent 或 coordinator 并发 <code>DidSave</code> 通知，合并就是把通知里的 inserted/updated/deleted 在目标 context 的队列里重放；<code>automaticallyMergesChangesFromParent</code> 只是把这件事自动化。跨队列只能用 objectID。」</p>
+</blockquote>
+<h4 id="a-q29--nsfilecoordinator-与-filecoordinationd">A-Q29 · <code>NSFileCoordinator</code> 与 <code>filecoordinationd</code></h4>
+<p><strong>源码位置</strong>：Foundation 的 <code>NSFileCoordinator.m</code>、<code>NSFilePresenter</code> 协议</p>
+<pre><code class="language-objc">NSError *err = nil;
+[coordinator coordinateReadingItemAtURL:url options:0 error:&amp;err byAccessor:^(NSURL *newURL) {
+    NSData *data = [NSData dataWithContentsOfURL:newURL];   // 安全窗口内读
+}];
+</code></pre>
+<p><strong>它解决的三类冲突</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>冲突</th>
+<th>机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>多进程同时写同一文件</td>
+<td>协调器向 <code>filecoordinationd</code> 申请"写租约"，串行化</td>
+</tr>
+<tr>
+<td>iCloud 正在同步</td>
+<td>等待下载/上传完成再给访问窗口</td>
+</tr>
+<tr>
+<td>文件提供者扩展（File Provider）</td>
+<td>通过 <code>NSFile<wbr>Presenter</code> 通知"将变/已变"</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong><code>NSFilePresenter</code> 的四个回调</strong>：<code>presentedItemDidChange</code>、<code>presentedItemDidMoveToURL:</code>、<code>accommodatePresentedItemDeletionWithCompletionHandler:</code>、<code>presentedItemUbiquityDidChange</code>。</p>
+<p><strong>验证实验</strong>：</p>
+<pre><code class="language-objc">// 不加协调器直接写 iCloud 文件 → 偶发 NSFileWriteUnknownError / 被覆盖
+// 加协调器后错误率显著下降
+</code></pre>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li>沙盒内自己的文件（<code>Documents</code>/<code>Caches</code>）通常不需要协调器，只有跨进程/云盘才需要。</li>
+<li>协调器的 block 可能被调用多次（重试），要幂等。</li>
+<li><code>coordinateWritingItemAtURL:options:error:byAccessor:</code> 的 <code>options</code> 里有 <code>NSFileCoordinatorWritingForDeleting</code>/<code>ForMoving</code>/<code>ForMerging</code>，选错会死锁。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>NSFileCoordinator</code> 是跨进程文件访问的协调层：读写前先申请访问窗口，内部通过 <code>filecoordinationd</code> 与其他进程/iCloud 同步状态串行化，配合 <code>NSFilePresenter</code> 收『将变/已变』通知。沙盒内自己的文件可以不用，跨 App、云盘必须用。」</p>
+</blockquote>
+<h4 id="a-q30--uigraphicsimagerenderer-的-format-与坐标翻转">A-Q30 · <code>UIGraphicsImageRenderer</code> 的 format 与坐标翻转</h4>
+<p><strong>源码位置</strong>：UIKit 的 <code>UIGraphicsImageRenderer.m</code>、<code>UIGraphicsRenderer.m</code>（<code>UIGraphicsBeginImageContextWithOptions</code> 的替代）</p>
+<pre><code class="language-objc">UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat formatForTraitCollection:trait];
+fmt.scale = 0;          // 0 = 跟随 trait/屏幕
+fmt.opaque = NO;        // 有 alpha
+fmt.preferredRange = UIGraphicsImageRendererFormatRangeExtended;  // P3
+
+UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
+UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    [color setFill];
+    UIRectFill(CGRectMake(0, 0, size.width, size.height));
+}];
+</code></pre>
+<p><strong>内部三步</strong>：</p>
+<pre><code>① 按 size × scale 创建 CGBitmapContext（width = size.width * scale）
+② 翻转 CTM：UIKit 原点左上、y 向下；CG 原点左下、y 向上 → ctx.scaleBy(1, -1) + translate
+③ 执行 actions，结束时 CGBitmapContextCreateImage 生成 CGImage → UIImage（scale 与 format 一致）
+</code></pre>
+<p><strong>与旧 API 的对比</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th><code>UIGraphics<wbr>Begin<wbr>Image<wbr>Context<wbr>With<wbr>Options</code></th>
+<th><code>UIGraphics<wbr>Image<wbr>Renderer</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>上下文管理</td>
+<td>全局栈，必须成对 begin/end</td>
+<td>block 自动配对</td>
+</tr>
+<tr>
+<td>颜色空间</td>
+<td>只能 sRGB</td>
+<td>可选 P3/扩展范围</td>
+</tr>
+<tr>
+<td>scale</td>
+<td>传参易错（0 表示跟随屏幕）</td>
+<td><code>format.<wbr>scale</code>，<code>format<wbr>For<wbr>Trait<wbr>Collection</code> 自动</td>
+</tr>
+<tr>
+<td>线程安全</td>
+<td>主线程为主</td>
+<td>可在后台线程用（不碰 UIKit 视图）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效边界</strong>：</p>
+<ul>
+<li><code>size</code> 是<strong>点</strong>不是像素，最终像素 = size × scale；截屏模糊基本都是 scale 传了 1。</li>
+<li><code>opaque = YES</code> 时不要画透明内容，否则结果是黑底（未定义）。</li>
+<li>在 <code>drawRect:</code> 里再开一个 renderer 会嵌套上下文，<code>UIGraphicsGetCurrentContext()</code> 指向被 push 的新上下文，容易画错层。</li>
+</ul>
+<blockquote>
+<p><strong>面试话术</strong>：「<code>UIGraphicsImageRenderer</code> 按 <code>size × scale</code> 建 CGBitmapContext，翻转 CTM 适配 UIKit 的左上原点，执行 block 后 <code>CGBitmapContextCreateImage</code> 出图。它比旧 API 好在 block 自动配对、能选 P3、scale 由 format 统一管，高清屏模糊就是 scale 用了 1 而不是屏幕 scale。」</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-b--补充源码题-20-道换问法专项"></a>附录 B · 补充源码题 20 道（换问法专项）</h2>
+<div class="md"><blockquote>
+<p>30 题练"讲清一条路径"，这 20 题练"被追问一句还能接住"。</p>
+</blockquote></div>
+<details class="q" id="b-q01-_wakeupport-的消息会不会堆积"><summary><span class="qt">B-Q01. _wakeUpPort 的消息会不会堆积？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：会。<code>CFRunLoopWakeUp</code> 每次发一条 trivial Mach 消息，RunLoop 每轮 <code>mach_msg</code> 只取一条；连续 wakeup 会留下多余消息，下一轮立刻返回（空转一次）。<br>
+<strong>源码</strong>：<code>CFRunLoop.c</code> 的 <code>__CFSendTrivialMachMessage</code>、<code>__CFRunLoopServiceMachPort</code>。<br>
+<strong>边界</strong>：<code>CFRunLoopIsWaiting</code> 为假时 wakeup 是空操作，所以高频 wakeup 不一定产生同样多的消息。</p></div></details>
+<details class="q" id="b-q02-main-之前-dispatch_async-到主队列会怎样"><summary><span class="qt">B-Q02. main() 之前 dispatch_async 到主队列会怎样？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：任务会挂在主队列链表上，但没人 drain——主队列要等 <code>UIApplicationMain</code> 把 <code>_dispatch_main_queue_callback_4CF</code> 注册到主 RunLoop 后才开始执行。<br>
+<strong>源码</strong>：libdispatch 的 <code>_dispatch_main_queue_callback_4CF</code>、<code>dispatch_get_main_queue</code> 的初始化。<br>
+<strong>边界</strong>：<code>+load</code>/constructor 里 async 到主队列不会丢，但执行时机在 <code>main</code> 之后的第一轮 RunLoop。</p></div></details>
+<details class="q" id="b-q03-dispatch_sync-到当前串行队列libdispatch-怎么发现死锁"><summary><span class="qt">B-Q03. dispatch_sync 到当前串行队列，libdispatch 怎么发现死锁？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>_dispatch_sync_wait</code> 检查队列的 owner 是否是当前线程（<code>dq_state</code> 的 owner 位），是则 <code>DISPATCH_CLIENT_CRASH("dispatch_sync called on queue already owned by current thread")</code>。<br>
+<strong>源码</strong>：<code>src/queue.c</code> 的 <code>_dispatch_sync_wait</code>、<code>_dispatch_queue_try_acquire_barrier_sync</code>。<br>
+<strong>边界</strong>：只检测"当前线程拥有该队列"；<code>dispatch_sync</code> 到 A、A 的 target 又是 B、B 又 sync 回当前线程，仍可能死锁。</p></div></details>
+<details class="q" id="b-q04-dispatch_apply-与-concurrentperform-的差异"><summary><span class="qt">B-Q04. dispatch_apply 与 concurrentPerform 的差异？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>dispatch_apply</code> 是 libdispatch 的并行 for（会占住调用线程参与执行）；<code>concurrentPerform</code> 是 Foundation 的封装，语义相同但不保证调用线程参与，且能更好地与 ARC/异常配合。<br>
+<strong>源码</strong>：<code>src/apply.c</code>；Foundation 的 <code>NSArray</code>/<code>Dispatch</code> 封装。<br>
+<strong>边界</strong>：两者都不保证顺序，闭包里改共享状态必须自己加锁/用索引分区。</p></div></details>
+<details class="q" id="b-q05-dispatch_async-的-qos-是怎么继承的"><summary><span class="qt">B-Q05. dispatch_async 的 QoS 是怎么继承的？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：提交时把当前线程的 QoS 记进 continuation，若队列有 target queue 则按 target 的 QoS 覆盖；<code>dispatch_async</code> 不会"提升"目标队列的 QoS，只在队列空闲时用提交者的 QoS 唤醒 worker。<br>
+<strong>源码</strong>：<code>src/queue.c</code> 的 <code>_dispatch_continuation_init</code>（<code>dc_priority</code>）、<code>_dispatch_queue_inherit</code>。<br>
+<strong>边界</strong>：<code>DISPATCH_QOS_CLASS_UNSPECIFIED</code> 时由队列决定；跨队列链式提交会逐级继承，容易把后台任务"升"到 user-interactive。</p></div></details>
+<details class="q" id="b-q06-dispatch_source-定时器的-leeway-是什么"><summary><span class="qt">B-Q06. dispatch_source 定时器的 leeway 是什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>dispatch_source_set_timer(source, start, interval, leeway)</code> 的第四个参数，允许系统在 <code>[fire, fire+leeway]</code> 区间内合并唤醒；leeway 越大越省电、越不准。<br>
+<strong>源码</strong>：<code>src/source.c</code> 的 <code>_dispatch_source_set_timer</code>。<br>
+<strong>边界</strong>：<code>DISPATCH_TIME_FOREVER</code> 表示只触发一次；leeway 传 0 也不保证精确（受 mach 时间与调度影响）。</p></div></details>
+<details class="q" id="b-q07-arc-下-__block-对象变量为什么要额外处理"><summary><span class="qt">B-Q07. ARC 下 __block 对象变量为什么要额外处理？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：MRC 下 byref 结构里的对象不 retain（<code>BLOCK_BYREF_CALLER</code> 分支），ARC 下需要 <code>__block</code> 变量在 block copy 时 retain、dispose 时 release，否则对象提前释放。<br>
+<strong>源码</strong>：libclosure 的 <code>_Block_object_assign</code> 中 <code>BLOCK_FIELD_IS_BYREF | BLOCK_BYREF_CALLER</code> 分支。<br>
+<strong>边界</strong>：<code>__block</code> 加 <code>__unsafe_unretained</code> 会关掉这层管理，等价 MRC 行为。</p></div></details>
+<details class="q" id="b-q08-_block_copy-对捕获对象是先-retain-新的还是先-release-旧的"><summary><span class="qt">B-Q08. _Block_copy 对捕获对象是&quot;先 retain 新的还是先 release 旧的&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：对新捕获的对象先 retain（<code>_Block_object_assign</code> 里 <code>objc_retain</code>），dispose 时再 release；不存在"旧值"概念（block 的捕获变量在 copy 时一次性搬运）。<br>
+<strong>源码</strong>：<code>runtime.c</code> 的 <code>_Block_object_assign</code> / <code>_Block_object_dispose</code>。<br>
+<strong>边界</strong>：同一个栈 block 多次 <code>_Block_copy</code> 会得到同一个堆 block（引用计数 +1），不会重复搬运。</p></div></details>
+<details class="q" id="b-q09-invokewithtarget-之后怎么拿返回值"><summary><span class="qt">B-Q09. invokeWithTarget: 之后怎么拿返回值？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：先 <code>[inv getReturnValue:&amp;ret]</code>，缓冲区大小要按 <code>methodSignature.methodReturnType</code> 分配；返回对象时用 <code>__unsafe_unretained id</code> 接，避免 ARC 多一次 retain。<br>
+<strong>源码</strong>：<code>NSInvocation.m</code> 的 <code>-getReturnValue:</code>（从 <code>_retframe</code> 拷贝）。<br>
+<strong>边界</strong>：返回大结构体时 <code>_retframe</code> 是独立分配；不调 <code>getReturnValue:</code> 直接读 <code>_retframe</code> 是私有行为。</p></div></details>
+<details class="q" id="b-q10-retainarguments-到底-retain-了什么"><summary><span class="qt">B-Q10. retainArguments 到底 retain 了什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：把 <code>_frame</code> 里的对象参数逐个 retain（按签名里的 <code>@</code>/<code>#</code>/<code>:</code> 编码判断），同时在 <code>_retainedArgs</code> 标记；<code>dealloc</code> 时统一 release。<br>
+<strong>源码</strong>：<code>NSInvocation.m</code> 的 <code>-retainArguments</code>。<br>
+<strong>边界</strong>：必须在 <code>invoke</code> 之前调；已经 invoke 过再 retain 会把返回值也当参数处理（老 bug 的来源）。</p></div></details>
+<details class="q" id="b-q11-nsproxy-子类为什么常要重写--class-和-respondstoselector"><summary><span class="qt">B-Q11. NSProxy 子类为什么常要重写 -class 和 respondsToSelector:？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>NSProxy</code> 默认的 <code>-class</code> 返回自身类（不是 target 的类），<code>respondsToSelector:</code> 只看自己实现的方法，不会转发。多播/透明代理要让外部以为"我就是 target"，必须重写这两个。<br>
+<strong>源码</strong>：<code>NSProxy.m</code> 的 <code>-class</code>、<code>-respondsToSelector:</code>。<br>
+<strong>边界</strong>：<code>isKindOfClass:</code>/<code>conformsToProtocol:</code> 同理，不重写会破坏类型判断。</p></div></details>
+<details class="q" id="b-q12-类型编码里的--是什么转发-block-参数要注意什么"><summary><span class="qt">B-Q12. 类型编码里的 @? 是什么？转发 block 参数要注意什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>@?</code> 表示 block 类型（<code>^v@?</code> 等），<code>NSMethodSignature</code> 把它当 8 字节对象处理；但 block 的调用约定与对象不同，跨 ABI 转发时不能简单当 <code>id</code> 传。<br>
+<strong>源码</strong>：<code>objc-typeencoding.mm</code> 的 <code>@?</code> 分支。<br>
+<strong>边界</strong>：<code>NSInvocation</code> 转发带 block 参数的方法时，最好在 <code>forwardInvocation:</code> 里手工取值再调用真实实现。</p></div></details>
+<details class="q" id="b-q13-tagged-nsnumber-的-hash-和它的数值是什么关系"><summary><span class="qt">B-Q13. tagged NSNumber 的 hash 和它的数值是什么关系？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>hash</code> 由数值经 <code>CFNumberHash</code> 之类计算，相等数值（<code>@1</code> 与 <code>@1.0</code>）hash 相同；但不同 OS 版本算法可能变，不能持久化。<br>
+<strong>源码</strong>：CF 的 <code>CFNumberHash</code>、<code>__NSCFNumber</code> 的 <code>-hash</code>。<br>
+<strong>边界</strong>：<code>@1</code> 与 <code>@1.0</code> 的 <code>objCType</code> 不同但 <code>isEqual:</code> 为真，字典里会互相覆盖。</p></div></details>
+<details class="q" id="b-q14-__nscfstring-的-mutablecopy-得到什么类"><summary><span class="qt">B-Q14. __NSCFString 的 mutableCopy 得到什么类？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>__NSMutableString</code>（<code>__NSCFString</code> 的可变子类），内部仍是 CFString 的 16 位/8 位存储，但带 <code>_capacity</code> 与 <code>_mutations</code>，支持原地追加。<br>
+<strong>源码</strong>：CF 的 <code>CFStringCreateMutableCopy</code>。<br>
+<strong>边界</strong>：<code>copy</code> 一个 <code>__NSMutableString</code> 会得到不可变的 <code>__NSCFString</code>（真复制，不是 retain）。</p></div></details>
+<details class="q" id="b-q15-nscache-的-cost-是什么时候用的"><summary><span class="qt">B-Q15. NSCache 的 cost 是什么时候用的？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>setObject:forKey:cost:</code> 时累加到 <code>totalCost</code>，超过 <code>totalCostLimit</code> 时触发淘汰；<code>cost</code> 不参与查找，只在淘汰时决定"先淘汰谁"（不保证精确）。<br>
+<strong>源码</strong>：<code>NSCache.m</code> 的 <code>-setObject:forKey:cost:</code>。<br>
+<strong>边界</strong>：<code>cost</code> 传 0 表示不计成本，此时只受 <code>countLimit</code> 与内存警告约束。</p></div></details>
+<details class="q" id="b-q16-nsmaptable-的弱-key-条目是立即移除还是延迟清理"><summary><span class="qt">B-Q16. NSMapTable 的弱 key 条目是&quot;立即移除&quot;还是&quot;延迟清理&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：延迟。key 释放后条目可能还留在表里（指针已置 nil），下次访问/遍历时才清；<code>count</code> 也可能短暂不准。<br>
+<strong>源码</strong>：<code>NSMapTable.m</code> 的 <code>NSConcreteMapTable</code> 与 <code>NSNonRetainedObjectValue</code>。<br>
+<strong>边界</strong>：依赖"key 释放后 count 立刻减一"的逻辑会偶发失败。</p></div></details>
+<details class="q" id="b-q17-fixattributesinrange-修的是什么"><summary><span class="qt">B-Q17. fixAttributesInRange: 修的是什么？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：修正依赖上下文的属性：段落样式（对齐/缩进）、字体（动态字体下的实际字号）、附件（<code>NSTextAttachment</code> 的 bounds）、链接范围等；跨段设置属性后必须调一次。<br>
+<strong>源码</strong>：<code>NSAttributedString.m</code> 的 <code>-fixAttributesInRange:</code>。<br>
+<strong>边界</strong>：只修"需要上下文"的属性，不会改变你显式设置的字体/颜色。</p></div></details>
+<details class="q" id="b-q18-nsjsonserialization-怎么保留大整数精度"><summary><span class="qt">B-Q18. NSJSONSerialization 怎么保留大整数精度？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：它内部把数字转成 <code>NSNumber</code>（double/long long），超过 2^53 的整数会丢精度；要精确必须自己解析，或解析后从原始字符串里重新取该字段。<br>
+<strong>源码</strong>：CFJSON 的 <code>parseNumber</code>。<br>
+<strong>边界</strong>：<code>NSDecimalNumber</code> 不能通过 <code>NSJSONReadingOptions</code> 直接得到，需要后处理或第三方解析器。</p></div></details>
+<details class="q" id="b-q19-为什么改-nsmutablearray-属性不触发-kvo"><summary><span class="qt">B-Q19. 为什么改 NSMutableArray 属性不触发 KVO？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>self.items</code> 的 getter 返回数组对象，<code>addObject:</code> 改的是数组内部，不经过属性的 setter，KVO 观察不到。要用 <code>mutableArrayValueForKey:@"items"</code> 拿代理，代理内部调 <code>willChange</code>/<code>didChange</code>。<br>
+<strong>源码</strong>：<code>NSKeyValueObserving.m</code> 的 <code>_NSKeyValueArrayProxy</code>。<br>
+<strong>边界</strong>：<code>NSArray</code> 的 <code>arrayByAddingObject:</code> 返回新数组，走 setter 才触发 KVO。</p></div></details>
+<details class="q" id="b-q20-contentsscale-设错会怎样"><summary><span class="qt">B-Q20. contentsScale 设错会怎样？</span><span class="chev"></span></summary><div class="qb md"><p><strong>答</strong>：<code>contentsScale</code> 决定 layer 的"点 → 像素"比例。设 1.0（而屏幕是 3x）时，<code>contents</code> 的 CGImage 会被按 1x 解释，显示模糊；设太大则浪费内存。<br>
+<strong>源码</strong>：<code>CALayer.mm</code> 的 <code>-setContentsScale:</code>。<br>
+<strong>边界</strong>：<code>UIView</code> 会自动同步 <code>layer.contentsScale</code> 到 <code>traitCollection.displayScale</code>；手动创建的 <code>CALayer</code>（无 view 宿主）必须自己设。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-c--调试开关与速查卡"></a>附录 C · 调试开关与速查卡</h2>
+<details class="q" id="c1-coreanimation--uikit-调试环境变量"><summary><span class="qt">C.1 CoreAnimation / UIKit 调试环境变量</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>变量</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>CA_<wbr>DEBUG_<wbr>TRANSACTIONS=1</code></td>
+<td>打印每次事务 commit 的耗时与 layer 数</td>
+</tr>
+<tr>
+<td><code>CA_<wbr>COLOR_<wbr>OFFSCREEN=1</code></td>
+<td>离屏渲染标黄</td>
+</tr>
+<tr>
+<td><code>CA_<wbr>COLOR_<wbr>COPIES=1</code></td>
+<td>有拷贝的 layer 标蓝</td>
+</tr>
+<tr>
+<td><code>CA_<wbr>COLOR_<wbr>MISSING_<wbr>CONTENTS=1</code></td>
+<td>缺 contents 标红</td>
+</tr>
+<tr>
+<td><code>UIView<wbr>Show<wbr>Alignment<wbr>Rects=1</code></td>
+<td>显示对齐矩形</td>
+</tr>
+<tr>
+<td><code>NSDouble<wbr>Localized<wbr>Strings=1</code></td>
+<td>文案翻倍，测国际化布局</td>
+</tr>
+<tr>
+<td><code>UIAccessibility<wbr>Show<wbr>Button<wbr>Shapes=1</code></td>
+<td>显示按钮形状（可达性）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-常用断点与命令"><summary><span class="qt">C.2 常用断点与命令</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash">(lldb) br set -n __CFRunLoopDoObservers      # 看循环体阶段
+(lldb) br set -n _dispatch_queue_invoke      # 看队列 drain
+(lldb) br set -n objc_storeStrong            # 看 ARC 插入的强引用赋值
+(lldb) expr -l objc++ -- (void*)CFRunLoopGetMain()
+(lldb) expr -l objc++ -- (const char *)dispatch_queue_get_label(q)
+</code></pre></div></details>
+<details class="q" id="c3-时序图模板面试白板可直接画"><summary><span class="qt">C.3 时序图模板（面试白板可直接画）</span><span class="chev"></span></summary><div class="qb md"><pre><code>主线程 RunLoop                     队列/线程池
+─────────────────────────────────────────────────
+BeforeTimers  ─┐
+DoTimers       │
+BeforeSources  │  一轮
+DoSources0     │
+DoBlocks       │
+BeforeWaiting  │
+  mach_msg ────┼──(wakeup/timer/port)──┐
+AfterWaiting   │                       │
+DoSource1  ◄───┴───────────────────────┘
+</code></pre></div></details>
+<details class="q" id="c4-数量级速记"><summary><span class="qt">C.4 数量级速记</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>操作</th>
+<th>量级</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>消息命中缓存</td>
+<td>几 ns</td>
+</tr>
+<tr>
+<td>消息未命中（查找）</td>
+<td>100~300 ns</td>
+</tr>
+<tr>
+<td>完整转发（NSInvocation）</td>
+<td>1~5 μs</td>
+</tr>
+<tr>
+<td><code>dispatch_<wbr>async</code> 入队</td>
+<td>20~50 ns</td>
+</tr>
+<tr>
+<td>主线程一次 RunLoop 空转</td>
+<td>1~10 μs</td>
+</tr>
+<tr>
+<td><code>UIGraphics<wbr>Image<wbr>Renderer</code> 1024×1024</td>
+<td>1~3 ms</td>
+</tr>
+<tr>
+<td>一次磁盘 <code>Cache.<wbr>db</code> 命中</td>
+<td>0.1~1 ms</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c5-反直觉结论速查"><summary><span class="qt">C.5 反直觉结论速查</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>队列 ≠ 线程；串行队列只限制并发，不创建线程。</li>
+<li><code>dispatch_sync</code> 可能不切换线程（空闲快路径）。</li>
+<li>只 signal 不 wakeup，Source0 不会执行。</li>
+<li>全局队列上的 barrier <strong>无效</strong>。</li>
+<li><code>NSTimer</code> 默认只在 default mode，滚动时暂停。</li>
+<li>KVO 会改 <code>isa</code>，<code>object_getClass</code> 与 <code>-class</code> 结果不同。</li>
+<li><code>reloadData</code> 不复用 cell。</li>
+<li>动态色在绘制时解析，<code>init</code> 里取到的是旧值。</li>
+<li><code>NSURLCache</code> 默认容量很小，大文件别指望。</li>
+<li>CDN 的缓存键包含 <code>Vary</code>，少一个维度就会串数据。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-d--二刷路径与画图模板"></a>附录 D · 二刷路径与画图模板</h2>
+<details class="q" id="d1-三轮复习"><summary><span class="qt">D.1 三轮复习</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>轮次</th>
+<th>目标</th>
+<th>自检</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>一轮</td>
+<td>每题能画出时序/状态图（不写代码）</td>
+<td>白板画 RunLoop 一轮、dispatch_async 五步</td>
+</tr>
+<tr>
+<td>二轮</td>
+<td>能指出"改哪一行会坏"</td>
+<td>对着失效边界逐条口述</td>
+</tr>
+<tr>
+<td>三轮</td>
+<td>能给出量化数字</td>
+<td>说清 ns/μs/ms 三档</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-60-秒作答模板时序题"><summary><span class="qt">D.2 60 秒作答模板（时序题）</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 入口：函数名 + 所在文件
+② 时序：3~5 步（阻塞点/唤醒点必须点到）
+③ 数据结构：1~2 个关键字段（如 dq_state、_signaled）
+④ 边界：一条&quot;什么情况下不成立&quot; + 一个数字
+</code></pre></div></details>
+<details class="q" id="d3-五组必背图"><summary><span class="qt">D.3 五组必背图</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>组</th>
+<th>必须能画</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q06</td>
+<td>RunLoop 一轮九步、dispatch_async 五步、barrier 独占窗口</td>
+</tr>
+<tr>
+<td>Q07~Q12</td>
+<td>Block 内存布局（含 descriptor 可选段）、转发四步</td>
+</tr>
+<tr>
+<td>Q13~Q18</td>
+<td>tagged pointer 位图、NSRLEArray 的 run 合并</td>
+</tr>
+<tr>
+<td>Q19~Q24</td>
+<td>KVO 动态子类 setter 三段、layer 提交四阶段</td>
+</tr>
+<tr>
+<td>Q25~Q30</td>
+<td>metrics 七阶段、URLCache 决策树、WAL 三文件</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d4-常见追问与补救"><summary><span class="qt">D.4 常见追问与补救</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>追问</th>
+<th>补救话术</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>"具体是哪个函数？"</td>
+<td>报文件 + 函数名；记不清就说"在 <code>CFRun<wbr>Loop.<wbr>c</code> 的 main loop 里，函数名以 <code>_<wbr>_<wbr>CFRun<wbr>Loop</code> 开头"</td>
+</tr>
+<tr>
+<td>"为什么不用另一种？"</td>
+<td>给对比表：谁做判定、代价在哪、什么场景选哪个</td>
+</tr>
+<tr>
+<td>"有数据吗？"</td>
+<td>给量级（ns/μs/ms）+ 测量方式（Instruments/<code>CACurrent<wbr>Media<wbr>Time</code>）</td>
+</tr>
+<tr>
+<td>完全不会</td>
+<td>「这块我只知道在这个文件里，具体实现回去看源码补」</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q06</td>
+<td>事件循环与队列</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q07~Q12</td>
+<td>Block 与转发</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q13~Q18</td>
+<td>集合与文本</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q19~Q24</td>
+<td>UI 与渲染</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q25~Q30</td>
+<td>网络与持久化</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>A-Q01~A-Q30</td>
+<td>逐题时序/状态机拆解（结构 + 验证 + 边界 + 话术）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>B-Q01~B-Q20</td>
+<td>换问法补充题</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>C.1~C.5</td>
+<td>调试开关、时序图模板、数量级速查</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>D.1~D.4</td>
+<td>二刷路径与 60 秒作答模板</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s4-d01-f01.html">L1 初级</a> ｜ <a href="s4-d01-f03.html">L3 高级</a> ｜ <a href="s1-d01-f02.html">基础题库 iOS</a> ｜ <a href="../s4/index.html">源码题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s4-d01-f01.html"><i>上一篇</i><b>iOS 初级</b></a><a class="home" href="../s4/index.html">目录</a><a href="s4-d01-f03.html" class="nx"><i>下一篇</i><b>iOS 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

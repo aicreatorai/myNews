@@ -1,0 +1,1814 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>计算机基础面试题库 · 源码 · L3 高级（5 年以上） · 源码题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s4/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">计算机基础 高级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s4-d06-f01.html">初级</a><a href="s4-d06-f01-2.html">综合</a><a href="s4-d06-f02.html">中级</a></div>
+<h1 class="pt">计算机基础面试题库 · 源码 · L3 高级（5 年以上）</h1>
+<div class="meta">源码题库 · 25 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 25 题</strong> ｜ 目标岗位：客户端架构 / 系统方向 / 性能深度排查<br>
+<strong>考察重点：</strong> 从现象反推到内核/协议实现的完整链路、关键结构的为什么、内核级观测与度量<br>
+<strong>配套：</strong> <a href="s4-d06-f01.html">L1 初级</a> ｜ <a href="s4-d06-f02.html">L2 中级</a> ｜ <a href="s1-d06-f03.html">基础题库 L3</a> ｜ <a href="s4-d06-f01-2.html">综合版</a></p>
+<p><strong>附录：</strong> A 25 题源码坐标与证据链 ｜ B 内核观测接口 ｜ C 五条完整链路 ｜ D 自证清单与模板 ｜ E 一页纸 ｜ F 术语 ｜ G 十个追问 ｜ H 阅读顺序</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 14 节 / 63 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、从现象到源码</span><i>9</i></a><a href="#s3"><span>二、结构与设计</span><i>6</i></a><a href="#s4"><span>三、观测与度量</span><i>10</i></a><a href="#s5"><span>自查表</span></a><a href="#s6"><span>附录 A. 逐题源码坐标与证据链（25 题）</span><i>25</i></a><a href="#s7"><span>附录 B. 内核观测接口速查</span><i>4</i></a><a href="#s8"><span>附录 C. 五条完整链路（可直接背的&quot;代码叙事&quot;）</span><i>5</i></a><a href="#s9"><span>附录 D. 自证清单与报告模板</span><i>4</i></a><a href="#s10"><span>附录 E. 一页纸总结</span></a><a href="#s11"><span>附录 F. 术语与易混点</span></a><a href="#s12"><span>附录 G. 十个高频追问（三面）</span></a><a href="#s13"><span>附录 H. 延伸阅读顺序（按投入产出比）</span></a><a href="#s14"><span>附录 I. 五分钟口述脚本（源码版）</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档判据：能把"线上现象 → 系统调用 → 内核路径 → 结构设计"串成完整链路，并给出度量手段</li>
+<li>与基础题库 L3 的分工：基础题库 L3 做方案设计，本档做"钻到底"——问题钻到实现层并能自证</li>
+<li>通过线：25 题答对 17 题（68%），至少 4 题能给出完整排查路径</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一从现象到源码"></a>一、从现象到源码</h2>
+<details class="q" id="一次-write-卡住的内核路径分析"><summary><span class="qn">Q01</span><span class="qt">一次 write 卡住的内核路径分析？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>排查链：<code>strace -T -e write</code> 量耗时 → wchan/栈看内核卡在哪（等发送缓冲 / io_schedule 等磁盘）</li>
+<li>常见原因：socket 发送缓冲满（对端零窗口）、脏页回写节流（dirty ratio 超限）、fsync 同步等待</li>
+<li>判据：net 层卡 → 对端/网络；page cache 节流 → dirty_pages 风暴；块层 → 磁盘慢</li>
+<li>应对：非阻塞 + 事件驱动、控制脏页比例、分离 fsync 路径</li>
+<li>观测：<code>/proc/meminfo</code> 的 Dirty、block dump 的 wchan</li>
+</ol>
+<blockquote>
+<p>追问：为什么"写本地文件"也可能卡几秒？—— 脏页比例超限时内核强制同步回写（balance_dirty_pages 节流）；大数据量写入的"周期性卡顿"多源于此。</p>
+</blockquote></div></details>
+<details class="q" id="一次-mmap-缺页的完整链路"><summary><span class="qn">Q02</span><span class="qt">一次 mmap 缺页的完整链路？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>访问未映射页 → CPU 缺页异常 → 内核 <code>handle_mm_fault</code> → 查 VMA 判断合法性</li>
+<li>文件页缺页：<code>filemap_fault</code> → page cache 查找 → 未命中走块层读 → 填页建 PTE → 重执行指令</li>
+<li>匿名页缺页：分配物理页（清零）建 PTE；COW 缺页：写只读共享页 → 复制改写权限</li>
+<li>观测：<code>perf stat -e page-faults</code>；minor vs major fault（major 才走磁盘，是真正的慢）</li>
+<li>度量纪律：bench mmap 必须区分冷热（预热后再测才是内存路径耗时）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 mmap 读大文件"第一次慢、第二次快"？—— 第一次是 major fault（磁盘 IO）；页进 page cache 后第二次是 minor fault（纯内存）——不区分就会得出矛盾的压测结论。</p>
+</blockquote></div></details>
+<details class="q" id="fork-后内存翻倍的真相"><summary><span class="qn">Q03</span><span class="qt">fork 后内存&quot;翻倍&quot;的真相？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>RSS 口径：COW 共享页被父子进程各计一次——RSS 翻倍但物理内存没翻倍</li>
+<li>验证：看 PSS（共享页按比例分摊）才反映真实成本</li>
+<li>真实增长：COW 复制只发生在被写的页——fork 后写少量页，增量远小于 RSS 数字</li>
+<li>Android Zygote：应用 RSS 大部分是共享页，实际增量很小</li>
+<li>观测：/proc/<pid>/smaps 的 Shared/Private、dumpsys meminfo 的 PSS TOTAL</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Android 内存治理"看 PSS 不看 RSS"？—— RSS 把共享库重复计入每个进程，加总远超物理内存；PSS 按比例分摊，加总≈真实占用。</p>
+</blockquote></div></details>
+<details class="q" id="sendfile-零拷贝的收益怎么测量边界在哪"><summary><span class="qn">Q04</span><span class="qt">sendfile 零拷贝的收益怎么测量？边界在哪？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>测量：对比 read+write 与 sendfile 的 CPU 时间（perf 看 copy_user_* 消失）、上下文切换次数</li>
+<li>收益构成：省 2 次用户态拷贝 + 2 次模式切换；SG-DMA 下省全部 CPU 拷贝</li>
+<li>边界一：应用层 TLS 打破零拷贝 → 需 kTLS；边界二：小文件收益被管理开销吃掉</li>
+<li>边界三：需要修改/过滤内容必须回用户态——sendfile 只适合"原样转发"</li>
+<li>判据：吞吐瓶颈从 CPU 转移到网卡才算发挥价值</li>
+</ol>
+<blockquote>
+<p>追问：为什么 CDN/静态服务把 sendfile 视为默认项？—— 纯转发场景完美匹配：大文件 + 高 QPS 下 CPU 从搬运中解放，瓶颈转移到网卡。</p>
+</blockquote></div></details>
+<details class="q" id="epoll-惊群的内核行为与解决"><summary><span class="qn">Q05</span><span class="qt">epoll 惊群的内核行为与解决？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>惊群：多个 worker 的 epoll 监听同一 listen fd，一个连接唤醒全部（多数空醒）</li>
+<li>方案演进：应用层 accept 锁 → EPOLLEXCLUSIVE（4.5+，唤醒一个）→ SO_REUSEPORT（内核按哈希分流）</li>
+<li>SO_REUSEPORT：每 socket 独立 accept 队列，内核四元组哈希直达——真负载均衡，无惊群</li>
+<li>代价：worker 崩溃时其队列连接丢失；进程数变更时哈希分布抖动</li>
+<li>客户端关联：多进程 App 共享 socket 同样遇到，思路通用</li>
+</ol>
+<blockquote>
+<p>追问：为什么 SO_REUSEPORT 是"终极解法"？—— 把"谁来 accept"的竞争移到内核哈希分发：每连接只唤醒一个 socket，无竞争无空醒。</p>
+</blockquote></div></details>
+<details class="q" id="tls-握手-cpu-热点怎么用火焰图定位"><summary><span class="qn">Q06</span><span class="qt">TLS 握手 CPU 热点怎么用火焰图定位？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>采集：perf record -g（on-CPU）抓握手阶段调用栈，火焰图找 Self time 大的叶子</li>
+<li>判读：RSA 私钥运算（bignum）占比高 → 握手贵；对称加密占比高 → 记录层成本（属流量正常开销）</li>
+<li>优化路径：RSA→ECDHE+ECDSA（降一个量级）、session resumption、会话票据、kTLS 卸载</li>
+<li>验证：握手 P95 与 CPU 使用率对比，优化后重采确认结构变化</li>
+<li>客户端提醒：弱网握手慢常是 RTT 而非 CPU——先分段再谈算法</li>
+</ol>
+<blockquote>
+<p>追问：为什么"火焰图变宽的顶层"不一定是优化点？—— 顶层宽只是"包含下面所有"（栈的自然形态）；要找 Self time 大的叶子函数——bignum 运算才是烧 CPU 的叶子。</p>
+</blockquote></div></details>
+<details class="q" id="malloc-锁竞争热点怎么分析与消除"><summary><span class="qn">Q07</span><span class="qt">malloc 锁竞争热点怎么分析与消除？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>现象：多线程下 perf 热点在 malloc/arena_lock/_int_free，CPU 高但吞吐不涨</li>
+<li>确认：perf lock/futex 热点、火焰图 top 是分配器内部</li>
+<li>消除：换分配器（tcmalloc/jemalloc per-thread cache）、对象池收口热点类型、减少分配次数</li>
+<li>参数：MALLOC_ARENA_MAX 增加缓解争抢，但内存开销上升</li>
+<li>验证：分配耗时 P99 与吞吐对比，确认来自竞争消除</li>
+</ol>
+<blockquote>
+<p>追问：为什么"增加 arena 数"是双刃剑？—— arena 多锁竞争小，但各 arena 独立堆 → 空闲块无法共用（碎片上升 RSS 涨）；要按线程数实测。</p>
+</blockquote></div></details>
+<details class="q" id="软中断打满单核net_rx怎么调优"><summary><span class="qn">Q08</span><span class="qt">软中断打满单核（NET_RX）怎么调优？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>现象：某核 100% softirq（mpstat %soft），其他核闲——收包卡在单核</li>
+<li>确认：/proc/interrupts 中断集中度、softnet_stat 的 dropped/time_squeeze</li>
+<li>调优：RSS/RPS 分流到多核、irq affinity 手工绑定、增大 netdev_budget</li>
+<li>进一步：XDP 在驱动层提前处理，不进协议栈</li>
+<li>判据：softirq 分布均匀、dropped 不再增长、PPS 上限提升</li>
+</ol>
+<blockquote>
+<p>追问：为什么 RSS 不生效时 RPS 也能救急？—— RPS 是纯软件包分发（哈希后 IPI 给其他核处理软中断），不依赖硬件多队列；代价是 IPI 开销——虚拟机/旧网卡的标准兜底。</p>
+</blockquote></div></details>
+<details class="q" id="内存涨但不-oompage-cache怎么解读"><summary><span class="qn">Q09</span><span class="qt">&quot;内存涨但不 OOM&quot;（page cache）怎么解读？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>现象：内存占用持续上涨但系统不杀进程——涨的是 page cache（文件页）</li>
+<li>判别：/proc/meminfo 的 Cached、smaps 拆分 anon vs file 页</li>
+<li>机制：读文件/mmap 留下的缓存页，内存紧张时内核自动回收——特性不是泄漏</li>
+<li>警惕点：mmap 写映射的脏页不能随便丢（需回写）——大量脏页会卡 IO</li>
+<li>端侧：iOS 分类不同（clean 页可丢弃不触发 jetsam，dirty 才是治理重点）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"脏页多"比"缓存页多"危险？—— 缓存页可随时丢弃重读；脏页必须回写才能释放——磁盘慢时既占内存又拖慢 write，是复合问题的根源。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二结构与设计"></a>二、结构与设计</h2>
+<details class="q" id="sk_buff-为什么这样设计headroom克隆"><summary><span class="qn">Q10</span><span class="qt">sk_buff 为什么这样设计（headroom/克隆）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>headroom 设计：预留协议头空间，各层加头只需 skb_push 移指针——零拷贝加头</li>
+<li>clone：多个使用者共享同一数据区（只复制描述符）——如抓包镜像与转发并行</li>
+<li>分页数据（paged frags）：大包不用连续内存，页引用直接挂 skb——内存利用率高</li>
+<li>生命周期：引用计数 + kfree_skb/skb_release_datagram 精细管理</li>
+<li>取舍：结构复杂（各偏移字段易错）换取路径上零数据拷贝</li>
+</ol>
+<blockquote>
+<p>追问：为什么"零拷贝加头"比"重新分配"重要？—— 收发路径每包处理微秒级，一次 memmove/分配就占可观比例；指针操作让协议栈线性处理成本降到最低。</p>
+</blockquote></div></details>
+<details class="q" id="epoll-为什么用红黑树--就绪链表"><summary><span class="qn">Q11</span><span class="qt">epoll 为什么用红黑树 + 就绪链表？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>红黑树管理 epitem：增删改 O(log n)，支持海量 fd 且有序（重复注册检测）</li>
+<li>就绪链表：事件到达回调 O(1) 挂入；wait 取就绪 O(就绪数)——两级结构把"注册成本"与"触发成本"分离</li>
+<li>对比方案：纯链表注册 O(n)（百万 fd 不可用）；纯哈希增删快但无序且重注册检测差</li>
+<li>回调机制：ep_poll_callback 挂 rdllist + 唤醒——事件驱动不轮询</li>
+<li>设计启示：把"低频操作做重、高频操作做轻"是事件系统的通用架构</li>
+</ol>
+<blockquote>
+<p>追问：为什么注册用红黑树而不是哈希表？—— 内核还依赖它做"fd 重复注册检测"与有序遍历；红黑树在"低频增删 + 需要确定性"场景优于哈希（哈希的最坏行为不可控）。</p>
+</blockquote></div></details>
+<details class="q" id="ptmalloc-与-tcmalloc-的设计差异取舍"><summary><span class="qn">Q12</span><span class="qt">ptmalloc 与 tcmalloc 的设计差异取舍？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>并发模型：ptmalloc 多 arena 共享（锁争用随线程数升）；tcmalloc per-thread cache 无锁 + 中心缓存批量搬运</li>
+<li>元数据：ptmalloc 对象头（size 字段）；tcmalloc 页号反查（对象头省 8~16 字节，但需要 radix 树）</li>
+<li>归还策略：ptmalloc 合并相邻块防碎片；tcmalloc 按页批量归还 PageHeap（延迟归还）</li>
+<li>附属能力：tcmalloc 自带 heap profile（分配采样栈）——排障优势</li>
+<li>选择：吞吐敏感多线程服务 → tcmalloc/jemalloc；兼容性优先/通用 → ptmalloc</li>
+</ol>
+<blockquote>
+<p>追问：为什么 tcmalloc 敢于"延迟归还"？—— 立即归还内核要缺页/系统调用成本，且刚释放的内存马上可能要用；延迟归还以"内存水位"换"分配速度"——但要配归还阈值防囤积。</p>
+</blockquote></div></details>
+<details class="q" id="tcp-的-sock-结构为什么那么大复用与继承是什么"><summary><span class="qn">Q13</span><span class="qt">TCP 的 sock 结构为什么那么大？复用与继承是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>sock/tcp_sock 结构体巨大（~2KB）：涵盖拥塞控制状态、定时器、重传队列、SACK 信息、路由缓存、各种计数</li>
+<li>对象继承：sock（通用）→ inet_sock（IP 层）→ tcp_sock（TCP 特有）——C 的"继承"靠结构体首字段嵌套</li>
+<li>复用优化：request_sock（半连接）只存最小状态，握手完成才分配完整 tcp_sock——半连接攻击时省内存</li>
+<li>缓存：结构体从专属 kmem_cache 分配（slab 缓存初始化状态对象）</li>
+<li>启示：热路径对象的"胖结构 + 缓存分配"以内存换速度与代码简洁</li>
+</ol>
+<blockquote>
+<p>追问：为什么半连接阶段不分配完整 sock？—— SYN 洪泛场景下每个半连接若 2KB，百万级攻击就是 GB 级内存；request_sock 只有百字节级——防攻击的结构设计。</p>
+</blockquote></div></details>
+<details class="q" id="slub-的-per-cpu-设计为什么优于全局队列"><summary><span class="qn">Q14</span><span class="qt">SLUB 的 per-cpu 设计为什么优于全局队列？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>per-cpu active slab：本 CPU 分配 = freelist 取对象，零锁零争抢；其他 CPU 完全感知不到</li>
+<li>partial 队列：用完的 slab 挂 per-cpu partial，再耗尽才去 node 级共享队列（加锁）</li>
+<li>对比 SLAB：SLAB 的 per-cpu array cache + 全局三层队列复杂且锁路径长</li>
+<li>一致性：与硬件缓存局部性天然对齐（对象常驻本 CPU 的缓存）</li>
+<li>代价：多 CPU 下的 slab 使用率略降（各留半满）——用内存换无锁</li>
+</ol>
+<blockquote>
+<p>追问：为什么内核对象分配器"per-cpu"比"per-thread"更正确？—— 线程可被调度迁移（绑定不可靠），CPU 不会；per-cpu 数据访问用本地段寄存器（O(1) 且天然一致），迁移线程自动"换缓存"与硬件行为一致。</p>
+</blockquote></div></details>
+<details class="q" id="rcu-的思想与适用边界"><summary><span class="qn">Q15</span><span class="qt">RCU 的思想与适用边界？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>读侧零开销：读者直接访问（无锁），写者复制-修改-原子替换指针</li>
+<li>回收机制：等所有"旧读者"退出宽限期（grace period）后才释放旧数据</li>
+<li>宽限期判定：synchronize_rcu 等待全 CPU 都经历一次调度切换</li>
+<li>适用：读极多写极少（路由表、配置、内核链表遍历）；不适用：写频繁（写侧开销与旧数据堆积）</li>
+<li>用户态版本：hazard pointer/epoch-based reclamation（urcu 库）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"读不加锁"不会读到半初始化数据？—— 写者替换的是"完整构造好的新版本"指针（配 release 语义）；旧版本在宽限期前保持完整可读——读者要么看旧全貌要么看新全貌。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三观测与度量"></a>三、观测与度量</h2>
+<details class="q" id="内核崩溃oopspanic的栈回溯与符号化"><summary><span class="qn">Q16</span><span class="qt">内核崩溃（oops/panic）的栈回溯与符号化？</span><span class="chev"></span></summary><div class="qb md"><p><code>D05</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>oops：内核出错但可继续运行（打印寄存器 + 调用栈）；panic：致命错误停机</li>
+<li>栈回溯：栈里残留的返回地址 → <code>addr2line</code>/System.map 符号化；配合 CONFIG_FRAME_POINTER 或 ORC unwinder</li>
+<li>Android 场景：kernel panic 日志进 pstore/ramoops，重启后可取</li>
+<li>分析路径：出错指令地址 → 反汇编对照源码行 → 结合寄存器判断访问了什么</li>
+<li>客户端关联：App 的"内核级崩溃"（如访问未映射 mmap）最终表现为 SIGSEGV——机制同源</li>
+</ol>
+<blockquote>
+<p>追问：为什么内核崩溃日志要"寄存器 + 栈 + 反汇编"三件套？—— 只有地址看不出问题；寄存器（x0 指向的地址）+ 反汇编（哪条指令访问）才能还原"访问了什么非法地址"——与用户态崩溃分析同构。</p>
+</blockquote></div></details>
+<details class="q" id="io_uring-的-sqcq-ring-设计"><summary><span class="qn">Q17</span><span class="qt">io_uring 的 sq/cq ring 设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>共享内存三件套：SQ（用户写请求）→ CQ（内核写结果）→ 两者用内存屏障协调，无系统调用交互</li>
+<li>SQPOLL：内核线程持续消费 SQ——应用提交后完全异步，连"提交 syscall"都省了</li>
+<li>缓冲注册（IORING_REGISTER_BUFFERS）：预先映射缓冲，内核直接 DMA 进用户内存（零拷贝）</li>
+<li>与 epoll 组合：io_uring 也支持 completion-based 网络，一个 ring 同时管文件与网络</li>
+<li>安全与演进：早期漏洞较多（内核新子系统），生产采用要看版本与配置</li>
+</ol>
+<blockquote>
+<p>追问：为什么"提交也零系统调用"是质变？—— epoll 模式下每批操作至少 2 次 syscall（wait + read/write）；SQPOLL 后一轮业务可全程不陷入内核——系统调用成本从线性增长变为零。</p>
+</blockquote></div></details>
+<details class="q" id="perfftrace-观测的使用纪律"><summary><span class="qn">Q18</span><span class="qt">perf/ftrace 观测的使用纪律？</span><span class="chev"></span></summary><div class="qb md"><p><code>D05</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>perf：on-CPU 热点（record -g）、硬件计数（stat -e cache-misses/page-faults）、锁分析（lock）——各回答不同问题</li>
+<li>ftrace：函数级跟踪（function_graph 看调用时序）、事件点（tracepoint）——回答"路径走了哪条、耗时多少"</li>
+<li>纪律：先确定问题类型（CPU/IO/锁/延迟）再选工具；观测本身有开销（采样/探针），结论要考虑注入误差</li>
+<li>环境：生产用低开销模式（采样频率降、tracepoint 少量开）；测试环境复现再上重工具</li>
+<li>输出纪律：火焰图对比"优化前后同配置"，避免环境差异污染结论</li>
+</ol>
+<blockquote>
+<p>追问：为什么"perf 显示热点在 memcpy"不能直接下结论？—— memcpy 只是执行者，不是发起者；要沿火焰图向上找业务调用方（谁在频繁大拷贝）——热点函数 ≠ 问题函数。</p>
+</blockquote></div></details>
+<details class="q" id="原子指令与锁的微基准怎么设计"><summary><span class="qn">Q19</span><span class="qt">原子指令与锁的微基准怎么设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>分组对照：无竞争（单线程）/ 有竞争（多线程共享同一变量）/ 分片（每线程独立变量）三组</li>
+<li>控制变量：线程数扫描（1→核数→超核）、绑定核避免迁移、预热去 JIT/缓存影响</li>
+<li>计量：吞吐（ops/s）+ 延迟分布（P50/P99），用 perf stat 看 cycles/op 与缓存未命中数</li>
+<li>陷阱：编译器优化掉空操作（黑盒保留）；测量循环本身的开销要扣除（空循环基线）</li>
+<li>结论范围：微基准只回答"这一操作的相对成本"，不直接等于业务收益——要结合频率估算</li>
+</ol>
+<blockquote>
+<p>追问：为什么"线程数超过核数"的基准数据反而失真？—— 超核后调度引入等待与切换，测的是调度行为不是原语成本；基准要覆盖但不解读"超核区"的绝对值。</p>
+</blockquote></div></details>
+<details class="q" id="缓存未命中的测量与优化验证"><summary><span class="qn">Q20</span><span class="qt">缓存未命中的测量与优化验证？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>计数器：perf stat -e LLC-load-misses,LLC-store-misses,dTLB-load-misses</li>
+<li>定位：perf c2c（x86）直接定位伪共享的缓存行与访问者；miss 高的数据结构逐个排查</li>
+<li>优化手段：字段重排（热字段聚集）、padding 隔离热点原子变量、SoA 改造、紧凑编码</li>
+<li>验证：miss 计数下降 + 实际吞吐/延迟改善——只有计数下降没性能变化说明 miss 不在关键路径</li>
+<li>平台注意：ARM 计数器命名不同（perf 原始事件），用 <code>perf list</code> 查</li>
+</ol>
+<blockquote>
+<p>追问：为什么"miss 降了但吞吐没变"很常见？—— 关键路径可能被其他瓶颈（锁/IO）限制，缓存优化收益被掩盖；优化顺序要先解决首瓶颈，否则下游优化不可见。</p>
+</blockquote></div></details>
+<details class="q" id="syscall-开销的测量与批量优化"><summary><span class="qn">Q21</span><span class="qt">syscall 开销的测量与批量优化？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>量级：一次 syscall 约 1~2μs（模式切换 + 调度检查），比函数调用贵 100 倍以上</li>
+<li>测量：perf stat 的 sys time、ltrace/strace 统计调用次数、微基准（空 syscall 循环）</li>
+<li>批量手段：writev/readv 聚合 IO、io_uring 批量提交、sendmmsg/recvmmsg 批量收发</li>
+<li>减少手段：vDSO（时间类）、缓存决策结果（如 fd 上信息）、合并日志写入</li>
+<li>判据：strace 显示 syscall 次数与业务 ops 同量级 → syscall 是瓶颈</li>
+</ol>
+<blockquote>
+<p>追问：为什么"日志一行一次 write"在高 QPS 下是灾难？—— 每条日志一次 syscall ≈ 数 μs，QPS 1 万时仅日志就吃掉一个核；合并缓冲批量刷是日志库的必修课。</p>
+</blockquote></div></details>
+<details class="q" id="网络收包延迟的端到端打点"><summary><span class="qn">Q22</span><span class="qt">网络收包延迟的端到端打点？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>打点层次：网卡硬件时间戳（SO_TIMESTAMPING）、内核收包时间、socket 读队列时间、应用处理时间</li>
+<li>工具：SO_TIMESTAMPING 拿硬件/软件时间戳、eBPF 在协议栈关键点插桩、tcpdump 带时间戳</li>
+<li>分析：各段差值定位——网卡→内核（驱动/中断）、内核→应用（调度/队列积压）、应用内（处理逻辑）</li>
+<li>端侧对应：iOS 的 Network framework metrics、Android 的 ConnectivityManager 网络质量采样</li>
+<li>产物：延迟分段瀑布图——每段超阈值告警，形成"延迟画像"</li>
+</ol>
+<blockquote>
+<p>追问：为什么要"硬件时间戳"？—— 软件时间戳在驱动/内核排队后才记录，已含不可控延迟；硬件时间戳在网卡收包瞬间生成——是测量"真实网络延迟"的唯一精确锚点。</p>
+</blockquote></div></details>
+<details class="q" id="内核参数调优的灰度方法"><summary><span class="qn">Q23</span><span class="qt">内核参数调优的灰度方法？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>常调参数：tcp_tw_reuse、somaxconn、rmem/wmem_max、netdev_budget、dirty_ratio</li>
+<li>方法：先测基线 → 逐个参数调整（一次一个）→ 压测对比 → 记录文档 → 全量灰度</li>
+<li>风险点：参数影响全局（不是进程级）、重启失效（要持久化）、不同内核版本语义差异</li>
+<li>回滚：保留原值清单，异常时立即恢复；关键参数变更先在镜像流量环境验证</li>
+<li>纪律：不做"参数大礼包"——无法归因，无法回退</li>
+</ol>
+<blockquote>
+<p>追问：为什么"一次只调一个参数"？—— 多参数同时改的效果无法拆解，且可能互相掩盖；逐个调整虽慢，但每步都有可归因的数据，出问题可精确回退。</p>
+</blockquote></div></details>
+<details class="q" id="ebpf-观测的能力边界"><summary><span class="qn">Q24</span><span class="qt">eBPF 观测的能力边界？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>能做：内核任意 tracepoint/kprobe 插桩（无侵入）、按进程/端口过滤统计、聚合计算在内核侧完成（只传结果）</li>
+<li>典型用途：socket 延迟分布（BPF 到 RTT 级）、malloc/resize 热点、系统调用统计、丢包点定位</li>
+<li>边界一：老内核版本不支持（特性依赖 4.x/5.x 逐步解锁）</li>
+<li>边界二：安全限制（非特权 eBPF 功能受限、容器环境可能禁用）；probe 引入的开销要评估</li>
+<li>定位：是"无侵入的高级观测"，不能替代压测与日志——它是望远镜不是显微镜</li>
+</ol>
+<blockquote>
+<p>追问：为什么 eBPF 能做到"无侵入高精度"？—— 验证器保证 BPF 程序安全（不能死循环/越界）且即时编译成机器码——既有接近原生的速度，又有内核级别的插桩位置。</p>
+</blockquote></div></details>
+<details class="q" id="一次怀疑内核的排查如何自证排除应用层"><summary><span class="qn">Q25</span><span class="qt">一次&quot;怀疑内核&quot;的排查如何自证（排除应用层）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D05</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>原则：内核是最后嫌疑人——绝大多数"怪问题"根因在应用层（生命周期、并发、配置）</li>
+<li>排除步骤：最小复现程序（脱离业务逻辑）复现 → 换版本对照（内核/库版本）→ 用工具拿到内核层证据（ftrace 路径、计数器异常）</li>
+<li>常见"假内核问题"：应用 fd 泄漏怪内核回收慢、应用缓冲策略怪 socket 慢、时序依赖怪调度</li>
+<li>自证标准：有"内核行为与文档/代码不符"的直接证据（trace 记录 + 源码对照），而不是"应用层解释不通"</li>
+<li>升级路径：确认后走内核社区报告（附最小复现 + 版本 + 配置）——不是自己 patch 生产内核</li>
+</ol>
+<blockquote>
+<p>追问：为什么"最小复现程序"是怀疑内核的入场券？—— 它剥离了应用层所有变量；最小程序上问题消失 → 回头查应用；问题仍在 → 才有资格怀疑内核——没有最小复现的内核报告不会被接受。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q09</td>
+<td>从现象到源码</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q10~Q15</td>
+<td>结构与设计</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q16~Q25</td>
+<td>观测与度量</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-a-逐题源码坐标与证据链25-题"></a>附录 A. 逐题源码坐标与证据链（25 题）</h2>
+<div class="md"><blockquote>
+<p>L3 的回答要有"证据链"：<strong>现象 → 观测点 → 内核/库代码位置 → 结论 → 反证方式</strong>。下表每题给前四项，最后一项是"如果我的判断错了，什么指标会打脸"——这是三面最看重的自省能力。</p>
+</blockquote></div>
+<details class="q" id="write-卡住对应-q01"><summary><span class="qn">A01</span><span class="qt">write 卡住（对应 Q01）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>strace -<wbr>T -<wbr>e trace=write</code>、<code>cat /<wbr>proc/<wbr>&lt;pid&gt;/<wbr>wchan</code>、<code>/<wbr>proc/<wbr>&lt;pid&gt;/<wbr>stack</code></td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>generic_<wbr>perform_<wbr>write()</code>（<code>mm/<wbr>filemap.<wbr>c</code>）、<code>balance_<wbr>dirty_<wbr>pages()</code>（<code>mm/<wbr>page-<wbr>writeback.<wbr>c</code>）、<code>tcp_<wbr>sendmsg_<wbr>locked()</code>（<code>net/<wbr>ipv4/<wbr>tcp.<wbr>c</code>）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>wchan = <code>balance_<wbr>dirty_<wbr>pages</code> → 脏页节流；wchan = <code>sk_<wbr>stream_<wbr>wait_<wbr>memory</code> → 发送缓冲满</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>阻塞点决定是"磁盘回写"还是"对端/网络"</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若 <code>Dirty</code> 很低、发送队列很短仍卡，则是锁/调度问题而非 IO</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="mmap-缺页对应-q02"><summary><span class="qn">A02</span><span class="qt">mmap 缺页（对应 Q02）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>perf stat -<wbr>e page-<wbr>faults,minor-<wbr>faults,major-<wbr>faults</code>、<code>/<wbr>proc/<wbr>&lt;pid&gt;/<wbr>stat</code> 的 minflt/majflt</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>handle_<wbr>mm_<wbr>fault()</code> → <code>handle_<wbr>pte_<wbr>fault()</code> → <code>do_<wbr>fault()</code> → <code>filemap_<wbr>fault()</code>（<code>mm/<wbr>memory.<wbr>c</code>、<code>mm/<wbr>filemap.<wbr>c</code>）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>major fault 才会读磁盘；minor 只是建 PTE（含 COW 复制）</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>首次慢是 major，二次快是 page cache 命中</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若预热后仍大量 major fault → 内存压力导致页被回收，不是"缓存没生效"</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="fork-后内存翻倍对应-q03"><summary><span class="qn">A03</span><span class="qt">fork 后内存翻倍（对应 Q03）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>/<wbr>proc/<wbr>&lt;pid&gt;/<wbr>smaps</code> 的 <code>Shared_<wbr>Clean/<wbr>Shared_<wbr>Dirty/<wbr>Private_<wbr>*</code>；<code>Pss</code> 与 <code>Rss</code></td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>copy_<wbr>process()</code> → <code>dup_<wbr>mm()</code> → <code>copy_<wbr>page_<wbr>range()</code>（<code>kernel/<wbr>fork.<wbr>c</code>、<code>mm/<wbr>memory.<wbr>c</code>）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>RSS 相加 &gt; 物理内存 = 共享页重复计数；PSS 相加 ≈ 真实占用</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>COW 只复制被写的页；Zygote fork 出的进程增量很小</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若 PSS 也接近翻倍 → 确实有大量私页（写时复制已发生）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="sendfile-收益与边界对应-q04"><summary><span class="qn">A04</span><span class="qt">sendfile 收益与边界（对应 Q04）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>perf stat -<wbr>e cycles,instructions</code>、<code>perf top</code> 看 <code>copy_<wbr>user_<wbr>*</code>、<code>/<wbr>proc/<wbr>&lt;pid&gt;/<wbr>stack</code></td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>do_<wbr>sendfile()</code>（<code>fs/<wbr>read_<wbr>write.<wbr>c</code>）→ <code>splice_<wbr>direct_<wbr>to_<wbr>actor()</code> → <code>tcp_<wbr>sendpage()</code> → <code>skb_<wbr>fill_<wbr>page_<wbr>desc()</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td>CPU 从 memcpy 转移到网卡软中断 = 零拷贝生效</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>纯转发场景收益最大；需改内容或应用层 TLS 就退化</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若 <code>copy_<wbr>user_<wbr>enhanced_<wbr>fast_<wbr>string</code> 仍占 top → 未走 page 路径（如未开 SG）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="epoll-惊群对应-q05"><summary><span class="qn">A05</span><span class="qt">epoll 惊群（对应 Q05）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>perf</code> 看 <code>_<wbr>_<wbr>wake_<wbr>up_<wbr>common</code> 次数、<code>bpftrace</code> 统计 <code>ep_<wbr>poll_<wbr>callback</code> 每连接的唤醒数</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>ep_<wbr>poll_<wbr>callback()</code>（<code>fs/<wbr>eventpoll.<wbr>c</code>）、<code>add_<wbr>wait_<wbr>queue_<wbr>exclusive()</code> / <code>EPOLLEXCLUSIVE</code>、<code>SO_<wbr>REUSEPORT</code>（<code>net/<wbr>core/<wbr>sock.<wbr>c</code>）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>唤醒数 / 就绪连接数 &gt; 1 即惊群</td>
+</tr>
+<tr>
+<td>结论</td>
+<td><code>EPOLLEXCLUSIVE</code> 只唤醒一个；<code>SO_<wbr>REUSEPORT</code> 由内核哈希分流</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>加了 <code>EPOLLEXCLUSIVE</code> 仍有空醒 → 检查是否多个 epoll 实例各自注册</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="tls-握手-cpu-热点对应-q06"><summary><span class="qn">A06</span><span class="qt">TLS 握手 CPU 热点（对应 Q06）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>perf record -<wbr>g -<wbr>p &lt;pid&gt;</code>、<code>perf report -<wbr>-<wbr>no-<wbr>children</code>（看 self）</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>ssl/<wbr>statem/<wbr>statem.<wbr>c</code>、<code>crypto/<wbr>bn/</code>（bignum）、<code>crypto/<wbr>ec/</code>（ECDSA/X25519）、<code>ssl/<wbr>record/</code>（对称加密）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>self 在 <code>bn_<wbr>mul_<wbr>mont</code>/<code>BN_<wbr>mod_<wbr>exp_<wbr>mont</code> = RSA 私钥运算；在 <code>aes_<wbr>gcm_<wbr>encrypt</code> = 记录层成本</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>RSA → ECDSA 可降一个量级；会话复用省掉整个公钥运算</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若 self 在 <code>memcpy</code>/<code>malloc</code> → 瓶颈在缓冲/分配而非算法</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="malloc-锁竞争对应-q07"><summary><span class="qn">A07</span><span class="qt">malloc 锁竞争（对应 Q07）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>perf lock</code>（争用与等待时长）、<code>perf top</code> 看 <code>_<wbr>int_<wbr>malloc</code>/<code>malloc_<wbr>consolidate</code>、<code>MALLOC_<wbr>ARENA_<wbr>MAX</code> 对比</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>malloc/<wbr>malloc.<wbr>c</code>：<code>arena_<wbr>get()</code>、<code>_<wbr>_<wbr>malloc_<wbr>lock()</code>、<code>_<wbr>int_<wbr>malloc()</code>、<code>_<wbr>int_<wbr>free()</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td><code>perf lock</code> 中 <code>malloc</code> 的 wait time 占比高；扩 arena 后下降</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>锁竞争 → 线程缓存/对象池才是根治</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>扩 arena 后 RSS 大涨但吞吐不升 → 瓶颈是碎片/缺页，不是锁</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="软中断打满单核对应-q08"><summary><span class="qn">A08</span><span class="qt">软中断打满单核（对应 Q08）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>mpstat -<wbr>P ALL 1</code> 的 <code>%soft</code>、<code>/<wbr>proc/<wbr>interrupts</code> 分布、<code>/<wbr>proc/<wbr>net/<wbr>softnet_<wbr>stat</code> 第 2/3 列</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>net_<wbr>rx_<wbr>action()</code>、<code>napi_<wbr>poll()</code>（<code>net/<wbr>core/<wbr>dev.<wbr>c</code>）；RPS 在 <code>netif_<wbr>receive_<wbr>skb</code> 前 <code>get_<wbr>rps_<wbr>cpu()</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td>单核 %soft ≈ 100 且其他核空闲；<code>time_<wbr>squeeze</code> 增长</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>RSS 硬件分流优先，RPS 兜底（IPI 开销）</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若各核 %soft 均匀但丢包仍增 → 队列/上层限速而非收包能力</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="page-cache-与脏页对应-q09"><summary><span class="qn">A09</span><span class="qt">page cache 与脏页（对应 Q09）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>/<wbr>proc/<wbr>meminfo</code> 的 <code>Cached/<wbr>Dirty/<wbr>Writeback</code>、<code>/<wbr>proc/<wbr>vmstat</code> 的 <code>nr_<wbr>dirty</code>、<code>pdflush</code> 线程状态</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>balance_<wbr>dirty_<wbr>pages()</code>、<code>wb_<wbr>workfn()</code>（<code>mm/<wbr>page-<wbr>writeback.<wbr>c</code>）、<code>struct bdi_<wbr>writeback</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td><code>Dirty</code> 接近 <code>dirty_<wbr>ratio</code> = 会触发同步回写；<code>Cached</code> 高但可回收不算泄漏</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>缓存页可丢弃，脏页必须回写</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若 <code>Dirty</code> 低且 <code>write</code> 仍慢 → 查块层/磁盘队列（<code>iostat -<wbr>x</code> 的 <code>aqu-<wbr>sz</code>）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="sk_buff-设计对应-q10"><summary><span class="qn">A10</span><span class="qt">sk_buff 设计（对应 Q10）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>bpftrace -<wbr>e 'kprobe:<wbr>kfree_<wbr>skb { @=count(); }'</code>、<code>skb-<wbr>&gt;truesize</code> 统计（<code>ss -<wbr>m</code>）</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>include/<wbr>linux/<wbr>skbuff.<wbr>h</code>（<code>skb_<wbr>push/<wbr>skb_<wbr>pull/<wbr>skb_<wbr>reserve</code>）、<code>net/<wbr>core/<wbr>skbuff.<wbr>c</code>（<code>_<wbr>_<wbr>alloc_<wbr>skb</code>、<code>skb_<wbr>clone</code>）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>加头只改 <code>data</code> 指针；克隆只增 <code>dataref</code> 不复制数据</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>结构复杂换路径零拷贝，是"热路径结构设计"的范式</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若 <code>alloc_<wbr>skb</code> 在 top → 分配压力大（多为驱动未用页复用）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="epoll-的红黑树--就绪链表对应-q11"><summary><span class="qn">A11</span><span class="qt">epoll 的红黑树 + 就绪链表（对应 Q11）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>perf</code> 看 <code>ep_<wbr>insert</code> 耗时（注册成本）、<code>ep_<wbr>poll_<wbr>callback</code> 频率（触发成本）</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>fs/<wbr>eventpoll.<wbr>c</code>：<code>ep_<wbr>insert()</code>（<code>rb_<wbr>link_<wbr>node</code>）、<code>ep_<wbr>poll_<wbr>callback()</code>（<code>list_<wbr>add_<wbr>tail</code>）、<code>ep_<wbr>send_<wbr>events()</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td>注册 O(log n) 与触发 O(1) 分离；<code>maxevents</code> 限制单次拷贝量</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>低频操作做重（树）、高频操作做轻（链表）</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若 <code>ep_<wbr>insert</code> 频繁（每个请求都 ADD/DEL）→ 用 <code>EPOLL_<wbr>CTL_<wbr>MOD</code> 或常驻注册</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="ptmalloc-与-tcmalloc-的取舍对应-q12"><summary><span class="qn">A12</span><span class="qt">ptmalloc 与 tcmalloc 的取舍（对应 Q12）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>mallinfo2()</code>（ptmalloc）vs <code>Malloc<wbr>Extension:<wbr>:<wbr>Get<wbr>Numeric<wbr>Property()</code>（tcmalloc）；<code>perf</code> 看分配路径深度</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>malloc/<wbr>malloc.<wbr>c</code>（<code>_<wbr>int_<wbr>malloc</code>）vs <code>tcmalloc/<wbr>central_<wbr>freelist.<wbr>cc</code>、<code>page_<wbr>heap.<wbr>cc</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td>分配器内部符号在 top = 分配成本高；换分配器后 P99 下降</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>多线程高分配频率 → 线程缓存型分配器</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>换成 tcmalloc 后 RSS 涨很多 → 延迟归还 + 碎片，需要调 <code>release_<wbr>rate</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="tcp_sock-体积与复用对应-q13"><summary><span class="qn">A13</span><span class="qt">tcp_sock 体积与复用（对应 Q13）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>pahole -<wbr>C tcp_<wbr>sock vmlinux</code>、<code>slabtop</code> 看 <code>TCP</code>/<code>request_<wbr>sock_<wbr>TCP</code> 缓存</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>include/<wbr>net/<wbr>tcp.<wbr>h</code>、<code>include/<wbr>net/<wbr>inet_<wbr>connection_<wbr>sock.<wbr>h</code>、<code>net/<wbr>ipv4/<wbr>tcp_<wbr>ipv4.<wbr>c</code>（<code>tcp_<wbr>v4_<wbr>init_<wbr>sock</code>）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td><code>tcp_<wbr>sock</code> ~2KB，<code>request_<wbr>sock</code> 百字节级；<code>tcp_<wbr>sk_<wbr>cachep</code> slab 的 active/num</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>半连接只存最小状态，防 SYN 洪泛内存放大</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若 <code>TCP</code> slab 数量远高于并发连接 → 连接未释放（CLOSE_WAIT 堆积）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="slub-per-cpu对应-q14"><summary><span class="qn">A14</span><span class="qt">SLUB per-cpu（对应 Q14）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>slabtop -<wbr>o</code>（对象数/活跃）、<code>/<wbr>sys/<wbr>kernel/<wbr>slab/<wbr>&lt;cache&gt;/<wbr>cpu_<wbr>slabs</code>、<code>perf</code> 看 <code>_<wbr>_<wbr>_<wbr>slab_<wbr>alloc</code></td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>mm/<wbr>slub.<wbr>c</code>：<code>slab_<wbr>alloc_<wbr>node()</code>、<code>_<wbr>_<wbr>_<wbr>slab_<wbr>alloc()</code>、<code>_<wbr>_<wbr>slab_<wbr>free()</code>；<code>percpu</code> 的 <code>this_<wbr>cpu_<wbr>cmpxchg</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td><code>_<wbr>_<wbr>_<wbr>slab_<wbr>alloc</code> 频繁 = 本地 freelist 常空（对象需求超 per-cpu 储备）</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>per-cpu 缓存 + 批量补充，把锁留在慢路径</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若 per-cpu 命中高但对象仍缺 → slab order 太小导致频繁换页（调 <code>slub_<wbr>min_<wbr>order</code>）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="rcu对应-q15"><summary><span class="qn">A15</span><span class="qt">RCU（对应 Q15）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>/<wbr>sys/<wbr>kernel/<wbr>debug/<wbr>rcu/</code>、<code>rcu_<wbr>expedited</code> 计数、<code>perf</code> 看 <code>synchronize_<wbr>rcu</code> 停顿</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>kernel/<wbr>rcu/<wbr>tree.<wbr>c</code>：<code>rcu_<wbr>read_<wbr>lock()</code>（preempt_disable）、<code>synchronize_<wbr>rcu()</code>、<code>call_<wbr>rcu()</code>、<code>rcu_<wbr>gp_<wbr>kthread</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td>宽限期 = 所有 CPU 至少一次调度切换；写侧延迟与读者数量相关</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>读多写少选 RCU；写频繁会让旧数据堆积</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若内存回收延迟高 → 宽限期过长（有 CPU 长期不调度，如自旋循环）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="内核-oopspanic对应-q16"><summary><span class="qn">A16</span><span class="qt">内核 oops/panic（对应 Q16）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>dmesg -<wbr>T</code>、<code>/<wbr>sys/<wbr>fs/<wbr>pstore/</code>、<code>console-<wbr>ramoops</code>（Android）</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>arch/<wbr>*/<wbr>kernel/<wbr>traps.<wbr>c</code>（oops 打印）、<code>kernel/<wbr>panic.<wbr>c</code>、<code>arch/<wbr>*/<wbr>kernel/<wbr>unwind*</code>（ORC/frame pointer）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td><code>pc</code>/<code>lr</code> 指向的指令 + 寄存器值 + <code>Code:</code> 反汇编三件套</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>先定位访问了什么地址（x0/x1），再判断是空指针、越界还是 UAF</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若 <code>pc</code> 在 <code>copy_<wbr>user_<wbr>*</code> → 用户态传了非法指针，未必是内核 bug</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="io_uring对应-q17"><summary><span class="qn">A17</span><span class="qt">io_uring（对应 Q17）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>strace -<wbr>e io_<wbr>uring_<wbr>setup,io_<wbr>uring_<wbr>enter</code>（次数）、<code>/<wbr>proc/<wbr>&lt;pid&gt;/<wbr>fdinfo/<wbr>&lt;fd&gt;</code> 看 ring 状态</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>io_<wbr>uring/<wbr>io_<wbr>uring.<wbr>c</code>：<code>io_<wbr>uring_<wbr>setup()</code>、<code>io_<wbr>submit_<wbr>sqes()</code>、<code>io_<wbr>uring_<wbr>enter()</code>；<code>io_<wbr>uring/<wbr>rsrc.<wbr>c</code>（注册缓冲）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td><code>io_<wbr>uring_<wbr>enter</code> 次数远小于 IO 次数 = SQPOLL 生效</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>真价值是"批量化 + 共享环"，不只是"异步"</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若 <code>io_<wbr>uring_<wbr>enter</code> 与 IO 同量级 → 未开 SQPOLL，只是换了个 API</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="perfftrace-纪律对应-q18"><summary><span class="qn">A18</span><span class="qt">perf/ftrace 纪律（对应 Q18）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>perf stat -<wbr>e cycles,instructions,cache-<wbr>misses</code>、<code>trace-<wbr>cmd record -<wbr>p function_<wbr>graph -<wbr>l &lt;func&gt;</code></td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>kernel/<wbr>events/<wbr>core.<wbr>c</code>（perf）、<code>kernel/<wbr>trace/</code>（ftrace）；tracepoint 定义在 <code>include/<wbr>trace/<wbr>events/</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td>采样法与插桩法的开销差 1~2 个数量级；对比要同配置</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>"热点函数 ≠ 问题函数"，要沿调用栈向上找发起者</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若 perf 结果与 trace 结论冲突 → 采样丢样本（频率太低）或插桩开销扭曲</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="原子指令微基准对应-q19"><summary><span class="qn">A19</span><span class="qt">原子指令微基准（对应 Q19）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>perf stat -<wbr>e cycles,instructions,cache-<wbr>misses,bus-<wbr>locks</code>（x86 有 <code>bus-<wbr>locks</code>）</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>arch/<wbr>*/<wbr>include/<wbr>asm/<wbr>atomic*.<wbr>h</code>、<code>arch/<wbr>*/<wbr>lib/</code>（<code>_<wbr>_<wbr>ll_<wbr>sc_<wbr>atomic_<wbr>add</code> 等）；内核 <code>lib/<wbr>atomic64_<wbr>test.<wbr>c</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td>单线程 ops/ns 与多线程对比；分片后 cache-misses 下降</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>无竞争 ~几 ns，跨核竞争可涨到数百 ns（缓存行迁移）</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若分片后仍慢 → 不是原子指令而是内存带宽/伪共享</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="缓存未命中对应-q20"><summary><span class="qn">A20</span><span class="qt">缓存未命中（对应 Q20）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>perf stat -<wbr>e LLC-<wbr>load-<wbr>misses,LLC-<wbr>store-<wbr>misses,d<wbr>TLB-<wbr>load-<wbr>misses</code>、<code>perf c2c record/<wbr>report</code>（x86）</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td>无固定源码位置；关注数据结构布局（<code>struct</code> 字段重排、<code>_<wbr>_<wbr>cacheline_<wbr>aligned</code>）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td><code>perf c2c</code> 报 HITM 的缓存行地址 → 直接定位伪共享字段</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>先修伪共享，再谈预取与布局</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>miss 降但吞吐不变 → 瓶颈在锁/IO（首瓶颈没动）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="syscall-批量对应-q21"><summary><span class="qn">A21</span><span class="qt">syscall 批量（对应 Q21）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>perf stat -<wbr>e syscalls:<wbr>sys_<wbr>enter_<wbr>*</code>、<code>strace -<wbr>c -<wbr>f</code> 的 calls 列</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>fs/<wbr>read_<wbr>write.<wbr>c</code>（<code>vfs_<wbr>writev</code>）、<code>net/<wbr>socket.<wbr>c</code>（<code>_<wbr>_<wbr>sys_<wbr>sendmmsg</code>）、<code>io_<wbr>uring/<wbr>io_<wbr>uring.<wbr>c</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td>syscall 次数 ≈ 业务 ops 次数 → syscall 是瓶颈</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>合并（writev/sendmmsg）+ 批量（io_uring）+ 旁路（vDSO）</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若 syscall 次数降了但 CPU 不降 → 真正的成本在拷贝/协议栈</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="收包延迟打点对应-q22"><summary><span class="qn">A22</span><span class="qt">收包延迟打点（对应 Q22）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>SO_<wbr>TIMESTAMPING</code> 的硬件/软件时间戳、<code>tcpdump -<wbr>j adapter</code>（网卡时间）、<code>bpftrace</code> 在 <code>tcp_<wbr>v4_<wbr>rcv</code> 打点</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>net/<wbr>core/<wbr>timestamping.<wbr>c</code>、<code>net/<wbr>socket.<wbr>c</code>（<code>sock_<wbr>set_<wbr>timestamping</code>）、驱动 <code>ndo_<wbr>hwtstamp</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td>硬件→内核 = 驱动/中断延迟；内核→应用 = 调度/队列；应用内 = 业务处理</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>分段才能定位"慢在哪一段"，只看总延迟无法优化</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若硬件时间戳与软件时间戳差值稳定 → 延迟在应用侧</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="内核参数灰度对应-q23"><summary><span class="qn">A23</span><span class="qt">内核参数灰度（对应 Q23）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>sysctl -<wbr>a</code>、<code>/<wbr>etc/<wbr>sysctl.<wbr>d/</code>、变更记录与压测对比</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td>参数定义在 <code>net/<wbr>ipv4/<wbr>sysctl_<wbr>net_<wbr>ipv4.<wbr>c</code>、<code>kernel/<wbr>sysctl.<wbr>c</code>；语义看 <code>Documentation/<wbr>admin-<wbr>guide/<wbr>sysctl/</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td>一次只改一个，压测同场景对比；保留原值清单</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>参数是"全局变量"，必须可回滚、可归因</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若改参数后指标波动但复测不复现 → 环境差异，不是参数效果</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="ebpf-边界对应-q24"><summary><span class="qn">A24</span><span class="qt">eBPF 边界（对应 Q24）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td><code>bpftool prog list</code>、<code>bpftool map dump</code>、<code>bpftrace -<wbr>l 'kprobe:<wbr>*'</code></td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td><code>kernel/<wbr>bpf/</code>（verifier、syscall）、<code>kernel/<wbr>trace/<wbr>bpf_<wbr>trace.<wbr>c</code>（tracepoint 挂载）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>程序能加载 = 通过 verifier（无环、边界安全）；<code>-<wbr>EPERM</code> 多为权限/内核配置</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>望远镜不是显微镜：适合聚合统计，不适合替代压测</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>若 eBPF 结论与压测不符 → 采样偏差或 probe 开销影响被测路径</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="怀疑内核的自证对应-q25"><summary><span class="qn">A25</span><span class="qt">怀疑内核的自证（对应 Q25）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观测点</td>
+<td>最小复现 + <code>ftrace</code> 路径 + 计数器异常 + 版本对照</td>
+</tr>
+<tr>
+<td>代码位置</td>
+<td>依据具体子系统；关键是"文档/代码语义 vs 实际行为"的偏差证据</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>有"行为与规范不符"的直接证据（trace + 源码行）</td>
+</tr>
+<tr>
+<td>结论</td>
+<td>没有最小复现就不叫"内核问题"</td>
+</tr>
+<tr>
+<td>反证</td>
+<td>最小程序上不复现 → 回头查应用（绝大多数情况）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-b-内核观测接口速查"></a>附录 B. 内核观测接口速查</h2>
+<details class="q" id="b1-procfs--sysfs"><summary><span class="qt">B1 procfs / sysfs</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>路径</th>
+<th>能回答什么</th>
+<th>注意</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/<wbr>proc/<wbr>meminfo</code></td>
+<td>Cached/Dirty/Writeback/Slab</td>
+<td>缓存高≠泄漏</td>
+</tr>
+<tr>
+<td><code>/<wbr>proc/<wbr>vmstat</code></td>
+<td><code>pgfault/<wbr>pgmajfault/<wbr>nr_<wbr>dirty/<wbr>oom_<wbr>kill</code></td>
+<td>累积值，要取差分</td>
+</tr>
+<tr>
+<td><code>/<wbr>proc/<wbr>&lt;pid&gt;/<wbr>stat</code></td>
+<td>minflt/majflt、utime/stime、线程数</td>
+<td>字段顺序固定但版本间有增补</td>
+</tr>
+<tr>
+<td><code>/<wbr>proc/<wbr>&lt;pid&gt;/<wbr>status</code></td>
+<td>VmRSS/VmPTE/VmSwap/Threads</td>
+<td>PTE 大 = 映射碎片</td>
+</tr>
+<tr>
+<td><code>/<wbr>proc/<wbr>&lt;pid&gt;/<wbr>smaps</code></td>
+<td>PSS、Shared/Private、各 VMA</td>
+<td>PSS 才是真实占用</td>
+</tr>
+<tr>
+<td><code>/<wbr>proc/<wbr>&lt;pid&gt;/<wbr>stack</code></td>
+<td>内核栈（需权限）</td>
+<td>只在 D 状态时有意义</td>
+</tr>
+<tr>
+<td><code>/<wbr>proc/<wbr>&lt;pid&gt;/<wbr>wchan</code></td>
+<td>阻塞在哪个内核函数</td>
+<td>最省事的"卡在哪"</td>
+</tr>
+<tr>
+<td><code>/<wbr>proc/<wbr>net/<wbr>softnet_<wbr>stat</code></td>
+<td>每 CPU 收包/丢弃/time_squeeze</td>
+<td>第 2 列是 dropped</td>
+</tr>
+<tr>
+<td><code>/<wbr>proc/<wbr>net/<wbr>snmp</code>、<code>/<wbr>proc/<wbr>net/<wbr>netstat</code></td>
+<td>TCP 计数（重传、ListenOverflows）</td>
+<td><code>nstat -<wbr>az</code> 更好读</td>
+</tr>
+<tr>
+<td><code>/<wbr>proc/<wbr>interrupts</code></td>
+<td>中断在各核分布</td>
+<td>判断亲和性是否生效</td>
+</tr>
+<tr>
+<td><code>/<wbr>proc/<wbr>buddyinfo</code></td>
+<td>各 order 空闲块</td>
+<td>碎片化程度</td>
+</tr>
+<tr>
+<td><code>/<wbr>proc/<wbr>slabinfo</code>、<code>/<wbr>sys/<wbr>kernel/<wbr>slab/<wbr>*</code></td>
+<td>对象缓存使用</td>
+<td><code>slabtop</code> 更直观</td>
+</tr>
+<tr>
+<td><code>/<wbr>sys/<wbr>kernel/<wbr>debug/</code></td>
+<td>tracing、rcu、block 等</td>
+<td>需挂 debugfs</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b2-ftrace-常用手法"><summary><span class="qt">B2 ftrace 常用手法</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># 函数调用图（看&quot;走了哪条路径、各步耗时&quot;）
+cd /sys/kernel/debug/tracing
+echo function_graph &gt; current_tracer
+echo tcp_sendmsg &gt; set_graph_function
+echo 1 &gt; tracing_on; sleep 1; echo 0 &gt; tracing_on
+cat trace | head -50
+
+# 单点延迟（用 tracepoint）
+echo 1 &gt; events/tcp/tcp_retransmit_skb/enable
+cat trace_pipe
+
+# 事件计数（比日志轻）
+echo 1 &gt; events/syscalls/sys_enter_write/enable
+echo 1 &gt; events/syscalls/sys_enter_write/filter   # 可按 pid 过滤
+</code></pre></div></details>
+<details class="q" id="b3-perf-事件速查"><summary><span class="qt">B3 perf 事件速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>想测什么</th>
+<th>事件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>缺页</td>
+<td><code>page-<wbr>faults</code>、<code>minor-<wbr>faults</code>、<code>major-<wbr>faults</code></td>
+</tr>
+<tr>
+<td>缓存</td>
+<td><code>L1-<wbr>dcache-<wbr>load-<wbr>misses</code>、<code>LLC-<wbr>load-<wbr>misses</code>、<code>LLC-<wbr>store-<wbr>misses</code></td>
+</tr>
+<tr>
+<td>TLB</td>
+<td><code>d<wbr>TLB-<wbr>load-<wbr>misses</code>、<code>i<wbr>TLB-<wbr>load-<wbr>misses</code></td>
+</tr>
+<tr>
+<td>分支</td>
+<td><code>branch-<wbr>misses</code>、<code>branch-<wbr>instructions</code></td>
+</tr>
+<tr>
+<td>上下文切换</td>
+<td><code>context-<wbr>switches</code>、<code>cpu-<wbr>migrations</code></td>
+</tr>
+<tr>
+<td>系统调用</td>
+<td><code>syscalls:<wbr>sys_<wbr>enter_<wbr>*</code>（tracepoint）</td>
+</tr>
+<tr>
+<td>锁</td>
+<td><code>perf lock record/<wbr>report</code>（内核锁事件）</td>
+</tr>
+<tr>
+<td>调度</td>
+<td><code>sched:<wbr>sched_<wbr>switch</code>、<code>sched:<wbr>sched_<wbr>wakeup</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b4-常用-bpftrace-一行命令"><summary><span class="qt">B4 常用 bpftrace 一行命令</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>目的</th>
+<th>命令</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>谁在重传</td>
+<td><code>bpftrace -<wbr>e 'kprobe:<wbr>tcp_<wbr>retransmit_<wbr>skb { @[comm] = count(); }'</code></td>
+</tr>
+<tr>
+<td>谁在分配 skb</td>
+<td><code>bpftrace -<wbr>e 'kprobe:<wbr>_<wbr>_<wbr>alloc_<wbr>skb { @[kstack] = count(); }'</code></td>
+</tr>
+<tr>
+<td>futex 等待时长</td>
+<td><code>bpftrace -<wbr>e 'tracepoint:<wbr>syscalls:<wbr>sys_<wbr>enter_<wbr>futex /<wbr>args-<wbr>&gt;op &amp; 0x7f == 0/ { @start[tid] = nsecs; } tracepoint:<wbr>syscalls:<wbr>sys_<wbr>exit_<wbr>futex /<wbr>@start[tid]/ { @us = hist((nsecs-<wbr>@start[tid])/<wbr>1000); delete(@start[tid]); }'</code></td>
+</tr>
+<tr>
+<td>文件读取延迟</td>
+<td><code>bpftrace -<wbr>e 'kprobe:<wbr>vfs_<wbr>read { @s[tid]=nsecs; } kretprobe:<wbr>vfs_<wbr>read /<wbr>@s[tid]/ { @us=hist((nsecs-<wbr>@s[tid])/<wbr>1000); delete(@s[tid]); }'</code></td>
+</tr>
+<tr>
+<td>进程打开的文件</td>
+<td><code>bpftrace -<wbr>e 'tracepoint:<wbr>syscalls:<wbr>sys_<wbr>enter_<wbr>openat { printf("%s %s\n", comm, str(args-<wbr>&gt;filename)); }'</code></td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>生产注意：kprobe 数量与采样率要控，<code>hist</code>/<code>count</code> 在内核侧聚合、只回传结果的写法开销最低。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-c-五条完整链路可直接背的代码叙事"></a>附录 C. 五条完整链路（可直接背的&quot;代码叙事&quot;）</h2>
+<div class="md"><blockquote>
+<p>三面常要求"从用户调用一路讲到硬件"。下面五条每条 5~7 步，每步带函数名——照讲就是源码级回答。</p>
+</blockquote></div>
+<details class="q" id="c1-一次-write-到数据落盘"><summary><span class="qt">C1 一次 write 到数据落盘</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 用户 write(fd, buf, n)
+     → sys_write() → ksys_write()              fs/read_write.c
+② VFS 取文件对象
+     → fdget() 得到 struct file → file-&gt;f_op-&gt;write_iter
+③ 文件系统写入页缓存
+     → ext4_file_write_iter() → generic_perform_write()   mm/filemap.c
+     → 数据从用户缓冲拷进 page cache（copy_page_from_iter_atomic）
+④ 标记脏页
+     → set_page_dirty() → account_page_dirtied() → mapping 计数
+⑤ 返回 n（此时只到内存）
+⑥ 回写（阈值/周期性/fsync 触发）
+     → wb_workfn() → writeback_sb_inodes() → ext4_writepages() → submit_bh()
+⑦ 块层与设备
+     → blk_mq 队列 → 驱动 → 磁盘 → 完成中断
+</code></pre>
+<p><strong>落点</strong>：<code>write</code> 返回 ≠ 持久；判据是 <code>fsync</code> 返回后 <code>Dirty</code> 是否下降。若卡在 ④→⑥ 之间，wchan 会显示 <code>balance_dirty_pages</code>。</p></div></details>
+<details class="q" id="c2-一个包从网卡到应用"><summary><span class="qt">C2 一个包从网卡到应用</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 网卡 DMA 写入 ring buffer，触发硬中断
+② 驱动中断处理：只做 napi_schedule()，不搬数据
+③ 软中断 NET_RX_SOFTIRQ → net_rx_action()（预算 300 包 / 2ms）
+④ 驱动 poll() 批量收包 → 每包 __alloc_skb() → netif_receive_skb()
+⑤ 协议栈：ip_rcv() → ip_local_deliver() → tcp_v4_rcv()
+⑥ 查 socket（ehash）→ tcp_rcv_established() → tcp_data_queue()
+⑦ sk_data_ready() → sock_def_readable() → 唤醒 epoll_wait 的等待者
+</code></pre>
+<p><strong>落点</strong>：①~④ 的问题看 <code>/proc/net/softnet_stat</code>（dropped/time_squeeze）；⑤~⑦ 的问题看 <code>ss -tinm</code> 的 Recv-Q 与 <code>tcpdump</code> 时间戳；应用侧慢看 <code>epoll_wait</code> 返回后到处理完的耗时。</p></div></details>
+<details class="q" id="c3-一次缺页到物理页就绪"><summary><span class="qt">C3 一次缺页到物理页就绪</span><span class="chev"></span></summary><div class="qb md"><pre><code>① CPU 访问虚拟地址，MMU 查 TLB miss → 查页表 PTE 无效
+② 触发缺页异常 → do_page_fault()（arch/*/mm/fault.c）
+③ handle_mm_fault() → 找 VMA（find_vma）
+④ 分支判断：
+     匿名页 → do_anonymous_page() → alloc_zeroed_user_highpage()
+     文件页 → do_fault() → filemap_fault() → page cache 查找/读盘
+     COW   → do_wp_page() → 复制新页、改两边 PTE 权限
+⑤ 建 PTE（alloc_set_pte）→ 刷 TLB 相关项
+⑥ 返回用户态，重新执行引发缺页的那条指令
+</code></pre>
+<p><strong>落点</strong>：<code>minflt</code> 涨是正常（建映射/COW），<code>majflt</code> 涨才意味着读盘；<code>perf stat -e major-faults</code> 是最直接的量化。</p></div></details>
+<details class="q" id="c4-一次-malloc-到首次触碰"><summary><span class="qt">C4 一次 malloc 到首次触碰</span><span class="chev"></span></summary><div class="qb md"><pre><code>① malloc(n) → __libc_malloc() → tcache_get()（命中即返回，无锁）
+② 未命中 → _int_malloc()：fastbin → smallbin → unsorted → largebin
+③ 都不行 → sysmalloc()：
+     小于阈值 → brk 上移堆顶（扩展 [heap]）
+     大于阈值 → mmap 匿名映射
+④ 返回用户指针（此时只有虚拟地址，无物理页）
+⑤ 用户首次写入 → 缺页 → 内核分配清零页 → 建 PTE
+⑥ RSS 此刻才增长（`VmRSS` 变化）
+</code></pre>
+<p><strong>落点</strong>：<code>malloc</code> 成功但 RSS 不涨是正常的（延迟提交）；<code>calloc</code> 大块能直接拿清零页，省一次显式 memset。</p></div></details>
+<details class="q" id="c5-一次-epoll_wait-被唤醒"><summary><span class="qt">C5 一次 epoll_wait 被唤醒</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 应用 epoll_wait(epfd, events, maxevents, timeout)
+② ep_poll()：rdllist 为空 → 把自己挂到 ep-&gt;wq，schedule()
+③ 网卡收包 → socket 接收队列 → sk_data_ready()
+④ sock_def_readable() → wake_up(&amp;sk-&gt;sk_wq)
+⑤ 该 socket 注册的 ep_poll_callback() 被调用：
+     epitem 挂入 ep-&gt;rdllist → wake_up(&amp;ep-&gt;wq)
+⑥ ep_poll 被唤醒 → ep_send_events() → ep_item_poll() 逐个取事件
+⑦ 拷到用户数组，返回就绪数
+</code></pre>
+<p><strong>落点</strong>：ET 模式必须在 ⑦ 后把数据读到 <code>EAGAIN</code>，否则不再回调；LT 模式内核会在下一次 <code>ep_item_poll()</code> 仍就绪时重新入链。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-d-自证清单与报告模板"></a>附录 D. 自证清单与报告模板</h2>
+<details class="q" id="d1-怀疑内核的七道关"><summary><span class="qt">D1 &quot;怀疑内核&quot;的七道关</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>关</th>
+<th>问题</th>
+<th>不通过就回去查应用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>有没有最小复现程序（脱离业务代码）？</td>
+<td>没有 → 先写</td>
+</tr>
+<tr>
+<td>2</td>
+<td>换内核/库/机型版本是否仍复现？</td>
+<td>换版本消失 → 版本兼容问题</td>
+</tr>
+<tr>
+<td>3</td>
+<td>有没有内核层证据（trace/计数器/栈）？</td>
+<td>只有"解释不通" → 不算证据</td>
+</tr>
+<tr>
+<td>4</td>
+<td>行为与文档/代码语义是否<strong>明确</strong>不符？</td>
+<td>只是"看起来奇怪" → 可能是设计如此</td>
+</tr>
+<tr>
+<td>5</td>
+<td>是否排除了资源限制（ulimit/cgroup/内存）？</td>
+<td>未排除 → 先查资源</td>
+</tr>
+<tr>
+<td>6</td>
+<td>是否排除了硬件/固件（网卡、闪存、温控）？</td>
+<td>未排除 → 换机验证</td>
+</tr>
+<tr>
+<td>7</td>
+<td>能否给出"如果我的判断错了，什么指标会变"？</td>
+<td>给不出 → 判断不可证伪</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-内核问题报告模板"><summary><span class="qt">D2 内核问题报告模板</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-markdown">## 现象
+&lt;一句话 + 影响面：机型/内核版本/复现率&gt;
+
+## 环境
+- 内核版本：`uname -a`
+- 发行版/ROM：
+- 硬件：CPU/网卡/存储
+- 关键配置：sysctl 差异、cgroup 限制
+
+## 最小复现
+&lt;代码或脚本，附编译参数；说明&quot;去掉什么就不复现&quot;&gt;
+
+## 观测证据
+- trace：&lt;ftrace/bpftrace 输出片段&gt;
+- 计数器：&lt;/proc 或 perf 数值，前后对比&gt;
+- 栈：&lt;wchan / 内核栈&gt;
+
+## 期望行为 vs 实际行为
+- 文档/代码依据：&lt;文件:函数 + 语义&gt;
+- 实际：
+
+## 已排除
+&lt;应用层/资源/硬件，各一句证据&gt;
+
+## 影响与临时规避
+</code></pre></div></details>
+<details class="q" id="d3-常见假内核问题对照表"><summary><span class="qt">D3 常见&quot;假内核问题&quot;对照表</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>常见真实根因</th>
+<th>一句话判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>fd 越来越多</td>
+<td>应用漏 <code>close</code>（异常分支/连接池）</td>
+<td><code>lsof -<wbr>p</code> 看 fd 类型与打开栈</td>
+</tr>
+<tr>
+<td>内存不释放</td>
+<td>分配器缓存/页缓存/fragmentation</td>
+<td>看 <code>smaps</code> 的 anon vs file、<code>slabtop</code></td>
+</tr>
+<tr>
+<td>write 偶发慢</td>
+<td>脏页节流（应用写入太猛）</td>
+<td>wchan = <code>balance_<wbr>dirty_<wbr>pages</code></td>
+</tr>
+<tr>
+<td>socket 收不到数据</td>
+<td>应用没读、缓冲满导致对端零窗口</td>
+<td><code>ss -<wbr>tinm</code> 的 Recv-Q 持续非 0</td>
+</tr>
+<tr>
+<td>定时器不准</td>
+<td>应用用了墙钟 + 设备休眠</td>
+<td>改用单调时钟/<code>CLOCK_<wbr>MONOTONIC</code></td>
+</tr>
+<tr>
+<td>线程莫名卡住</td>
+<td>应用持锁做 IO</td>
+<td>线程栈在 <code>futex_<wbr>wait</code>，看持锁者</td>
+</tr>
+<tr>
+<td>CPU 被"内核吃掉"</td>
+<td>软中断/大量小包</td>
+<td><code>mpstat</code> 的 <code>%soft</code> + <code>softnet_<wbr>stat</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d4-评分表"><summary><span class="qt">D4 评分表</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>对应题</th>
+<th>判据</th>
+<th>自评（1~5）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>链路叙事</td>
+<td>Q01~Q04、C1~C5</td>
+<td>能不看稿讲完 5 步以上并带函数名</td>
+<td></td>
+</tr>
+<tr>
+<td>结构设计解释</td>
+<td>Q10~Q15</td>
+<td>能说"为什么这样设计"与代价</td>
+<td></td>
+</tr>
+<tr>
+<td>观测能力</td>
+<td>Q16~Q24</td>
+<td>能选对工具并解释开销</td>
+<td></td>
+</tr>
+<tr>
+<td>度量设计</td>
+<td>Q19~Q22</td>
+<td>能给出对照与护栏指标</td>
+<td></td>
+</tr>
+<tr>
+<td>自证与边界</td>
+<td>Q25、D1</td>
+<td>能给出"我可能错在哪"</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p>评分：5 = 有真实案例与数据；3 = 能讲方法无数据；1 = 只有名词。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-e-一页纸总结"></a>附录 E. 一页纸总结</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>主题</th>
+<th>心法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>现象到源码</td>
+<td>先用 wchan/栈定位"卡在哪个函数"，再读那个函数的代码</td>
+</tr>
+<tr>
+<td>缺页</td>
+<td>minor 是常态，major 才是磁盘；预热后再测</td>
+</tr>
+<tr>
+<td>内存口径</td>
+<td>RSS 会重复计共享页，PSS 才是成本</td>
+</tr>
+<tr>
+<td>零拷贝</td>
+<td>看 CPU 拷贝是否消失，而不是看 API 名字</td>
+</tr>
+<tr>
+<td>惊群</td>
+<td>先 <code>EPOLLEXCLUSIVE</code>，再 <code>SO_<wbr>REUSEPORT</code></td>
+</tr>
+<tr>
+<td>CPU 热点</td>
+<td>火焰图看 self，不看包含</td>
+</tr>
+<tr>
+<td>分配器</td>
+<td>锁竞争先扩 arena 验证，再换分配器</td>
+</tr>
+<tr>
+<td>软中断</td>
+<td>先 RSS 再 RPS，最后 XDP</td>
+</tr>
+<tr>
+<td>缓存页</td>
+<td>可回收的不算泄漏，脏页才是风险</td>
+</tr>
+<tr>
+<td>结构设计</td>
+<td>热路径对象的复杂度用"零拷贝"换</td>
+</tr>
+<tr>
+<td>RCU</td>
+<td>读多写少；宽限期取决于最慢的 CPU</td>
+</tr>
+<tr>
+<td>io_uring</td>
+<td>价值在批量与共享环，不只是异步</td>
+</tr>
+<tr>
+<td>观测</td>
+<td>先定问题类型再选工具；结论要能反证</td>
+</tr>
+<tr>
+<td>内核嫌疑</td>
+<td>没有最小复现就没有内核问题</td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="附录-f-术语与易混点"></a>附录 F. 术语与易混点</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>准确含义</th>
+<th>易混</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>softirq</td>
+<td>内核软中断（NET_RX/NET_TX/TIMER/RCU 等）</td>
+<td>与"软件中断指令"无关</td>
+</tr>
+<tr>
+<td>NAPI</td>
+<td>中断 + 轮询混合收包机制</td>
+<td>不是"纯轮询"</td>
+</tr>
+<tr>
+<td>wchan</td>
+<td>进程阻塞所在的内核函数</td>
+<td>不是"调用栈"</td>
+</tr>
+<tr>
+<td>PSS</td>
+<td>共享页按比例分摊后的占用</td>
+<td>与 RSS 不同</td>
+</tr>
+<tr>
+<td>major fault</td>
+<td>需要 IO 的缺页</td>
+<td>与 minor fault 不同</td>
+</tr>
+<tr>
+<td>RFO</td>
+<td>读以独占（写前拿所有权）</td>
+<td>不是普通读</td>
+</tr>
+<tr>
+<td>宽限期</td>
+<td>RCU 等所有读者退出的时间窗</td>
+<td>不是固定时长</td>
+</tr>
+<tr>
+<td>零拷贝</td>
+<td>消除 CPU 参与的数据拷贝</td>
+<td>DMA 拷贝仍存在</td>
+</tr>
+<tr>
+<td>kTLS</td>
+<td>内核态 TLS 记录层加解密</td>
+<td>不是"内核 TLS 握手"</td>
+</tr>
+<tr>
+<td>XDP</td>
+<td>驱动层 eBPF 钩子（早于协议栈）</td>
+<td>与 tc eBPF 位置不同</td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<section class="sec">
+<h2 id="s12"><a class="anc" id="附录-g-十个高频追问三面"></a>附录 G. 十个高频追问（三面）</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>追问</th>
+<th>应答骨架</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>"你说卡在 <code>balance_<wbr>dirty_<wbr>pages</code>，那它是怎么算睡眠时间的？"</td>
+<td>按"超出阈值的脏页比例 × 带宽"估算，用 <code>wb_<wbr>dirty_<wbr>limits</code> 与 <code>dirty_<wbr>exceeded</code>；睡眠是节流不是锁</td>
+</tr>
+<tr>
+<td>2</td>
+<td>"为什么 <code>major fault</code> 少了但启动没变快？"</td>
+<td>启动瓶颈可能已转移到解析/渲染；用启动分段证明，而不是只看缺页</td>
+</tr>
+<tr>
+<td>3</td>
+<td>"PSS 谁算的？"</td>
+<td><code>smaps</code> 遍历每个 VMA 的物理页，按映射它的进程数分摊（<code>smaps_<wbr>account</code>）</td>
+</tr>
+<tr>
+<td>4</td>
+<td>"sendfile 用了零拷贝，为什么吞吐没涨？"</td>
+<td>瓶颈在网卡带宽或 TLS；看 <code>%soft</code> 与 <code>iperf</code> 上限</td>
+</tr>
+<tr>
+<td>5</td>
+<td>"<code>EPOLLEXCLUSIVE</code> 为什么不能用于 LT 多消费者？"</td>
+<td>它只保证唤醒一个，不保证"每连接只被一个进程处理"；需要 <code>SO_<wbr>REUSEPORT</code></td>
+</tr>
+<tr>
+<td>6</td>
+<td>"火焰图里 <code>memcpy</code> 很宽，怎么定位发起者？"</td>
+<td>关掉 children 看 self，再沿调用者向上找业务函数；或 <code>perf record</code> 加 <code>-<wbr>g</code> 后展开</td>
+</tr>
+<tr>
+<td>7</td>
+<td>"换 jemalloc 后 RSS 涨了怎么办？"</td>
+<td>调 <code>dirty_<wbr>decay_<wbr>ms</code>/<code>muzzy_<wbr>decay_<wbr>ms</code> 缩短延迟归还，或 <code>MALLOC_<wbr>CONF=background_<wbr>thread:<wbr>true</code></td>
+</tr>
+<tr>
+<td>8</td>
+<td>"软中断为什么不能全部挪到线程？"</td>
+<td>线程化（<code>threadirqs</code>）会增加调度延迟；高 PPS 场景下内核态批处理更稳</td>
+</tr>
+<tr>
+<td>9</td>
+<td>"RCU 宽限期为什么可能很长？"</td>
+<td>有 CPU 在用户态长时间不调度（自旋/实时线程），<code>synchronize_<wbr>rcu</code> 只能等</td>
+</tr>
+<tr>
+<td>10</td>
+<td>"eBPF 能替代 tcpdump 吗？"</td>
+<td>不能：tcpdump 保留完整报文，eBPF 更适合聚合统计；两者互补</td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<section class="sec">
+<h2 id="s13"><a class="anc" id="附录-h-延伸阅读顺序按投入产出比"></a>附录 H. 延伸阅读顺序（按投入产出比）</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>顺序</th>
+<th>读什么</th>
+<th>为什么先读它</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>fs/<wbr>pipe.<wbr>c</code></td>
+<td>最短的完整子系统，理解"结构 + 等待队列 + 唤醒"</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>mm/<wbr>memory.<wbr>c</code> 的缺页分支</td>
+<td>客户端崩溃/内存问题的根源</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>net/<wbr>ipv4/<wbr>tcp_<wbr>input.<wbr>c</code> 的状态机与 <code>tcp_<wbr>rcv_<wbr>established</code></td>
+<td>网络问题定位的必经之路</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>fs/<wbr>eventpoll.<wbr>c</code></td>
+<td>事件驱动模型的标准样板</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>mm/<wbr>slub.<wbr>c</code></td>
+<td>理解"per-cpu + 缓存"的通用设计</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>kernel/<wbr>rcu/<wbr>tree.<wbr>c</code></td>
+<td>无锁读的极限设计（难度高，收益在思维）</td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<section class="sec">
+<h2 id="s14"><a class="anc" id="附录-i-五分钟口述脚本源码版"></a>附录 I. 五分钟口述脚本（源码版）</h2>
+<div class="md"><blockquote>
+<p>场景："挑一个你钻到实现层的问题讲讲"。这段骨架的重点是<strong>每个结论都带代码坐标</strong>。</p>
+</blockquote>
+<pre><code>背景（30 秒）
+  某版本首页冷启动 P90 从 1.2s 涨到 2.1s，低端机更明显。
+
+观测（90 秒）
+  ① 启动分段埋点：进程初始化 0.5s、首屏接口 1.1s、渲染 0.5s
+  ② perf stat：major-faults 增长 3 倍；/proc/&lt;pid&gt;/stat 的 majflt 与启动时间对齐
+  ③ ftrace function_graph 挂 filemap_fault：发现大量 filemap_fault → do_sync_mmap_readahead
+  ④ 结论：首屏资源从&quot;打包进包&quot;改成&quot;运行时解压到外部文件&quot;，每次冷启动都在读盘
+
+机制（90 秒）
+  ① mmap 访问 → 缺页 → handle_mm_fault → do_fault → filemap_fault
+  ② 页不在 page cache → page_cache_sync_readahead → 块层 IO（major fault）
+  ③ 页进入 page cache 后第二次是 minor fault；但冷启动只有第一次
+  ④ 所以&quot;文件是否在 page cache&quot;决定成败，与文件大小关系不大
+
+处置（90 秒）
+  ① 短期：把首屏必需资源放回包内（避免 IO），非必需资源延后
+  ② 中期：预热（启动早期异步 touch）+ 压缩改 mmap 顺序读
+  ③ 长期：资源指纹 + 差量下发，避免整包解压
+
+验证（60 秒）
+  major-faults 下降 80%，启动 P90 回到 1.25s；低端机收益更大（2.9s → 1.8s）。
+  护栏：包体积 +1.2MB，仍在红线内。
+
+边界（30 秒）
+  内存紧张时 page cache 会被回收，预热失效；因此资源放包内是根本解。
+</code></pre>
+<p><strong>为什么这个结构有说服力</strong>：它同时给出了"现象、观测工具、内核函数、处置取舍、验证数据、失效边界"——这正是"读过源码"和"背过源码"的区别。</p>
+<p><strong>配套：</strong> <a href="s4-d06-f01.html">L1 初级</a> ｜ <a href="s4-d06-f02.html">L2 中级</a> ｜ <a href="s4-d06-f01-2.html">综合版</a> ｜ <a href="s1-d06-f03.html">基础题库 L3</a></p></div>
+</section>
+<nav class="pager"><a href="s4-d06-f02.html"><i>上一篇</i><b>计算机基础 中级</b></a><a class="home" href="../s4/index.html">目录</a><a href="s4-d07-f01.html" class="nx"><i>下一篇</i><b>场景设计 初级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

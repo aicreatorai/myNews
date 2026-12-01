@@ -1,0 +1,1788 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>计算机基础面试题库 · 源码 · L1 初级（0 ~ 2 年） · 源码题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s4/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">计算机基础 初级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s4-d06-f01-2.html">综合</a><a href="s4-d06-f02.html">中级</a><a href="s4-d06-f03.html">高级</a></div>
+<h1 class="pt">计算机基础面试题库 · 源码 · L1 初级（0 ~ 2 年）</h1>
+<div class="meta">源码题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 目标岗位：客户端初中级 / 需要"看过实现"的场合<br>
+<strong>考察重点：</strong> 寄存器与栈帧、libc 内存块、系统调用入口、协议报文结构——不要求推导，要求"见过、指得准"<br>
+<strong>配套：</strong> <a href="s4-d06-f02.html">L2 中级</a> ｜ <a href="s4-d06-f03.html">L3 高级</a> ｜ <a href="s1-d06-f01.html">基础题库</a> ｜ <a href="s4-d06-f01-2.html">综合版</a></p>
+<p><strong>附录：</strong> A 30 题源码坐标 ｜ B 结构体与偏移速查 ｜ C 反汇编阅读法 ｜ D 自测与错题本 ｜ E 十个高频追问</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 12 节 / 71 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、CPU 与指令</span><i>5</i></a><a href="#s3"><span>二、libc 与内存</span><i>7</i></a><a href="#s4"><span>三、系统调用接口</span><i>7</i></a><a href="#s5"><span>四、协议与格式</span><i>7</i></a><a href="#s6"><span>五、运行时结构</span><i>4</i></a><a href="#s7"><span>自查表</span></a><a href="#s8"><span>附录 A. 逐题源码坐标（30 题）</span><i>30</i></a><a href="#s9"><span>附录 B. 结构体与偏移速查</span><i>4</i></a><a href="#s10"><span>附录 C. 反汇编阅读法（从汇编反推源码）</span><i>4</i></a><a href="#s11"><span>附录 D. 自测与错题本</span><i>3</i></a><a href="#s12"><span>附录 E. 十个高频追问</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档判据：<strong>给出结构名与字段名</strong>（<code>mach_header_64</code>、<code>malloc_chunk</code> 的 size 字段、TCP 头的 seq/ack 偏移）</li>
+<li>与基础题库的分工：基础题库问"虚拟内存是什么"，本档问"页表项的标志位有哪几个"</li>
+<li>通过线：30 题答对 21 题（70%），Q01、Q06、Q20 必须能默写结构</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一cpu-与指令"></a>一、CPU 与指令</h2>
+<details class="q" id="cpu-的核心寄存器有哪些"><summary><span class="qn">Q01</span><span class="qt">CPU 的核心寄存器有哪些？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>arm64 通用寄存器：x0~x30（x29=FP 帧指针、x30=LR 返回地址）、SP 栈指针、PC 程序计数器</li>
+<li>x86-64 对应：rax 返回值、rsp/rbp、rip；调用约定参数寄存器 rdi/rsi/rdx/rcx（Linux）或 rcx/rdx/r8/r9（Windows）</li>
+<li>浮点/SIMD：arm64 的 v0~v31（q/d/s 视图）、x86 的 xmm/ymm</li>
+<li>状态寄存器：arm64 的 NZCV 条件标志；x86 的 RFLAGS（ZF/CF/SF/OF）</li>
+<li>系统寄存器：TPIDR（线程标识/TLS 基址）、页表基址（TTBR/CR3）</li>
+</ol>
+<blockquote>
+<p>追问：为什么崩溃日志里的寄存器值有用？—— LR/PC 指出崩溃点与返回地址，x0 往往是出问题的对象指针（如向 nil 外的坏指针发消息时 x0 即 receiver）。</p>
+</blockquote></div></details>
+<details class="q" id="条件码标志位是怎么配合比较跳转的"><summary><span class="qn">Q02</span><span class="qt">条件码标志位是怎么配合比较跳转的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>cmp a, b</code> 实际是做减法但丢弃结果，只更新标志位：ZF（结果为零）、CF（借位/进位）、SF（符号）、OF（溢出）</li>
+<li>条件跳转按标志组合：<code>JEQ/JNE</code>（ZF）、<code>JLT/JGT</code>（SF 与 OF 组合）、<code>JHS/JLO</code>（CF）</li>
+<li>arm64：<code>cmp</code> + <code>b.eq/b.lt/b.hi</code>；x86：<code>cmp</code> + <code>je/jl/ja</code></li>
+<li>无符号 vs 有符号用不同条件码（<code>lo/hs</code> vs <code>lt/gt</code>）——混用是经典 bug 来源</li>
+</ol>
+<blockquote>
+<p>追问：为什么"无符号比较"不能复用有符号条件码？—— 补码下负数的位模式大于任何正数；用 <code>gt</code> 比较 unsigned 会把 -1（全 1）判为最大，必须用 <code>hi/hs</code>。</p>
+</blockquote></div></details>
+<details class="q" id="函数调用约定规定哪些事"><summary><span class="qn">Q03</span><span class="qt">函数调用约定规定哪些事？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>参数传递：arm64 AAPCS——x0~x7 传整型/指针参数、v0~v7 传浮点，超过走栈</li>
+<li>返回值：x0（大结构用 x8 传地址）</li>
+<li>寄存器保存责任：caller-saved（x0~x17 调用后可能被破坏）与 callee-saved（x19~x28、x29/x30 由被调用方保存）</li>
+<li>栈对齐：arm64 要求 SP 16 字节对齐，错对齐直接崩溃</li>
+<li>这就是"调试时看寄存器能猜参数"的依据</li>
+</ol>
+<blockquote>
+<p>追问：为什么"从崩溃栈读出参数"可行？—— 调用约定固定了参数寄存器；崩溃瞬间寄存器现场被记录，x0~x3 就是前几个参数的值。</p>
+</blockquote></div></details>
+<details class="q" id="栈帧的-prologueepilogue-做什么"><summary><span class="qn">Q04</span><span class="qt">栈帧的 prologue/epilogue 做什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>prologue：压 LR/FP（arm64 <code>stp x29,x30,[sp,#-16]!</code>）、下移 SP 分配局部空间、设置帧指针</li>
+<li>函数体：局部变量都在 [sp, #offset] / [fp, #offset] 范围内</li>
+<li>epilogue：恢复寄存器、抬回 SP、<code>ret</code>（跳 LR）</li>
+<li>叶子函数优化：不再调用别人的函数可以不压 LR，省一次访存</li>
+<li>帧链：每帧保存上一帧 FP，串成链表——这是"栈回溯"的实现基础</li>
+</ol>
+<blockquote>
+<p>追问：为什么栈回溯要"沿 FP 链走"？—— FP 链记录了每帧的调用者帧指针与 LR；没有帧指针（-fomit-frame-pointer）时就要靠 CFI/ unwind 表还原，信息更脆弱。</p>
+</blockquote></div></details>
+<details class="q" id="内存的读写指令与对齐要求"><summary><span class="qn">Q05</span><span class="qt">内存的读写指令与对齐要求？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>arm64：<code>ldr/str</code>（字）、<code>ldp/stp</code>（成对，常用于压栈）；x86：<code>mov</code>/<code>movaps</code> 等</li>
+<li>对齐：arm64 普通访存要求自然对齐（int 按 4、long 按 8），错对齐触发对齐异常；x86 宽容但跨缓存行更慢</li>
+<li>SIMD 加载（如 memcpy 实现）要求 16 字节对齐——所以 memcpy 入口会先处理"头部未对齐字节"</li>
+<li>字节序：指令层由 loads/stores 固定（ARM 默认小端），<code>rev</code> 指令做字节反转（网络序转换）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"跨页访存"要小心？—— 一条 ldr 跨两个页时，第二页可能未映射——触发缺页甚至崩溃；内核态拷贝（copy_to_user）要专门处理这种部分完成的情况。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二libc-与内存"></a>二、libc 与内存</h2>
+<details class="q" id="malloc-的-chunk-头部存了什么"><summary><span class="qn">Q06</span><span class="qt">malloc 的 chunk 头部存了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>ptmalloc 的 chunk 头：<code>prev_size</code>（前一块大小，仅前块空闲时有效）+ <code>size</code>（本块大小，低 3 位是标志位）</li>
+<li>标志位：<code>PREV_INUSE</code>（前块是否占用）、<code>IS_MMAPPED</code>（mmap 来的）、<code>NON_MAIN_ARENA</code></li>
+<li>用户指针 = chunk 地址 + 16 字节头；所以 free/realloc 能从指针反推元数据</li>
+<li>size 字段总是对齐的（16 字节倍数），低位腾出来做标志——空间复用的经典设计</li>
+</ol>
+<blockquote>
+<p>追问：为什么"越界写前一块的 size 字段"是堆攻击的经典入口？—— size/标志位被篡改后，free/合并逻辑会按错误边界操作，攻击者可伪造"相邻空闲块"实现任意写；现代 glibc 加了大量校验（ unlink 检查）防这个。</p>
+</blockquote></div></details>
+<details class="q" id="free-怎么知道一块内存的大小"><summary><span class="qn">Q07</span><span class="qt">free 怎么知道一块内存的大小？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>答案：free 不需要用户传 size——从指针向前偏移到 chunk 头，读 size 字段</li>
+<li>这就是为什么 free 只能用于 malloc 返回的原始指针：偏移一个字节都会读到错误元数据</li>
+<li>tcmalloc/jemalloc 同理：从 size class 索引（页对齐地址反查 span/page 元数据）</li>
+<li>系统实现差异：iOS 的 malloc_zone 用 zone 的 lookup 表反查</li>
+</ol>
+<blockquote>
+<p>追问：为什么"free 一个栈地址/偏移过的指针"会崩或行为诡异？—— 元数据读取落在了未知内存，得到的"大小/状态"完全随机；轻则破坏堆结构，重则直接崩溃——这就是 allocator 校验存在的意义。</p>
+</blockquote></div></details>
+<details class="q" id="tcache线程缓存的结构是什么"><summary><span class="qn">Q08</span><span class="qt">tcache（线程缓存）的结构是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>glibc 的 tcache：每线程一个结构，按 size class 分 64 个桶，每桶单向链表 + 计数（默认上限 7）</li>
+<li>malloc：对应桶非空 → 直接摘头结点返回（无锁、最快路径）</li>
+<li>free：对应桶未满 → 头插进链表</li>
+<li>桶满后进 fastbin/unsorted bin，走复杂路径</li>
+<li>安全补丁：tcache 指针被 mangle（加密）+ key 校验防 double-free</li>
+</ol>
+<blockquote>
+<p>追问：为什么 tcache 让"多线程频繁分配"快了一个数量级？—— 常规路径要加 arena 锁并遍历 bin；tcache 在线程私有内存里摘链表，无锁无系统调用，几十 ns 完成。</p>
+</blockquote></div></details>
+<details class="q" id="brk-和-mmap-返回的内存有什么不同"><summary><span class="qn">Q09</span><span class="qt">brk 和 mmap 返回的内存有什么不同？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>brk：扩展堆顶，返回堆内地址；内存是"未触碰"状态，首次写入触发缺页并清零</li>
+<li>mmap（MAP_ANONYMOUS）：直接映射一段匿名内存；同样缺页时才提交物理页</li>
+<li>共同点：都是虚拟地址，物理页按需分配——"分配成功 ≠ 占用了物理内存"</li>
+<li>差异：brk 的空间要排队分配（受堆顶碎片影响）；mmap 独立映射，munmap 即完整归还</li>
+<li>大于阈值（128KB）的请求走 mmap：及时归还，避免堆膨胀</li>
+</ol>
+<blockquote>
+<p>追问：为什么"calloc 了大数组但 RSS 没涨"？—— 匿名页在首次写入时才提交物理内存（且由内核清零）；只分配不写 = 只有虚拟地址空间，RSS 不变。</p>
+</blockquote></div></details>
+<details class="q" id="页表项pte里有哪些关键标志位"><summary><span class="qn">Q10</span><span class="qt">页表项（PTE）里有哪些关键标志位？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>核心字段：物理页帧号 + 标志位</li>
+<li>标志位：P（Present，页在内存）、R/W（读写权限）、U/S（用户/内核）、A（Accessed，被访问过）、D（Dirty，被写过）、NX（不可执行）</li>
+<li>A/D 位是"页替换与回写"的硬件依据：换出选 A=0 的页，回写只刷 D=1 的页</li>
+<li>NX 位是"数据页不可执行"的硬件基础（DEP/W^X）</li>
+<li>P=0 时该字段可存"在磁盘/交换区的位置"（swap entry）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"访问空指针"得到的是 SIGSEGV 而不是读到 0？—— 地址 0 所在页的 PTE 无有效映射（P=0 且无 swap entry），MMU 触发缺页异常，内核判定为非法访问后向进程发 SIGSEGV。</p>
+</blockquote></div></details>
+<details class="q" id="mprotect-怎么改变页权限有什么实际用途"><summary><span class="qn">Q11</span><span class="qt">mprotect 怎么改变页权限？有什么实际用途？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>作用：修改一段虚拟地址区间的 PTE 权限（R/W/X 组合），按页粒度</li>
+<li>用途一：JIT——先把页设为 RW 写入机器码，再改 RX 执行（W^X 原则）</li>
+<li>用途二：垃圾回收的辅助——把页设为不可访问，写时触发 SIGSEGV 当"写屏障"用</li>
+<li>用途三：保护页（guard page）——栈/内存池边界设 PROT_NONE，越界立刻崩溃而不是静默踩内存</li>
+<li>代价：改权限要刷新 TLB 对应项，高频调用有成本</li>
+</ol>
+<blockquote>
+<p>追问：为什么"栈溢出"能被及时捕获？—— 栈底有 PROT_NONE 保护页，越界访问触发异常；没有保护页就会静默改写相邻内存，崩溃点远离现场。</p>
+</blockquote></div></details>
+<details class="q" id="memcpy-的实现要点有哪些"><summary><span class="qn">Q12</span><span class="qt">memcpy 的实现要点有哪些？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>三个经典坑：src/dst 重叠（memmove 才保证正确——从后往前拷）、对齐处理、尾部长度分支</li>
+<li>高性能实现：先按字节/字处理到对齐边界 → 主体用 SIMD（NEON/SSE）大块拷贝 → 尾部再按字/字节</li>
+<li>为什么比手写循环快：SIMD 一次 16~64 字节 + 拷贝大块时自动使用非临时缓存优化</li>
+<li>语义差异：memcpy 要求不重叠，重叠未定义行为（可能得到混乱数据且不崩溃）</li>
+<li>平台差异：不同 libc 的实现策略不同（有的用大循环展开、有的 SIMD），压测要用目标平台</li>
+</ol>
+<blockquote>
+<p>追问：为什么"结构体之间 memcpy 赋值"危险？—— 结构体可能含指针（浅拷贝双重释放）、padding 里的垃圾数据（安全审计问题）、虚表指针（C++ 直接崩）；赋值语义应走编译器生成的拷贝。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三系统调用接口"></a>三、系统调用接口</h2>
+<details class="q" id="系统调用的入口是怎么进入内核的"><summary><span class="qn">Q13</span><span class="qt">系统调用的入口是怎么进入内核的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>用户态把系统调用号放入约定寄存器（arm64 x8、x86 rax），参数放 x0~x5/rdi~r9</li>
+<li>执行陷入指令：arm64 <code>svc #0</code>、x86 <code>syscall</code>——CPU 切换到内核态并跳到内核入口表</li>
+<li>内核按调用号查 sys_call_table 分发到具体实现；返回时恢复用户态寄存器</li>
+<li>glibc 的封装：read/write 等 C 函数只是把参数摆好再执行陷入指令</li>
+<li>vDSO： gettimeofday/clock_gettime 这类"无副作用"调用由用户态直接算，不陷入内核</li>
+</ol>
+<blockquote>
+<p>追问：为什么 vDSO 能绕过系统调用？—— 时间源（如 vvar 页）被内核映射为只读页，用户态直接读内存计算，省掉一次模式切换——高频取时间的优化标准答案。</p>
+</blockquote></div></details>
+<details class="q" id="openreadwrite-的调用链经过哪些层"><summary><span class="qn">Q14</span><span class="qt">open/read/write 的调用链经过哪些层？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>open(path, flags)</code> → 内核：路径解析（逐级 dentry 查找）→ 权限检查 → 分配 fd（进程文件表）→ 返回最小可用 fd</li>
+<li><code>read(fd, buf, n)</code> → fd 查到 file 对象 → VFS 分发到具体文件系统的 read 实现 → page cache 命中直接拷贝 / 未命中走块层 IO</li>
+<li><code>write</code> → 写入 page cache 标记脏页（不一定立即落盘）→ 返回</li>
+<li>fd 0/1/2 固定为 stdin/stdout/stderr，后续 open 从 3 起（可 <code>O_CLOEXEC</code> 防泄漏到子进程）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"write 返回 n 不等于写到磁盘"？—— write 只把数据放入 page cache（内存）；落盘由脏页回写或 fsync 决定——崩溃一致性问题的根源。</p>
+</blockquote></div></details>
+<details class="q" id="fork-为什么返回两次"><summary><span class="qn">Q15</span><span class="qt">fork 为什么&quot;返回两次&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>机制：fork 在内核里复制出一个子进程，两个进程从同一位置恢复执行——父进程拿到子 pid，子进程拿到 0</li>
+<li>实现：子进程复制父进程的地址空间描述（COW 页表）、fd 表（共享同一打开文件）、信号处理器</li>
+<li>COW：物理页双方只读共享，谁写谁触发缺页复制</li>
+<li>失败场景：内存/进程数超限返回 -1</li>
+<li>客户端关联：Android Zygote 就是 fork 出的应用进程</li>
+</ol>
+<blockquote>
+<p>追问：为什么 fork 后"共享偏移"（fd 表共享 file 对象）重要？—— 父子写同一文件时共享同一个文件偏移（file 对象），不会互相覆盖偏移；如果是各自 dup 后独立打开则会各写各的位置——语义差异容易出 bug。</p>
+</blockquote></div></details>
+<details class="q" id="execve-做了什么"><summary><span class="qn">Q16</span><span class="qt">execve 做了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>替换当前进程的整个地址空间：加载 ELF/Mach-O（解析 header、映射代码/数据段）、清掉旧内存</li>
+<li>保留项：pid、打开的 fd（除非 O_CLOEXEC）、信号屏蔽、工作目录</li>
+<li>argc/argv/envp 由内核摆到新进程栈顶，运行时（crt0）从这里取</li>
+<li>动态链接：内核加载的是 ld.so（动态链接器），由它再加载 so 并做符号重定位</li>
+<li>fork + exec 是 shell/系统启动进程的标准组合</li>
+</ol>
+<blockquote>
+<p>追问：为什么"execve 后还活着的内存内容"只有环境变量？—— 地址空间被整个替换；但 environ 数组的内容被内核重新摆到新栈上（继承），这就是配置可以通过环境传递的机制。</p>
+</blockquote></div></details>
+<details class="q" id="信号的处理流程是怎么注册与触发的"><summary><span class="qn">Q17</span><span class="qt">信号的处理流程是怎么注册与触发的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>注册：<code>sigaction(signum, handler, ...)</code>——handler 信息存内核的进程信号表</li>
+<li>触发：信号产生（内核事件/kill）→ 标记 pending → 目标进程被调度时，内核在返回用户态前改写其栈（插入 trampoline），让 PC 指向 handler</li>
+<li>handler 返回 → trampoline 调 <code>sigreturn</code> 系统调用恢复原上下文</li>
+<li>默认动作：终止/终止+core/忽略/停止——没注册 handler 就走默认</li>
+<li>限制：handler 里只能调异步信号安全函数（printf 都不行）；信号不排队（同类 pending 只记一次）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"信号处理器里 printf"危险？—— printf 非可重入：handler 可能在 printf 执行到一半时打断它，再调 printf 操作同一把锁/缓冲区 → 死锁或数据损坏。</p>
+</blockquote></div></details>
+<details class="q" id="epoll-三件套各自操作什么结构"><summary><span class="qn">Q18</span><span class="qt">epoll 三件套各自操作什么结构？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>epoll_create1</code>：内核创建 eventpoll 对象（含红黑树 rbr、就绪链表 rdllist、等待队列）并返回一个 fd</li>
+<li><code>epoll_ctl(ADD/MOD/DEL)</code>：在红黑树上增删改一个 epitem（含 fd、感兴趣事件、回调）</li>
+<li><code>epoll_wait</code>：检查 rdllist——空则挂起（把自己挂到 eventpoll 的等待队列），有就绪则拷贝事件到用户数组</li>
+<li>就绪来源：fd 的驱动回调（如 socket 数据到达）把对应 epitem 挂入 rdllist 并唤醒等待者</li>
+<li>LT/ET 的区别在"事件是否从 rdllist 移除后再加回"的实现策略</li>
+</ol>
+<blockquote>
+<p>追问：为什么 epoll_create 返回的是 fd？—— eventpoll 本身也被文件系统管理，可用同一套 fd 机制关闭/传递（甚至被另一个 epoll 监听）——"一切皆文件"的体现。</p>
+</blockquote></div></details>
+<details class="q" id="socket-族调用与-fd-是怎么关联的"><summary><span class="qn">Q19</span><span class="qt">socket 族调用与 fd 是怎么关联的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>socket(domain, type, protocol)</code>：内核创建 socket 对象（含发送/接收缓冲、协议控制块），返回 fd</li>
+<li>服务端路径：<code>bind</code>（绑定地址）→ <code>listen</code>（进入监听态，创建半/全连接队列）→ <code>accept</code>（取已完成连接，返回新 fd）</li>
+<li>客户端路径：<code>connect</code>（触发三次握手，非阻塞时返回 EINPROGRESS）</li>
+<li>数据：<code>send/recv</code> 读写内核缓冲区；<code>close</code> 触发四次挥手</li>
+<li>fd 即资源：泄漏 fd = 泄漏连接</li>
+</ol>
+<blockquote>
+<p>追问：为什么 accept 返回"新的 fd"？—— 监听 fd 只负责收连接；每条连接是独立的 socket 对象（独立缓冲区/状态），必须有自己的 fd——一个监听 fd 服务 N 条连接。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四协议与格式"></a>四、协议与格式</h2>
+<details class="q" id="tcp-头里有哪些关键字段"><summary><span class="qn">Q20</span><span class="qt">TCP 头里有哪些关键字段？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>固定 20 字节：源端口/目的端口（各 16bit）、Sequence Number（32bit）、Acknowledgment Number（32bit）</li>
+<li>标志位（9bit）：SYN/ACK/FIN/RST/PSH/URG/CWR/ECE</li>
+<li>窗口（16bit）：接收窗口通告 rwnd；校验和（16bit）；紧急指针</li>
+<li>可选头（Options）：MSS、SACK、时间戳、窗口缩放因子</li>
+<li>seq/ack 是可靠有序的根基；窗口与 MSS 决定吞吐</li>
+</ol>
+<blockquote>
+<p>追问：为什么端口只有 16bit 却能承载海量连接？—— 连接由五元组（源 IP/端口、目的 IP/端口、协议）区分；同一端口可以服务成千上万条不同来源的连接，65535 只是"本机端口数"上限。</p>
+</blockquote></div></details>
+<details class="q" id="ip-头的-ttl-与分片字段"><summary><span class="qn">Q21</span><span class="qt">IP 头的 TTL 与分片字段？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>TTL：每经过一跳路由器减 1，到 0 丢弃——防路由环路报文永生；ping 的 TTL 可估算跳数</li>
+<li>分片三件套：标识（ Identification）、标志（DF/MF）、片偏移——大包超过 MTU 时分片，目标端重组</li>
+<li>协议号：区分上层（TCP=6、UDP=17、ICMP=1）</li>
+<li>IPv6 取消了路由器分片（只允许源端分片）——避免分片丢一块全废的放大效应</li>
+</ol>
+<blockquote>
+<p>追问：为什么"分片"是坏消息？—— 任一分片丢失，整个包都要重传（且中间设备可能丢弃非首片）；现代协议用 MSS 探测（PMTUD）避免 IP 层分片。</p>
+</blockquote></div></details>
+<details class="q" id="tls-记录层头部的结构"><summary><span class="qn">Q22</span><span class="qt">TLS 记录层头部的结构？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>5 字节头：type（1B：20 ChangeCipherSpec / 21 Alert / 22 Handshake / 23 ApplicationData）+ version（2B）+ length（2B）</li>
+<li>后接密文载荷：AEAD 模式下是 ciphertext + auth tag（16B）；明文长度 ≤ 16KB（2^14）</li>
+<li>TLS 1.3 变化：多数握手消息封装在 Handshake 类型的加密记录里；type=20 被废弃（改用 ChangeCipherSpec 占位兼容中间设备）</li>
+<li>序列号不在线路上——双方各自维护并参与加密计算</li>
+</ol>
+<blockquote>
+<p>追问：为什么记录长度上限是 16KB？—— 大记录解密前无法校验完整性（DoS 放大：小包骗出大解密缓冲），上限限制单记录的处理成本；大数据自行分记录。</p>
+</blockquote></div></details>
+<details class="q" id="x509-证书tbscertificate有哪些字段"><summary><span class="qn">Q23</span><span class="qt">X.509 证书（TBSCertificate）有哪些字段？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>证书结构 = TBSCertificate + 签名算法 + 签名值（CA 用私钥对 TBS 做签名）</li>
+<li>TBS 核心字段：版本、序列号、签名算法、有效期（NotBefore/NotAfter）、主体（Subject）、签发者（Issuer）、<strong>SubjectPublicKeyInfo</strong>（公钥+算法）、扩展项</li>
+<li>关键扩展：SAN（Subject Alternative Name，域名列表——现代校验只看它）、BasicConstraints（是否 CA）、KeyUsage、AIA（OCSP 地址）</li>
+<li>链校验：子证书的 Issuer = 父证书的 Subject，逐级验签到内置根</li>
+</ol>
+<blockquote>
+<p>追问：为什么"域名匹配"用 SAN 而不是老的 CN 字段？—— CN 已被浏览器废弃（多域名/通配符表达不清）；校验库只认 SAN，证书只写 CN 会直接校验失败。</p>
+</blockquote></div></details>
+<details class="q" id="http1-报文是怎么分隔的"><summary><span class="qn">Q24</span><span class="qt">HTTP/1 报文是怎么分隔的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>起始行：<code>GET /path HTTP/1.1</code>（请求）或 <code>HTTP/1.1 200 OK</code>（响应），以 CRLF 结尾</li>
+<li>头部：<code>Key: Value</code> 逐行，直到<strong>空行</strong>（单独的 CRLF）——头与体的分界</li>
+<li>body 边界：<code>Content-Length: n</code> 定长 / <code>Transfer-Encoding: chunked</code>（每块前 16 进制长度，0 长度块结束）/ 连接关闭（不推荐）</li>
+<li>解析状态机：读行 → 收头 → 按 length/chunked 读体；头名大小写不敏感</li>
+<li>恶意输入防御：无 Content-Length 且无 chunked 时的"读到断开"、超长头/超长行要有限制</li>
+</ol>
+<blockquote>
+<p>追问：为什么"头里故意放一个不带冒号的行"能搞崩手写解析器？—— 解析器按 <code>:</code> 切分，没有冒号会越界或丢弃整行；解析器必须对畸形输入显式报错而不是隐式容忍——安全解析的第一课。</p>
+</blockquote></div></details>
+<details class="q" id="protobuf-的-wire-format编码结构"><summary><span class="qn">Q25</span><span class="qt">Protobuf 的 wire format（编码结构）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>每个字段 = tag（field_number &lt;&lt; 3 | wire_type）+ value；wire_type：0 varint、1 64-bit、2 length-delimited、5 32-bit</li>
+<li>varint：每字节低 7 位是数据、最高位是"继续"标志——小数字 1 字节，大数字更长</li>
+<li>字符串/嵌套消息：tag + 长度（varint）+ 字节内容</li>
+<li>兼容性原理：解析端遇到未知 tag 直接跳过（按 wire_type 算长度）——这就是"加字段不破坏旧端"的机制</li>
+<li>负数 int32 用 varint 会占 10 字节——要用 sint32（zigzag 编码）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"未知字段跳过"能精确跳过？—— 每个字段自带长度信息（varint 自终止、定长 4/8 字节、带长度前缀）；解析器无需 schema 就能跳过任意未知字段——向后兼容的结构根基。</p>
+</blockquote></div></details>
+<details class="q" id="gzip-的头部flg-标志有哪些信息"><summary><span class="qn">Q26</span><span class="qt">gzip 的头部（FLG 标志）有哪些信息？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>头部 10 字节：magic（1F 8B）+ 压缩方法（08=deflate）+ FLG + mtime + XFL + OS</li>
+<li>FLG 位：FTEXT/FHCRC/FEXTRA/FNAME/FCOMMENT——FNAME 表示头后跟原始文件名</li>
+<li>尾部：CRC32 + ISIZE（原数据长度 mod 2^32）——用于完整性校验</li>
+<li>实际压缩数据是 deflate 流（LZ77 + Huffman）</li>
+<li>抓包排障：看 magic 与 FLG 判断"是不是合法 gzip"、"是否带文件名"</li>
+</ol>
+<blockquote>
+<p>追问：为什么 ISIZE 用 mod 2^32？—— 头部字段固定 4 字节，超过 4GB 的文件长度溢出取模；它只是辅助校验，真正的完整性靠 CRC32。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五运行时结构"></a>五、运行时结构</h2>
+<details class="q" id="java-hashmap-的-table-与-node-结构"><summary><span class="qn">Q27</span><span class="qt">Java HashMap 的 table 与 Node 结构？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>Node&lt;K,V&gt;[] table</code> 数组 + 每个 Node 含 hash、key、value、next（链表指针）</li>
+<li>定位：<code>(n-1) &amp; hash</code>（n 是数组长度，2 的幂）——位运算代替取模</li>
+<li>hash 扰动：<code>h ^ (h &gt;&gt;&gt; 16)</code>——让高位参与低位运算，减少碰撞</li>
+<li>链表 → 红黑树：桶内节点 ≥ 8 且 table 长度 ≥ 64 时树化（TreeNode）</li>
+<li>负载因子 0.75：size 超过 <code>capacity * 0.75</code> 触发扩容翻倍 + rehash</li>
+</ol>
+<blockquote>
+<p>追问：为什么扰动函数要"高 16 位异或"？—— <code>(n-1) &amp; hash</code> 只用低位，若高位不参与，不同 key 只要低位相同就全撞一个桶；异或把高位信息"折"进低位。</p>
+</blockquote></div></details>
+<details class="q" id="volatile-在编译层是怎么实现的"><summary><span class="qn">Q28</span><span class="qt">volatile 在编译层是怎么实现的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Java volatile：写后插入 StoreLoad 屏障、读前插入 LoadLoad——JMM 用 happens-before 保证可见性</li>
+<li>汇编体现：x86 写操作生成 <code>lock addl $0,(rsp)</code> 类前缀指令（充当 StoreLoad 屏障）；ARM 插入 <code>dmb ish</code> 指令</li>
+<li>C/C++ volatile：只禁止编译器优化重排该变量的访问，<strong>不插内存屏障</strong>——不能当线程同步用（Java 与 C 的 volatile 语义不同）</li>
+<li>编译器层面：volatile 禁止把变量缓存到寄存器、禁止合并相邻读写</li>
+</ol>
+<blockquote>
+<p>追问：为什么 C 的 volatile 不能替代原子操作？—— volatile 只保证"每次都真读真写"这个变量，不保证读-改-写原子性，也不建立线程间的顺序约束；跨线程同步要用 C11 atomics 或锁。</p>
+</blockquote></div></details>
+<details class="q" id="synchronized-的对象头mark-word里存了什么"><summary><span class="qn">Q29</span><span class="qt">synchronized 的对象头（Mark Word）里存了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>对象头 64bit（Mark Word）：无锁态 = hashcode(31) + 分代年龄(4) + 偏向位 + 锁标志(2)</li>
+<li>锁升级路径：偏向锁（线程 ID）→ 轻量级锁（栈上 Lock Record + 指针）→ 重量级锁（指向 ObjectMonitor，进内核 futex）</li>
+<li>判断锁状态：看 Mark Word 低 2 位标志位（01 无锁/偏向、00 轻量、10 重量、11 GC 标记）</li>
+<li>JVM 15+ 已默认废弃偏向锁（维护成本 &gt; 收益，现代应用多线程场景多）</li>
+</ol>
+<blockquote>
+<p>追问：为什么要有"偏向锁"？—— 实测大量锁始终被同一线程获取；偏向后该线程再进入只需比较线程 ID（无 CAS），单线程场景零开销——是"针对实测模式的优化"。</p>
+</blockquote></div></details>
+<details class="q" id="objective-c-的-isa-指针与-tagged-pointer"><summary><span class="qn">Q30</span><span class="qt">Objective-C 的 isa 指针与 tagged pointer？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>isa 是对象第一个字段，指向类对象；arm64 下非指针 isa：只存类地址的位（ISA_MASK 掩码提取），其余位存引用计数等元数据</li>
+<li><code>objc_msgSend</code> 用 <code>isa &amp; ISA_MASK</code> 取类 → 查方法缓存</li>
+<li>Tagged Pointer：小对象（NSString/NSNumber/NSDate）直接把值编码进指针本身（最高位为 1 标记），无堆分配、无引用计数开销</li>
+<li>tagged pointer 的isa 是"假的"（特殊标志），msgSend 有专门分支处理</li>
+<li>这解释了"短字符串比较用 <code>==</code> 有时也能对"——同一常量驻留/tagged 值相同</li>
+</ol>
+<blockquote>
+<p>追问：为什么 tagged pointer 不能被 weak 引用？—— weak 表以"对象地址"为键，tagged pointer 的地址就是值本身（随时可变），运行时直接拒绝为其创建弱引用（崩溃或返回错误）。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q05</td>
+<td>CPU 与指令</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q06~Q12</td>
+<td>libc 与内存</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q13~Q19</td>
+<td>系统调用接口</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q20~Q26</td>
+<td>协议与格式</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q27~Q30</td>
+<td>运行时结构</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-a-逐题源码坐标30-题"></a>附录 A. 逐题源码坐标（30 题）</h2>
+<div class="md"><blockquote>
+<p>主问题给"要说什么"，附录给"指到哪一行"。每题四列：<strong>结构/字段 → 源码位置 → 关键取值或偏移 → 一句判据</strong>。面试里能说出前两列就已经明显区分于"只背概念"。</p>
+<p>说明：内联函数/字段随手写，路径为仓库相对路径；不同版本可能改名，说清"哪个子系统"比背行号重要。</p>
+</blockquote></div>
+<details class="q" id="寄存器与-pt_regs对应-q01"><summary><span class="qn">A01</span><span class="qt">寄存器与 pt_regs（对应 Q01）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构</td>
+<td>arm64：<code>struct pt_<wbr>regs { unsigned long regs[31]; unsigned long sp; unsigned long pc; unsigned long pstate; }</code></td>
+</tr>
+<tr>
+<td>位置</td>
+<td><code>arch/<wbr>arm64/<wbr>include/<wbr>asm/<wbr>ptrace.<wbr>h</code>（UAPI 版在 <code>include/<wbr>uapi/<wbr>asm-<wbr>generic/<wbr>ptrace.<wbr>h</code>）</td>
+</tr>
+<tr>
+<td>偏移</td>
+<td>x0 → 0、x29 → 232、x30 → 240、sp → 248、pc → 256、pstate → 264（每项 8 字节）</td>
+</tr>
+<tr>
+<td>关键寄存器</td>
+<td>x29 = FP、x30 = LR、x8 = 系统调用号、x16/x17 = IP0/IP1（链接器暂存）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>崩溃日志里 <code>pc</code> 是出错指令、<code>lr</code> 是返回地址；x86-64 对应 <code>struct pt_<wbr>regs</code> 字段名为 <code>r15…rdi, orig_<wbr>ax, ip, cs, flags, sp, ss</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="条件码与跳转编码对应-q02"><summary><span class="qn">A02</span><span class="qt">条件码与跳转编码（对应 Q02）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>标志位</td>
+<td>arm64 <code>pstate</code>：N(31) Z(30) C(29) V(28)；x86 <code>RFLAGS</code>：SF(7) ZF(6) CF(0) OF(11)</td>
+</tr>
+<tr>
+<td>指令</td>
+<td>arm64 <code>cmp</code> = <code>subs xzr, xn, xm</code>（丢弃结果只置标志）；<code>b.<wbr>eq/<wbr>b.<wbr>ne/<wbr>b.<wbr>lt/<wbr>b.<wbr>gt/<wbr>b.<wbr>hi/<wbr>b.<wbr>ls</code></td>
+</tr>
+<tr>
+<td>判定</td>
+<td><code>lt</code> = N≠V；<code>hi</code> = C=1 且 Z=0（无符号）；<code>ge</code> = N=V</td>
+</tr>
+<tr>
+<td>位置</td>
+<td><code>arch/<wbr>arm64/<wbr>include/<wbr>asm/<wbr>assembler.<wbr>h</code>、<code>arch/<wbr>x86/<wbr>include/<wbr>asm/<wbr>alternative.<wbr>h</code>（条件跳转用法遍布）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>无符号比较必须用 <code>hi/<wbr>ls</code>；用 <code>gt/<wbr>lt</code> 比较 unsigned 会把 -1 当最大值</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="调用约定对应-q03"><summary><span class="qn">A03</span><span class="qt">调用约定（对应 Q03）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>规范</td>
+<td>AAPCS64 §5（参数）、§6（返回值）；x86-64 为 System V ABI §3.2</td>
+</tr>
+<tr>
+<td>整型参数</td>
+<td>arm64 x0~x7；x86-64 rdi/rsi/rdx/rcx/r8/r9；Windows x64 rcx/rdx/r8/r9 + 32B shadow</td>
+</tr>
+<tr>
+<td>浮点参数</td>
+<td>arm64 v0~v7；x86-64 xmm0~xmm7</td>
+</tr>
+<tr>
+<td>返回值</td>
+<td>x0 / rax；大结构（&gt;16B）用 x8（arm64）或隐藏指针（x86-64）</td>
+</tr>
+<tr>
+<td>保存责任</td>
+<td>callee-saved：arm64 x19~x28 + x29/x30；x86-64 rbx/rbp/r12~r15</td>
+</tr>
+<tr>
+<td>栈对齐</td>
+<td>arm64 SP 必须 16 字节对齐（调用点）；x86-64 调用指令处 rsp%16==8</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="栈帧与回溯对应-q04"><summary><span class="qn">A04</span><span class="qt">栈帧与回溯（对应 Q04）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>prologue</td>
+<td><code>stp x29, x30, [sp, #-<wbr>16]!</code> → <code>mov x29, sp</code> → <code>sub sp, sp, #N</code></td>
+</tr>
+<tr>
+<td>epilogue</td>
+<td><code>mov sp, x29</code> → <code>ldp x29, x30, [sp], #16</code> → <code>ret</code></td>
+</tr>
+<tr>
+<td>帧链</td>
+<td><code>[x29]</code> = 上一帧 FP，<code>[x29+8]</code> = 本帧 LR</td>
+</tr>
+<tr>
+<td>unwind</td>
+<td><code>.<wbr>eh_<wbr>frame</code>（DWARF CFI）或 arm64 <code>_<wbr>_<wbr>TEXT,_<wbr>_<wbr>unwind_<wbr>info</code>（compact unwind）</td>
+</tr>
+<tr>
+<td>编译开关</td>
+<td><code>-<wbr>fno-<wbr>omit-<wbr>frame-<wbr>pointer</code>（默认 arm64 保留 FP）；<code>-<wbr>fomit-<wbr>frame-<wbr>pointer</code> 后只能靠 CFI</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>栈里同一对函数反复出现 = 递归；帧数异常多 = 调用链过深或大局部变量</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="访存指令与对齐对应-q05"><summary><span class="qn">A05</span><span class="qt">访存指令与对齐（对应 Q05）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>指令</td>
+<td><code>ldr/<wbr>str</code>（字）、<code>ldp/<wbr>stp</code>（成对）、<code>ldur/<wbr>stur</code>（非对齐专用）、<code>ldar/<wbr>stlr</code>（带序）</td>
+</tr>
+<tr>
+<td>对齐检查</td>
+<td>arm64 <code>SCTLR_<wbr>EL1.<wbr>A</code>；未对齐 <code>ldr</code> 在部分配置下触发 <code>EXC_<wbr>ALIGNMENT</code></td>
+</tr>
+<tr>
+<td>大块拷贝</td>
+<td>bionic <code>libc/<wbr>string/<wbr>arm64/<wbr>_<wbr>_<wbr>memcpy_<wbr>chk.<wbr>S</code> 用 <code>ldp q0,q1</code> 一次 32B</td>
+</tr>
+<tr>
+<td>字节序</td>
+<td>ARM 默认小端；<code>rev/<wbr>rev16/<wbr>rev32</code> 做网络序转换</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>跨页访问（如 4KB 边界附近的 <code>ldp</code>）可能跨两页 → 第二页未映射时触发缺页</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="malloc_chunk-头部对应-q06"><summary><span class="qn">A06</span><span class="qt">malloc_chunk 头部（对应 Q06）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构</td>
+<td><code>struct malloc_<wbr>chunk { INTERNAL_<wbr>SIZE_<wbr>T mchunk_<wbr>prev_<wbr>size; INTERNAL_<wbr>SIZE_<wbr>T mchunk_<wbr>size; struct malloc_<wbr>chunk *fd, *bk, *fd_<wbr>nextsize, *bk_<wbr>nextsize; }</code></td>
+</tr>
+<tr>
+<td>位置</td>
+<td>glibc <code>malloc/<wbr>malloc.<wbr>c</code>；bionic 对应 <code>libc/<wbr>bionic/<wbr>malloc_<wbr>common.<wbr>cpp</code> + scudo</td>
+</tr>
+<tr>
+<td>标志位</td>
+<td><code>PREV_<wbr>INUSE 0x1</code>、<code>IS_<wbr>MMAPPED 0x2</code>、<code>NON_<wbr>MAIN_<wbr>ARENA 0x4</code></td>
+</tr>
+<tr>
+<td>反推</td>
+<td>用户指针 <code>p</code> → chunk = <code>(char*)p - 2*SIZE_<wbr>SZ</code>（<code>mem2chunk()</code>）；size = <code>chunksize(chunk)</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td><code>size &amp; 0x7</code> 只可能有 0/1/2/4/6/7（低三位组合）；出现其他值说明元数据被写坏</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="free-如何得知大小对应-q07"><summary><span class="qn">A07</span><span class="qt">free 如何得知大小（对应 Q07）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>路径</td>
+<td><code>free(p)</code> → <code>mem2chunk(p)</code> → 读 <code>chunk-<wbr>&gt;size</code> → 清标志 → 按大小入 bin</td>
+</tr>
+<tr>
+<td>位置</td>
+<td>glibc <code>malloc/<wbr>malloc.<wbr>c:<wbr>_<wbr>int_<wbr>free()</code>；tcmalloc <code>do_<wbr>free_<wbr>with_<wbr>size()</code></td>
+</tr>
+<tr>
+<td>tcmalloc 反查</td>
+<td>页号 → radix tree（<code>pagemap_</code>）→ <code>Span</code> → size class（<code>Static:<wbr>:<wbr>sizemap()</code>）</td>
+</tr>
+<tr>
+<td>jemalloc 反查</td>
+<td><code>rtree_<wbr>elm_<wbr>read</code> 按页号查 extent → <code>sz_<wbr>size2index</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td>对"非 malloc 起点"的指针 free，读到的 size 是随机值 → 破坏堆结构</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="tcache-结构对应-q08"><summary><span class="qn">A08</span><span class="qt">tcache 结构（对应 Q08）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构</td>
+<td><code>tcache_<wbr>perthread_<wbr>struct { uint16_<wbr>t counts[TCACHE_<wbr>MAX_<wbr>BINS]; tcache_<wbr>entry *entries[TCACHE_<wbr>MAX_<wbr>BINS]; }</code></td>
+</tr>
+<tr>
+<td>常量</td>
+<td><code>TCACHE_<wbr>MAX_<wbr>BINS 64</code>、<code>TCACHE_<wbr>FILL_<wbr>COUNT 7</code>、<code>MALLOC_<wbr>ALIGNMENT 16</code></td>
+</tr>
+<tr>
+<td>位置</td>
+<td>glibc <code>malloc/<wbr>malloc.<wbr>c</code>（<code>tcache_<wbr>get/<wbr>tcache_<wbr>put</code>）；<code>tcache_<wbr>key</code> 位于 TLS</td>
+</tr>
+<tr>
+<td>加固</td>
+<td>2.32+ 用 <code>PROTECT_<wbr>PTR(pos, ptr)</code>（<code>(pos&gt;&gt;12) ^ ptr</code>）mangle next；<code>e-<wbr>&gt;key = tcache_<wbr>key</code> 防 double free</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>分配 7 次同尺寸后第 8 次落到 fastbin/smallbin；<code>counts[]</code> 单调上限即 7</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="brk-与-mmap对应-q09"><summary><span class="qn">A09</span><span class="qt">brk 与 mmap（对应 Q09）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>系统调用</td>
+<td><code>brk(addr)</code> → <code>sys_<wbr>brk()</code> → <code>do_<wbr>brk_<wbr>flags()</code>；<code>mmap</code> → <code>ksys_<wbr>mmap_<wbr>pgoff()</code> → <code>vm_<wbr>mmap_<wbr>pgoff()</code></td>
+</tr>
+<tr>
+<td>位置</td>
+<td><code>mm/<wbr>mmap.<wbr>c</code>、<code>mm/<wbr>mprotect.<wbr>c</code>；glibc 侧 <code>malloc/<wbr>malloc.<wbr>c:<wbr>sysmalloc()</code></td>
+</tr>
+<tr>
+<td>阈值</td>
+<td><code>mp_<wbr>.<wbr>mmap_<wbr>threshold</code> 默认 128KB，动态上调上限 32MB（64 位 <code>DEFAULT_<wbr>MMAP_<wbr>THRESHOLD_<wbr>MAX</code>）</td>
+</tr>
+<tr>
+<td>归还</td>
+<td><code>munmap</code> 立即释放 VMA；brk 收缩受 <code>mp_<wbr>.<wbr>trim_<wbr>threshold</code>（默认 128KB）影响</td>
+</tr>
+<tr>
+<td>判据</td>
+<td><code>malloc</code> 大块后 RSS 不涨 = 只有虚拟地址；首次写入才提交物理页（缺页清零）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="页表项标志位对应-q10"><summary><span class="qn">A10</span><span class="qt">页表项标志位（对应 Q10）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>类型</td>
+<td><code>pte_<wbr>t</code>（<code>arch/<wbr>*/<wbr>include/<wbr>asm/<wbr>pgtable-<wbr>types.<wbr>h</code>）</td>
+</tr>
+<tr>
+<td>位定义</td>
+<td><code>_<wbr>PAGE_<wbr>PRESENT (1&lt;&lt;0)</code>、<code>_<wbr>PAGE_<wbr>RW (1&lt;&lt;1)</code>、<code>_<wbr>PAGE_<wbr>USER (1&lt;&lt;2)</code>、<code>_<wbr>PAGE_<wbr>ACCESSED (1&lt;&lt;5)</code>、<code>_<wbr>PAGE_<wbr>DIRTY (1&lt;&lt;6)</code>、<code>_<wbr>PAGE_<wbr>NX (1<wbr>ULL&lt;&lt;63)</code>（x86-64）</td>
+</tr>
+<tr>
+<td>arm64</td>
+<td><code>PTE_<wbr>VALID</code>、<code>PTE_<wbr>TYPE_<wbr>PAGE</code>、<code>PTE_<wbr>AF</code>、<code>PTE_<wbr>SHARED</code>、<code>PTE_<wbr>UXN/<wbr>PXN</code>（<code>pgtable-<wbr>prot.<wbr>h</code>）</td>
+</tr>
+<tr>
+<td>层级</td>
+<td>4 级：PGD → PUD → PMD → PTE（arm64 支持 3/4 级，<code>CONFIG_<wbr>ARM64_<wbr>VA_<wbr>BITS</code> 决定）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>P=0 且无 swap entry → 缺页异常判定非法 → 内核发 SIGSEGV</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="mprotect对应-q11"><summary><span class="qn">A11</span><span class="qt">mprotect（对应 Q11）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>路径</td>
+<td><code>mprotect()</code> → <code>do_<wbr>mprotect_<wbr>pkey()</code> → <code>mprotect_<wbr>fixup()</code> → 改 PTE → <code>flush_<wbr>tlb_<wbr>range()</code></td>
+</tr>
+<tr>
+<td>位置</td>
+<td><code>mm/<wbr>mprotect.<wbr>c</code></td>
+</tr>
+<tr>
+<td>用途</td>
+<td>JIT（RW→RX）、GC 写屏障（PROT_NONE 触发 SIGSEGV）、guard page、<code>madvise</code> 配合</td>
+</tr>
+<tr>
+<td>代价</td>
+<td>每次都要刷 TLB（<code>flush_<wbr>tlb_<wbr>mm_<wbr>range</code>）；高频调用在性能分析里会看到 <code>flush_<wbr>tlb_<wbr>*</code> 热点</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>栈底 guard page（<code>PROT_<wbr>NONE</code>）越界 → 立即 SIGSEGV 而非静默踩内存</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="memcpy-实现对应-q12"><summary><span class="qn">A12</span><span class="qt">memcpy 实现（对应 Q12）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>位置</td>
+<td>bionic <code>libc/<wbr>string/<wbr>arm64/<wbr>_<wbr>_<wbr>memcpy_<wbr>chk.<wbr>S</code>；glibc <code>sysdeps/<wbr>aarch64/<wbr>multiarch/<wbr>memcpy_<wbr>advsimd.<wbr>S</code></td>
+</tr>
+<tr>
+<td>策略</td>
+<td>小拷贝走 <code>ldr/<wbr>str</code> 分支；中等用 <code>ldp/<wbr>stp</code>；大块用 <code>ldp q</code>/<code>prfm</code> 预取</td>
+</tr>
+<tr>
+<td>重叠</td>
+<td><code>memcpy</code> 要求不重叠（UB）；<code>memmove</code> 才判方向从后往前</td>
+</tr>
+<tr>
+<td>位置对应</td>
+<td><code>memcpy</code> 的 ifunc 选择（<code>_<wbr>_<wbr>memcpy_<wbr>aarch64_<wbr>simd</code> 等）在运行时按 CPU 特性选实现</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>用 <code>perf</code> 看 <code>_<wbr>_<wbr>memcpy_<wbr>*</code> 的 cycles 与 <code>L1-<wbr>dcache-<wbr>load-<wbr>misses</code> 判断是否被内存带宽限制</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="系统调用入口对应-q13"><summary><span class="qn">A13</span><span class="qt">系统调用入口（对应 Q13）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>arm64</td>
+<td><code>el0_<wbr>svc</code>（<code>arch/<wbr>arm64/<wbr>kernel/<wbr>entry.<wbr>S</code>）→ <code>el0_<wbr>svc_<wbr>common()</code> → <code>invoke_<wbr>syscall()</code>（<code>arch/<wbr>arm64/<wbr>kernel/<wbr>syscall.<wbr>c</code>）</td>
+</tr>
+<tr>
+<td>x86-64</td>
+<td><code>entry_<wbr>SYSCALL_<wbr>64</code>（<code>arch/<wbr>x86/<wbr>entry/<wbr>entry_<wbr>64.<wbr>S</code>）→ <code>do_<wbr>syscall_<wbr>64()</code>（<code>arch/<wbr>x86/<wbr>entry/<wbr>common.<wbr>c</code>）</td>
+</tr>
+<tr>
+<td>编号</td>
+<td>arm64 用 <code>x8</code>；x86-64 用 <code>rax</code>；表在 <code>sys_<wbr>call_<wbr>table</code>（<code>arch/<wbr>*/<wbr>kernel/<wbr>sys.<wbr>c</code> 生成）</td>
+</tr>
+<tr>
+<td>返回值</td>
+<td>负数即 <code>-<wbr>errno</code>（<code>IS_<wbr>ERR_<wbr>VALUE</code>）；libc 负责转成 <code>errno</code></td>
+</tr>
+<tr>
+<td>旁路</td>
+<td>vDSO：<code>arch/<wbr>x86/<wbr>entry/<wbr>vdso/<wbr>vclock_<wbr>gettime.<wbr>c</code>、<code>arch/<wbr>arm64/<wbr>kernel/<wbr>vdso/<wbr>vgettimeofday.<wbr>c</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="openreadwrite-调用链对应-q14"><summary><span class="qn">A14</span><span class="qt">open/read/write 调用链（对应 Q14）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>open</td>
+<td><code>do_<wbr>sys_<wbr>openat2()</code>（<code>fs/<wbr>open.<wbr>c</code>）→ <code>do_<wbr>filp_<wbr>open()</code> → <code>path_<wbr>openat()</code> → <code>do_<wbr>open()</code> → <code>get_<wbr>unused_<wbr>fd_<wbr>flags()</code></td>
+</tr>
+<tr>
+<td>read</td>
+<td><code>ksys_<wbr>read()</code> → <code>vfs_<wbr>read()</code> → <code>file-<wbr>&gt;f_<wbr>op-<wbr>&gt;read_<wbr>iter()</code>（普通文件是 <code>generic_<wbr>file_<wbr>read_<wbr>iter</code>）</td>
+</tr>
+<tr>
+<td>write</td>
+<td><code>ksys_<wbr>write()</code> → <code>vfs_<wbr>write()</code> → <code>new_<wbr>sync_<wbr>write()</code> → <code>write_<wbr>iter</code>（普通文件 <code>generic_<wbr>file_<wbr>write_<wbr>iter</code>）</td>
+</tr>
+<tr>
+<td>落盘</td>
+<td><code>write</code> 只进 page cache；<code>fsync</code> → <code>vfs_<wbr>fsync_<wbr>range()</code> → <code>ext4_<wbr>sync_<wbr>file()</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td><code>write</code> 返回 n 但数据可能只在内存；<code>fsync</code> 之后才算持久</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="fork-实现对应-q15"><summary><span class="qn">A15</span><span class="qt">fork 实现（对应 Q15）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>路径</td>
+<td><code>fork()</code> → <code>kernel_<wbr>clone()</code> → <code>copy_<wbr>process()</code>（<code>kernel/<wbr>fork.<wbr>c</code>）</td>
+</tr>
+<tr>
+<td>内存</td>
+<td><code>dup_<wbr>mm()</code> → <code>copy_<wbr>page_<wbr>range()</code>（建立 COW 页表，<code>copy_<wbr>present_<wbr>pte()</code> 清写位）</td>
+</tr>
+<tr>
+<td>fd 表</td>
+<td><code>copy_<wbr>files()</code>（<code>CLONE_<wbr>FILES</code> 时共享 <code>files_<wbr>struct</code>）</td>
+</tr>
+<tr>
+<td>返回</td>
+<td>父进程拿到子 pid；子进程从 <code>ret_<wbr>from_<wbr>fork</code> 返回 0</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>fork 后 RSS 翻倍但物理内存没翻倍 = COW 共享；写第一页才复制</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="execve-实现对应-q16"><summary><span class="qn">A16</span><span class="qt">execve 实现（对应 Q16）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>路径</td>
+<td><code>do_<wbr>execveat_<wbr>common()</code> → <code>bprm_<wbr>execve()</code> → <code>exec_<wbr>binprm()</code> → <code>search_<wbr>binary_<wbr>handler()</code>（<code>fs/<wbr>exec.<wbr>c</code>）</td>
+</tr>
+<tr>
+<td>ELF</td>
+<td><code>load_<wbr>elf_<wbr>binary()</code>（<code>fs/<wbr>binfmt_<wbr>elf.<wbr>c</code>）→ <code>elf_<wbr>map()</code> 映射段 → <code>start_<wbr>thread()</code> 设入口</td>
+</tr>
+<tr>
+<td>参数</td>
+<td><code>setup_<wbr>arg_<wbr>pages()</code> 把 argv/envp 摆到新栈顶；<code>struct linux_<wbr>binprm</code> 保存中间状态</td>
+</tr>
+<tr>
+<td>动态链接</td>
+<td>若存在 <code>PT_<wbr>INTERP</code>，入口先指向 <code>ld.<wbr>so</code>，由它 <code>mmap</code> 依赖库并重定位</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>exec 后旧地址空间全部销毁；保留 pid、fd（除 <code>O_<wbr>CLOEXEC</code>）、信号处置、工作目录</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="信号对应-q17"><summary><span class="qn">A17</span><span class="qt">信号（对应 Q17）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>注册</td>
+<td><code>sys_<wbr>rt_<wbr>sigaction()</code> → <code>do_<wbr>sigaction()</code> 写 <code>task_<wbr>struct-<wbr>&gt;sighand-<wbr>&gt;action[]</code></td>
+</tr>
+<tr>
+<td>投递</td>
+<td><code>send_<wbr>signal()</code> → <code>_<wbr>_<wbr>send_<wbr>signal()</code> 置 <code>pending</code>/<code>signal-<wbr>&gt;shared_<wbr>pending</code></td>
+</tr>
+<tr>
+<td>处理</td>
+<td>返回用户态前 <code>get_<wbr>signal()</code> → <code>setup_<wbr>rt_<wbr>frame()</code> 在用户栈构造信号帧，PC 指向 handler</td>
+</tr>
+<tr>
+<td>返回</td>
+<td>handler 末尾执行 <code>_<wbr>_<wbr>NR_<wbr>rt_<wbr>sigreturn</code> → <code>restore_<wbr>sigcontext()</code></td>
+</tr>
+<tr>
+<td>结构</td>
+<td><code>struct ksignal</code>、<code>struct rt_<wbr>sigframe</code>、<code>struct sigaction</code>（<code>include/<wbr>linux/<wbr>signal_<wbr>types.<wbr>h</code>）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>handler 只能调 async-signal-safe 函数；信号不排队（同类只记一次）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="epoll-三件套对应-q18"><summary><span class="qn">A18</span><span class="qt">epoll 三件套（对应 Q18）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构</td>
+<td><code>struct eventpoll { rb_<wbr>root_<wbr>cached rbr; struct list_<wbr>head rdllist; wait_<wbr>queue_<wbr>head_<wbr>t wq; spinlock_<wbr>t lock; }</code></td>
+</tr>
+<tr>
+<td>项</td>
+<td><code>struct epitem { rb_<wbr>node rbn; list_<wbr>head rdllink; struct epoll_<wbr>filefd ffd; struct epoll_<wbr>event event; }</code></td>
+</tr>
+<tr>
+<td>入口</td>
+<td><code>ep_<wbr>insert()</code> / <code>ep_<wbr>remove()</code> / <code>ep_<wbr>modify()</code>（<code>fs/<wbr>eventpoll.<wbr>c</code>）；等待 <code>ep_<wbr>poll()</code></td>
+</tr>
+<tr>
+<td>回调</td>
+<td><code>ep_<wbr>poll_<wbr>callback()</code> 把 epitem 挂 <code>rdllist</code> 并 <code>wake_<wbr>up</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td><code>epoll_<wbr>create1</code> 返回的是 fd（<code>anon_<wbr>inode_<wbr>getfd</code>），所以能被别的 epoll 监听</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="socket-与-fd对应-q19"><summary><span class="qn">A19</span><span class="qt">socket 与 fd（对应 Q19）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>创建</td>
+<td><code>_<wbr>_<wbr>sys_<wbr>socket()</code> → <code>sock_<wbr>create()</code> → <code>sock_<wbr>alloc()</code>（<code>net/<wbr>socket.<wbr>c</code>）→ <code>sock_<wbr>map_<wbr>fd()</code></td>
+</tr>
+<tr>
+<td>结构</td>
+<td><code>struct socket { socket_<wbr>state state; struct file *file; struct sock *sk; const struct proto_<wbr>ops *ops; }</code></td>
+</tr>
+<tr>
+<td>服务端</td>
+<td><code>inet_<wbr>listen()</code> → <code>inet_<wbr>csk_<wbr>listen_<wbr>start()</code>；<code>accept</code> → <code>inet_<wbr>csk_<wbr>accept()</code> 取出全连接</td>
+</tr>
+<tr>
+<td>队列</td>
+<td>半连接 <code>icsk_<wbr>accept_<wbr>queue</code>；<code>listen(backlog)</code> 受 <code>somaxconn</code> 限制</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>一个监听 fd 服务 N 条连接；连接泄漏在 <code>ls -<wbr>l /<wbr>proc/<wbr>&lt;pid&gt;/<wbr>fd</code> 里表现为 socket 数量持续增长</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="tcp-头对应-q20"><summary><span class="qn">A20</span><span class="qt">TCP 头（对应 Q20）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构</td>
+<td><code>struct tcphdr</code>（<code>include/<wbr>uapi/<wbr>linux/<wbr>tcp.<wbr>h</code>）；组装在 <code>tcp_<wbr>transmit_<wbr>skb()</code></td>
+</tr>
+<tr>
+<td>固定长度</td>
+<td>20 字节；<code>doff</code> 字段表示 32 位字数（5 = 20B）</td>
+</tr>
+<tr>
+<td>标志位</td>
+<td>位序（从低到高）FIN(0) SYN(1) RST(2) PSH(3) ACK(4) URG(5) ECE(6) CWR(7) NS(8)</td>
+</tr>
+<tr>
+<td>选项</td>
+<td>MSS(kind 2)、WS(kind 3，shift ≤ 14)、SACK-Permitted(4)、SACK(5)、Timestamp(8)</td>
+</tr>
+<tr>
+<td>判据</td>
+<td><code>tcpdump -<wbr>vv</code> 显示 <code>seq/<wbr>ack/<wbr>win/<wbr>options</code>；win 为 0 即零窗口（对端缓冲满）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="ip-头与分片对应-q21"><summary><span class="qn">A21</span><span class="qt">IP 头与分片（对应 Q21）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构</td>
+<td><code>struct iphdr</code>（<code>include/<wbr>uapi/<wbr>linux/<wbr>ip.<wbr>h</code>）：<code>version:<wbr>4, ihl:<wbr>4, tos:<wbr>8, tot_<wbr>len:<wbr>16, id:<wbr>16, frag_<wbr>off:<wbr>16, ttl:<wbr>8, protocol:<wbr>8, check:<wbr>16, saddr, daddr</code></td>
+</tr>
+<tr>
+<td>frag_off</td>
+<td>高 3 位标志：bit15 保留、bit14 DF、bit13 MF；低 13 位为片偏移（单位 8 字节）</td>
+</tr>
+<tr>
+<td>协议号</td>
+<td>ICMP 1、TCP 6、UDP 17、SCTP 132</td>
+</tr>
+<tr>
+<td>IPv6</td>
+<td>40 字节固定头 + 扩展头；路由器不分片（源端分片用 Fragment 扩展头）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>DF=1 且超过 MTU → ICMP 需要分片 → PMTUD 依赖该 ICMP 回包（被防火墙挡掉就是"大包不通"）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="tls-记录层对应-q22"><summary><span class="qn">A22</span><span class="qt">TLS 记录层（对应 Q22）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>常量</td>
+<td><code>SSL3_<wbr>RT_<wbr>HEADER_<wbr>LENGTH 5</code>、<code>SSL3_<wbr>RT_<wbr>MAX_<wbr>PLAIN_<wbr>LENGTH 16384</code>、<code>SSL3_<wbr>RT_<wbr>MAX_<wbr>ENCRYPTED_<wbr>OVERHEAD 256</code></td>
+</tr>
+<tr>
+<td>位置</td>
+<td><code>ssl/<wbr>record/<wbr>rec_<wbr>layer_<wbr>s3.<wbr>c</code>、<code>include/<wbr>openssl/<wbr>ssl3.<wbr>h</code>、<code>ssl/<wbr>record/<wbr>ssl3_<wbr>record.<wbr>c</code></td>
+</tr>
+<tr>
+<td>type</td>
+<td>20 CCS、21 Alert、22 Handshake、23 ApplicationData</td>
+</tr>
+<tr>
+<td>1.3 差异</td>
+<td>外层 type 固定 23；真实类型在明文末尾（inner content type）；CCS 仅兼容占位</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>单条记录 &gt; 16640 字节必为非法；AEAD tag 16B 在密文尾部</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="x509-证书对应-q23"><summary><span class="qn">A23</span><span class="qt">X.509 证书（对应 Q23）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构</td>
+<td><code>struct X509 { X509_<wbr>CINF *cert_<wbr>info; X509_<wbr>ALGOR *sig_<wbr>alg; ASN1_<wbr>BIT_<wbr>STRING *signature; .<wbr>.<wbr>. }</code>（<code>crypto/<wbr>x509/<wbr>x509.<wbr>h</code>）</td>
+</tr>
+<tr>
+<td>TBS</td>
+<td><code>X509_<wbr>CINF</code>：<code>version, serial<wbr>Number, signature, issuer, validity, subject, key, issuer<wbr>UID, subject<wbr>UID, extensions</code></td>
+</tr>
+<tr>
+<td>SAN</td>
+<td><code>NID_<wbr>subject_<wbr>alt_<wbr>name</code>（<code>X509v3_<wbr>get_<wbr>ext_<wbr>by_<wbr>NID</code>）；域名校验走 <code>X509_<wbr>check_<wbr>host()</code></td>
+</tr>
+<tr>
+<td>扩展</td>
+<td><code>basic<wbr>Constraints</code>（CA 标志与 pathlen）、<code>key<wbr>Usage</code>、<code>ext<wbr>Key<wbr>Usage</code>、<code>authority<wbr>Info<wbr>Access</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td>链校验 = <code>X509_<wbr>verify_<wbr>cert()</code>；<code>ctx-<wbr>&gt;error</code> 取值（20 无法获取签发者、10 过期、62 域名不匹配）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="http1-报文分隔对应-q24"><summary><span class="qn">A24</span><span class="qt">HTTP/1 报文分隔（对应 Q24）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>语法</td>
+<td>起始行 CRLF、头 <code>field-<wbr>name ":<wbr>" OWS field-<wbr>value CRLF</code>、空行 CRLF CRLF、body</td>
+</tr>
+<tr>
+<td>body 边界</td>
+<td><code>Content-<wbr>Length</code>（十进制）/ <code>Transfer-<wbr>Encoding: chunked</code>（<code>size[;ext]CRLF data CRLF</code>，<code>0<wbr>CRLFCRLF</code> 结束）</td>
+</tr>
+<tr>
+<td>解析器</td>
+<td>llhttp（Node）、<code>http_<wbr>parser</code>（旧）；状态机在 <code>llhttp_<wbr>_<wbr>internal_<wbr>execute</code></td>
+</tr>
+<tr>
+<td>攻击面</td>
+<td>同时存在 CL 与 TE（请求走私）、超长头（nginx <code>large_<wbr>client_<wbr>header_<wbr>buffers</code>）、裸 LF</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>头里出现无冒号行 → 必须显式报错；不能让解析器"猜"</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="protobuf-wire-format对应-q25"><summary><span class="qn">A25</span><span class="qt">Protobuf wire format（对应 Q25）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>tag</td>
+<td><code>(field_<wbr>number &lt;&lt; 3) \| wire_<wbr>type</code>（<code>Wire<wbr>Format<wbr>Lite:<wbr>:<wbr>Make<wbr>Tag()</code>）</td>
+</tr>
+<tr>
+<td>wire_type</td>
+<td>0 varint、1 fixed64、2 length-delimited、5 fixed32（3/4 为已废弃的 group）</td>
+</tr>
+<tr>
+<td>varint</td>
+<td>每字节低 7 位数据 + 高位 continuation（最多 10 字节 / 64 位）</td>
+</tr>
+<tr>
+<td>zigzag</td>
+<td><code>(n &lt;&lt; 1) ^ (n &gt;&gt; 31)</code>（sint32）；解码 <code>(v &gt;&gt; 1) ^ -<wbr>(v &amp; 1)</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td>未知字段按 wire_type 计算长度后可精确跳过 → 加字段天然向后兼容</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="gzip-头对应-q26"><summary><span class="qn">A26</span><span class="qt">gzip 头（对应 Q26）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>头部</td>
+<td><code>ID1=0x1<wbr>F, ID2=0x8<wbr>B, CM=8, FLG, MTIME(4<wbr>B), XFL, OS</code>（固定 10 字节）</td>
+</tr>
+<tr>
+<td>FLG 位</td>
+<td>FTEXT 0x01、FHCRC 0x02、FEXTRA 0x04、FNAME 0x08、FCOMMENT 0x10</td>
+</tr>
+<tr>
+<td>尾部</td>
+<td><code>CRC32(4<wbr>B)</code> + <code>ISIZE(4<wbr>B, 原长 mod 2^32)</code></td>
+</tr>
+<tr>
+<td>数据</td>
+<td>deflate 流（<code>zlib</code> 的 <code>inflate()</code> 解析）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>头合法但解压报 <code>invalid distance too far back</code> → 数据被截断/多段拼接错误</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="hashmap-结构对应-q27"><summary><span class="qn">A27</span><span class="qt">HashMap 结构（对应 Q27）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>结构</td>
+<td><code>transient Node&lt;K,V&gt;[] table;</code> + <code>static class Node&lt;K,V&gt; { final int hash; final K key; V value; Node&lt;K,V&gt; next; }</code></td>
+</tr>
+<tr>
+<td>定位</td>
+<td><code>(n - 1) &amp; hash</code>；<code>hash(key) = (h = key.<wbr>hash<wbr>Code()) ^ (h &gt;&gt;&gt; 16)</code></td>
+</tr>
+<tr>
+<td>树化</td>
+<td><code>TREEIFY_<wbr>THRESHOLD = 8</code>、<code>UNTREEIFY_<wbr>THRESHOLD = 6</code>、<code>MIN_<wbr>TREEIFY_<wbr>CAPACITY = 64</code></td>
+</tr>
+<tr>
+<td>扩容</td>
+<td><code>DEFAULT_<wbr>LOAD_<wbr>FACTOR = 0.<wbr>75f</code>；<code>resize()</code> 翻倍并拆分链表（<code>lo/<wbr>hi</code> 两条）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>容量非 2 的幂 → <code>table<wbr>Size<wbr>For()</code> 会向上取整；自定义 initialCapacity 不是 2 的幂也会被修正</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="volatile-的编译产物对应-q28"><summary><span class="qn">A28</span><span class="qt">volatile 的编译产物（对应 Q28）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Java</td>
+<td>写：<code>putfield</code> + <code>Store<wbr>Load</code>（JIT 生成 <code>lock addl $0,(%rsp)</code> 或 <code>stlr</code>）；读：<code>ldar</code>（arm64）</td>
+</tr>
+<tr>
+<td>C/C++</td>
+<td>只禁止优化与重排该变量访问，<strong>不生成屏障</strong>；跨线程要用 <code>std:<wbr>:<wbr>atomic</code></td>
+</tr>
+<tr>
+<td>汇编观察</td>
+<td><code>java -<wbr>XX:<wbr>+Unlock<wbr>Diagnostic<wbr>VMOptions -<wbr>XX:<wbr>+Print<wbr>Assembly</code>；C 用 <code>objdump -<wbr>d</code> 找 <code>dmb</code>/<code>lock</code></td>
+</tr>
+<tr>
+<td>语义</td>
+<td>Java volatile 建立 happens-before；C volatile 只保证"不优化掉"</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>汇编里没有 <code>dmb ish</code>/<code>lock</code> 前缀 → 这个 volatile 不提供跨线程顺序</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="对象头-mark-word对应-q29"><summary><span class="qn">A29</span><span class="qt">对象头 Mark Word（对应 Q29）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>布局（64 位）</td>
+<td><code>unused:<wbr>25 \| hash:<wbr>31 \| unused:<wbr>1 \| age:<wbr>4 \| biased_<wbr>lock:<wbr>1 \| lock:<wbr>2</code></td>
+</tr>
+<tr>
+<td>lock 值</td>
+<td>01 无锁/偏向、00 轻量级、10 重量级、11 GC 标记</td>
+</tr>
+<tr>
+<td>结构</td>
+<td><code>Object<wbr>Monitor</code>（<code>_<wbr>header,_<wbr>count,_<wbr>waiters,_<wbr>owner,_<wbr>Wait<wbr>Set,_<wbr>Entry<wbr>List,_<wbr>cxq</code>）</td>
+</tr>
+<tr>
+<td>位置</td>
+<td>HotSpot <code>src/<wbr>hotspot/<wbr>share/<wbr>oops/<wbr>mark<wbr>Word.<wbr>hpp</code>、<code>runtime/<wbr>object<wbr>Monitor.<wbr>hpp</code></td>
+</tr>
+<tr>
+<td>判据</td>
+<td>JOL（<code>org.<wbr>openjdk.<wbr>jol</code>）打印对象头可直接看到 lock 位与 hash</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="isa-与-tagged-pointer对应-q30"><summary><span class="qn">A30</span><span class="qt">isa 与 tagged pointer（对应 Q30）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>isa 位域（arm64 非指针 isa）</td>
+<td><code>nonpointer:<wbr>1, has_<wbr>assoc:<wbr>1, has_<wbr>cctor:<wbr>1, is_<wbr>deallocating:<wbr>1, has_<wbr>sidetable_<wbr>rc:<wbr>1, extra_<wbr>rc:<wbr>19, weakly_<wbr>referenced:<wbr>1, deallocating:<wbr>1, has_<wbr>sidetable_<wbr>rc:<wbr>1, class:<wbr>43</code></td>
+</tr>
+<tr>
+<td>掩码</td>
+<td><code>ISA_<wbr>MASK 0x0000000ffffffff8<wbr>ULL</code>（arm64 设备）；<code>objc_<wbr>object:<wbr>:<wbr>ISA()</code> 做 <code>&amp; ISA_<wbr>MASK</code></td>
+</tr>
+<tr>
+<td>消息发送</td>
+<td><code>objc-<wbr>msg-<wbr>arm64.<wbr>s</code> 的 <code>objc_<wbr>msg<wbr>Send</code>：判 nil/tagged → <code>Get<wbr>Class<wbr>From<wbr>Isa_<wbr>p16</code> → <code>Cache<wbr>Lookup</code></td>
+</tr>
+<tr>
+<td>tagged</td>
+<td>arm64 最高位为 1（<code>_<wbr>OBJC_<wbr>TAG_<wbr>MASK (1<wbr>UL&lt;&lt;63)</code>）；tag index 取高 4 位（<code>_<wbr>OBJC_<wbr>TAG_<wbr>INDEX_<wbr>SHIFT = 60</code>）</td>
+</tr>
+<tr>
+<td>判据</td>
+<td>短 <code>NSString</code> 的 <code>retain<wbr>Count</code> 是 <code>NSUInteger<wbr>Max</code>（不参与引用计数）；对它取 <code>weak</code> 会被运行时拒绝</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-b-结构体与偏移速查"></a>附录 B. 结构体与偏移速查</h2>
+<div class="md"><blockquote>
+<p>面试里"能默写结构"往往比"能背定义"更有说服力。这张表只收<strong>最常被要求默写的六个</strong>，并给出验证命令。</p>
+</blockquote></div>
+<details class="q" id="b1-六个必背结构"><summary><span class="qt">B1 六个必背结构</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>大小</th>
+<th>必背字段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>struct tcphdr</code></td>
+<td>20B（固定）</td>
+<td><code>source, dest, seq, ack_<wbr>seq, doff, fin/<wbr>syn/<wbr>rst/<wbr>psh/<wbr>ack/<wbr>urg, window, check, urg_<wbr>ptr</code></td>
+</tr>
+<tr>
+<td><code>struct iphdr</code></td>
+<td>20B（无选项）</td>
+<td><code>version, ihl, tos, tot_<wbr>len, id, frag_<wbr>off, ttl, protocol, check, saddr, daddr</code></td>
+</tr>
+<tr>
+<td>TLS 记录头</td>
+<td>5B</td>
+<td><code>type, version(2<wbr>B), length(2<wbr>B)</code></td>
+</tr>
+<tr>
+<td><code>mach_<wbr>header_<wbr>64</code></td>
+<td>32B</td>
+<td><code>magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags, reserved</code></td>
+</tr>
+<tr>
+<td><code>malloc_<wbr>chunk</code></td>
+<td>头部 16B（+ 空闲时 32B）</td>
+<td><code>mchunk_<wbr>prev_<wbr>size, mchunk_<wbr>size, fd, bk</code></td>
+</tr>
+<tr>
+<td>HTTP/2 帧头</td>
+<td>9B</td>
+<td><code>length(24b), type(8b), flags(8b), R(1b)+stream_<wbr>id(31b)</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b2-偏移速查网络协议"><summary><span class="qt">B2 偏移速查（网络协议）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>协议</th>
+<th>字段</th>
+<th>偏移</th>
+<th>宽度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ethernet II</td>
+<td>目的 MAC</td>
+<td>0</td>
+<td>6B</td>
+</tr>
+<tr>
+<td>Ethernet II</td>
+<td>源 MAC</td>
+<td>6</td>
+<td>6B</td>
+</tr>
+<tr>
+<td>Ethernet II</td>
+<td>EtherType</td>
+<td>12</td>
+<td>2B（0x0800 IPv4、0x86DD IPv6、0x0806 ARP）</td>
+</tr>
+<tr>
+<td>IPv4</td>
+<td>TTL</td>
+<td>8</td>
+<td>1B</td>
+</tr>
+<tr>
+<td>IPv4</td>
+<td>协议号</td>
+<td>9</td>
+<td>1B</td>
+</tr>
+<tr>
+<td>IPv4</td>
+<td>源地址</td>
+<td>12</td>
+<td>4B</td>
+</tr>
+<tr>
+<td>IPv4</td>
+<td>目的地址</td>
+<td>16</td>
+<td>4B</td>
+</tr>
+<tr>
+<td>TCP</td>
+<td>源端口</td>
+<td>0</td>
+<td>2B</td>
+</tr>
+<tr>
+<td>TCP</td>
+<td>序号</td>
+<td>4</td>
+<td>4B</td>
+</tr>
+<tr>
+<td>TCP</td>
+<td>确认号</td>
+<td>8</td>
+<td>4B</td>
+</tr>
+<tr>
+<td>TCP</td>
+<td>标志位</td>
+<td>13</td>
+<td>1B</td>
+</tr>
+<tr>
+<td>TCP</td>
+<td>窗口</td>
+<td>14</td>
+<td>2B</td>
+</tr>
+<tr>
+<td>UDP</td>
+<td>长度</td>
+<td>4</td>
+<td>2B</td>
+</tr>
+<tr>
+<td>UDP</td>
+<td>校验和</td>
+<td>6</td>
+<td>2B（IPv4 可 0 表示不校验）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b3-用命令验证而不是靠记"><summary><span class="qt">B3 用命令验证，而不是靠记</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># 看结构体大小（编译期真相）
+cat &gt; /tmp/sz.c &lt;&lt;'EOF'
+#include &lt;stdio.h&gt;
+#include &lt;stddef.h&gt;
+struct tcp_stub { unsigned short a,b; unsigned int c,d; unsigned char e,f; unsigned short g,h,i; };
+int main(void){ printf(&quot;size=%zu e=%zu g=%zu\n&quot;, sizeof(struct tcp_stub),
+                        offsetof(struct tcp_stub,e), offsetof(struct tcp_stub,g)); return 0; }
+EOF
+cc /tmp/sz.c -o /tmp/sz &amp;&amp; /tmp/sz
+
+# 看真实协议头（Wireshark 的十六进制面板最直观）
+tcpdump -i any -nn -vvv -X port 443 -c 1
+
+# 看 Mach-O 头（拿一个 iOS 二进制）
+otool -hv AppBinary | head -5
+otool -l AppBinary | grep -A4 LC_SEGMENT_64 | head -20
+
+# 看 ELF 头
+readelf -h ./a.out
+</code></pre></div></details>
+<details class="q" id="b4-记忆锚点三个最容易记错"><summary><span class="qt">B4 记忆锚点（三个&quot;最容易记错&quot;）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>常错点</th>
+<th>正确值</th>
+<th>记忆锚</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>HTTP/2 帧头长度</td>
+<td>9 字节</td>
+<td>"24+8+8+1+31 = 72 bit = 9 字节"</td>
+</tr>
+<tr>
+<td>TCP 头最小长度</td>
+<td>20 字节</td>
+<td>"5 行 32 位 = 5×4"</td>
+</tr>
+<tr>
+<td>TLS 记录明文上限</td>
+<td>16384</td>
+<td>"2^14"</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-c-反汇编阅读法从汇编反推源码"></a>附录 C. 反汇编阅读法（从汇编反推源码）</h2>
+<div class="md"><blockquote>
+<p>源码题常被升级成"给你一段汇编，说出它在干什么"。这一节给一套固定的读法。</p>
+</blockquote></div>
+<details class="q" id="c1-五步法"><summary><span class="qt">C1 五步法</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 看函数边界：stp x29,x30,[sp,#-16]! 是 prologue 标志；ret 是结束
+② 看参数：x0~x7 一进来就是入参（arm64）；rdi/rsi/rdx（x86-64）
+③ 找循环：往回跳的分支（b.lo / b.ne 目标地址 &lt; 当前）就是循环头
+④ 找调用：bl 目标 → 被调用函数（看 PLT stub 名字可知是库函数）
+⑤ 找返回：看 x0/rax 在结尾被赋了什么
+</code></pre></div></details>
+<details class="q" id="c2-三个典型片段"><summary><span class="qt">C2 三个典型片段</span><span class="chev"></span></summary><div class="qb md"><p><strong>片段一：数组求和</strong></p>
+<pre><code class="language-asm">   mov  x1, #0            ; sum = 0
+   mov  x2, #0            ; i = 0
+loop:
+   ldr  w3, [x0, x2, lsl #2]   ; a[i]（int 4 字节 → lsl #2）
+   add  x1, x1, x3             ; sum += a[i]
+   add  x2, x2, #1             ; i++
+   cmp  x2, x8                 ; i &lt; n
+   b.lo loop
+</code></pre>
+<p>判读要点：<code>lsl #2</code> 说明元素 4 字节（<code>int</code>）；<code>ldr w3</code> 说明按 32 位加载；累加用 64 位寄存器（<code>x1</code>）说明累加器是 <code>long</code>/<code>size_t</code>。</p>
+<p><strong>片段二：字符串比较</strong></p>
+<pre><code class="language-asm">   ldrb w2, [x0], #1      ; 读 *s1 并后移
+   ldrb w3, [x1], #1
+   cmp  w2, w3
+   b.ne not_equal
+   cbz  w2, equal         ; 遇到 '\0' 且相等 → 返回 0
+</code></pre>
+<p>判读要点：<code>ldrb</code> + 后索引（<code>#1</code>）是"边读边移"；<code>cbz</code> 检查结束符。</p>
+<p><strong>片段三：虚函数/方法调用</strong></p>
+<pre><code class="language-asm">   ldr  x8, [x0]          ; 取对象首字段（vtable/isa）
+   ldr  x9, [x8, #16]     ; 取 vtable 中的函数指针
+   blr  x9                ; 间接调用
+</code></pre>
+<p>判读要点：<code>ldr</code> 两次取指针再 <code>blr</code> = 虚调用/消息发送的骨架；<code>bl</code> 是直接调用（可内联），<code>blr</code> 是间接（不可静态解析）。</p></div></details>
+<details class="q" id="c3-反推源码的三个信号"><summary><span class="qt">C3 反推源码的三个信号</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>汇编特征</th>
+<th>反推结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>有 <code>stp x29,x30</code> 但没有 <code>sub sp</code></td>
+<td>叶子函数（不调别人，无需栈空间）</td>
+</tr>
+<tr>
+<td>大量 <code>ldp/<wbr>stp q</code> + <code>prfm</code></td>
+<td>手写 SIMD 优化的 memcpy/strlen 类</td>
+</tr>
+<tr>
+<td><code>dmb ish</code> / <code>lock</code> 前缀</td>
+<td>内存序操作；往上找原子变量或锁</td>
+</tr>
+<tr>
+<td><code>svc #0</code> / <code>syscall</code></td>
+<td>系统调用封装（可能在 libc 内部）</td>
+</tr>
+<tr>
+<td>跳转表（<code>adrp</code> + <code>br x<wbr>N</code>）</td>
+<td>switch 语句或状态机分派</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c4-常用命令"><summary><span class="qt">C4 常用命令</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>目的</th>
+<th>命令</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>反汇编并显示源码行</td>
+<td><code>objdump -<wbr>d<wbr>S -<wbr>-<wbr>no-<wbr>show-<wbr>raw-<wbr>insn a.<wbr>out</code></td>
+</tr>
+<tr>
+<td>只看某函数</td>
+<td><code>objdump -<wbr>d -<wbr>-<wbr>disassemble=objc_<wbr>msg<wbr>Send libobjc.<wbr>A.<wbr>dylib</code></td>
+</tr>
+<tr>
+<td>Mach-O 反汇编</td>
+<td><code>otool -<wbr>tv<wbr>V App<wbr>Binary \| less</code></td>
+</tr>
+<tr>
+<td>跨架构（Android arm64 so）</td>
+<td><code>$NDK/<wbr>toolchains/<wbr>llvm/<wbr>prebuilt/<wbr>*/<wbr>bin/<wbr>llvm-<wbr>objdump -<wbr>d libfoo.<wbr>so</code></td>
+</tr>
+<tr>
+<td>修改变量顺序看差异</td>
+<td>改源码后 <code>clang -<wbr>S -<wbr>O2</code> 对比汇编</td>
+</tr>
+<tr>
+<td>看内联是否发生</td>
+<td><code>nm</code>/<code>objdump</code> 里找不到被调函数 = 已内联</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="附录-d-自测与错题本"></a>附录 D. 自测与错题本</h2>
+<details class="q" id="d1-30-题结构默写清单"><summary><span class="qt">D1 30 题结构默写清单</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>组</th>
+<th>题号</th>
+<th>要求</th>
+<th>自评</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CPU/指令</td>
+<td>Q01~Q05</td>
+<td>能默写 <code>pt_<wbr>regs</code> 字段顺序与 prologue 两条指令</td>
+<td></td>
+</tr>
+<tr>
+<td>libc/内存</td>
+<td>Q06~Q12</td>
+<td>能默写 <code>malloc_<wbr>chunk</code> 与 PTE 标志位</td>
+<td></td>
+</tr>
+<tr>
+<td>系统调用</td>
+<td>Q13~Q19</td>
+<td>能说出三条入口路径与 epoll 三结构</td>
+<td></td>
+</tr>
+<tr>
+<td>协议</td>
+<td>Q20~Q26</td>
+<td>能默写 TCP/IP/TLS 头字段与偏移</td>
+<td></td>
+</tr>
+<tr>
+<td>运行时</td>
+<td>Q27~Q30</td>
+<td>能说出 HashMap/Mark Word/isa 位域</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p>评分：2 = 能默写并解释；1 = 记得名字说不出字段；0 = 完全想不起。</p></div></details>
+<details class="q" id="d2-错题本模板"><summary><span class="qt">D2 错题本模板</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-markdown">## 错题：A0X &lt;主题&gt;
+- 我记错的地方：（字段名 / 偏移 / 常量值 / 源码文件）
+- 正确值：
+- 记忆锚：（一个能推出答案的锚点，如 &quot;2^14=16384&quot;）
+- 验证命令：（下次怎么自查，如 objdump / pahole / JOL）
+- 复刷：第 1 / 3 / 7 天
+</code></pre></div></details>
+<details class="q" id="d3-面试前的-3-分钟速过"><summary><span class="qt">D3 面试前的 3 分钟速过</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>三个头：TCP 20B、IP 20B、TLS 记录 5B</li>
+<li>三个结构：<code>malloc_chunk</code>、<code>eventpoll</code>、<code>pt_regs</code></li>
+<li>三个数：64B 缓存行、4096 页、16384 TLS 记录上限</li>
+<li>三个"别再说错"：零拷贝≠拷贝 fd、<code>free</code> 不需要 size、<code>TIME_WAIT</code> 在主动关闭方</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s12"><a class="anc" id="附录-e-十个高频追问"></a>附录 E. 十个高频追问</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>追问</th>
+<th>应答骨架</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>x0</code> 和 <code>x8</code> 在系统调用里分别是什么</td>
+<td>x8 放 syscall 号，x0~x5 放参数，返回也在 x0</td>
+</tr>
+<tr>
+<td>2</td>
+<td>为什么 arm64 要 16 字节栈对齐</td>
+<td>SIMD 的 <code>ldp q</code> 一次读 32B，要求地址 16 对齐；ABI 统一约束</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>malloc(0)</code> 返回什么</td>
+<td>返回一个最小块（可用指针），可 <code>free</code>；不要依赖其大小</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>calloc</code> 为什么比 <code>malloc+memset</code> 快</td>
+<td>大块直接用清零页（内核保证零页），不必显式 memset</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>read</code> 返回 0 是什么意思</td>
+<td>对普通文件是 EOF；对 socket 是对端关闭（<code>FIN</code>）</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>epoll</code> 的 fd 能 <code>dup</code> 吗</td>
+<td>能；<code>dup</code> 后共享同一 <code>eventpoll</code>，但 <code>epoll_<wbr>ctl</code> 用哪个 fd 都行</td>
+</tr>
+<tr>
+<td>7</td>
+<td>TCP 的 <code>PSH</code> 标志干什么</td>
+<td>提示接收方尽快交付应用；现代实现基本忽略</td>
+</tr>
+<tr>
+<td>8</td>
+<td>为什么 <code>SYN</code> 要占一个序号</td>
+<td>SYN/FIN 都消耗一个 seq，保证"建连/断连本身"也能被确认与重传</td>
+</tr>
+<tr>
+<td>9</td>
+<td>TLS 为什么不能只用一个密钥</td>
+<td>双向隔离（防反射攻击）、用途隔离（key/iv/mac 分开）、可独立轮换</td>
+</tr>
+<tr>
+<td>10</td>
+<td><code>tagged pointer</code> 能存多大数据</td>
+<td>60 位可用（arm64），payload 编码由具体类决定；<code>NSNumber</code> 可存 double</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s4-d06-f02.html">L2 中级</a> ｜ <a href="s4-d06-f01-2.html">综合版</a> ｜ <a href="s1-d06-f01.html">基础题库</a></p></div>
+</section>
+<nav class="pager"><a href="s4-d05-f03.html"><i>上一篇</i><b>算法 高级</b></a><a class="home" href="../s4/index.html">目录</a><a href="s4-d06-f01-2.html" class="nx"><i>下一篇</i><b>计算机基础 综合</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>
