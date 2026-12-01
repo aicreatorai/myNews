@@ -1,0 +1,3232 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>算法 面试题库 · 设计 · L2 中级（2 ~ 5 年） · 设计题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s6/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">算法 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s6-d05-f01.html">初级</a><a href="s6-d05-f03.html">高级</a><a href="s6-d05-readme.html">README</a></div>
+<h1 class="pt">算法 面试题库 · 设计 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">设计题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 目标岗位：负责一个子系统（缓存 / 检索 / 同步 / 实时统计 / 容量）<br>
+<strong>考察重点：</strong> 子系统级算法设计——多组件协作、一致性边界、容量与降级，仍按 <strong>目标 → 约束 → 方案 → 取舍 → 度量 → 兜底</strong> 六段作答<br>
+<strong>配套：</strong> <a href="s6-d05-f01.html">L1 初级</a> ｜ <a href="s6-d05-f03.html">L3 高级</a> ｜ <a href="s1-d05-f02.html">基础题库 算法</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 12 节 / 77 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、缓存体系</span><i>6</i></a><a href="#s3"><span>二、索引与检索</span><i>6</i></a><a href="#s4"><span>三、队列与同步</span><i>6</i></a><a href="#s5"><span>四、实时统计</span><i>6</i></a><a href="#s6"><span>五、容量与降级</span><i>6</i></a><a href="#s7"><span>附录 A · 逐题方案深挖（对应 Q01~Q30）</span><i>5</i></a><a href="#s8"><span>附录 B · 十二个关键机制实现骨架</span><i>13</i></a><a href="#s9"><span>附录 C · 补充设计题 20 道（子系统级）</span><i>20</i></a><a href="#s10"><span>附录 D · 取舍矩阵与失效场景库</span><i>4</i></a><a href="#s11"><span>附录 E · 故障演练剧本、评审清单与索引</span><i>5</i></a><a href="#s12"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>每题至少给一张文字版分层/时序，并写明"为什么不选另一个方案"</li>
+<li>度量段必须含指标、目标值、采集方式三项</li>
+<li>通过线：30 题答对 20 题（≈67%），Q01、Q07、Q13、Q25 必须给出容量估算</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一缓存体系"></a>一、缓存体系</h2>
+<details class="q" id="设计一个多级缓存内存--磁盘--网络"><summary><span class="qn">Q01</span><span class="qt">设计一个多级缓存（内存 / 磁盘 / 网络）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：热点数据低延迟、冷数据不占内存、离线可用</li>
+<li>约束：三层容量差异大、失效传播、按字节计量、主线程不能阻塞</li>
+<li>方案：L1 内存 LRU（按字节）→ L2 磁盘分级（必需资源不淘汰）→ L3 服务端；回填时逐级写，读取命中即返回并异步回填上层</li>
+<li>取舍：Write-through 一致性强但写慢；Write-back 快但崩溃会丢；客户端选"写内存 + 异步落盘 + 关键数据同步落"</li>
+<li>度量：L1 命中率 ≥ 80%、读取 P95 ≤ 5ms（埋各级 <code>hit/miss/level/costMs</code>）、磁盘 I/O 不阻塞主线程（帧耗时 P99 ≤ 16ms）</li>
+<li>兜底：任一层异常跳过该层；缓存与源数据版本不符时强制回源并上报</li>
+</ol>
+<blockquote>
+<p>追问：为什么"回填上层"要异步？—— 同步写磁盘会拖慢本该很快的 L3 命中路径；异步能让分层收益不被写放大抵消。</p>
+</blockquote></div></details>
+<details class="q" id="设计缓存与源数据的一致性方案"><summary><span class="qn">Q02</span><span class="qt">设计缓存与源数据的一致性方案。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：源数据变更后，各端缓存最终收敛且不长期展示脏数据</li>
+<li>约束：无强一致通道、允许短暂陈旧、变更可能乱序</li>
+<li>方案：每条数据带 <code>version/updatedAt</code>；缓存校验用 ETag/版本比对；失效事件带单调 seq，端上只接受更新版本；TTL 作为最后防线</li>
+<li>取舍：主动失效及时但依赖推送可靠；纯 TTL 简单但陈旧窗口长；二者叠加</li>
+<li>度量：陈旧读比例 ≤ 1%（埋 <code>cacheAge</code>）、收敛时间 P95 ≤ 5s、失效消息丢失率（靠对账发现）</li>
+<li>兜底：定期按版本摘要对账；长时间无法校验时标记"可能过期"并提示刷新</li>
+</ol>
+<blockquote>
+<p>追问：为什么"只接受更新版本"能防乱序？—— 迟到的旧失效事件不会把新缓存误删；版本号把时间依赖转成可比较的偏序。</p>
+</blockquote></div></details>
+<details class="q" id="设计防击穿--防雪崩的缓存框架"><summary><span class="qn">Q03</span><span class="qt">设计防击穿 / 防雪崩的缓存框架。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：热点 key 失效时不把下游打穿，批量过期时不产生尖峰</li>
+<li>约束：并发高、下游容量有限、不能长阻塞</li>
+<li>方案：单飞（同 key 合并为一个回源任务）+ TTL 随机抖动 + 过期后先返回 stale 再异步刷新 + 逻辑过期标记</li>
+<li>取舍：stale-while-revalidate 体验好但会短暂返回旧值；强一致读要等回源，故障时风险更高</li>
+<li>度量：回源 QPS 峰值 ≤ 下游容量的 50%、击穿次数 = 0（埋 <code>coalesced/staleHit/refetch</code>）</li>
+<li>兜底：下游不可用时延长 stale 有效期并降级；单飞任务失败必须清理映射（含取消分支）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"逻辑过期"优于物理删除？—— 物理删除后并发请求全部 miss；保留旧值并标记过期，能让第一个请求触发刷新、其余直接返回旧值。</p>
+</blockquote></div></details>
+<details class="q" id="设计图片缓存的-key-与淘汰体系"><summary><span class="qn">Q04</span><span class="qt">设计图片缓存的 key 与淘汰体系。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：同图不同尺寸/变换不重复下载与解码，内存可控</li>
+<li>约束：URL 可带签名参数、变换组合多、大图会一次挤掉大量小图</li>
+<li>方案：key = 规范化 URL + 尺寸 + 变换参数的稳定哈希；内存缓存按字节计并设单条上限；解码结果与原图分两级缓存</li>
+<li>取舍：缓存变换后的 Bitmap 命中即快但占内存；只缓存原图省内存但每次要重解码</li>
+<li>度量：重复解码率下降 ≥ 70%、内存峰值 ≤ 预算（采集 RSS 与缓存 size）、滚动帧率 P99 ≥ 55fps</li>
+<li>兜底：内存告警时按 LRU 批量裁剪；key 规则带版本，变更时旧缓存自然过期</li>
+</ol>
+<blockquote>
+<p>追问：为什么"签名参数"要从 key 里剔除？—— 它随时间变化但指向同一资源，不剔除会让缓存永不命中；规范化需要白名单控制，别把影响内容的参数也删掉。</p>
+</blockquote></div></details>
+<details class="q" id="设计缓存预热策略"><summary><span class="qn">Q05</span><span class="qt">设计缓存预热策略。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：启动/大促前把热点载入，减少冷启动回源</li>
+<li>约束：不能拖慢启动、不能占用用户流量、热点会变</li>
+<li>方案：基于历史访问频次 + 时间衰减选 TopN；空闲/充电/Wi-Fi 时低优先级分批预热；按端型控制条数</li>
+<li>取舍：预热多命中率高但耗流量与电；预热少省资源但冷启动慢</li>
+<li>度量：首屏缓存命中率 ≥ 70%、预热流量 ≤ 日均 5%、启动耗时增幅 ≤ 50ms</li>
+<li>兜底：热点预测失误时按实际访问动态补齐；用户移动网络/低电量时暂停预热</li>
+</ol>
+<blockquote>
+<p>追问：为什么"时间衰减"必须加？—— 上周热点这周可能已无人访问，不衰减会把预热预算浪费在过期内容上，甚至挤掉当前热点。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个可插拔的淘汰策略框架"><summary><span class="qn">Q06</span><span class="qt">设计一个可插拔的淘汰策略框架。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：不同业务可选用 LRU/LFU/FIFO/TTL/优先级，不改缓存主体</li>
+<li>约束：策略要能组合、切换可灰度、切换时不能全失效</li>
+<li>方案：定义 <code>onAccess / onInsert / onEvict</code> 三个钩子，策略对象维护自己的索引结构；元数据与数据分离</li>
+<li>取舍：通用框架灵活但每次访问有钩子开销；专用实现快但难复用</li>
+<li>度量：钩子开销 ≤ 总耗时 5%、切换前后命中率差异可归因、灰度回滚耗时 ≤ 5min</li>
+<li>兜底：策略异常时降级为 FIFO 并告警；策略元数据损坏时重建而非清数据</li>
+</ol>
+<blockquote>
+<p>追问：为什么"元数据与数据分离"？—— 换策略只需重建索引，不必让用户数据全部失效；否则一次策略灰度就等价于清空缓存。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二索引与检索"></a>二、索引与检索</h2>
+<details class="q" id="设计本地全文搜索索引"><summary><span class="qn">Q07</span><span class="qt">设计本地全文搜索索引。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：万级本地记录支持关键词检索、按相关度排序、增量更新</li>
+<li>约束：端上内存与 CPU 有限、中文需分词、要支持离线</li>
+<li>方案：倒排索引 <code>term -&gt; postings(docId, positions)</code>；查询取各 term 的 postings 求交/并，用 BM25/TF-IDF 打分；增量用"主索引 + 小 delta 索引 + 定期合并"</li>
+<li>取舍：倒排查询快但更新需合并；每次全量扫描实现简单但 <code>O(n)</code> 查询</li>
+<li>度量：查询 P95 ≤ 100ms、索引体积 ≤ 数据量的 30%、增量合并耗时 P95 ≤ 2s</li>
+<li>兜底：索引损坏时重建（后台）；构建期间降级为前缀匹配或全表扫描</li>
+</ol>
+<blockquote>
+<p>追问：为什么用"主 + delta"而不是每次重建？—— 重建是 <code>O(n)</code>，一条新记录也触发全量构建不可接受；合并把成本摊到空闲时段。</p>
+</blockquote></div></details>
+<details class="q" id="设计前缀匹配联想词索引"><summary><span class="qn">Q08</span><span class="qt">设计前缀匹配（联想词）索引。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：输入前缀实时给出 TopN 候选</li>
+<li>约束：按键高频触发、需防抖、支持中文/拼音</li>
+<li>方案：排序词表 + 二分定位前缀区间（简单、内存省），或 Trie/双数组 Trie（<code>O(L)</code> 查询）；拼音另建一份 key 索引</li>
+<li>取舍：Trie 增量查询快但节点开销大；排序数组内存最省但动态增删需重建</li>
+<li>度量：首字符响应 P95 ≤ 30ms、内存 ≤ 20MB、候选召回率 ≥ 99%</li>
+<li>兜底：输入防抖 + 子线程查询 + 结果限量；索引未就绪时返回历史输入而非空白</li>
+</ol>
+<blockquote>
+<p>追问：为什么"结果限量"是算法设计的一部分？—— 前缀 "a" 可能命中几万条，全量构造与渲染会卡死；TopN 截断把输出从 <code>O(命中数)</code> 变成常数。</p>
+</blockquote></div></details>
+<details class="q" id="设计范围查询索引时间--数值区间"><summary><span class="qn">Q09</span><span class="qt">设计范围查询索引（时间 / 数值区间）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：按时间或数值区间快速取数据，支持分页</li>
+<li>约束：写入持续、区间跨度不定、需与排序键一致</li>
+<li>方案：B+ 树/有序数组 + 二分定位上下界；或按时间分片（每片一个文件/表）+ 片内索引</li>
+<li>取舍：B+ 树读写均衡但实现复杂；时间分片简单、易删除过期数据，但跨片查询要合并多路</li>
+<li>度量：区间查询 P95 ≤ 50ms、写入放大 ≤ 2×、跨片查询合并耗时可忽略</li>
+<li>兜底：分片缺失时跳过并在结果中标注不完整；索引与数据版本不符时重建该片</li>
+</ol>
+<blockquote>
+<p>追问：为什么"时间分片"特别适合客户端？—— 数据天然按时间产生、过期数据可整片删除、跨片查询可用堆做多路归并；比通用 B+ 树更贴合端上生命周期。</p>
+</blockquote></div></details>
+<details class="q" id="设计向量相似检索本地图片文本"><summary><span class="qn">Q10</span><span class="qt">设计向量相似检索（本地图片/文本）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：从万级向量中找 TopK 相似项</li>
+<li>约束：维度高、端上算力有限、允许少量召回损失</li>
+<li>方案：降维 + 量化（PQ/标量量化）压缩向量 → LSH/IVF 分桶取候选 → 对候选精确算余弦/汉明距离</li>
+<li>取舍：暴力精确但 <code>O(n·d)</code>；ANN 快但需训练/构建且召回 &lt; 100%</li>
+<li>度量：Recall@10 ≥ 95%（标注集）、查询 P95 ≤ 50ms、索引内存 ≤ 30MB</li>
+<li>兜底：候选不足时扩大桶数或回退暴力；模型/量化版本变更时后台重建索引</li>
+</ol>
+<blockquote>
+<p>追问：为什么"降维"要放在最前？—— 距离计算成本与维度成正比，且高维下距离区分度变差（维度灾难）；先降维同时改善速度与质量。</p>
+</blockquote></div></details>
+<details class="q" id="设计索引的增量更新与合并"><summary><span class="qn">Q11</span><span class="qt">设计索引的增量更新与合并。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：新增/删除记录不触发全量重建，且查询能立刻看到</li>
+<li>约束：合并期间不能阻塞查询、删除用墓碑、崩溃可恢复</li>
+<li>方案：主索引只读 + 内存 delta（新增 postings）+ 删除位图；查询合并两路结果；达到阈值时在后台合并成新主索引，原子切换</li>
+<li>取舍：合并频率高则查询快、写放大高；频率低则 delta 变大拖慢查询</li>
+<li>度量：查询可见延迟 ≤ 1s、合并期间查询 P95 劣化 ≤ 10%、写放大 ≤ 3×</li>
+<li>兜底：合并失败保留旧主索引与 delta；切换用版本戳，崩溃后按版本决定回滚或继续</li>
+</ol>
+<blockquote>
+<p>追问：为什么"主索引只读"？—— 让查询无需加锁，且合并可以安全地在新文件上构建，最后一次性原子切换；这是 LSM 思路在端上索引的简化版。</p>
+</blockquote></div></details>
+<details class="q" id="设计跨端一致的检索排序规则"><summary><span class="qn">Q12</span><span class="qt">设计跨端一致的检索排序规则。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：同一 query 在 iOS/Android/Web 得到相同排序</li>
+<li>约束：各端 ICU/分词/浮点实现不同、词库版本不同</li>
+<li>方案：服务端下发 <code>sortKey</code> 与打分权重；端上只做确定性比较（分数用整数化表示）；全序键补 <code>docId</code> 作 tiebreaker</li>
+<li>取舍：服务端算分最一致但增加请求；端上算分可离线但需固定实现与版本</li>
+<li>度量：跨端排序一致率 100%（契约测试向量）、相同 query 的输出哈希一致</li>
+<li>兜底：规则版本不匹配时端上退回"按 docId 排序"并提示刷新，不展示不可解释的混合结果</li>
+</ol>
+<blockquote>
+<p>追问：为什么"分数要整数化"？—— 浮点末位差异会让看似相等的分数在两端排出不同顺序；定点化后比较变成整数比较，结果可复现。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三队列与同步"></a>三、队列与同步</h2>
+<details class="q" id="设计离线操作队列"><summary><span class="qn">Q13</span><span class="qt">设计离线操作队列。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：离线期间的用户操作不丢，恢复后按正确顺序提交</li>
+<li>约束：可持久化、可取消、有依赖关系、可能被服务端拒绝</li>
+<li>方案：本地队列存 <code>(opId, baseVersion, deps, payload)</code>；追平服务端后 rebase；按依赖 DAG 拓扑序提交；成功按序出队</li>
+<li>取舍：串行最安全但慢；无依赖并发快但要处理失败与顺序；按 DAG 分层兼顾</li>
+<li>度量：离线提交成功率 ≥ 99%（埋 <code>queued/submitted/rejected</code>）、顺序错误率 = 0</li>
+<li>兜底：版本跨度过大时保留草稿、停止自动重放并提示用户；被拒操作转成可编辑的失败态</li>
+</ol>
+<blockquote>
+<p>追问：为什么"被拒操作要转失败态而不是丢弃"？—— 那是用户真实输入，直接丢等于丢数据；保留内容并说明原因，用户才能修改后重新提交。</p>
+</blockquote></div></details>
+<details class="q" id="设计增量同步引擎"><summary><span class="qn">Q14</span><span class="qt">设计增量同步引擎。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：多端以最小流量追平服务端，且最终状态一致</li>
+<li>约束：弱网、乱序、重复、长时间离线、schema 会演进</li>
+<li>方案：单调 seq 变更日志 + 稳定水位 + 幂等集合 + 快照对账；缺口按 <code>from=last+1</code> 补拉；缓冲乱序事件后按序应用</li>
+<li>取舍：纯增量最省流量但依赖可靠投递；定期全量最稳但流量大；二者叠加</li>
+<li>度量：日均同步流量 ≤ X KB、收敛时间 P95 ≤ 3s、不一致率 = 0（对账）</li>
+<li>兜底：缺口超阈值/版本跨度过大时全量重建；本地库损坏时清空重拉并保留用户草稿</li>
+</ol>
+<blockquote>
+<p>追问：为什么"水位成功后才推进"？—— 提前推进会丢事件；配合幂等集合才能实现"至少一次 + 不重复生效"。</p>
+</blockquote></div></details>
+<details class="q" id="设计可插拔的冲突合并框架"><summary><span class="qn">Q15</span><span class="qt">设计可插拔的冲突合并框架。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：不同业务实体可用不同合并策略，且可独立演进</li>
+<li>约束：策略需确定性、可回放、可测试、不能依赖本地时间</li>
+<li>方案：定义 <code>merge(local, remote, context) -&gt; (state, conflict)</code>；内置 LWW（服务端时钟）、字段级合并、CRDT 集合/计数器；按实体类型注册策略</li>
+<li>取舍：统一策略简单但冲突率高；按实体定制更准但策略数量与测试成本上升</li>
+<li>度量：自动合并率 ≥ 99%、人工介入率 ≤ 1%、重放一致率 100%</li>
+<li>兜底：策略异常时保留双份并标记待处理；策略版本随数据下发，老数据用旧策略回放</li>
+</ol>
+<blockquote>
+<p>追问：为什么"策略不能读本地时间"？—— 回放与多端并发时同一事件会得出不同结果，收敛性无法证明；时间必须由事件携带。</p>
+</blockquote></div></details>
+<details class="q" id="设计消息的有序投递层"><summary><span class="qn">Q16</span><span class="qt">设计消息的有序投递层。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：在允许并发的前提下保证同一会话内消息有序</li>
+<li>约束：全局有序会牺牲吞吐、乱序与重复都可能发生</li>
+<li>方案：按 <code>conversationId</code> 分区，区内单线程按 seq 应用；跨区并发；缺口进缓冲区等待补拉</li>
+<li>取舍：全局有序实现简单但吞吐低；分区有序并发高但跨区因果关系需额外处理</li>
+<li>度量：区内乱序率 = 0、投递延迟 P95 ≤ 500ms、缓冲区积压峰值可监控</li>
+<li>兜底：缓冲超时后按服务端快照重置该区；重复消息按 messageId 去重</li>
+</ol>
+<blockquote>
+<p>追问：为什么"分区键"要选会话而不是用户？—— 按用户会把一个人所有会话串行化，吞吐浪费；按会话能并发且恰好覆盖需要的顺序边界。</p>
+</blockquote></div></details>
+<details class="q" id="设计任务依赖-dag-的调度器"><summary><span class="qn">Q17</span><span class="qt">设计任务依赖 DAG 的调度器。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：有依赖的任务按拓扑序执行，无依赖的尽量并发</li>
+<li>约束：依赖可能动态产生、环需检测、任务可失败重试</li>
+<li>方案：入度表 + 就绪队列（Kahn）；完成一个任务递减后继入度；并发度由闸门控制；启动期做环检测</li>
+<li>取舍：静态 DAG 好优化但难应对动态依赖；动态拓扑灵活但需要并发保护</li>
+<li>度量：总耗时较串行下降 ≥ 40%、死锁次数 = 0、环检测在启动期完成</li>
+<li>兜底：失败任务按策略重试或标记后继为 skipped；检测出环时报错并打印剩余节点列表</li>
+</ol>
+<blockquote>
+<p>追问：为什么"打印剩余节点"有价值？—— Kahn 结束后入度非 0 的节点正是环所在或其下游，能把"调度卡住"直接定位到具体依赖。</p>
+</blockquote></div></details>
+<details class="q" id="设计事件总线的去重与背压机制"><summary><span class="qn">Q18</span><span class="qt">设计事件总线的去重与背压机制。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：高频事件不重复消费、消费者处理不过来时不崩</li>
+<li>约束：事件可能重放、消费者速度不一、内存有限</li>
+<li>方案：事件带 <code>eventId + seq</code>，按订阅者维护已处理水位；队列有界，超限按策略丢弃/合并（coalesce 同类事件）并上报</li>
+<li>取舍：有界队列安全但可能丢；无界队列不丢但会 OOM；合并同类事件是常见折中</li>
+<li>度量：重复消费率 = 0、丢弃量可观测、队列积压 P95 ≤ 阈值</li>
+<li>兜底：慢消费者隔离（独立队列），持续积压时暂停生产者或降级采样</li>
+</ol>
+<blockquote>
+<p>追问：为什么"合并同类事件"常比"丢弃旧事件"好？—— 状态刷新类事件只需最新一次，合并后既不丢语义又不积压；但需要事件自身声明可合并。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四实时统计"></a>四、实时统计</h2>
+<details class="q" id="设计实时排行榜平台"><summary><span class="qn">Q19</span><span class="qt">设计实时排行榜平台。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：多榜单、百万用户、秒级更新、支持查名次与附近排名</li>
+<li>约束：写密集、榜单维度多、需按周期归档</li>
+<li>方案：跳表/有序集合维护分数（支持 <code>ZRANK</code> 类查询 <code>O(log n)</code>）+ 分片按榜单 ID + 变更走消息队列异步聚合</li>
+<li>取舍：小根堆省内存但查任意名次慢；有序集合内存大但查询全面</li>
+<li>度量：更新可见延迟 P95 ≤ 1s、查名次 P95 ≤ 20ms、榜单内存 ≤ 预算</li>
+<li>兜底：聚合延迟时展示上次快照并标注；周期结算用离线任务产出权威榜单</li>
+</ol>
+<blockquote>
+<p>追问：为什么"实时榜 + 离线权威榜"要并存？—— 实时链路允许近似与延迟，结算必须精确可审计；两者口径分离能同时满足体验与对账。</p>
+</blockquote></div></details>
+<details class="q" id="设计实时指标聚合链路"><summary><span class="qn">Q20</span><span class="qt">设计实时指标聚合链路。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：从事件流产出分钟级指标（PV/UV/耗时分位）</li>
+<li>约束：乱序与迟到事件、量级大、要可重算</li>
+<li>方案：按事件时间分窗 + 水位线（watermark）判窗口关闭 + 允许迟到窗口补更新；聚合状态可重放</li>
+<li>取舍：水位线早则低延迟但迟到数据被丢；晚则准确但延迟高</li>
+<li>度量：指标与离线重算偏差 ≤ 0.5%、端到端延迟 P95 ≤ 1min、重放一致率 100%</li>
+<li>兜底：迟到超窗的事件单独计数并告警；状态损坏按原始日志重放重建</li>
+</ol>
+<blockquote>
+<p>追问：为什么"可重算"是硬要求？—— 聚合逻辑会改、上游会补数据；不能重算的指标一旦算错就永久错，也无法做版本迁移。</p>
+</blockquote></div></details>
+<details class="q" id="设计异常检测算法指标突增突降"><summary><span class="qn">Q21</span><span class="qt">设计异常检测算法（指标突增/突降）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：自动发现指标异常并减少误报</li>
+<li>约束：有周期性与节假日效应、告警疲劳、需可解释</li>
+<li>方案：同比/环比基线 + 动态阈值（如 μ±3σ 或分位数）；周期性用同期基线；连续 N 个窗口才告警</li>
+<li>取舍：固定阈值简单但误报高；模型准但需训练与解释成本</li>
+<li>度量：召回率 ≥ 90%、误报率 ≤ 5%（标注集）、发现时间 P95 ≤ 5min</li>
+<li>兜底：告警降级（合并同类、抑制风暴）；模型异常时回退固定阈值并通知值班</li>
+</ol>
+<blockquote>
+<p>追问：为什么"连续 N 个窗口"能降误报？—— 单点抖动很常见，持续偏离才更可能是真故障；这是用一点发现延迟换告警可信度。</p>
+</blockquote></div></details>
+<details class="q" id="设计-ab-实验分桶引擎"><summary><span class="qn">Q22</span><span class="qt">设计 AB 实验分桶引擎。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：同一用户任意端、任意次稳定落同一桶，支持分层正交与灰度扩量</li>
+<li>约束：哈希实现跨语言一致、配置可热更、历史归因可回溯</li>
+<li>方案：<code>bucket = deterministicHash(userId + layerSalt) % 10000</code>；实验配置下发桶区间；扩量只调区间；分层换 salt</li>
+<li>取舍：客户端算桶省请求、离线可用；服务端算桶便于统一但要在线</li>
+<li>度量：跨端分桶一致率 100%（契约向量）、SRM 检出率、配置生效收敛 ≤ 1min</li>
+<li>兜底：配置缺失时不进实验（走对照组）；桶号映射保留一段时间供回溯</li>
+</ol>
+<blockquote>
+<p>追问：为什么"配置缺失走对照组"而不是报错？—— 实验属于增强能力，不应影响主流程；默认不发实验配置即等于全量对照，失败方向安全。</p>
+</blockquote></div></details>
+<details class="q" id="设计漏斗归因分析的数据模型"><summary><span class="qn">Q23</span><span class="qt">设计漏斗/归因分析的数据模型。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：算各步骤转化率，且能按维度下钻</li>
+<li>约束：跨端事件、会话切分、重复事件、口径一致性</li>
+<li>方案：事件带 <code>traceId + userId + step + seq + ts</code>；按会话窗口聚合成有序序列，按顺序匹配漏斗步骤；去重按 <code>(traceId, step)</code></li>
+<li>取舍：严格顺序归因更准但会漏掉乱序上报；宽松匹配召回高但可能高估</li>
+<li>度量：与离线重算偏差 ≤ 1%、重复事件影响 = 0、下钻结果一致率 100%</li>
+<li>兜底：会话窗口与步骤定义版本化；口径变更时历史数据按旧版本重算</li>
+</ol>
+<blockquote>
+<p>追问：为什么"口径要版本化"？—— 漏斗定义一改，历史转化率就不可比；保留版本才能在同一版本内做趋势分析。</p>
+</blockquote></div></details>
+<details class="q" id="设计采样系统日志--追踪"><summary><span class="qn">Q24</span><span class="qt">设计采样系统（日志 / 追踪）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：低成本采集，且排障时链路完整</li>
+<li>约束：正常流量大、错误流量小、需分层</li>
+<li>方案：错误/慢请求 100%，正常按 <code>hash(traceId)</code> 一致性采样；头部采样（入口决策）+ 尾部采样（看到异常后补采）组合</li>
+<li>取舍：头部采样省资源但会漏掉"入口正常、后续异常"的链路；尾部采样准但要缓冲全量</li>
+<li>度量：链路完整率 ≥ 99%、采集成本 ≤ 预算、异常链路召回率 100%</li>
+<li>兜底：采样率可远程调整；下游压力大时先降正常流量采样，不动错误采样</li>
+</ol>
+<blockquote>
+<p>追问：为什么"按 traceId 哈希"而不是逐条随机？—— 逐条随机会把一次请求的日志切成碎片，链路无法还原；一致性采样保证要么全采要么全不采。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五容量与降级"></a>五、容量与降级</h2>
+<details class="q" id="设计统一限流平台"><summary><span class="qn">Q25</span><span class="qt">设计统一限流平台。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：多维度（用户/接口/设备/全局）限流，规则可热更</li>
+<li>约束：规则优先级、分布式原子扣减、故障不能拖垮主链路</li>
+<li>方案：规则引擎按维度匹配 → 令牌桶/滑动窗口执行器 → Redis Lua 原子扣减；规则按版本下发并缓存</li>
+<li>取舍：客户端限流省流量但不权威；服务端限流权威但增加一跳；两者叠加</li>
+<li>度量：超限拦截率 100%、误拦率 ≤ 0.1%、限流判定 P99 ≤ 2ms</li>
+<li>兜底：限流组件故障时按本地保守规则放行并告警；拒绝必须返回 <code>retryAfter</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么"故障时默认放行"而不是全拒绝？—— 限流是保护机制，不该成为单点故障；保守放行 + 告警让可用性优先，再靠下游自身容量兜底。</p>
+</blockquote></div></details>
+<details class="q" id="设计降级与熔断框架"><summary><span class="qn">Q26</span><span class="qt">设计降级与熔断框架。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：依赖异常时按能力分级降级，核心链路可用</li>
+<li>约束：降级不能改变数据契约、状态需可恢复</li>
+<li>方案：定义能力等级（完整 / 只读 / 缓存 / 关闭）；熔断器输出降级等级；各模块注册对应策略；恢复用半开探针逐步放量</li>
+<li>取舍：自动降级快但可能误判；人工开关稳但响应慢；自动 + 人工覆盖</li>
+<li>度量：核心功能可用率 ≥ 99.9%、降级触发到生效 ≤ 10s、恢复后收敛 ≤ 1min</li>
+<li>兜底：降级状态在 UI 明示"可能不是最新"；回滚开关优先级高于自动策略</li>
+</ol>
+<blockquote>
+<p>追问：为什么"降级不能改数据契约"？—— 契约分叉会让解析、缓存、回填出现两套状态，恢复时极易产生脏数据；只降新鲜度/完整性，契约保持一致。</p>
+</blockquote></div></details>
+<details class="q" id="设计配额与预占系统"><summary><span class="qn">Q27</span><span class="qt">设计配额与预占系统。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：多端共享配额不超发，离线可预占</li>
+<li>约束：端不可信、时钟不可信、需原子扣减</li>
+<li>方案：服务端原子扣减 + 返回 <code>remaining/resetAt</code>；端上预占有上限与过期，重连后对账冲正；业务唯一约束兜底</li>
+<li>取舍：强一致扣减可靠但弱网下不可用；预占提升体验但需承担冲正复杂度</li>
+<li>度量：超发率 = 0、预占冲正率 ≤ 5%、端上展示偏差时长 P95 ≤ 3s</li>
+<li>兜底：预占过期自动释放；对账不一致以服务端为准并记录差异</li>
+</ol>
+<blockquote>
+<p>追问：为什么"预占必须有上限"？—— 无上限等于把配额交给不可信端；上限把风险约束成可计算的最坏损失。</p>
+</blockquote></div></details>
+<details class="q" id="设计过载保护自适应限流"><summary><span class="qn">Q28</span><span class="qt">设计过载保护（自适应限流）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：负载升高时自动收敛准入，无需人工调阈值</li>
+<li>约束：不能振荡、需快速响应、要区分"慢"的来源</li>
+<li>方案：以排队时延/失败率/CPU 为反馈信号，用 AIMD（加性增、乘性减）或 PID 调整准入速率；设上下限与冷却</li>
+<li>取舍：自适应应对突发好但调参难、可能振荡；固定阈值稳但需人工跟随容量变化</li>
+<li>度量：过载时成功率保持 ≥ 95%、调整振荡次数 ≤ 2 次/分钟、恢复时间 ≤ 30s</li>
+<li>兜底：反馈信号异常时冻结当前阈值并告警；人工阈值可覆盖自适应结果</li>
+</ol>
+<blockquote>
+<p>追问：为什么"乘性减"？—— 过载需要快速让负载降下来，加性减太慢会持续雪崩；恢复则用加性增避免一下子把下游再次打满。</p>
+</blockquote></div></details>
+<details class="q" id="设计优先级调度前台交互优先于后台任务"><summary><span class="qn">Q29</span><span class="qt">设计优先级调度（前台交互优先于后台任务）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：用户操作始终低延迟，后台任务不抢占资源</li>
+<li>约束：多队列、可抢占、避免低优先级饥饿</li>
+<li>方案：多级反馈队列 + 老化（等待越久优先级越高）+ 并发闸门；前台任务可抢占后台任务的许可</li>
+<li>取舍：严格优先响应快但易饥饿；老化公平但实现复杂</li>
+<li>度量：前台任务 P95 ≤ 100ms、后台任务最长等待 ≤ 5min、CPU 利用率 ≥ 70%</li>
+<li>兜底：低电量/热状态下降并发上限；后台队列积压超阈值时按价值丢弃并计数</li>
+</ol>
+<blockquote>
+<p>追问：为什么"老化"不可省？—— 前台任务持续不断时，严格优先会让后台任务永远不执行（如日志上报、数据同步），最终引发其他问题。</p>
+</blockquote></div></details>
+<details class="q" id="设计容量规划与压测方案"><summary><span class="qn">Q30</span><span class="qt">设计容量规划与压测方案。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：给出"能撑多少"的量化结论与扩容触发线</li>
+<li>约束：真实输入分布难模拟、多资源瓶颈（CPU/内存/I/O/带宽）</li>
+<li>方案：按真实数据回放构造压测集；阶梯加压找拐点；单资源打满时定位瓶颈；以拐点的 70% 作为容量水位</li>
+<li>取舍：全链路压测最准但成本高；单组件基准便宜但会漏掉级联效应；二者结合</li>
+<li>度量：容量水位、拐点 QPS、拐点处 P99 与错误率、扩容触发阈值（如 CPU ≥ 60%）</li>
+<li>兜底：线上按水位自动告警；容量结论随版本/数据规模变化需定期复评</li>
+</ol>
+<blockquote>
+<p>追问：为什么取"拐点的 70%"而不是拐点本身？—— 拐点附近性能开始急剧劣化，留 30% 余量应对突发流量与灰度波动；这是 SLO 与容量之间的缓冲带。</p>
+</blockquote>
+<h1 id="附录--方案深挖机制实现与故障演练">附录 · 方案深挖、机制实现与故障演练</h1>
+<blockquote>
+<p><strong>本附录定位</strong>：正文给"六段式要点 + 追问"，本附录给<strong>可直接进设计评审的材料</strong>——分层/时序图、状态与字段、取舍矩阵（含失效场景）、可运行骨架、演练剧本。<br>
+顺序：附录 A 逐题方案深挖（Q01~Q30）→ 附录 B 十二个关键机制实现 → 附录 C 补充设计题 20 道 → 附录 D 取舍矩阵与失效场景库 → 附录 E 故障演练剧本与评审清单。<br>
+中级判据：每题必须能回答「<strong>为什么不是另一个方案</strong>」与「<strong>这个方案在什么输入下会失效</strong>」。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-a--逐题方案深挖对应-q01q30"></a>附录 A · 逐题方案深挖（对应 Q01~Q30）</h2>
+<details class="q" id="a1-缓存体系q01q06"><summary><span class="qt">A.1 缓存体系（Q01~Q06）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--多级缓存内存--磁盘--网络">A-Q01 · 多级缓存（内存 / 磁盘 / 网络）</h4>
+<pre><code>读：get(key)
+ L1 内存(按字节 LRU) ──miss──▶ L2 磁盘(分级/必需资源不淘汰) ──miss──▶ L3 服务端
+        ▲ hit 立即返回                 ▲ hit 异步回填 L1                ▲ 回填 L2 → L1
+写：服务端回包 → 同时刷新 version/etag → 按&quot;回填顺序&quot;逐级写，避免脏覆盖
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>容量</th>
+<th>命中目标</th>
+<th>失效方式</th>
+<th>线程约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L1</td>
+<td>32~64MB</td>
+<td>≥ 80%</td>
+<td>LRU/TTL + 版本校验</td>
+<td>主线程只读不解码</td>
+</tr>
+<tr>
+<td>L2</td>
+<td>256MB~1GB</td>
+<td>≥ 15%</td>
+<td>TTL + 空间水位淘汰</td>
+<td>I/O 线程池，禁止主线程同步读盘</td>
+</tr>
+<tr>
+<td>L3</td>
+<td>—</td>
+<td>兜底</td>
+<td>ETag / <code>If-<wbr>None-<wbr>Match</code></td>
+<td>网络线程</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>状态字段</strong>：<code>CacheEntry(value, bytes, version, fetchedAt, ttl, pinned, lastAccess, freqSketch)</code>；按字节计量时 <code>bytes</code> 是唯一容量口径。<br>
+<strong>取舍</strong>：L1 大则命中高但挤占 UI 堆；L2 命中但解码仍耗 CPU，因此<strong>解码结果与原图分两级缓存</strong>；同步回填会让读路径变慢，改为异步 + 版本检查。<br>
+<strong>度量</strong>：L1 命中率 ≥ 80%、读取 P95 ≤ 5ms（埋 <code>hit/miss/level/costMs</code>）、帧耗时 P99 ≤ 16ms；采集点为组件入口统一拦截器，不靠各业务自己埋。</p>
+<blockquote>
+<p>追问：为什么回填要"逐级写 + 版本检查"？—— 慢的 L3 回包可能晚于一次新写入，直接回填会把新值覆盖成旧值；用单调 version 拒绝过期回填。</p>
+</blockquote>
+<h4 id="a-q02--缓存与源数据一致性">A-Q02 · 缓存与源数据一致性</h4>
+<pre><code>服务端：变更 → 单调 seq 失效消息 / 版本号 +1
+端上  ：apply(update) 只接受 version &gt; local.version
+       ：读时带 ETag 校验（304 复用本地）
+       ：TTL 到期 → stale 可读 + 异步刷新
+       ：定时/启动对账 → 拉取水位差，修丢消息
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>通道</th>
+<th>一致性</th>
+<th>成本</th>
+<th>失效场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>失效广播</td>
+<td>秒级收敛</td>
+<td>长连接 / 推送可达率</td>
+<td>离线期间丢消息</td>
+</tr>
+<tr>
+<td>版本号校验</td>
+<td>读时正确</td>
+<td>每读一次校验请求</td>
+<td>高并发读放大</td>
+</tr>
+<tr>
+<td>TTL</td>
+<td>最坏陈旧 = TTL</td>
+<td>零额外通道</td>
+<td>TTL 内数据已变</td>
+</tr>
+<tr>
+<td>对账</td>
+<td>最终兜底</td>
+<td>批量拉取流量</td>
+<td>只能事后发现</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>字段</strong>：<code>version</code> 单调、<code>updatedAt</code> 仅用于展示、<code>seq</code> 用于判断消息新旧；<strong>绝不用客户端时间判新旧</strong>。<br>
+<strong>度量</strong>：陈旧读比例 ≤ 1%（埋 <code>cacheAge = now - fetchedAt</code> 分位）、收敛 P95 ≤ 5s、失效消息丢失率靠对账差值发现。</p>
+<blockquote>
+<p>追问：为什么"读时校验 + TTL + 对账"三层都要留？—— 推送不可达、校验被降级、TTL 未到期期间恰好变更，三者失效条件互不重叠，单层都无法覆盖全部路径。</p>
+</blockquote>
+<h4 id="a-q03--防击穿--防雪崩">A-Q03 · 防击穿 / 防雪崩</h4>
+<pre><code>同 key 并发回源 → singleflight 表 Map&lt;key, InFlight&gt;，只放一个任务，其余等待同一结果
+过期瞬间       → 逻辑过期：value 仍可返回（stale），后台 refetch
+批量过期       → TTL 加随机抖动 jitter = baseTTL × random(0.8, 1.2)
+空结果         → 缓存空值 + 短 TTL，防穿透
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>解决</th>
+<th>副作用</th>
+<th>失效场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单飞</td>
+<td>热点 key 击穿</td>
+<td>等待队列需超时</td>
+<td>回源 hang 住会拖住所有等待者</td>
+</tr>
+<tr>
+<td>stale 优先</td>
+<td>回源慢 / 下游故障</td>
+<td>短暂陈旧</td>
+<td>强一致场景（余额）不可接受</td>
+</tr>
+<tr>
+<td>TTL 抖动</td>
+<td>同一时刻批量过期</td>
+<td>命中率略降</td>
+<td>抖动区间过小仍会同步</td>
+</tr>
+<tr>
+<td>空值缓存</td>
+<td>恶意/误删 key 穿透</td>
+<td>占少量空间</td>
+<td>空值突然变有效需主动失效</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：回源 QPS 峰值 ≤ 下游容量 50%；击穿次数 = 0（埋 <code>coalesced/staleHit/refetch</code>）；单飞等待 P99 ≤ 回源 P99 + 10ms。</p>
+<blockquote>
+<p>追问：单飞里的"等待者"要有超时吗？—— 必须有；否则一个 hang 住的请求会让该 key 的所有调用永久堆积，等价于把下游故障转换成端上内存泄漏。</p>
+</blockquote>
+<h4 id="a-q04--图片缓存的-key-与淘汰">A-Q04 · 图片缓存的 key 与淘汰</h4>
+<pre><code>key = stableHash(normalizedUrl + size + transform + format)
+       normalizedUrl：去跟踪参数、保留签名参数、参数排序（见 L1 A-Q10）
+L1 解码结果(Bitmap) 按字节计，单条上限 = 总预算/8
+L2 原图字节，按 LRU + 频次准入
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>选择</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>缓存粒度</td>
+<td>解码结果 + 原图两级</td>
+<td>重复解码比重复下载更费 CPU</td>
+</tr>
+<tr>
+<td>淘汰计量</td>
+<td>字节</td>
+<td>一张 4K 图不能挤掉 100 个头像</td>
+</tr>
+<tr>
+<td>单条上限</td>
+<td>预算/8</td>
+<td>防单条撑爆</td>
+</tr>
+<tr>
+<td>变换入 key</td>
+<td>尺寸/裁剪/圆角/格式</td>
+<td>否则拿到错误尺寸的缓存</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：重复解码率下降 ≥ 70%；内存峰值 ≤ 预算（采集 RSS + 缓存 <code>bytes</code> 之和）；滚动帧率 P99 ≥ 55fps。</p>
+<blockquote>
+<p>追问：为什么不能把带签名的 URL 参数全删掉？—— <code>sign/expires</code> 决定资源是否可访问，删了会把不同权限/有效期的资源合并，轻则 403、重则越权展示。</p>
+</blockquote>
+<h4 id="a-q05--缓存预热">A-Q05 · 缓存预热</h4>
+<pre><code>打分：score = Σ(访问次数 × 时间衰减^Δt) × 单次回源收益(延迟/流量)
+选 TopN（按端型分档，低端机 N 减半）
+执行条件：Wi-Fi + 充电/空闲 + 前台不忙 + 低优先级队列，分批 ≤ 20 条/次
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>取值</th>
+<th>失效场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间衰减半衰期</td>
+<td>3 天</td>
+<td>热点突变（大促）时历史榜失效</td>
+</tr>
+<tr>
+<td>触发时机</td>
+<td>启动后 30s 空闲窗口</td>
+<td>与首屏争抢 I/O 会拖慢启动</td>
+</tr>
+<tr>
+<td>流量预算</td>
+<td>≤ 日均 5%</td>
+<td>蜂窝网络下误触发</td>
+</tr>
+<tr>
+<td>命中校验</td>
+<td>预热后按 <code>hit</code> 埋点复核</td>
+<td>预热了没人访问的资源</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：首屏缓存命中率 ≥ 70%、预热流量 ≤ 日均 5%、启动耗时增幅 ≤ 50ms；三项要同时达标，只报命中率是典型的单边指标。</p>
+<blockquote>
+<p>追问：为什么预热必须"低优先级 + 限批"？—— 预热与用户真实请求共享下游和磁盘带宽，抢占会表现为"越预热首屏越慢"；限批让预热可随时被前台任务打断。</p>
+</blockquote>
+<h4 id="a-q06--可插拔淘汰策略框架">A-Q06 · 可插拔淘汰策略框架</h4>
+<pre><code>interface EvictionPolicy {
+    fun onAccess(e: Entry); fun onInsert(e: Entry); fun onEvict(e: Entry): Entry?
+}
+实现：LruPolicy(双链表) / LfuPolicy(频次堆) / FifoPolicy(队列)
+     / TtlPolicy(时间轮) / PriorityPolicy(多队列)
+组合：Composite(policies) 按&quot;先 TTL → 再优先级 → 再 LRU&quot;串联
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>要求</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>元数据与数据分离</td>
+<td><code>Entry<wbr>Meta</code> 由策略持有，<code>value</code> 由缓存主体持有</td>
+</tr>
+<tr>
+<td>切换可灰度</td>
+<td>策略对象按 <code>flag + rule<wbr>Version</code> 注入，切换不清空缓存</td>
+</tr>
+<tr>
+<td>切换不全失效</td>
+<td>新策略用现有 Entry 的 <code>last<wbr>Access/<wbr>freq</code> 冷启动重建索引</td>
+</tr>
+<tr>
+<td>钩子开销 ≤ 5%</td>
+<td>禁止在 <code>on<wbr>Access</code> 里做 I/O、加锁或分配大对象</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：钩子开销 ≤ 总耗时 5%；切换前后命中率差异可归因（同一访问序列回放）；灰度回滚 ≤ 5min。</p>
+<blockquote>
+<p>追问：为什么策略不能自己持有 value？—— 会让缓存主体与策略互相引用，切换策略时整份数据不可复用；元数据分离后策略变成"纯索引"，可热替换也可单独单测。</p>
+</blockquote></div></details>
+<details class="q" id="a2-索引与检索q07q12"><summary><span class="qt">A.2 索引与检索（Q07~Q12）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q07--本地全文搜索索引">A-Q07 · 本地全文搜索索引</h4>
+<pre><code>索引：term -&gt; postings[(docId, tf, positions[])]
+写入：分词 → term 字典(Trie/FST) → append 到 postings 段
+查询：各 term 求交/并 → BM25 打分 → 小根堆 TopK → 高亮位置回填
+增量：主索引(只读) + 内存 delta + 删除位图，后台合并
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>中文分词</td>
+<td>词典 + 二元切分兜底</td>
+<td>未登录词（人名/新词）仍能命中</td>
+</tr>
+<tr>
+<td>打分</td>
+<td>BM25（k1=1.2, b=0.75）</td>
+<td>长文档不因词频高而无脑靠前</td>
+</tr>
+<tr>
+<td>索引体积</td>
+<td>≤ 数据量 30%</td>
+<td>超过要检查 positions 是否必要</td>
+</tr>
+<tr>
+<td>全序 tiebreaker</td>
+<td><code>(score, doc<wbr>Id)</code></td>
+<td>跨端一致（Q12）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：查询 P95 ≤ 100ms；索引体积 ≤ 数据 30%；增量合并 P95 ≤ 2s；相关度用标注集 NDCG@10 评估而非"看着对"。</p>
+<blockquote>
+<p>追问：为什么求交前要按 postings 长度升序？—— 先合并最短链表能把中间结果尽早收敛，长尾 term 直接把候选集压到很小，是倒排检索最有效的常数优化。</p>
+</blockquote>
+<h4 id="a-q08--前缀匹配联想词索引">A-Q08 · 前缀匹配（联想词）索引</h4>
+<pre><code>候选 A：排序词表 + 二分（内存省，构建 O(n log n)）
+候选 B：Trie / 双数组 Trie（查询 O(L)，前缀命中大时更快）
+候选 C：每 Trie 节点预存 TopN（查询 O(L + N)，内存换延迟）
+中文/拼音：两份索引，查询合并后按统一权重排序
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>查询</th>
+<th>内存</th>
+<th>失效场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>排序数组</td>
+<td>O(log n + L)</td>
+<td>最省</td>
+<td>全表同前缀 → L 爆炸</td>
+</tr>
+<tr>
+<td>Trie</td>
+<td>O(L)</td>
+<td>指针开销大</td>
+<td>词表频繁变更，构建慢</td>
+</tr>
+<tr>
+<td>节点缓存 TopN</td>
+<td>O(L+N)</td>
+<td>最大</td>
+<td>TopN 与动态权重不一致</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍</strong>：词表 ≤ 10 万且更新不频繁，选排序数组 + 权重小根堆；输入响应要求 P95 ≤ 30ms 且词表大，选双数组 Trie。<br>
+<strong>度量</strong>：首字符 P95 ≤ 30ms、内存 ≤ 20MB、候选召回率 ≥ 99%；防抖 200ms + 请求版本校验（回包前确认前缀仍匹配）。</p>
+<blockquote>
+<p>追问：为什么要做版本校验？—— 网络乱序时 <code>abc</code> 的旧结果可能晚于 <code>abcd</code> 返回，把新输入的结果覆盖掉，属于典型的异步竞态。</p>
+</blockquote>
+<h4 id="a-q09--范围查询索引时间--数值区间">A-Q09 · 范围查询索引（时间 / 数值区间）</h4>
+<pre><code>方案 A：B+ 树 / 有序数组（(sortKey, docId) 复合键）→ 二分上下界 + 顺序扫
+方案 B：按时间分片（每天/每周一个段）+ 段内小索引 → 段级裁剪
+查询：lowerBound(l) → 顺序取到 upperBound(r)，用 (key,id) 游标分页
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>选择</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>键设计</td>
+<td>与展示排序键<strong>完全一致</strong></td>
+<td>否则分页游标与索引不一致</td>
+</tr>
+<tr>
+<td>分片粒度</td>
+<td>按写入量而非固定日历</td>
+<td>避免某天数据暴涨成热点段</td>
+</tr>
+<tr>
+<td>写放大</td>
+<td>≤ 2×</td>
+<td>超了要检查是否每写都重建段内索引</td>
+</tr>
+<tr>
+<td>跨片查询</td>
+<td>归并 K 路有序流</td>
+<td>不能把所有片结果拼进内存再排序</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：区间查询 P95 ≤ 50ms；写放大 ≤ 2×；跨片合并耗时可忽略（埋 <code>segmentsScanned</code>）。</p>
+<blockquote>
+<p>追问：为什么分页游标必须包含索引键？—— 若按 <code>offset</code> 翻页，写入持续发生时区间内元素整体前移，重复/漏项不可避免；游标是唯一稳定的锚。</p>
+</blockquote>
+<h4 id="a-q10--向量相似检索本地图片文本">A-Q10 · 向量相似检索（本地图片/文本）</h4>
+<pre><code>离线：PCA/降维 → 标量量化或 PQ（每维 1B）→ IVF/LSh 分桶 → 建索引
+查询：query 同样量化 → 取 topNProbe 个桶的候选 → 精确距离复核 → TopK
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>量化</td>
+<td>float32 → int8，压缩 4×</td>
+<td>精度损失用 Recall@10 验收</td>
+</tr>
+<tr>
+<td>桶数 / 探测桶</td>
+<td>√n / 8~16 个</td>
+<td>探测越多召回越高、耗时越长</td>
+</tr>
+<tr>
+<td>候选量</td>
+<td>TopK × 10</td>
+<td>精确复核成本可控</td>
+</tr>
+<tr>
+<td>距离</td>
+<td>归一化后余弦 = 内积</td>
+<td>避免每次开方</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：Recall@10 ≥ 95%（标注集）、查询 P95 ≤ 50ms、索引内存 ≤ 30MB；<strong>必须同时报索引构建耗时与增量更新成本</strong>，否则方案不可落地。</p>
+<blockquote>
+<p>追问：为什么量化后还要精确复核？—— 量化引入的误差会改变候选次序；只在候选集上用原始向量重算一次距离，成本远小于全库精算但能把召回损失补回来。</p>
+</blockquote>
+<h4 id="a-q11--索引的增量更新与合并">A-Q11 · 索引的增量更新与合并</h4>
+<pre><code>写：新文档 → 内存 delta 段（可见）；删除 → 墓碑位图（不立即改主段）
+读：merge(main 结果, delta 结果, 屏蔽 deleteBitmap)
+合并：后台构建 newMain（双写期间的 delta 也纳入）→ count + 摘要校验 → 原子切换指针 → 回收旧段
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>一致性保证</th>
+<th>崩溃恢复</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>双写</td>
+<td>新旧段都收到写</td>
+<td>WAL 重放未落盘 delta</td>
+</tr>
+<tr>
+<td>校验</td>
+<td><code>count</code> 与 <code>hash(所有 doc<wbr>Id)</code> 一致才切</td>
+<td>校验失败保留旧段并告警</td>
+</tr>
+<tr>
+<td>切换</td>
+<td>原子引用替换，读无锁</td>
+<td>切到一半崩溃按 manifest 决定版本</td>
+</tr>
+<tr>
+<td>回收</td>
+<td>只有无读者引用才删旧段</td>
+<td>引用计数或 epoch 回收</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：查询可见延迟 ≤ 1s；合并期间查询 P95 劣化 ≤ 10%；写放大 ≤ 3×；合并失败次数与自动重试成功率可观测。</p>
+<blockquote>
+<p>追问：为什么删除用墓碑而不是直接改主段？—— 主段是只读且被并发查询引用，原地修改需要锁或复制整段；墓碑是 O(1) 且与合并解耦。</p>
+</blockquote>
+<h4 id="a-q12--跨端一致的检索排序">A-Q12 · 跨端一致的检索排序</h4>
+<pre><code>服务端下发：打分权重、词库版本、sortKey（整数化分数）、ruleVersion
+端上只做：确定性比较，分数用定点整数（如 score×1000 取整）
+全序：sortKey 降序 → docId 升序（tiebreaker）
+CI：契约向量（100 组 query + 固定语料）→ 三端输出哈希比对
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>差异来源</th>
+<th>对策</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ICU / 大小写折叠不同</td>
+<td>统一在服务端生成归一化 term</td>
+</tr>
+<tr>
+<td>浮点实现差异</td>
+<td>整数化，禁止端上重算浮点打分</td>
+</tr>
+<tr>
+<td>词库版本不同</td>
+<td>配置带版本，端上上报版本便于归因</td>
+</tr>
+<tr>
+<td>稳定排序实现不同</td>
+<td>显式补 <code>doc<wbr>Id</code> 全序，不依赖语言排序稳定性</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：跨端排序一致率 100%（契约向量）；相同 query 输出哈希一致；词库版本漂移可在 1 个发布周期内发现。</p>
+<blockquote>
+<p>追问：为什么"端上只做比较"是关键？—— 只要端上重新计算分数，浮点、分词、词频的任何微小差异都会放大成排序差异；把计算集中到服务端，端上只剩确定性的整数比较。</p>
+</blockquote></div></details>
+<details class="q" id="a3-队列与同步q13q18"><summary><span class="qt">A.3 队列与同步（Q13~Q18）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q13--离线操作队列">A-Q13 · 离线操作队列</h4>
+<pre><code>op = (opId, baseVersion, deps[], payload, state, createdAt)
+state: QUEUED → REBASED → SUBMITTING → ACKED | REJECTED | NEEDS_MERGE
+恢复网络：先拉服务端追平 → 对本地队列按 deps 拓扑序 rebase → 逐条提交
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>做法</th>
+<th>失效场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>顺序保证</td>
+<td>依赖 DAG 拓扑序，无依赖可并发</td>
+<td>跨设备并发产生环</td>
+</tr>
+<tr>
+<td>版本冲突</td>
+<td><code>base<wbr>Version != server<wbr>Version</code> → 进 NEEDS_MERGE</td>
+<td>只做 LWW 会丢用户编辑</td>
+</tr>
+<tr>
+<td>持久化</td>
+<td>队列与业务数据同事务</td>
+<td>进程被杀丢操作</td>
+</tr>
+<tr>
+<td>拒绝处理</td>
+<td>分类：可重试 / 需合并 / 永久失败</td>
+<td>永久失败无限重试</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：离线提交成功率 ≥ 99%（埋 <code>queued/submitted/rejected</code>）、顺序错误率 = 0、队列积压 P95 可观测。</p>
+<blockquote>
+<p>追问：为什么 rebase 必须在提交前？—— 离线期间服务端状态已变，按旧的 <code>baseVersion</code> 直接提交要么被拒要么覆盖他人改动；先追平再重放才能保留用户意图。</p>
+</blockquote>
+<h4 id="a-q14--增量同步引擎">A-Q14 · 增量同步引擎</h4>
+<pre><code>服务端：变更日志 (seq 单调, entityId, version, op, payload)
+端上  ：watermark = 已应用最大 seq；乱序进 buffer；缺口 from = watermark+1 补拉
+       ：幂等集合防重放；周期性快照对账（count + 摘要）修长期漂移
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>作用</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单调 seq</td>
+<td>缺口可检测</td>
+<td>全局序号需单点分配或分片内单调</td>
+</tr>
+<tr>
+<td>水位</td>
+<td>断点续传</td>
+<td>水位必须与应用事务同提交</td>
+</tr>
+<tr>
+<td>幂等集合</td>
+<td>重复推送不重复应用</td>
+<td>需按时间分代清理</td>
+</tr>
+<tr>
+<td>快照对账</td>
+<td>修丢消息/脏数据</td>
+<td>全量拉取流量</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍</strong>：纯拉（简单但流量大）vs 推拉结合（推送提示 + 按需拉取，弱网更省）；schema 演进用 <code>version + 可选字段</code>，不允许复用旧字段语义。<br>
+<strong>度量</strong>：日均同步流量 ≤ X KB、收敛 P95 ≤ 3s、不一致率 = 0（快照对账）。</p>
+<blockquote>
+<p>追问：为什么水位要和应用同事务？—— 水位先提交而应用失败，该批变更会被永久跳过；应用成功而水位没提交，则重复应用（需幂等兜底）。两者必须原子。</p>
+</blockquote>
+<h4 id="a-q15--可插拔冲突合并框架">A-Q15 · 可插拔冲突合并框架</h4>
+<pre><code>interface MergePolicy&lt;E&gt; { fun merge(local: E, remote: E, ctx: Ctx): Result&lt;E&gt; }
+内置：LWW(服务端时钟) / 字段级合并 / CRDT GCounter·PNCounter·ORSet / 人工介入
+注册：按 entityType 查表；未注册 → 保守返回 conflict，不静默覆盖
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>属性</th>
+<th>要求</th>
+<th>验证方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>确定性</td>
+<td>相同输入恒得相同输出</td>
+<td>属性测试随机序列</td>
+</tr>
+<tr>
+<td>可交换 / 可结合</td>
+<td>CRDT 场景必需</td>
+<td>打乱事件顺序重放结果一致</td>
+</tr>
+<tr>
+<td>不依赖本地时间</td>
+<td>用服务端版本/逻辑时钟</td>
+<td>注入不同时区与时钟偏移</td>
+</tr>
+<tr>
+<td>可回放</td>
+<td>策略带版本，老数据可用旧策略重放</td>
+<td>策略版本入日志</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：自动合并率 ≥ 99%、人工介入率 ≤ 1%、重放一致率 100%；冲突率按 entityType 分开统计，避免被高频实体掩盖。</p>
+<blockquote>
+<p>追问：为什么"未注册策略"必须返回 conflict 而不是默认 LWW？—— 静默覆盖是最难排查的数据丢失；显式冲突至少可观测、可人工恢复。</p>
+</blockquote>
+<h4 id="a-q16--消息有序投递层">A-Q16 · 消息有序投递层</h4>
+<pre><code>按 conversationId 分区 → 每区单线程 mailbox（区内按 seq 应用）
+跨区并发；seq 缺口进 buffer 并触发补拉；buffer 有上限，超限走快照重同步
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>粒度</th>
+<th>吞吐</th>
+<th>顺序保证</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全局单线程</td>
+<td>最低</td>
+<td>全局有序（通常不需要）</td>
+</tr>
+<tr>
+<td>会话分区</td>
+<td>高</td>
+<td>会话内有序（业务所需）</td>
+</tr>
+<tr>
+<td>无分区</td>
+<td>最高</td>
+<td>无序（不可接受）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：区内乱序率 = 0、投递 P95 ≤ 500ms、buffer 积压峰值可监控；补拉失败要指数退避，不能忙等。</p>
+<blockquote>
+<p>追问：为什么 buffer 必须有上限？—— 一个长期缺口会让乱序消息无限堆积，最终 OOM；超限后改用快照重同步是"用一次大拉取换内存可控"。</p>
+</blockquote>
+<h4 id="a-q17--任务依赖-dag-调度器">A-Q17 · 任务依赖 DAG 调度器</h4>
+<pre><code>建图：indegree[] + successors[]；启动期 DFS/拓扑检测环（有环直接拒绝提交）
+执行：入度 0 入 readyQueue → 并发闸门取任务 → 完成递减后继入度 → 新就绪者入队
+动态依赖：任务运行时可声明新后继，需原子更新入度并重新检测环
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>风险</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>环</td>
+<td>启动期检测 + 动态加边时再检测</td>
+</tr>
+<tr>
+<td>任务失败</td>
+<td>可重试则重入 ready；不可重试则标记后继为 SKIPPED 并记录原因</td>
+</tr>
+<tr>
+<td>优先级</td>
+<td>关键路径（最长剩余路径）优先，缩短总耗时</td>
+</tr>
+<tr>
+<td>死锁</td>
+<td>闸门许可永不随任务数增加，完成必走 finally 释放</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：总耗时较串行下降 ≥ 40%、死锁 = 0、环检测在启动期完成；记录 <code>criticalPathMs</code> 用于评估调度质量。</p>
+<blockquote>
+<p>追问：为什么"关键路径优先"优于"先来先服务"？—— DAG 总耗时由最长路径决定，先跑路径上的任务能让后续并行分支更早就绪；FIFO 可能把关键任务压在队尾。</p>
+</blockquote>
+<h4 id="a-q18--事件总线的去重与背压">A-Q18 · 事件总线的去重与背压</h4>
+<pre><code>去重：每订阅者维护 processedWatermark + LRU&lt;eventId&gt;
+队列：有界（容量按最慢消费者 × 可接受延迟估算）
+背压：队列 ≥ 80% → coalesce 同类事件（如只保留最新 progress）
+     ：队列 ≥ 100% → 按优先级丢弃并上报 dropped，关键事件走独立高优队列
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>语义</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>drop-oldest</td>
+<td>保最新</td>
+<td>状态刷新类</td>
+</tr>
+<tr>
+<td>drop-newest</td>
+<td>保历史完整</td>
+<td>日志类</td>
+</tr>
+<tr>
+<td>coalesce</td>
+<td>同 key 合并</td>
+<td>高频进度/位置</td>
+</tr>
+<tr>
+<td>block</td>
+<td>不丢但反压上游</td>
+<td>同进程且上游可暂停时</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：重复消费率 = 0、丢弃量可观测（埋 <code>dropped/key/reason</code>）、队列积压 P95 ≤ 阈值；<strong>丢弃量必须与入口量同图展示</strong>，否则看不出数据缺损。</p>
+<blockquote>
+<p>追问：为什么去重水位要"按订阅者"维护？—— 不同消费者速度不同，共用一份水位会让慢消费者被快消费者的进度跳过，造成静默漏消费。</p>
+</blockquote></div></details>
+<details class="q" id="a4-实时统计q19q24"><summary><span class="qt">A.4 实时统计（Q19~Q24）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q19--实时排行榜平台">A-Q19 · 实时排行榜平台</h4>
+<pre><code>更新：事件 → 按 (boardId, userId) 聚合 → 有序集合 ZADD（分数用整数化定点）
+查询：ZREVRANGE(分页) / ZRANK(查名次) / ZREVRANGEBYSCORE(附近排名)
+分片：按 boardId 分库分表；周期归档（日榜/周榜）与冷榜降级到离线表
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>更新</th>
+<th>查名次</th>
+<th>内存</th>
+<th>取舍</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>跳表 / 有序集合</td>
+<td>O(log n)</td>
+<td>O(log n)</td>
+<td>中</td>
+<td>综合最优</td>
+</tr>
+<tr>
+<td>小根堆</td>
+<td>O(log K)</td>
+<td>不支持</td>
+<td>小</td>
+<td>只要 TopK 时</td>
+</tr>
+<tr>
+<td>全表排序</td>
+<td>O(1) 追加</td>
+<td>需重排</td>
+<td>小</td>
+<td>仅离线榜</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：更新可见延迟 P95 ≤ 1s、查名次 P95 ≤ 20ms、榜单内存 ≤ 预算；同分 tiebreaker 用 <code>(score, userId)</code> 保证跨端一致。</p>
+<blockquote>
+<p>追问：为什么分数要整数化？—— 浮点累加在不同端/语言上会有末位差异，同分组次序漂移；定点整数（如 ×1000）让排序完全确定。</p>
+</blockquote>
+<h4 id="a-q20--实时指标聚合链路">A-Q20 · 实时指标聚合链路</h4>
+<pre><code>事件时间分窗（tumbling/sliding）→ watermark = maxSeenEventTime - allowedLateness
+窗口未关：增量更新聚合状态（count/sum/HDR 直方图/HLL）
+窗口关闭：输出结果 + 状态快照；迟到事件 → 侧输出补更新或计入迟到指标
+重算：事件日志可重放，聚合状态可从快照重建
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>难点</th>
+<th>对策</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>乱序</td>
+<td>按事件时间而非处理时间分窗</td>
+</tr>
+<tr>
+<td>迟到</td>
+<td>watermark + 允许迟到窗口 + 补更新，三者要一起给</td>
+</tr>
+<tr>
+<td>重放一致</td>
+<td>聚合函数必须可结合/可交换，或固定顺序重放</td>
+</tr>
+<tr>
+<td>长尾</td>
+<td>直方图/HLL 等可合并草图，避免保存原始样本</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：与离线重算偏差 ≤ 0.5%、端到端延迟 P95 ≤ 1min、重放一致率 100%；watermark 推进滞后本身要作为指标告警。</p>
+<blockquote>
+<p>追问：为什么不能用处理时间分窗？—— 弱网/重试会让事件到达顺序与时间完全失真，用处理时间统计"昨天的 PV"会把补报的数据算到今天。</p>
+</blockquote>
+<h4 id="a-q21--异常检测算法">A-Q21 · 异常检测算法</h4>
+<pre><code>基线：同比（上周同期）/ 环比（前 N 窗）/ 周期分解（工作日×小时）
+判据：|x - μ| &gt; k·σ 或 超出分位基线；连续 N 个窗口才告警
+降噪：节假日与发版标记屏蔽；同比与环比取&quot;或/与&quot;按指标类型配置
+输出：异常分 + 贡献维度（哪个端/版本/地区拉高了指标）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方法</th>
+<th>优点</th>
+<th>失效场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>μ±3σ</td>
+<td>实现最简</td>
+<td>分布非正态、有强周期</td>
+</tr>
+<tr>
+<td>同比</td>
+<td>天然吸收周期</td>
+<td>上周本身异常</td>
+</tr>
+<tr>
+<td>分位数基线</td>
+<td>抗极值</td>
+<td>样本少时分位数不稳</td>
+</tr>
+<tr>
+<td>动态阈值 + 连续 N 窗</td>
+<td>抑制抖动</td>
+<td>突发故障发现变慢</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：召回率 ≥ 90%、误报率 ≤ 5%（标注集）、发现 P95 ≤ 5min；告警必须带可解释的贡献维度，否则无法止损。</p>
+<blockquote>
+<p>追问：为什么"连续 N 个窗口"会牺牲发现时间？—— 它把单点尖刺过滤掉，也把真实故障延后 N 窗；对支付类指标要用 N=1 + 高阈值，对趋势类用 N=3 + 低阈值。</p>
+</blockquote>
+<h4 id="a-q22--ab-实验分桶引擎">A-Q22 · AB 实验分桶引擎</h4>
+<pre><code>bucket = stableHash(userId + layerSalt) % 10000
+配置：{expId, layerSalt, intervals:[(start,end,variant)], version, effectiveAt}
+扩量：只调区间上界，已有用户桶不变；分层换 salt 保证正交
+校验：SRM（样本比例失配）卡方检验；跨端契约向量进 CI
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>风险</th>
+<th>对策</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>哈希实现跨语言不一致</td>
+<td>指定 FNV-1a/Murmur 64 位 + 固定字节序</td>
+</tr>
+<tr>
+<td>用户 ID 变化（登录/登出）</td>
+<td>明确分桶主体（设备 ID vs 账号 ID）与切换规则</td>
+</tr>
+<tr>
+<td>配置热更导致桶漂移</td>
+<td>版本单调 + 只扩不缩 + 归因保留历史版本</td>
+</tr>
+<tr>
+<td>分层串扰</td>
+<td>每层独立 salt，CI 校验正交性</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：跨端分桶一致率 100%、SRM 检出率、配置生效收敛 ≤ 1min；扩量后"老用户迁移率 = 0"必须单独校验。</p>
+<blockquote>
+<p>追问：为什么扩量只能调区间不能换 salt？—— 换 salt 会重新洗牌，把已曝光用户重新分组，实验数据前后不可比；扩区间保证老用户桶内身份不变。</p>
+</blockquote>
+<h4 id="a-q23--漏斗--归因数据模型">A-Q23 · 漏斗 / 归因数据模型</h4>
+<pre><code>事件：traceId + userId + step + seq + eventTime + dims
+会话切分：按 userId + 静默窗口（30min）或显式 sessionId
+匹配：会话内按 eventTime 排序 → 顺序匹配步骤（step1→step2→…）
+去重：(traceId, step) 唯一；重复事件不影响转化
+下钻：维度组合预聚合（端/版本/渠道），避免每次全表扫
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>口径</th>
+<th>定义必须写死</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>转化率分母</td>
+<td>到达 step1 的去重用户 or 会话</td>
+</tr>
+<tr>
+<td>时间窗</td>
+<td>会话内完成 vs 24h 内完成</td>
+</tr>
+<tr>
+<td>跨端</td>
+<td>按 userId 合并 or 按 deviceId 独立</td>
+</tr>
+<tr>
+<td>归因</td>
+<td>首次触点 / 末次触点 / 多触点分摊</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：与离线重算偏差 ≤ 1%、重复事件影响 = 0、下钻结果一致率 100%；口径版本要写进看板标题。</p>
+<blockquote>
+<p>追问：为什么口径要"写死并版本化"？—— 产品、数据、客户端各算一遍时，分母定义差一点就能让转化率差 10%；没有版本的看板数字无法复现，也无法跨季度比较。</p>
+</blockquote>
+<h4 id="a-q24--采样系统日志--追踪">A-Q24 · 采样系统（日志 / 追踪）</h4>
+<pre><code>头部采样：入口按 hash(traceId) 决策，向下透传 sampled 标记（保链路完整）
+尾部采样：缓冲完整链路，看到错误/慢请求后补采（保异常召回）
+分层：错误/慢请求 100%、关键链路 20%、常规 1%
+成本闸门：总量超预算时先降常规层，不动错误层
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>组合</th>
+<th>链路完整率</th>
+<th>异常召回</th>
+<th>成本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>仅头部</td>
+<td>高</td>
+<td>低</td>
+<td>低</td>
+</tr>
+<tr>
+<td>仅尾部</td>
+<td>高</td>
+<td>高</td>
+<td>缓冲成本高</td>
+</tr>
+<tr>
+<td>头部 + 尾部</td>
+<td>高</td>
+<td>高</td>
+<td>中（推荐）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：链路完整率 ≥ 99%、采集成本 ≤ 预算、异常链路召回率 100%；<code>sampled</code> 标记必须跨进程透传，断链要有告警。</p>
+<blockquote>
+<p>追问：为什么按条随机采样不行？—— 会把一条调用链切成碎片，排障时看到"有开始没结束"，比不采还误导。</p>
+</blockquote></div></details>
+<details class="q" id="a5-容量与降级q25q30"><summary><span class="qt">A.5 容量与降级（Q25~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q25--统一限流平台">A-Q25 · 统一限流平台</h4>
+<pre><code>规则：{dim: user|api|device|global, key, algorithm, threshold, priority, version}
+匹配：规则引擎按维度从细到粗匹配，命中最高优先级即停（或全部求交取最严）
+执行：令牌桶 / 滑动窗口 → Redis Lua 原子扣减 → 返回 allowed + remaining + resetAt
+故障：Redis 超时 → 本地限流降级 + 埋 degraded，绝不因限流组件拖垮主链路
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>典型阈值</th>
+<th>目的</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>global</td>
+<td>保护下游总容量</td>
+<td>防雪崩</td>
+</tr>
+<tr>
+<td>api</td>
+<td>按接口成本差异化</td>
+<td>重接口更严</td>
+</tr>
+<tr>
+<td>user</td>
+<td>防刷 / 公平</td>
+<td>防单用户占满</td>
+</tr>
+<tr>
+<td>device</td>
+<td>防端上异常循环</td>
+<td>防重试风暴</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：超限拦截率 100%、误拦率 ≤ 0.1%、判定 P99 ≤ 2ms；规则版本下发后收敛 ≤ 1min 且可回滚。</p>
+<blockquote>
+<p>追问：为什么"限流组件自身故障要放行"？—— 限流是保护性组件，不是业务必要条件；让它 fail-closed 会把局部故障放大成全站不可用（fail-open + 本地降级才是正解）。</p>
+</blockquote>
+<h4 id="a-q26--降级与熔断框架">A-Q26 · 降级与熔断框架</h4>
+<pre><code>能力等级：FULL → READ_ONLY → CACHE_ONLY → OFF
+熔断器输出 degradeLevel → 各模块按注册表执行对应策略（不是各自 if/else）
+恢复：半开探针逐步放量，等级逐级回升，不能一步跳 FULL
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>等级</th>
+<th>写</th>
+<th>读</th>
+<th>UI 提示</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FULL</td>
+<td>允许</td>
+<td>实时</td>
+<td>无</td>
+</tr>
+<tr>
+<td>READ_ONLY</td>
+<td>入离线队列</td>
+<td>实时</td>
+<td>"稍后自动提交"</td>
+</tr>
+<tr>
+<td>CACHE_ONLY</td>
+<td>入离线队列</td>
+<td>缓存 + 时间标注</td>
+<td>"数据更新于 X 分钟前"</td>
+</tr>
+<tr>
+<td>OFF</td>
+<td>拒绝 + 引导</td>
+<td>占位</td>
+<td>明确不可用</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：核心功能可用率 ≥ 99.9%、降级触发生效 ≤ 10s、恢复收敛 ≤ 1min；<strong>降级不能改变数据契约</strong>（字段类型/含义不变，只变新鲜度）。</p>
+<blockquote>
+<p>追问：为什么恢复要逐级？—— 下游刚恢复时容量尚未稳定，一步放量到 FULL 容易二次熔断；逐级 + 探针让容量有观测窗口。</p>
+</blockquote>
+<h4 id="a-q27--配额与预占系统">A-Q27 · 配额与预占系统</h4>
+<pre><code>服务端：原子扣减（Lua / 条件更新）→ 返回 remaining + resetAt + quotaVersion
+端上  ：预占（上限 = 日配额 1%，TTL 30s）→ 展示乐观值 → 重连对账冲正
+兜底  ：业务唯一约束（如一天一次）防超发，端不可信、端时钟不可信
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>风险</th>
+<th>对策</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>端上伪造预占</td>
+<td>预占只影响展示，不产生真实权益</td>
+</tr>
+<tr>
+<td>弱网重复扣</td>
+<td>幂等键 + 服务端唯一约束</td>
+</tr>
+<tr>
+<td>时钟不可信</td>
+<td>用服务端 <code>reset<wbr>At</code> 而非端上本地日切</td>
+</tr>
+<tr>
+<td>预占长期不冲正</td>
+<td>TTL 到点自动作废并上报</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：超发率 = 0、预占冲正率 ≤ 5%、端上展示偏差时长 P95 ≤ 3s。</p>
+<blockquote>
+<p>追问：为什么"展示偏差时长"也要度量？—— 用户看到"还剩 3 次"但实际已用完是最直接的投诉来源；它衡量的不是正确性，而是端上乐观展示与权威值收敛的速度。</p>
+</blockquote>
+<h4 id="a-q28--自适应限流过载保护">A-Q28 · 自适应限流（过载保护）</h4>
+<pre><code>信号：排队时延 / 失败率 / CPU（取三者中最先恶化的一个）
+算法：AIMD —— 成功则 rate += a（加性增），超限则 rate *= β（乘性减，β≈0.8）
+护栏：rate ∈ [min, max]、每次调整冷却 ≥ 1s、单周期变化幅度上限
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>算法</th>
+<th>收敛</th>
+<th>振荡</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>固定阈值</td>
+<td>无需收敛</td>
+<td>无</td>
+<td>容量稳定且已知</td>
+</tr>
+<tr>
+<td>AIMD</td>
+<td>快</td>
+<td>可控</td>
+<td>通用（推荐）</td>
+</tr>
+<tr>
+<td>PID</td>
+<td>最快</td>
+<td>参数不当会振荡</td>
+<td>有建模能力的团队</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：过载时成功率 ≥ 95%、调整振荡 ≤ 2 次/分钟、恢复 ≤ 30s；必须区分"慢"来自下游还是本机 CPU，否则会误降准入。</p>
+<blockquote>
+<p>追问：为什么"加性增、乘性减"？—— 探测容量要温和（避免一放量就打垮），退让要果断（故障时要快速止损）；这一不对称性是 AIMD 稳定性的来源。</p>
+</blockquote>
+<h4 id="a-q29--优先级调度前台优先">A-Q29 · 优先级调度（前台优先）</h4>
+<pre><code>多级反馈队列：Q0 前台交互 / Q1 前台预取 / Q2 后台同步 / Q3 统计上报
+每个任务带 quantum；用完未完成降一级；等待超过 agingMs 升一级（防饥饿）
+前台任务可抢占 Q2/Q3 的并发许可（被抢占任务回队首，不丢进度）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>解决</th>
+<th>副作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>多级队列</td>
+<td>前台低延迟</td>
+<td>后台可能饥饿</td>
+</tr>
+<tr>
+<td>老化</td>
+<td>防饥饿</td>
+<td>老化过快退化为 FIFO</td>
+</tr>
+<tr>
+<td>抢占</td>
+<td>突发交互立即响应</td>
+<td>任务需可中断/可续跑</td>
+</tr>
+<tr>
+<td>并发闸门</td>
+<td>资源上限</td>
+<td>抢占要能归还许可</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：前台 P95 ≤ 100ms、后台最长等待 ≤ 5min、CPU 利用率 ≥ 70%；三个指标互为约束，只优化其一不算完成。</p>
+<blockquote>
+<p>追问：为什么"CPU 利用率 ≥ 70%"也是目标？—— 把所有后台都停掉能轻易让前台变快，但那是浪费资源；调度器的价值恰在于"不影响前台的前提下把空闲算力用起来"。</p>
+</blockquote>
+<h4 id="a-q30--容量规划与压测方案">A-Q30 · 容量规划与压测方案</h4>
+<pre><code>压测集：真实访问序列回放（含长尾大 key、热点分布、版本分布）
+方法  ：阶梯加压（每档 10min）→ 观察 P99/错误率/资源 → 找拐点
+定位  ：单资源打满（CPU / 内存 / I/O / 带宽 / 连接池）时记录瓶颈项
+结论  ：容量水位 = 拐点 QPS × 70%；扩容触发线（如 CPU ≥ 60% 持续 5min）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>输出物</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>拐点表</td>
+<td>各资源先打满的点与对应 QPS</td>
+</tr>
+<tr>
+<td>水位线</td>
+<td>生产可用 QPS、P99、错误率</td>
+</tr>
+<tr>
+<td>触发线</td>
+<td>扩容/降级的阈值与观察窗</td>
+</tr>
+<tr>
+<td>失效假设</td>
+<td>若输入分布变化（大促），哪条结论先失效</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量</strong>：容量水位、拐点 QPS、拐点 P99 与错误率、扩容触发阈值；压测环境与生产差异要显式列出（机型、数据规模、网络 RTT）。</p>
+<blockquote>
+<p>追问：为什么取拐点的 70% 而不是 90%？—— 留出突发、GC、发布期双跑、机器性能差异的余量；70% 不是定律，要按"历史上最大突发倍数"反推，能说清推导比背数字更重要。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-b--十二个关键机制实现骨架"></a>附录 B · 十二个关键机制实现骨架</h2>
+<div class="md"><blockquote>
+<p>本节的判据与 L1 不同：L1 看"结构是否正确"，L2 看"<strong>并发、失败、乱序三类输入下是否仍正确</strong>"。<br>
+每段骨架后附一张小表：时间/空间、并发语义、失败路径、常见踩坑。</p>
+</blockquote></div>
+<details class="q" id="b1-单飞singleflight"><summary><span class="qt">B.1 单飞（singleflight）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class SingleFlight&lt;K, V&gt; {
+    private val inflight = ConcurrentHashMap&lt;K, CompletableFuture&lt;V&gt;&gt;()
+    fun run(key: K, loader: () -&gt; V): V {
+        val f = CompletableFuture&lt;V&gt;()
+        val owner = inflight.putIfAbsent(key, f)
+        if (owner != null) return owner.get(3, TimeUnit.SECONDS)   // 等待者必须有超时
+        return try { val v = loader(); f.complete(v); v }
+               catch (e: Throwable) { f.completeExceptionally(e); throw e }
+               finally { inflight.remove(key, f) }                  // 只删自己那份
+    }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间/空间</td>
+<td>O(1) / O(并发 key 数)</td>
+</tr>
+<tr>
+<td>并发语义</td>
+<td><code>put<wbr>If<wbr>Absent</code> 决定唯一 owner；失败广播给所有等待者</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>loader hang → 等待者 3s 超时；owner 异常 → 全部收到异常</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td><code>finally</code> 里无条件 <code>remove(key)</code> 会误删下一波同 key 的任务，必须用两参数 <code>remove(key, f)</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b2-stale-while-revalidate逻辑过期"><summary><span class="qt">B.2 stale-while-revalidate（逻辑过期）</span><span class="chev"></span></summary><div class="qb md"><pre><code>Entry(value, logicalExpireAt, physicalTtl)
+read(key):
+    e = cache.get(key) ?: return syncLoad(key)
+    if now &lt; e.logicalExpireAt: return fresh(e.value)
+    if tryLock(&quot;refresh:&quot; + key):            // 只有一个刷新者
+        async { v = load(); cache.put(key, Entry(v, now + logicTTL)); unlock() }
+    return stale(e.value, age = now - e.logicalExpireAt)   // 立即返回，不等刷新
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间/空间</td>
+<td>读 O(1)；刷新与读解耦</td>
+</tr>
+<tr>
+<td>并发语义</td>
+<td>刷新锁按 key 分片，失败释放锁并保留旧值</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>刷新失败 → 继续返回 stale，<code>stale<wbr>Age</code> 持续增长并触发告警</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>必须设 <code>physical<wbr>Ttl &gt; logical<wbr>Ttl</code>，否则物理过期后连 stale 都没有，退化成击穿</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b3-倒排索引的-delta-合并"><summary><span class="qt">B.3 倒排索引的 delta 合并</span><span class="chev"></span></summary><div class="qb md"><pre><code>write(doc): wal.append(doc); delta[term].add(posting); deleteBitmap.clear(doc.id)
+read(q)   : merge(main.query(q), delta.query(q)) 过滤 deleteBitmap
+compact() : newMain = build(main + delta - tombstones)   // 后台线程
+            assert count + digest(newMain) == expected
+            manifest.atomicSwap(newMain); reclaim(oldMain)  // 无读者引用后
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间/空间</td>
+<td>查询 O(主段 + delta)；合并 O(全量) 但离线执行</td>
+</tr>
+<tr>
+<td>并发语义</td>
+<td>双写期 delta 分区（active/frozen），合并只读 frozen</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>校验失败保留旧 manifest；崩溃按 manifest 决定版本，WAL 重放</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>合并期间新写入必须进 active delta 并纳入下一次合并，否则会丢数据</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b4-双数组-trie-与节点-topn"><summary><span class="qt">B.4 双数组 Trie 与节点 TopN</span><span class="chev"></span></summary><div class="qb md"><pre><code>base[] / check[]：check[base[s] + c] == s 表示状态 s 经字符 c 转移成功
+每终止节点缓存 topN[(weight, termId)]，查询命中前缀直接取 O(L + N)
+构建：词表排序 → 逐状态试探 base 使所有孩子不冲突 → 填 check
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间/空间</td>
+<td>查询 O(L+N)、构建 O(n·平均分支尝试)；数组紧凑无指针</td>
+</tr>
+<tr>
+<td>并发语义</td>
+<td>构建完整体只读，查询无锁；更新走重建 + 原子切换</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>构建冲突过多 → 回退排序数组；TopN 缓存与权重版本不一致 → 按版本失效</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>中文/拼音需两套数组或统一编码；输入含生僻字时先归一化再查询</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b5-范围索引与游标分页"><summary><span class="qt">B.5 范围索引与游标分页</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">fun page(tree: TreeMap&lt;SortKey, Doc&gt;, after: SortKey?, n: Int): Page {
+    val view = if (after == null) tree else tree.tailMap(after, false)  // 严格大于游标
+    val items = view.entries.take(n).map { it.value }
+    val next = items.lastOrNull()?.sortKey
+    return Page(items, next, hasMore = view.size &gt; n)
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间/空间</td>
+<td>定位 O(log n) + 取 n 条 O(n)；分片时归并 K 路有序流</td>
+</tr>
+<tr>
+<td>并发语义</td>
+<td>快照读（不可变段）避免写入期间游标对应的元素被移动</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>游标过期/段被合并 → 返回 <code>cursor<wbr>Expired</code> 让调用方重取首页</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>排序键必须与索引键一致，且补 <code>doc<wbr>Id</code> 作 tiebreaker；否则同 key 记录会重复/漏</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b6-量化--ivf-向量检索"><summary><span class="qt">B.6 量化 + IVF 向量检索</span><span class="chev"></span></summary><div class="qb md"><pre><code>训练：采样向量 → k-means 得 C 个桶心；每向量分配到最近桶并量化为 int8
+索引：桶 -&gt; [(docId, qvec)]，qvec 连续存放（缓存友好）
+查询：qInt8 = quantize(q) → 取 topNProbe 个最近桶 → 
+      候选集按 int8 内积粗排 → 取 TopK×10 → 原始 float 向量精排
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间/空间</td>
+<td>训练 O(采样×C×迭代)；查询 ≈ O(候选×d)；内存压缩 ≈ 4×</td>
+</tr>
+<tr>
+<td>并发语义</td>
+<td>索引只读，增量向量进小 delta 索引，定期合并</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>桶心过期（数据分布漂移）→ Recall 下降，按标注集监控触发重建</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>归一化后余弦等价于内积，可省去开方；不归一化会让长向量无脑靠前</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b7-crdt-集合与计数器合并"><summary><span class="qt">B.7 CRDT 集合与计数器合并</span><span class="chev"></span></summary><div class="qb md"><pre><code>GCounter: state = Map&lt;nodeId, Long&gt;; merge = 逐 key 取 max; value = Σ
+PNCounter: (inc: GCounter, dec: GCounter); value = inc.value - dec.value
+ORSet: 每个元素带唯一 tag；add 生成新 tag，remove 删除&quot;当前可见的 tag&quot;
+       merge = tag 集合并集 - 已删除 tag（解决并发 add/remove 的偏序问题）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间/空间</td>
+<td>merge O(状态大小)；ORSet 空间随操作增长，需 GC 压缩 tag</td>
+</tr>
+<tr>
+<td>并发语义</td>
+<td>满足交换/结合/幂等 → 乱序、重放、多端并发都收敛</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>节点 ID 复用会让 max 合并丢增量；必须保证 ID 全局唯一且稳定</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>LWW 依赖时钟，端上时钟不可信；只有 CRDT 类结构才能真正"无中心收敛"</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b8-kahn-拓扑调度器"><summary><span class="qt">B.8 Kahn 拓扑调度器</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">fun schedule(tasks: List&lt;Task&gt;, gates: Semaphore) {
+    val indeg = HashMap&lt;String, Int&gt;(); val succ = HashMap&lt;String, MutableList&lt;String&gt;&gt;()
+    tasks.forEach { t -&gt; t.deps.forEach { d -&gt; succ.getOrPut(d){mutableListOf()} += t.id; indeg[t.id] = (indeg[t.id]?:0)+1 } }
+    val ready = ArrayDeque(tasks.filter { (indeg[it.id] ?: 0) == 0 })
+    var done = 0
+    while (ready.isNotEmpty()) {
+        val t = ready.removeFirst(); gates.acquire()
+        async { try { t.run() } finally {
+            succ[t.id].orEmpty().forEach { s -&gt; if (--indeg[s]!! == 0) ready += byId(s) }
+            gates.release(); done++
+        } }
+    }
+    check(done == tasks.size) { &quot;cycle detected&quot; }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间/空间</td>
+<td>O(V+E) 建图 + 调度；空间 O(V+E)</td>
+</tr>
+<tr>
+<td>并发语义</td>
+<td><code>ready</code> 与 <code>indeg</code> 需并发保护；<code>finally</code> 保证许可归还</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>有环时 <code>done &lt; size</code> → 启动期报错；运行期死锁由闸门超时暴露</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>任务失败若直接跳过，后继会永远等不到入度归零；必须显式把后继标 SKIPPED 并计数</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b9-有界队列与-coalesce-背压"><summary><span class="qt">B.9 有界队列与 coalesce 背压</span><span class="chev"></span></summary><div class="qb md"><pre><code>enqueue(e):
+    if e.priority == CRITICAL: criticalQ.offer(e); return
+    if q.size &gt;= 0.8*cap &amp;&amp; coalesceKey(e) != null:
+         q.replaceByKey(coalesceKey(e), e)      // 只保留最新状态
+    if !q.offer(e): dropped[coalesceKey(e)]++; metrics.inc(&quot;dropped&quot;)
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间/空间</td>
+<td>O(1)（按 key 索引时）；队列容量 = 最慢消费者速率 × 可接受延迟</td>
+</tr>
+<tr>
+<td>并发语义</td>
+<td>单消费者避免水位竞态；多消费者按 key 哈希分区</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>消费者 hang → 队列打满 → 丢弃可观测，关键事件走独立队列不受影响</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td><code>dropped</code> 只计数不分类，无法定位丢的是哪类事件；必须带 key/reason 维度</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b10-水位线与迟到事件"><summary><span class="qt">B.10 水位线与迟到事件</span><span class="chev"></span></summary><div class="qb md"><pre><code>onEvent(e):
+    w = max(w, e.eventTime) - allowedLateness
+    win = windowOf(e.eventTime)
+    if win.isClosed(w): sideOutput(e); lateCount++        // 补更新或计入迟到
+    else: state[win].merge(e)                             // 聚合函数须可结合
+    while (oldestOpenWindow.end &lt; w) { emit(oldest); snapshot(state) }
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间/空间</td>
+<td>O(1)/事件；空间 = 同时打开的窗口数 × 状态大小</td>
+</tr>
+<tr>
+<td>并发语义</td>
+<td>单分区单线程更新状态，避免并发 merge 破坏可结合性</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>watermark 停滞（上游卡住）→ 窗口永不输出，需空闲超时强制推进</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>只按处理时间推进水位会让补报数据算错天；必须按事件时间 + 允许迟到双参数</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b11-限流规则引擎与-redis-lua"><summary><span class="qt">B.11 限流规则引擎与 Redis Lua</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-lua">-- KEYS[1]=限流key, ARGV=[r, b, nowMs, cost]
+local st = redis.call('HMGET', KEYS[1], 'tokens', 'last')
+local tokens = tonumber(st[1]) or tonumber(ARGV[2])
+local last   = tonumber(st[2]) or tonumber(ARGV[3])
+tokens = math.min(ARGV[2], tokens + (ARGV[3]-last)*ARGV[1]/1000)
+local ok = 0
+if tokens &gt;= tonumber(ARGV[4]) then tokens = tokens - ARGV[4]; ok = 1 end
+redis.call('HMSET', KEYS[1], 'tokens', tokens, 'last', ARGV[3])
+redis.call('EXPIRE', KEYS[1], 3600)
+return {ok, tokens}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间/空间</td>
+<td>一次 RTT 完成读算写；每 key 一个 hash，带 TTL 自动回收</td>
+</tr>
+<tr>
+<td>并发语义</td>
+<td>Lua 原子执行，天然避免"读-改-写"竞态</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>Redis 超时 → 本地令牌桶 fail-open + <code>degraded</code> 埋点</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>必须用 Redis 服务端 TIME 作 now；用端上时间会被改表绕过，且多端不同步</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b12-aimd-自适应准入"><summary><span class="qt">B.12 AIMD 自适应准入</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class AimdRate(var rate: Double, val min: Double, val max: Double,
+               val add: Double = 1.0, val beta: Double = 0.8, val cooldownMs: Long = 1000) {
+    private var lastAdjust = 0L
+    @Synchronized fun onSuccess(now: Long) {
+        if (now - lastAdjust &lt; cooldownMs) return
+        rate = minOf(max, rate + add); lastAdjust = now
+    }
+    @Synchronized fun onOverload(now: Long) {
+        rate = maxOf(min, rate * beta); lastAdjust = now      // 退让不受冷却限制
+    }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间/空间</td>
+<td>O(1) / 每个准入维度一个实例</td>
+</tr>
+<tr>
+<td>并发语义</td>
+<td>加性增受冷却约束防抖动；乘性减立即生效</td>
+</tr>
+<tr>
+<td>失败路径</td>
+<td>信号误判（本机 CPU 高被当成下游慢）→ 误降准入；需按来源分类信号</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>无 min/max 护栏会在长时间过载后把 rate 压到 0，恢复极慢；无 cooldown 会持续振荡</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b13-十二机制对照速查"><summary><span class="qt">B.13 十二机制对照速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>解决的失效</th>
+<th>关键不变量</th>
+<th>对应正文题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单飞</td>
+<td>缓存击穿</td>
+<td>同 key 只有一个回源者</td>
+<td>Q03</td>
+</tr>
+<tr>
+<td>stale 刷新</td>
+<td>回源慢/下游挂</td>
+<td>读路径永不同步等待</td>
+<td>Q03</td>
+</tr>
+<tr>
+<td>delta 合并</td>
+<td>索引全量重建</td>
+<td>合并期间写入不丢</td>
+<td>Q11</td>
+</tr>
+<tr>
+<td>双数组 Trie</td>
+<td>前缀查询退化</td>
+<td>节点 TopN 与权重同版本</td>
+<td>Q08</td>
+</tr>
+<tr>
+<td>游标分页</td>
+<td>翻页漂移</td>
+<td>游标键 = 索引排序键</td>
+<td>Q09</td>
+</tr>
+<tr>
+<td>量化 + IVF</td>
+<td>向量内存/耗时</td>
+<td>候选集必须精确复核</td>
+<td>Q10</td>
+</tr>
+<tr>
+<td>CRDT</td>
+<td>多端并发合并</td>
+<td>交换/结合/幂等</td>
+<td>Q15</td>
+</tr>
+<tr>
+<td>Kahn 调度</td>
+<td>依赖成环/死锁</td>
+<td>完成必释放许可</td>
+<td>Q17</td>
+</tr>
+<tr>
+<td>有界队列</td>
+<td>消费者被压垮</td>
+<td>丢弃量可观测</td>
+<td>Q18</td>
+</tr>
+<tr>
+<td>水位线</td>
+<td>乱序迟到</td>
+<td>事件时间 + 允许迟到</td>
+<td>Q20</td>
+</tr>
+<tr>
+<td>Redis Lua</td>
+<td>限流竞态</td>
+<td>读算写一次原子完成</td>
+<td>Q25</td>
+</tr>
+<tr>
+<td>AIMD</td>
+<td>固定阈值失效</td>
+<td>有护栏、有冷却</td>
+<td>Q28</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>追问：这十二个机制有什么共同点？—— 都在把"本地单机正确的逻辑"改造成"在并发、乱序、失败下仍正确的逻辑"；L2 与 L1 的分水岭正在于此，而不是算法更难。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-c--补充设计题-20-道子系统级"></a>附录 C · 补充设计题 20 道（子系统级）</h2>
+<div class="md"><blockquote>
+<p>每题限时 12 分钟：必须交出一张分层/时序图、一张取舍表（含失效场景）、三条带采集方式的指标。</p>
+</blockquote></div>
+<details class="q" id="c-q01-设计配置中心的本地缓存与失效"><summary><span class="qt">C-Q01. 设计配置中心的本地缓存与失效。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：配置不发版生效、弱网可读、错误配置不能让 App 起不来。</li>
+<li>方案骨架：本地快照（上次成功版本）+ 推送失效 + 拉取校验 + 版本单调；解析失败保留旧快照并告警。</li>
+<li>度量：生效收敛 ≤ 5min、错误配置拦截率 100%、启动阻塞增量 ≤ 10ms。</li>
+<li>追问：为什么"读不到配置"必须走默认/旧值而不是报错？—— 配置中心是增强组件，不能成为启动的单点依赖。</li>
+</ul></div></details>
+<details class="q" id="c-q02-设计消息已读回执的批量合并"><summary><span class="qt">C-Q02. 设计消息已读回执的批量合并。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：一次会话几十条已读，不能每条一个请求；回执可丢但收敛。</li>
+<li>方案骨架：<code>maxReadSeq</code> 单调水位 + 200ms 防抖 + 退出 flush；服务端按 <code>(userId, conversationId)</code> 存水位。</li>
+<li>度量：请求数下降 ≥ 90%、回执收敛 P95 ≤ 2s、退出丢失率 = 0。</li>
+<li>追问：为什么用水位而不是 ID 列表？—— 已读是"前缀语义"，一个整数即可表达全部状态，且天然幂等。</li>
+</ul></div></details>
+<details class="q" id="c-q03-设计本地搜索的同义词扩展"><summary><span class="qt">C-Q03. 设计本地搜索的同义词扩展。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：查询"单车"要命中"自行车"，但不能把结果淹没。</li>
+<li>方案骨架：同义词表生成扩展 term，扩展词降权（如 ×0.5）后与原词结果合并；扩展数量上限 3。</li>
+<li>度量：标注集召回率提升 ≥ 15%、NDCG@10 不下降、查询 P95 增幅 ≤ 20ms。</li>
+<li>追问：为什么必须降权？—— 不降权会让扩展词结果与原词等价，相关度显著变差，属于"召回涨了体验降了"。</li>
+</ul></div></details>
+<details class="q" id="c-q04-设计图片压缩任务队列"><summary><span class="qt">C-Q04. 设计图片压缩任务队列。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：批量 100 张、前台不能卡、失败可重试、内存不爆。</li>
+<li>方案骨架：并发闸门（按 CPU 核数）+ 有界队列 + 单张超时 + 结果写盘后释放内存；进度按字节加权。</li>
+<li>度量：帧率 P99 ≥ 55fps、OOM = 0、失败重试成功率 ≥ 99%。</li>
+<li>追问：为什么按"字节"加权进度？—— 耗时与图片尺寸相关，按条数会让进度条在大图处长时间停滞。</li>
+</ul></div></details>
+<details class="q" id="c-q05-设计多端草稿同步"><summary><span class="qt">C-Q05. 设计多端草稿同步。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：手机与平板同时编辑同一段文字，不能互相覆盖。</li>
+<li>方案骨架：字段级合并 + 每字段版本号；字符级用序列 CRDT（或退化为"最后编辑端胜 + 冲突副本"），编辑操作带 opId 幂等。</li>
+<li>度量：自动合并率 ≥ 99%、数据丢失 = 0、收敛 P95 ≤ 3s。</li>
+<li>追问：为什么整段文本用 LWW 不可接受？—— 会丢掉另一端的整段编辑；要么做字符级合并，要么显式保留冲突副本让用户选。</li>
+</ul></div></details>
+<details class="q" id="c-q06-设计实时在线人数统计"><summary><span class="qt">C-Q06. 设计实时在线人数统计。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：百万连接、上下线频繁、允许 1% 误差、要按版本下钻。</li>
+<li>方案骨架：心跳维护会话表 + 分片 HLL 按维度估基数 + 周期快照；下钻维度单独建键不能用总 HLL 拆分。</li>
+<li>度量：误差 ≤ 2%（与精确会话表对拍）、更新延迟 P95 ≤ 5s、内存 ≤ 预算。</li>
+<li>追问：为什么 HLL 不能下钻？—— HLL 只估基数、不保存成员且不可拆分；下钻必须按维度分别建键，或用可合并的精确集合。</li>
+</ul></div></details>
+<details class="q" id="c-q07-设计热更新的规则包"><summary><span class="qt">C-Q07. 设计热更新的规则包。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：限流/降级规则可组合、可灰度、错误规则不能拖垮 App。</li>
+<li>方案骨架：DSL 编译成策略树 + <code>version/effectiveAt/摘要</code> + 沙箱执行 + 单调版本 + 预校验与灰度。</li>
+<li>度量：错误配置拦截率 100%、规则执行开销 ≤ 总耗时 3%、回滚 ≤ 5min。</li>
+<li>追问：为什么"回滚"要发更高版本承载旧策略？—— 端上只接受单调递增版本，直接下发旧版本号会被拒绝；版本只能前进，内容可以退。</li>
+</ul></div></details>
+<details class="q" id="c-q08-设计上传分片调度"><summary><span class="qt">C-Q08. 设计上传分片调度。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：大文件分片、弱网可续传、分片可乱序完成、内存固定。</li>
+<li>方案骨架：分片位图 + 并发闸门 + 失败分片优先重试；服务端按 <code>(uploadId, partNo)</code> 幂等合并。</li>
+<li>度量：续传重复上传字节 = 0、峰值内存 ≤ 固定预算、弱网成功率 ≥ 99%。</li>
+<li>追问：为什么分片编号要服务端确认而不是端上自增？—— 端可能重试/重装，<code>partNo</code> 冲突会覆盖别的分片；<code>uploadId</code> 由服务端签发才可信。</li>
+</ul></div></details>
+<details class="q" id="c-q09-设计本地时序指标存储"><summary><span class="qt">C-Q09. 设计本地时序指标存储。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：端上保存 7 天分钟级指标、写入高频、查询按时间范围。</li>
+<li>方案骨架：按天分片 + 列式压缩（delta-of-delta 时间戳 + 定点值）+ 稀疏索引；过期片整体删除。</li>
+<li>度量：写入 P99 ≤ 1ms、存储 ≤ 预算、范围查询 P95 ≤ 50ms。</li>
+<li>追问：为什么按天分片？—— 过期删除变成一次文件删除，避免逐条清理带来的写放大和碎片。</li>
+</ul></div></details>
+<details class="q" id="c-q10-设计推荐结果去重与打散"><summary><span class="qt">C-Q10. 设计推荐结果去重与打散。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：一屏 10 条不能同作者扎堆、不能重复出现已曝光内容。</li>
+<li>方案骨架：曝光布隆 + 滑动窗口内同作者计数 + 打散约束（同作者间隔 ≥ 3）+ 重排时保留相关度分。</li>
+<li>度量：重复曝光率 ≤ 1%、同作者相邻率 ≤ 5%、重排耗时 P95 ≤ 10ms。</li>
+<li>追问：为什么打散要"约束"而不是"惩罚分"？—— 惩罚分只降低概率，无法保证硬约束；间隔要求是产品红线，必须在重排阶段强制。</li>
+</ul></div></details>
+<details class="q" id="c-q11-设计分库分表路由"><summary><span class="qt">C-Q11. 设计分库分表路由。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：按用户分片、扩容少迁移、支持热点用户单独处理。</li>
+<li>方案骨架：一致性哈希 + 虚拟节点；热点用户走独立桶并单独限流；路由表版本化。</li>
+<li>度量：扩容迁移比例 ≈ 1/N、分布标准差 ≤ 均值 10%、路由判定 P99 ≤ 0.1ms。</li>
+<li>追问：为什么热点用户不能靠加虚拟节点解决？—— 虚拟节点解决的是分布均匀，热点是单 key 访问量异常，需要隔离与限流而非重分片。</li>
+</ul></div></details>
+<details class="q" id="c-q12-设计缓存大-key-拆分"><summary><span class="qt">C-Q12. 设计缓存大 key 拆分。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：单个榜单缓存 50MB，读写都热，容易打满带宽与内存。</li>
+<li>方案骨架：按 <code>(key, shardNo)</code> 分片 + 热点片本地副本 + 读时归并；写只更新受影响分片。</li>
+<li>度量：单请求最大读取 ≤ 2MB、更新写放大下降 ≥ 80%、命中率不下降。</li>
+<li>追问：为什么不能只加内存？—— 大 key 的问题不只在容量，还在网络/序列化/GC 的单次峰值；拆分把峰值摊平。</li>
+</ul></div></details>
+<details class="q" id="c-q13-设计指标突增的根因下钻"><summary><span class="qt">C-Q13. 设计指标突增的根因下钻。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：错误率从 0.5% 涨到 3%，要在 5 分钟内定位到维度组合。</li>
+<li>方案骨架：预聚合维度立方（端/版本/地区/接口）+ 贡献度计算（维度值变化量 × 占比）+ Top 组合排序。</li>
+<li>度量：定位 P95 ≤ 5min、Top1 组合命中率 ≥ 80%、下钻结果与明细对拍一致率 100%。</li>
+<li>追问：为什么按"贡献度"而非"变化率"排序？—— 小基数维度变化率可以极高但不影响总量；贡献度兼顾幅度与体量。</li>
+</ul></div></details>
+<details class="q" id="c-q14-设计弱网下的合并提交"><summary><span class="qt">C-Q14. 设计弱网下的合并提交。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：表单多次修改只发最终态，但中途失败不能丢用户编辑。</li>
+<li>方案骨架：本地持久化草稿 + 防抖提交 + 版本号；失败保留草稿并标记 <code>dirty</code>，恢复网络后优先提交草稿。</li>
+<li>度量：请求数下降 ≥ 70%、编辑丢失率 = 0、恢复后收敛 ≤ 3s。</li>
+<li>追问：为什么草稿必须持久化而不是只在内存？—— 弱网常伴随进程被系统回收，内存草稿会直接丢掉用户输入。</li>
+</ul></div></details>
+<details class="q" id="c-q15-设计排行榜周期归档"><summary><span class="qt">C-Q15. 设计排行榜周期归档。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：日榜/周榜/总榜并存，切换时刻不能出现空榜或双写冲突。</li>
+<li>方案骨架：<code>boardId + period</code> 复合键 + 下一周期榜预热 + 原子切换读指针；归档异步落离线表。</li>
+<li>度量：切换期间查询成功率 100%、空榜时长 = 0、归档流量 ≤ 预算。</li>
+<li>追问：为什么不能在零点清空当前榜？—— 清空瞬间所有查询返回空，且正好是访问高峰；预建新榜 + 换指针才是无损切换。</li>
+</ul></div></details>
+<details class="q" id="c-q16-设计实验互斥组"><summary><span class="qt">C-Q16. 设计实验互斥组。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：同一层实验不能让一个用户同时进 A 和 B，跨层要正交。</li>
+<li>方案骨架：层内共享 bucket 区间划分（互斥域），层间换 salt；配置校验区间不重叠 + SRM 检测。</li>
+<li>度量：层内重叠率 = 0、跨层正交性卡方检验通过、配置冲突拦截率 100%。</li>
+<li>追问：为什么配置发布前要校验区间重叠？—— 运行时发现重叠意味着已有用户被两个实验同时处理，数据无法回滚，只能作废整个周期。</li>
+</ul></div></details>
+<details class="q" id="c-q17-设计后台任务的电量预算"><summary><span class="qt">C-Q17. 设计后台任务的电量预算。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：同步/上报/预取共用后台窗口，耗电增量 ≤ 3%。</li>
+<li>方案骨架：统一后台调度器 + 每类任务电量配额 + 只在充电/Wi-Fi/空闲时执行高成本任务 + 超预算降级为低频。</li>
+<li>度量：日均耗电增量 ≤ 3%、后台任务完成率 ≥ 95%、前台帧率不受影响。</li>
+<li>追问：为什么"完成率"与"耗电"要一起看？—— 全停任务能轻易满足耗电目标；调度器的价值在于预算内把任务做完。</li>
+</ul></div></details>
+<details class="q" id="c-q18-设计日志采样与保真"><summary><span class="qt">C-Q18. 设计日志采样与保真。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：成本降 80%，但异常链路必须完整保留。</li>
+<li>方案骨架：头部按 traceId 采样 + 尾部缓冲补采（错误/慢请求） + 关键事件强制采样；透传 <code>sampled</code> 标记。</li>
+<li>度量：成本下降 ≥ 80%、异常链路召回率 100%、链路完整率 ≥ 99%。</li>
+<li>追问：为什么尾部采样需要缓冲？—— 决策发生在看到链路结果之后，必须先把 span 暂存；缓冲窗口按 P99 链路时长设定。</li>
+</ul></div></details>
+<details class="q" id="c-q19-设计跨端一致性对拍工具"><summary><span class="qt">C-Q19. 设计跨端一致性对拍工具。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：同一份契约向量在 iOS/Android/Web 输出必须一致，差异要可定位。</li>
+<li>方案骨架：共享 JSON 向量（输入 + 期望输出哈希）+ 各端 runner + CI 门禁 + 首个不一致字段的 diff 报告。</li>
+<li>度量：向量覆盖关键分支 ≥ 90%、CI 通过率 100%、差异定位时间 ≤ 10min。</li>
+<li>追问：为什么对拍输出哈希而不是完整结果？—— 完整结果体积大且含端上元数据；哈希相同即一致，不同时再拉明细做 diff。</li>
+</ul></div></details>
+<details class="q" id="c-q20-设计灰度配置的分层覆盖"><summary><span class="qt">C-Q20. 设计灰度配置的分层覆盖。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：全局默认 / 业务覆盖 / 用户桶覆盖 / 实验覆盖，优先级与可解释性都要有。</li>
+<li>方案骨架：按优先级从低到高逐层覆盖 + 每次覆盖记录来源层与版本 + 输出"命中链路"供排查。</li>
+<li>度量：生效收敛 ≤ 5min、命中链路可解释率 100%、回滚 ≤ 5min。</li>
+<li>追问：为什么要输出命中链路？—— 配置类问题的排查成本几乎都在"这个值到底被谁改过"；没有来源记录只能靠猜。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-d--取舍矩阵与失效场景库"></a>附录 D · 取舍矩阵与失效场景库</h2>
+<details class="q" id="d1-五组经典取舍矩阵"><summary><span class="qt">D.1 五组经典取舍矩阵</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>组</th>
+<th>方案 A</th>
+<th>方案 B</th>
+<th>选 A 的条件</th>
+<th>A 的失效场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>缓存读取</td>
+<td>同步回填</td>
+<td>异步回填 + 版本校验</td>
+<td>一致性要求极高</td>
+<td>回源慢会拖住读路径</td>
+</tr>
+<tr>
+<td>检索索引</td>
+<td>排序数组 + 二分</td>
+<td>Trie / 双数组</td>
+<td>词表小、内存紧</td>
+<td>全表同前缀时 L 爆炸</td>
+</tr>
+<tr>
+<td>同步模型</td>
+<td>纯拉</td>
+<td>推拉结合</td>
+<td>网络稳定、端点少</td>
+<td>弱网下推送不可达需纯拉兜底</td>
+</tr>
+<tr>
+<td>一致性</td>
+<td>LWW</td>
+<td>CRDT</td>
+<td>单写入端、有可信时钟</td>
+<td>多端并发 + 时钟不可信</td>
+</tr>
+<tr>
+<td>限流决策</td>
+<td>固定阈值</td>
+<td>AIMD 自适应</td>
+<td>容量稳定且可压测</td>
+<td>容量随机型/热度变化</td>
+</tr>
+<tr>
+<td>采样</td>
+<td>按条随机</td>
+<td>按 traceId + 尾部补采</td>
+<td>只要总量统计</td>
+<td>需要链路排障</td>
+</tr>
+<tr>
+<td>淘汰</td>
+<td>LRU</td>
+<td>W-TinyLFU</td>
+<td>访问局部性强且无扫描</td>
+<td>顺序扫描污染</td>
+</tr>
+<tr>
+<td>分窗</td>
+<td>处理时间</td>
+<td>事件时间 + watermark</td>
+<td>事件无乱序无迟到</td>
+<td>弱网补报</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-失效场景库现象--检测--兜底"><summary><span class="qt">D.2 失效场景库（现象 → 检测 → 兜底）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>场景</th>
+<th>表现</th>
+<th>检测指标</th>
+<th>兜底</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>热点 key 过期</td>
+<td>回源 QPS 尖峰</td>
+<td><code>coalesced</code> 骤降</td>
+<td>单飞 + 逻辑过期</td>
+</tr>
+<tr>
+<td>2</td>
+<td>批量 key 同刻过期</td>
+<td>下游雪崩</td>
+<td>分钟级回源峰值</td>
+<td>TTL 抖动</td>
+</tr>
+<tr>
+<td>3</td>
+<td>推送消息丢失</td>
+<td>长期展示旧数据</td>
+<td>对账水位差</td>
+<td>对账 + TTL</td>
+</tr>
+<tr>
+<td>4</td>
+<td>回包乱序覆盖</td>
+<td>值回退成旧版</td>
+<td><code>version</code> 回退计数</td>
+<td>单调版本拒绝</td>
+</tr>
+<tr>
+<td>5</td>
+<td>检索词库版本漂移</td>
+<td>跨端排序不一致</td>
+<td>契约向量 diff</td>
+<td>服务端下发 sortKey</td>
+</tr>
+<tr>
+<td>6</td>
+<td>索引合并中崩溃</td>
+<td>查询缺数据</td>
+<td>manifest 校验失败</td>
+<td>保留旧段 + WAL 重放</td>
+</tr>
+<tr>
+<td>7</td>
+<td>向量分布漂移</td>
+<td>召回率缓降</td>
+<td>Recall@10 周趋势</td>
+<td>触发重建桶心</td>
+</tr>
+<tr>
+<td>8</td>
+<td>同步水位超前提交</td>
+<td>静默丢变更</td>
+<td>快照 count 差</td>
+<td>水位与应用同事务</td>
+</tr>
+<tr>
+<td>9</td>
+<td>事件总线队列打满</td>
+<td>UI 卡死/OOM</td>
+<td>积压 P95、<code>dropped</code></td>
+<td>coalesce + 有界队列</td>
+</tr>
+<tr>
+<td>10</td>
+<td>watermark 停滞</td>
+<td>指标永不输出</td>
+<td>窗口打开时长</td>
+<td>空闲超时强制推进</td>
+</tr>
+<tr>
+<td>11</td>
+<td>限流 Redis 超时</td>
+<td>主链路 5xx</td>
+<td><code>degraded</code> 计数</td>
+<td>fail-open + 本地桶</td>
+</tr>
+<tr>
+<td>12</td>
+<td>降级恢复过快</td>
+<td>二次熔断</td>
+<td>熔断次数/分钟</td>
+<td>逐级回升 + 探针</td>
+</tr>
+<tr>
+<td>13</td>
+<td>配额端上预占长期不冲正</td>
+<td>展示偏差</td>
+<td>偏差时长 P95</td>
+<td>TTL 作废 + 对账</td>
+</tr>
+<tr>
+<td>14</td>
+<td>AIMD 信号误判</td>
+<td>无故降准入</td>
+<td>rate 变化与 CPU 相关性</td>
+<td>信号按来源分类</td>
+</tr>
+<tr>
+<td>15</td>
+<td>压测输入过于均匀</td>
+<td>线上拐点提前</td>
+<td>线上 P99 vs 压测 P99</td>
+<td>用真实序列回放</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d3-度量三要素对照缺一即扣分"><summary><span class="qt">D.3 度量三要素对照（缺一即扣分）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>目标值</th>
+<th>采集方式</th>
+<th>常见漏项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L1 命中率</td>
+<td>≥ 80%</td>
+<td>组件统一拦截器埋 <code>level/<wbr>cost<wbr>Ms</code></td>
+<td>只报总体命中率</td>
+</tr>
+<tr>
+<td>陈旧读比例</td>
+<td>≤ 1%</td>
+<td><code>cache<wbr>Age</code> 分位</td>
+<td>未定义"陈旧"</td>
+</tr>
+<tr>
+<td>回源峰值</td>
+<td>≤ 容量 50%</td>
+<td>服务端网关分钟级 QPS</td>
+<td>只看均值</td>
+</tr>
+<tr>
+<td>同步收敛</td>
+<td>P95 ≤ 3s</td>
+<td>变更产生 → 各端可见耗时</td>
+<td>只测单端</td>
+</tr>
+<tr>
+<td>转化一致性</td>
+<td>偏差 ≤ 1%</td>
+<td>与离线重算按天对拍</td>
+<td>口径未版本化</td>
+</tr>
+<tr>
+<td>排序一致率</td>
+<td>100%</td>
+<td>契约向量输出哈希</td>
+<td>未覆盖同分</td>
+</tr>
+<tr>
+<td>限流误拦率</td>
+<td>≤ 0.1%</td>
+<td>回放真实操作序列</td>
+<td>只有拦截率</td>
+</tr>
+<tr>
+<td>降级生效</td>
+<td>≤ 10s</td>
+<td>开关下发 → 生效埋点时间差</td>
+<td>没测关闭路径</td>
+</tr>
+<tr>
+<td>合并期间劣化</td>
+<td>≤ 10%</td>
+<td>合并窗口内查询 P95</td>
+<td>只在空闲时测</td>
+</tr>
+<tr>
+<td>丢弃可观测</td>
+<td>100%</td>
+<td><code>dropped</code> 与入口量同图</td>
+<td>只计数不分类</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d4-中级十项扣分点"><summary><span class="qt">D.4 中级十项扣分点</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>扣分项</th>
+<th>正确做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>只给分层图，不给读写时序</td>
+<td>至少画一次"写→读→失效"完整路径</td>
+</tr>
+<tr>
+<td>2</td>
+<td>取舍只有优点没有失效场景</td>
+<td>每个候选补一列"什么输入下会挂"</td>
+</tr>
+<tr>
+<td>3</td>
+<td>度量缺采集点</td>
+<td>说清埋在哪层、字段名是什么</td>
+</tr>
+<tr>
+<td>4</td>
+<td>忽略并发（单飞/水位竞态）</td>
+<td>指出共享状态的原子性方案</td>
+</tr>
+<tr>
+<td>5</td>
+<td>忽略失败路径</td>
+<td>至少一个组件故障时的降级</td>
+</tr>
+<tr>
+<td>6</td>
+<td>用客户端时间判顺序</td>
+<td>改服务端版本/逻辑时钟</td>
+</tr>
+<tr>
+<td>7</td>
+<td>概率结构不给误差与对拍</td>
+<td>HLL/Sketch/BF 都要报误差</td>
+</tr>
+<tr>
+<td>8</td>
+<td>索引更新不考虑合并期查询</td>
+<td>delta + 原子切换</td>
+</tr>
+<tr>
+<td>9</td>
+<td>降级改变了数据契约</td>
+<td>只变新鲜度，不变字段语义</td>
+</tr>
+<tr>
+<td>10</td>
+<td>容量结论无压测方法</td>
+<td>阶梯加压 + 拐点 × 余量</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>追问：为什么 L2 特别强调"失效场景"？—— 初级题里结构对了基本就能跑；子系统里结构正确但某个输入让整体劣化的情况很常见，能否预判这些输入，是"能实现"与"能负责"的分界。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="附录-e--故障演练剧本评审清单与索引"></a>附录 E · 故障演练剧本、评审清单与索引</h2>
+<div class="md"><blockquote>
+<p>演练原则：<strong>先注入、再观测、最后判据</strong>。任何"应该不会出问题"的结论都必须被一个可执行的注入用例替代。</p>
+</blockquote></div>
+<details class="q" id="e1-十个故障演练剧本"><summary><span class="qt">E.1 十个故障演练剧本</span><span class="chev"></span></summary><div class="qb md"><h4 id="e-01-热点-key-击穿">E-01 热点 key 击穿</h4>
+<ul>
+<li>注入：让一个 QPS 5000 的热 key 在整点过期，同时发 1000 并发读。</li>
+<li>观测：<code>coalesced</code>、回源 QPS 峰值、读 P95、<code>staleHit</code>。</li>
+<li>判据：回源请求数 ≈ 1 次/刷新周期；读 P95 不超基线 2 倍。</li>
+<li>失败说明：回源数接近并发数 → 单飞未生效或锁粒度按了全局 key。</li>
+<li>恢复：撤掉注入后观察 TTL 抖动是否把过期时刻重新打散。</li>
+</ul>
+<h4 id="e-02-失效消息丢失">E-02 失效消息丢失</h4>
+<ul>
+<li>注入：断开推送通道 10 分钟，期间服务端改 100 条数据。</li>
+<li>观测：<code>cacheAge</code> 分位、对账水位差、陈旧读比例。</li>
+<li>判据：恢复后 5s 内收敛；陈旧读比例回到 ≤ 1%。</li>
+<li>失败说明：TTL 未到期且无对账 → 数据会一直脏到 TTL 结束。</li>
+<li>恢复：补跑对账任务，检查是否有"只靠推送"的单点路径。</li>
+</ul>
+<h4 id="e-03-单飞-loader-hang">E-03 单飞 loader hang</h4>
+<ul>
+<li>注入：让回源请求 90% 概率不返回，保持 3 分钟。</li>
+<li>观测：等待者超时数、<code>inflight</code> 表大小、线程数。</li>
+<li>判据：等待者 3s 内超时返回 stale；<code>inflight</code> 不持续增长。</li>
+<li>失败说明：等待无超时 → 线程堆积，等价于把下游故障搬到端上。</li>
+<li>恢复：确认 <code>finally</code> 用两参数 remove，未误删下一波任务。</li>
+</ul>
+<h4 id="e-04-索引合并中途崩溃">E-04 索引合并中途崩溃</h4>
+<ul>
+<li>注入：在 <code>atomicSwap</code> 前强杀进程，重启 20 次。</li>
+<li>观测：manifest 版本、<code>count + digest</code> 校验、查询成功率。</li>
+<li>判据：每次重启查询成功率 100%，结果与原主段一致。</li>
+<li>失败说明：先删旧段再切指针 → 存在无索引可用的空窗。</li>
+<li>恢复：WAL 重放未落盘 delta，重新触发合并。</li>
+</ul>
+<h4 id="e-05-同步水位超前提交">E-05 同步水位超前提交</h4>
+<ul>
+<li>注入：在"应用变更成功、写水位前"杀进程，重放该批消息。</li>
+<li>观测：重复应用次数、快照 count 差、幂等集合命中。</li>
+<li>判据：不一致率 = 0；重复应用被幂等集合挡住。</li>
+<li>失败说明：水位与应用不同事务 → 要么丢、要么重，取决于崩溃点。</li>
+<li>恢复：把水位纳入同一事务；已有脏数据用快照对账修。</li>
+</ul>
+<h4 id="e-06-回包乱序覆盖">E-06 回包乱序覆盖</h4>
+<ul>
+<li>注入：让 v2 请求先返回、v1 请求延迟 3s 返回。</li>
+<li>观测：<code>version</code> 回退计数、UI 值是否闪回旧数据。</li>
+<li>判据：<code>version</code> 单调不回退；v1 回包被丢弃并埋点。</li>
+<li>失败说明：未做版本校验 → 新值被旧值覆盖，用户看到数据"变回去"。</li>
+<li>恢复：统一在缓存入口做版本门禁，禁止业务层各自判断。</li>
+</ul>
+<h4 id="e-07-ab-扩量桶漂移">E-07 AB 扩量桶漂移</h4>
+<ul>
+<li>注入：把实验从 10% 扩到 50%，并同时更换 <code>layerSalt</code>。</li>
+<li>观测：老用户迁移率、SRM 卡方值、指标前后跳变。</li>
+<li>判据：只扩区间时迁移率 = 0；换 salt 时迁移率应被 CI 拦截。</li>
+<li>失败说明：换 salt 会让已曝光用户重新分组，整段数据作废。</li>
+<li>恢复：配置校验拒绝 salt 变更；只保留区间扩量。</li>
+</ul>
+<h4 id="e-08-限流-redis-超时">E-08 限流 Redis 超时</h4>
+<ul>
+<li>注入：让 Redis 请求 100% 超时 2 分钟。</li>
+<li>观测：<code>degraded</code> 计数、主链路成功率、本地令牌桶生效量。</li>
+<li>判据：主链路成功率不下降；<code>degraded</code> 与超时量一致。</li>
+<li>失败说明：fail-closed 会把限流组件故障放大成全站不可用。</li>
+<li>恢复：Redis 恢复后观察本地桶与服务端计数是否需要冲正。</li>
+</ul>
+<h4 id="e-09-自适应限流振荡">E-09 自适应限流振荡</h4>
+<ul>
+<li>注入：让下游延迟在 20ms/200ms 间每 2s 交替。</li>
+<li>观测：rate 调整次数/分钟、成功率、P99。</li>
+<li>判据：振荡 ≤ 2 次/分钟；成功率 ≥ 95%。</li>
+<li>失败说明：无冷却或加性增步长过大 → rate 反复横跳。</li>
+<li>恢复：增大冷却、减小加性步长、给信号加滑动平均。</li>
+</ul>
+<h4 id="e-10-降级恢复二次熔断">E-10 降级恢复二次熔断</h4>
+<ul>
+<li>注入：下游恢复瞬间把流量一步放到 100%。</li>
+<li>观测：熔断次数、错误率、等级回升曲线。</li>
+<li>判据：等级按 <code>OFF → CACHE_ONLY → READ_ONLY → FULL</code> 逐级回升，无二次熔断。</li>
+<li>失败说明：一步放 FULL 会让刚恢复的下游再次过载。</li>
+<li>恢复：半开探针 + 每级观察完整窗口，失败则退回上一级。</li>
+</ul></div></details>
+<details class="q" id="e2-设计评审清单十五项逐项打勾"><summary><span class="qt">E.2 设计评审清单（十五项，逐项打勾）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>检查项</th>
+<th>判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>目标与边界是否写明"不负责什么"</td>
+<td>有一句显式排除</td>
+</tr>
+<tr>
+<td>2</td>
+<td>规模数字是否齐（n/QPS/内存/误差）</td>
+<td>四个数齐全</td>
+</tr>
+<tr>
+<td>3</td>
+<td>是否给出分层图 + 读写时序</td>
+<td>两张图</td>
+</tr>
+<tr>
+<td>4</td>
+<td>平均与最坏复杂度</td>
+<td>两档齐全</td>
+</tr>
+<tr>
+<td>5</td>
+<td>空间峰值估算</td>
+<td>带字节量级</td>
+</tr>
+<tr>
+<td>6</td>
+<td>共享状态的原子性</td>
+<td>CAS / 单线程 / Lua 三选一有说明</td>
+</tr>
+<tr>
+<td>7</td>
+<td>幂等与重放</td>
+<td>有 eventId/opId</td>
+</tr>
+<tr>
+<td>8</td>
+<td>时间基准</td>
+<td>不依赖端上墙钟</td>
+</tr>
+<tr>
+<td>9</td>
+<td>取舍矩阵含失效场景</td>
+<td>每个候选一列</td>
+</tr>
+<tr>
+<td>10</td>
+<td>度量三要素</td>
+<td>指标 + 目标值 + 采集方式</td>
+</tr>
+<tr>
+<td>11</td>
+<td>丢弃/降级可观测</td>
+<td><code>dropped/<wbr>degraded</code> 有维度</td>
+</tr>
+<tr>
+<td>12</td>
+<td>组件自身故障的 fail-open</td>
+<td>不拖垮主链路</td>
+</tr>
+<tr>
+<td>13</td>
+<td>恢复与回滚路径</td>
+<td>逐级恢复 + 版本前进式回滚</td>
+</tr>
+<tr>
+<td>14</td>
+<td>灰度与开关</td>
+<td>有版本、可观测收敛</td>
+</tr>
+<tr>
+<td>15</td>
+<td>契约是否变化</td>
+<td>数据契约冻结，只变新鲜度</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e3-术语索引"><summary><span class="qt">E.3 术语索引</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>一句话定义</th>
+<th>出处</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>singleflight</td>
+<td>同 key 并发请求合并为一个回源</td>
+<td>A-Q03 / B.1</td>
+</tr>
+<tr>
+<td>逻辑过期</td>
+<td>值仍可读但标记过期，异步刷新</td>
+<td>B.2</td>
+</tr>
+<tr>
+<td>物理过期</td>
+<td>真正从缓存移除，作最后防线</td>
+<td>B.2</td>
+</tr>
+<tr>
+<td>stale</td>
+<td>已知可能陈旧但仍可用的值</td>
+<td>A-Q02</td>
+</tr>
+<tr>
+<td>水位（watermark）</td>
+<td>已应用/已处理的单调位置</td>
+<td>A-Q14 / B.10</td>
+</tr>
+<tr>
+<td>墓碑</td>
+<td>延迟物理删除的删除标记</td>
+<td>A-Q11 / B.3</td>
+</tr>
+<tr>
+<td>manifest</td>
+<td>指明当前生效索引版本的原子元数据</td>
+<td>B.3</td>
+</tr>
+<tr>
+<td>WAL</td>
+<td>崩溃后可重放的写前日志</td>
+<td>B.3</td>
+</tr>
+<tr>
+<td>delta 索引</td>
+<td>承载增量写入的小索引</td>
+<td>A-Q11</td>
+</tr>
+<tr>
+<td>BM25</td>
+<td>考虑词频与文档长度的相关度打分</td>
+<td>A-Q07</td>
+</tr>
+<tr>
+<td>双数组 Trie</td>
+<td>用 base/check 数组压缩的前缀树</td>
+<td>B.4</td>
+</tr>
+<tr>
+<td>PQ / IVF</td>
+<td>乘积量化 / 倒排文件分桶</td>
+<td>A-Q10 / B.6</td>
+</tr>
+<tr>
+<td>全序键</td>
+<td>保证跨端排序确定的复合键</td>
+<td>A-Q12</td>
+</tr>
+<tr>
+<td>CRDT</td>
+<td>满足交换结合幂等的无冲突结构</td>
+<td>B.7</td>
+</tr>
+<tr>
+<td>OR-Set</td>
+<td>用唯一 tag 解决并发增删的集合</td>
+<td>B.7</td>
+</tr>
+<tr>
+<td>coalesce</td>
+<td>同 key 事件合并，只保留最新</td>
+<td>A-Q18 / B.9</td>
+</tr>
+<tr>
+<td>背压</td>
+<td>消费者处理不过来时反压上游</td>
+<td>A-Q18</td>
+</tr>
+<tr>
+<td>watermark（流）</td>
+<td>窗口可关闭的事件时间判据</td>
+<td>A-Q20 / B.10</td>
+</tr>
+<tr>
+<td>SRM</td>
+<td>实验样本比例失配检验</td>
+<td>A-Q22</td>
+</tr>
+<tr>
+<td>AIMD</td>
+<td>加性增、乘性减的自适应速率</td>
+<td>A-Q28 / B.12</td>
+</tr>
+<tr>
+<td>能力等级</td>
+<td>FULL/READ_ONLY/CACHE_ONLY/OFF</td>
+<td>A-Q26</td>
+</tr>
+<tr>
+<td>拐点</td>
+<td>某一资源先打满时的 QPS</td>
+<td>A-Q30</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e4-正文-30-题与附录对照索引"><summary><span class="qt">E.4 正文 30 题与附录对照索引</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>深挖</th>
+<th>机制</th>
+<th>演练</th>
+<th>变体题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01</td>
+<td>多级缓存</td>
+<td>A-Q01</td>
+<td>B.2</td>
+<td>E-06</td>
+<td>C-Q01</td>
+</tr>
+<tr>
+<td>Q02</td>
+<td>缓存一致性</td>
+<td>A-Q02</td>
+<td>B.2</td>
+<td>E-02</td>
+<td>C-Q01</td>
+</tr>
+<tr>
+<td>Q03</td>
+<td>防击穿/雪崩</td>
+<td>A-Q03</td>
+<td>B.1 / B.2</td>
+<td>E-01 / E-03</td>
+<td>C-Q12</td>
+</tr>
+<tr>
+<td>Q04</td>
+<td>图片缓存</td>
+<td>A-Q04</td>
+<td>B.2</td>
+<td>E-01</td>
+<td>C-Q04</td>
+</tr>
+<tr>
+<td>Q05</td>
+<td>缓存预热</td>
+<td>A-Q05</td>
+<td>B.2</td>
+<td>E-01</td>
+<td>C-Q17</td>
+</tr>
+<tr>
+<td>Q06</td>
+<td>可插拔淘汰</td>
+<td>A-Q06</td>
+<td>B.2</td>
+<td>E-06</td>
+<td>C-Q12</td>
+</tr>
+<tr>
+<td>Q07</td>
+<td>全文检索</td>
+<td>A-Q07</td>
+<td>B.3</td>
+<td>E-04</td>
+<td>C-Q03</td>
+</tr>
+<tr>
+<td>Q08</td>
+<td>前缀联想</td>
+<td>A-Q08</td>
+<td>B.4</td>
+<td>E-04</td>
+<td>C-Q03</td>
+</tr>
+<tr>
+<td>Q09</td>
+<td>范围索引</td>
+<td>A-Q09</td>
+<td>B.5</td>
+<td>E-04</td>
+<td>C-Q09</td>
+</tr>
+<tr>
+<td>Q10</td>
+<td>向量检索</td>
+<td>A-Q10</td>
+<td>B.6</td>
+<td>E-04</td>
+<td>C-Q10</td>
+</tr>
+<tr>
+<td>Q11</td>
+<td>索引增量合并</td>
+<td>A-Q11</td>
+<td>B.3</td>
+<td>E-04</td>
+<td>C-Q09</td>
+</tr>
+<tr>
+<td>Q12</td>
+<td>跨端排序一致</td>
+<td>A-Q12</td>
+<td>B.5</td>
+<td>E-07</td>
+<td>C-Q19</td>
+</tr>
+<tr>
+<td>Q13</td>
+<td>离线操作队列</td>
+<td>A-Q13</td>
+<td>B.8</td>
+<td>E-05</td>
+<td>C-Q14</td>
+</tr>
+<tr>
+<td>Q14</td>
+<td>增量同步</td>
+<td>A-Q14</td>
+<td>B.7 / B.9</td>
+<td>E-05</td>
+<td>C-Q05</td>
+</tr>
+<tr>
+<td>Q15</td>
+<td>冲突合并</td>
+<td>A-Q15</td>
+<td>B.7</td>
+<td>E-05</td>
+<td>C-Q05</td>
+</tr>
+<tr>
+<td>Q16</td>
+<td>有序投递</td>
+<td>A-Q16</td>
+<td>B.9</td>
+<td>E-05</td>
+<td>C-Q02</td>
+</tr>
+<tr>
+<td>Q17</td>
+<td>DAG 调度</td>
+<td>A-Q17</td>
+<td>B.8</td>
+<td>E-03</td>
+<td>C-Q04</td>
+</tr>
+<tr>
+<td>Q18</td>
+<td>事件去重背压</td>
+<td>A-Q18</td>
+<td>B.9</td>
+<td>E-03</td>
+<td>C-Q18</td>
+</tr>
+<tr>
+<td>Q19</td>
+<td>实时排行榜</td>
+<td>A-Q19</td>
+<td>B.5</td>
+<td>E-01</td>
+<td>C-Q15</td>
+</tr>
+<tr>
+<td>Q20</td>
+<td>指标聚合</td>
+<td>A-Q20</td>
+<td>B.10</td>
+<td>E-02</td>
+<td>C-Q06</td>
+</tr>
+<tr>
+<td>Q21</td>
+<td>异常检测</td>
+<td>A-Q21</td>
+<td>B.10</td>
+<td>E-02</td>
+<td>C-Q13</td>
+</tr>
+<tr>
+<td>Q22</td>
+<td>AB 分桶</td>
+<td>A-Q22</td>
+<td>B.12</td>
+<td>E-07</td>
+<td>C-Q16 / C-Q20</td>
+</tr>
+<tr>
+<td>Q23</td>
+<td>漏斗归因</td>
+<td>A-Q23</td>
+<td>B.10</td>
+<td>E-02</td>
+<td>C-Q13</td>
+</tr>
+<tr>
+<td>Q24</td>
+<td>采样系统</td>
+<td>A-Q24</td>
+<td>B.10</td>
+<td>E-02</td>
+<td>C-Q18</td>
+</tr>
+<tr>
+<td>Q25</td>
+<td>统一限流</td>
+<td>A-Q25</td>
+<td>B.11</td>
+<td>E-08</td>
+<td>C-Q20</td>
+</tr>
+<tr>
+<td>Q26</td>
+<td>降级熔断</td>
+<td>A-Q26</td>
+<td>B.12</td>
+<td>E-10</td>
+<td>C-Q07</td>
+</tr>
+<tr>
+<td>Q27</td>
+<td>配额预占</td>
+<td>A-Q27</td>
+<td>B.11</td>
+<td>E-08</td>
+<td>C-Q08</td>
+</tr>
+<tr>
+<td>Q28</td>
+<td>自适应限流</td>
+<td>A-Q28</td>
+<td>B.12</td>
+<td>E-09</td>
+<td>C-Q11</td>
+</tr>
+<tr>
+<td>Q29</td>
+<td>优先级调度</td>
+<td>A-Q29</td>
+<td>B.8</td>
+<td>E-03</td>
+<td>C-Q17</td>
+</tr>
+<tr>
+<td>Q30</td>
+<td>容量规划</td>
+<td>A-Q30</td>
+<td>B.11 / B.12</td>
+<td>E-09</td>
+<td>C-Q11</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e5-三刷自查"><summary><span class="qt">E.5 三刷自查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>轮次</th>
+<th>自查内容</th>
+<th>通过标准</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首刷</td>
+<td>六段齐全 + 每张图能画出读写方向</td>
+<td>30 题逐题勾完</td>
+</tr>
+<tr>
+<td>二刷</td>
+<td>取舍表含失效场景、度量含采集方式</td>
+<td>每题 ≥ 3 条指标 + 2 个失效场景</td>
+</tr>
+<tr>
+<td>三刷</td>
+<td>十个演练剧本能口述"注入→观测→判据"</td>
+<td>E.1 抽 5 个达标</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>衔接提示：L3 会把本册的"子系统"放进组织与平台尺度——规则变成配置资产、指标变成 SLO 与错误预算、演练变成灰度与回滚流程、取舍变成 ADR。看到一个机制时，试着问一句"如果有 5 个团队同时用它，还成立吗"。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s12"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q06</td>
+<td>缓存体系</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q07~Q12</td>
+<td>索引与检索</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q13~Q18</td>
+<td>队列与同步</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q19~Q24</td>
+<td>实时统计</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q25~Q30</td>
+<td>容量与降级</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s6-d05-f01.html">L1 初级</a> ｜ <a href="s6-d05-f03.html">L3 高级</a> ｜ <a href="s1-d05-f02.html">基础题库 算法</a> ｜ <a href="../s6/index.html">设计题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s6-d05-f01.html"><i>上一篇</i><b>算法 初级</b></a><a class="home" href="../s6/index.html">目录</a><a href="s6-d05-f03.html" class="nx"><i>下一篇</i><b>算法 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

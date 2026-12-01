@@ -1,0 +1,3217 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>算法 面试题库 · 设计 · L1 初级（0 ~ 2 年） · 设计题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s6/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">算法 初级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s6-d05-f02.html">中级</a><a href="s6-d05-f03.html">高级</a><a href="s6-d05-readme.html">README</a></div>
+<h1 class="pt">算法 面试题库 · 设计 · L1 初级（0 ~ 2 年）</h1>
+<div class="meta">设计题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 目标岗位：能独立设计一个算法组件（模块级）<br>
+<strong>考察重点：</strong> 排行榜、去重、限流熔断、短链/GeoHash/时间轮/混合缓存、定时调度——每题按 <strong>目标 → 约束 → 方案 → 取舍 → 度量 → 兜底</strong> 六段作答<br>
+<strong>配套：</strong> <a href="s6-d05-f02.html">L2 中级</a> ｜ <a href="s6-d05-f03.html">L3 高级</a> ｜ <a href="s1-d05-f01.html">基础题库 算法</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 13 节 / 81 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、计数与排行</span><i>6</i></a><a href="#s3"><span>二、去重与判等</span><i>6</i></a><a href="#s4"><span>三、限流与熔断</span><i>6</i></a><a href="#s5"><span>四、编码与映射</span><i>6</i></a><a href="#s6"><span>五、定时与调度</span><i>6</i></a><a href="#s7"><span>附录 A · 逐题实现稿（对应 Q01~Q30）</span><i>5</i></a><a href="#s8"><span>附录 B · 十大组件手写实现与复杂度账</span><i>11</i></a><a href="#s9"><span>附录 C · 补充设计题 20 道（组件级）</span><i>20</i></a><a href="#s10"><span>附录 D · 参数速算表与判据速查</span><i>6</i></a><a href="#s11"><span>附录 E · 六段式作答模板与扣分清单</span><i>5</i></a><a href="#s12"><span>附录 F · 练习计划、术语索引与三刷自查</span><i>4</i></a><a href="#s13"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>六段缺一不可；<strong>度量</strong>必须出现"指标 + 目标值 + 采集方式"，否则不计分</li>
+<li>本档允许"小而完整"：一个几百行的组件也算设计，只要能说清边界与兜底</li>
+<li>通过线：30 题答对 22 题（≈75%），Q01、Q13、Q19、Q24 必须给出容量估算</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一计数与排行"></a>一、计数与排行</h2>
+<details class="q" id="设计一个排行榜topk--分页"><summary><span class="qn">Q01</span><span class="qt">设计一个排行榜（TopK + 分页）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：展示分数 Top 1000，支持按名次分页与查自己名次</li>
+<li>约束：写多读多、分数可增可减、同分需稳定次序、单机内存 ≤ 100MB</li>
+<li>方案：小根堆维护 TopK（堆顶为第 K 名）+ 哈希表存全量分数；同分用 <code>(score, userId)</code> 全序键；名次由排序数组二分得出</li>
+<li>取舍：堆 <code>O(n log K)</code> 省内存 vs 跳表 <code>O(log n)</code> 支持任意名次查询；TopK 固定且小选堆</li>
+<li>度量：TopK 更新延迟 P95 ≤ 20ms（埋 <code>update→visible</code> 耗时）、分页重复率 = 0（游标对拍）</li>
+<li>兜底：堆数据损坏时从全量表重建；超限用户只展示"前 1000 名"并提示</li>
+</ol>
+<blockquote>
+<p>追问：为什么不能直接 <code>ORDER BY score LIMIT offset, n</code>？—— 深分页随 offset 线性变慢，且分数变化时 offset 会漂移；游标 + 全序键才稳定。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个流式-topk数据持续到达不能全存"><summary><span class="qn">Q02</span><span class="qt">设计一个流式 TopK（数据持续到达，不能全存）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：从持续事件流中维护最近 1 小时的热门 K 项</li>
+<li>约束：事件速率 1 万/s、不允许保存全量、允许小幅误差</li>
+<li>方案：大小为 K 的小根堆做精确 TopK；若去重维度很大，前置 Count-Min Sketch 做频次准入（近似）</li>
+<li>取舍：精确堆内存 <code>O(K)</code> 但要求候选可比；Sketch 省内存但会高估，需精确复核候选</li>
+<li>度量：内存 ≤ 50MB（采集进程 RSS）、TopK 召回率 ≥ 99%（与离线全量结果比对）</li>
+<li>兜底：窗口切换时保留上一窗口结果，异常时展示上一窗口并标注延迟</li>
+</ol>
+<blockquote>
+<p>追问：为什么"最近 1 小时"需要滑动窗口而不是简单计数？—— 简单累计会让老热点永久占位；需按时间片分桶，过期桶的计数要减去，或直接用多个 Sketch 按片轮换。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个去重计数uv组件"><summary><span class="qn">Q03</span><span class="qt">设计一个去重计数（UV）组件。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：统计某页面一天内不同用户数</li>
+<li>约束：日活千万、内存有限、允许 1%~2% 误差、不能持久化全量 ID</li>
+<li>方案：HyperLogLog（固定 12KB/键，标准误差约 0.81%）；小基数阶段用稀疏集合精确计数</li>
+<li>取舍：HashSet 精确但 <code>O(n)</code> 内存；HLL 省内存但不可枚举、不可删除</li>
+<li>度量：误差 ≤ 2%（每日与离线精确结果对拍）、单键内存 ≤ 16KB（采样统计）</li>
+<li>兜底：超过误差阈值时切换精确集合（限流保护）；HLL 结构损坏则重算当日数据</li>
+</ol>
+<blockquote>
+<p>追问：为什么 HLL 不能回答"某用户今天来过吗"？—— 它只估基数，不保存成员；判存在要用布隆过滤（有假阳性）或精确集合。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个点赞未读计数器"><summary><span class="qn">Q04</span><span class="qt">设计一个点赞/未读计数器。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：点赞数可增可减、未读数可清零，多端操作不丢</li>
+<li>约束：同一用户可重复点/取消、弱网重试、允许最终一致</li>
+<li>方案：点赞用 <code>(entityId, userId) -&gt; state</code> 的集合语义（覆盖而非累加）；未读用 PN-Counter（增/减两个分量）或服务端权威值 + 幂等事件</li>
+<li>取舍：覆盖语义天然幂等但需存每条关系；累加省空间但重复事件会多算</li>
+<li>度量：重复事件导致的偏差 = 0（构造重放测试）、多端收敛时间 P95 ≤ 3s</li>
+<li>兜底：定期与服务端权威值对账；不一致以服务端为准并上报</li>
+</ol>
+<blockquote>
+<p>追问：为什么"点赞数 = 集合大小"比"维护一个 count 字段"更稳？—— count 依赖每次事件恰好一次投递，而覆盖语义允许重复与乱序；这是用存储换正确性。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个滑动窗口统计最近-n-分钟内某事件发生次数"><summary><span class="qn">Q05</span><span class="qt">设计一个滑动窗口统计（最近 N 分钟内某事件发生次数）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：任意时刻能查最近 5 分钟的请求数/错误数</li>
+<li>约束：高频写入、查询要快、窗口边界不能有突刺</li>
+<li>方案：按固定小片（如 10s）分桶的环形数组，写入只加到当前桶，查询累加最近 30 个桶；或双窗滑动计数加权</li>
+<li>取舍：固定窗口实现简单但有边界误差（最多一个片的偏差）；精确滑动窗口需存时间戳队列，<code>O(窗口内条数)</code> 内存</li>
+<li>度量：统计误差 ≤ 一个分片（与精确队列对拍）、单次查询 P99 ≤ 1ms</li>
+<li>兜底：桶数组溢出/时间回拨时清空并重置，同时上报时钟异常</li>
+</ol>
+<blockquote>
+<p>追问：为什么"固定窗口限流"在边界会放行 2 倍流量？—— 两个相邻窗口各自打满，边界附近的 1 秒内总量等于 2 倍配额；分片 + 滑动累加能显著收敛这个突刺。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个分位数统计组件p95p99-耗时"><summary><span class="qn">Q06</span><span class="qt">设计一个分位数统计组件（P95/P99 耗时）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：输出接口耗时的 P50/P95/P99</li>
+<li>约束：高 QPS、内存有限、允许小幅近似</li>
+<li>方案：直方图分桶（按耗时区间计数）或 t-digest / HDR Histogram；查询按累计计数定位分位桶</li>
+<li>取舍：全量排序精确但 <code>O(n)</code> 内存；直方图 <code>O(桶数)</code> 但精度受桶宽限制</li>
+<li>度量：P99 相对精确值误差 ≤ 5%（离线回放对拍）、内存 ≤ 1MB/指标</li>
+<li>兜底：极端值（超时、负值）单独计数并记录上限，避免把桶打爆</li>
+</ol>
+<blockquote>
+<p>追问：为什么不能用"平均值"代替分位数？—— 长尾请求会被大量快请求稀释；P99 才与用户感知的卡顿直接相关。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二去重与判等"></a>二、去重与判等</h2>
+<details class="q" id="设计一个海量数据去重系统"><summary><span class="qn">Q07</span><span class="qt">设计一个海量数据去重系统。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：从千万级记录中剔除重复，输出唯一集合</li>
+<li>约束：内存不足以全存、允许一次全量扫描、结果要精确</li>
+<li>方案：分治——按稳定哈希分片到多个文件/桶，各片内用 HashSet 精确去重，最后合并输出</li>
+<li>取舍：哈希分片 <code>O(n)</code> 且可并行 vs 外部排序 <code>O(n log n)</code> 但顺带产出有序结果</li>
+<li>度量：去重精确率 100%（与单机小数据对拍）、峰值内存 ≤ 上限的 70%</li>
+<li>兜底：单片过大时二次分片；中途失败可按片重算，不必全量重来</li>
+</ol>
+<blockquote>
+<p>追问：为什么分片键必须稳定且均匀？—— 分片倾斜会让某一片仍超内存；用确定性哈希（非随机）还能保证失败重算时落片一致。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个基于布隆过滤器的去重前置层"><summary><span class="qn">Q08</span><span class="qt">设计一个基于布隆过滤器的去重前置层。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：在查精确存储前快速挡掉"一定没见过"的 key</li>
+<li>约束：key 量千万、误判率目标 1%、内存 ≤ 20MB</li>
+<li>方案：按 <code>m = -n·ln p/(ln2)²</code>、<code>k ≈ (m/n)·ln2</code> 反推位数组与哈希数；判"可能在"再回查精确集合</li>
+<li>取舍：布隆极省空间但只防假阴性、不可删除；Counting Bloom 支持删除但空间约 4 倍</li>
+<li>度量：实测误判率 ≤ 1%（构造负样本集）、精确层回查率 = 误判率 + 真实命中率</li>
+<li>兜底：插入量超预期时新建一层布隆并串联查询；超容严重则重建</li>
+</ol>
+<blockquote>
+<p>追问：为什么"串联多层布隆"能救超容？—— 每层按自己的容量计算，查询时任一层判"一定不在"即可短路；代价是误判率随层数累积，需重新核算。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个幂等键系统"><summary><span class="qn">Q09</span><span class="qt">设计一个幂等键系统。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：网络重试/多端重复提交不产生重复副作用</li>
+<li>约束：弱网、可离线、结果需返回首次处理结果</li>
+<li>方案：客户端生成 UUID 并持久化；服务端以 <code>(userId, key)</code> 唯一约束，缓存 <code>处理中/成功/失败</code> 三态与结果</li>
+<li>取舍：缓存 TTL 长则占存储、短则迟到重试可能重复；靠 DB 唯一索引做最后防线</li>
+<li>度量：重复副作用次数 = 0（故障注入"超时但已成功"）、重复请求返回一致率 100%</li>
+<li>兜底：缓存失效后回查业务唯一约束；仍无法判定时返回明确错误而非重新执行</li>
+</ol>
+<blockquote>
+<p>追问：为什么"处理中"是必须单独一态？—— 并发重试看到该状态时应该等待/轮询，而不是当成失败重做；缺这一态会直接造成双写。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个-url--资源去重键"><summary><span class="qn">Q10</span><span class="qt">设计一个 URL / 资源去重键。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：同一资源的不同 URL 写法能归为一条，缓存不重复下载</li>
+<li>约束：参数顺序可变、含跟踪参数、大小写与编码差异</li>
+<li>方案：规范化——scheme/host 小写、移除跟踪参数、参数按 key 排序、百分号编码统一、去 fragment</li>
+<li>取舍：规范化越激进越容易误合并（不同资源被当成同一份）；需白名单保留影响内容的参数</li>
+<li>度量：重复下载率下降 ≥ 90%（埋 <code>normalizedKey</code> 命中分布）、误合并率 = 0（人工抽检 + 对拍）</li>
+<li>兜底：规范化规则带版本，变更时旧 key 自然过期；保留原始 URL 以便回溯</li>
+</ol>
+<blockquote>
+<p>追问：为什么"参数按 key 排序"还不够？—— 还要处理重复参数、空值、编码形式（<code>%20</code> vs <code>+</code>）；只排序会漏掉这些等价形式。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个相似图片去重组件"><summary><span class="qn">Q11</span><span class="qt">设计一个相似图片去重组件。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：找出相册里内容相近（裁剪/压缩/滤镜）的重复图</li>
+<li>约束：端上计算、万张图、不能上传原图、允许少量误判</li>
+<li>方案：感知哈希（pHash/dHash）生成指纹 → LSH 分桶取候选 → 汉明距离 ≤ 阈值确认</li>
+<li>取舍：pHash 对缩放/压缩稳健但对旋转无效；精确特征匹配准但慢、耗内存</li>
+<li>度量：召回率 ≥ 95%、误判率 ≤ 2%（标注集验证）、万张处理 ≤ 5s</li>
+<li>兜底：阈值可配置并允许人工确认；不自动删除，只给"疑似重复"建议</li>
+</ol>
+<blockquote>
+<p>追问：为什么不能自动删除？—— 近似算法必然有误判，误删用户不可恢复；去重结论应作为建议，删除动作必须由用户确认。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个消息去重与乱序处理组件"><summary><span class="qn">Q12</span><span class="qt">设计一个消息去重与乱序处理组件。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：同一消息可能重复/乱序到达，展示层不重复不乱序</li>
+<li>约束：离线多日、内存有限、需支持增量拉取</li>
+<li>方案：每条带 <code>(seq, messageId)</code>；按 ID 集合去重，按 seq 排序展示；缺口触发 <code>from=lastSeq+1</code> 补拉</li>
+<li>取舍：集合去重 <code>O(n)</code> 内存 vs 只保留最近 N 条（省内存但久远重复会漏）</li>
+<li>度量：重复展示率 = 0、乱序率 = 0、缺口补齐时间 P95 ≤ 2s</li>
+<li>兜底：缺口过大或本地库损坏时拉全量快照重建并清空去重集合</li>
+</ol>
+<blockquote>
+<p>追问：为什么"只保留最近 N 个 ID"在多端场景不够？—— 设备可能离线很久，一条旧消息在重连后被重复下发，超出窗口就会再次展示；需服务端也做去重或按会话设最长窗口。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三限流与熔断"></a>三、限流与熔断</h2>
+<details class="q" id="设计一个限流器"><summary><span class="qn">Q13</span><span class="qt">设计一个限流器。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：限制单用户/单接口在单位时间内的请求量</li>
+<li>约束：单机 or 分布式、需要允许一定突发、Redis 原子性</li>
+<li>方案：令牌桶（速率 r、容量 b），懒计算 <code>tokens = min(b, tokens + (now-last)·r)</code>；分布式用 Redis + Lua 保证扣减原子</li>
+<li>取舍：令牌桶允许突发 b、漏桶严格平滑、固定窗口有边界突刺；按业务是否容忍突发选</li>
+<li>度量：超限拦截率 100%（压测发送 2 倍配额）、误拦率 ≤ 0.1%（埋 <code>allowed/denied/reason</code>）</li>
+<li>兜底：Redis 不可用时降级为单机限流并告警；拒绝时返回 <code>retryAfter</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么"懒计算"优于定时加令牌？—— 不需要后台任务、无空转、时间精度由请求驱动；但必须用单调时钟并对时间差设上限防止休眠后攒出巨额令牌。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个熔断器"><summary><span class="qn">Q14</span><span class="qt">设计一个熔断器。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：下游持续失败时快速失败，避免拖垮调用方</li>
+<li>约束：三态（关闭/打开/半开）、阈值可配、恢复要试探</li>
+<li>方案：滑动窗口统计失败率 → 超阈值切打开（直接拒绝 + 计时）→ 冷却后半开放少量探针 → 成功则关闭</li>
+<li>取舍：失败率阈值低更敏感但易误熔断；冷却长更稳但恢复慢</li>
+<li>度量：熔断期间下游调用量下降 ≥ 95%、误熔断率 ≤ 1%、恢复耗时 P95</li>
+<li>兜底：熔断状态可按接口维度强制复位；半开探针必须限流，避免恢复瞬间打满</li>
+</ol>
+<blockquote>
+<p>追问：为什么"半开"不能全量放行？—— 下游可能刚恢复但容量有限，全量流量会把它再次打挂；只放少量探针，成功再逐步放量。</p>
+</blockquote></div></details>
+<details class="q" id="令牌桶的-r-和-b-怎么定"><summary><span class="qn">Q15</span><span class="qt">令牌桶的 r 和 b 怎么定？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：既挡住超量，又不误伤正常突发</li>
+<li>约束：已知下游容量、观察到用户一次操作会产生多条请求</li>
+<li>方案：<code>r</code> 按长期平均容量（如 10 req/s），<code>b</code> 按一次合法操作的最大请求数（如 20），并留 20% 余量</li>
+<li>取舍：b 大体验好但瞬时冲击大；b 小保护强但易误拦批量操作</li>
+<li>度量：正常用户误拦率 ≤ 0.1%、下游峰值 QPS ≤ 容量的 80%（埋分钟级峰值）</li>
+<li>兜底：按端型/用户分档配置，可远程调整；异常时降 b 保下游</li>
+</ol>
+<blockquote>
+<p>追问：为什么"b 要按业务操作而不是拍脑袋"？—— 用户一次上传可能触发 3 个请求，b 小于 3 会把它拆散失败；参数必须从真实行为分布反推。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个滑动窗口计数器"><summary><span class="qn">Q16</span><span class="qt">设计一个滑动窗口计数器。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：任意时间窗口内请求数不超过阈值</li>
+<li>约束：高并发、计数需原子、内存可控</li>
+<li>方案：按小片分桶的环形数组 + 原子累加；判定时累加最近 K 个片；或 Redis <code>ZSET</code> 按时间戳存并清理过期成员</li>
+<li>取舍：分片计数 <code>O(1)</code> 但有片级误差；ZSET 精确但 <code>O(窗口内请求数)</code> 内存</li>
+<li>度量：窗口内超限放行次数 = 0、判定延迟 P99 ≤ 1ms</li>
+<li>兜底：时间回拨时重置窗口并告警；存储异常时降级为单机固定窗口</li>
+</ol>
+<blockquote>
+<p>追问：为什么"分片数"不是越多越好？—— 片越细内存与遍历成本越高，但误差越小；通常按"可接受的误差 ≤ 一个片"反推片数。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个并发闸门限制同时进行的任务数"><summary><span class="qn">Q17</span><span class="qt">设计一个并发闸门（限制同时进行的任务数）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：控制同时上传/编解码的任务数，防 OOM 与抢占主线程</li>
+<li>约束：任务可排队、可取消、优先级不同</li>
+<li>方案：信号量 + 优先队列；完成/取消时释放许可并唤醒下一个；按设备档位设上限</li>
+<li>取舍：固定上限简单但低端机仍需降级；动态上限（按可用内存）更准但需额外监控</li>
+<li>度量：并发峰值 ≤ 配置值、任务等待 P95 ≤ 500ms、OOM 次数 = 0</li>
+<li>兜底：高优先级任务可抢占（取消低优先级进行中任务）；队列超长时拒绝并提示</li>
+</ol>
+<blockquote>
+<p>追问：为什么"取消"必须释放许可？—— 被取消的任务不会走完成回调，漏释放会让闸门逐渐堵死，表现为"队列有任务但一个都不执行"。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个重试与退避策略"><summary><span class="qn">Q18</span><span class="qt">设计一个重试与退避策略。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：临时故障自动恢复，又不制造重试风暴</li>
+<li>约束：区分可重试/不可重试错误、多端同时失败</li>
+<li>方案：指数退避 <code>min(base·2^k, cap)</code> + 抖动 <code>random(0.5~1)</code> + 最大次数；服务端 <code>Retry-After</code> 优先</li>
+<li>取舍：重试次数多恢复率高但放大故障流量；抖动是防惊群的关键</li>
+<li>度量：临时故障恢复率 ≥ 99%、重试放大倍数 ≤ 1.5×（埋 <code>attempt</code> 分布）</li>
+<li>兜底：连续失败后停止并上报；不可重试错误（参数/权限）立即终止</li>
+</ol>
+<blockquote>
+<p>追问：为什么"多端同时失败"时抖动尤其重要？—— 一次服务抖动会让所有设备在同一时刻进入重试，无抖动时退避时刻完全一致，恢复瞬间形成尖峰。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四编码与映射"></a>四、编码与映射</h2>
+<details class="q" id="设计一个短链生成与解析系统"><summary><span class="qn">Q19</span><span class="qt">设计一个短链生成与解析系统。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：长 URL → 6~8 位短码，可高速解析、可统计</li>
+<li>约束：短码全局唯一、不可预测（避免遍历）、QPS 高</li>
+<li>方案：发号器生成自增 ID → Base62 编码；或哈希 + 冲突检测；映射存 KV 并加缓存</li>
+<li>取舍：自增 ID 短码最短但可枚举（需加混淆/随机前缀）；哈希无需中心发号但要处理冲突</li>
+<li>度量：解析 P99 ≤ 10ms、碰撞率 = 0（唯一索引保证）、缓存命中率 ≥ 95%</li>
+<li>兜底：短码不存在返回 404 并计数；发号器故障时可切本地号段预分配</li>
+</ol>
+<blockquote>
+<p>追问：为什么"可枚举"是安全问题？—— 攻击者能遍历短码抓取他人链接内容；需在高位混入随机/混淆位，或对访问做频率限制。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个-id-生成器"><summary><span class="qn">Q20</span><span class="qt">设计一个 ID 生成器。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：全局唯一、大致有序、可跨端生成</li>
+<li>约束：无中心节点时也要能生成、时钟可能回拨、需紧凑</li>
+<li>方案：Snowflake 式 <code>(timestamp, machineId, seq)</code>；或客户端 UUID + 服务端映射（离线优先）</li>
+<li>取舍：Snowflake 有序、短，但依赖时钟与机器 ID 分配；UUID 无协调但无序、更长</li>
+<li>度量：唯一率 100%（并发压测 100 万条）、时钟回拨时错误率 = 0</li>
+<li>兜底：回拨时等待/借用上次时间戳的逻辑时钟；机器 ID 重复需启动期校验</li>
+</ol>
+<blockquote>
+<p>追问：为什么"大致有序"对数据库有用？—— 有序主键能让 B+ 树顺序写入，减少页分裂与随机 I/O；纯随机 UUID 会让写入放大明显。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个一致性哈希分片方案"><summary><span class="qn">Q21</span><span class="qt">设计一个一致性哈希分片方案。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：扩容时尽量少迁移数据</li>
+<li>约束：节点数会变、key 分布要均匀、支持按权重</li>
+<li>方案：哈希环 + 每物理节点若干虚拟节点；key 顺时针找第一个节点；节点权重通过虚拟节点数体现</li>
+<li>取舍：虚拟节点越均匀越好但元数据越大；<code>hash % N</code> 实现简单却几乎全量迁移</li>
+<li>度量：扩容迁移比例 ≈ 1/N（误差 ≤ 5%）、分布标准差 ≤ 均值的 10%</li>
+<li>兜底：环配置带版本，新旧环并存双读窗口；节点故障时临时由相邻节点接管并告警</li>
+</ol>
+<blockquote>
+<p>追问：为什么"迁移 1/N"是核心卖点？—— 直接取模扩容时几乎所有 key 归属都变，缓存全失效、数据库被打穿；环上只影响相邻区间。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个附近的人geohash"><summary><span class="qn">Q22</span><span class="qt">设计一个&quot;附近的人&quot;（GeoHash）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：给定坐标查半径 1km 内的用户，支持分页</li>
+<li>约束：位置频繁更新、需按距离排序、允许边界误差</li>
+<li>方案：把经纬度编码成 GeoHash 字符串，按前缀分桶；查询取中心格 + 8 个邻格，再精确算球面距离过滤</li>
+<li>取舍：GeoHash 前缀查询快但格边界会漏点（需查邻格）；R 树精确但更新成本高</li>
+<li>度量：召回率 ≥ 99%（与暴力全量比对）、查询 P95 ≤ 50ms</li>
+<li>兜底：结果不足时扩大到更大前缀层级；格子分布极不均（城市中心）时按密度动态选精度</li>
+</ol>
+<blockquote>
+<p>追问：为什么必须查 8 个邻格？—— 用户可能刚好在格子边界另一侧，只查本格会漏；扩大层级能覆盖更大半径但候选量上升，需权衡。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个时间轮定时器"><summary><span class="qn">Q23</span><span class="qt">设计一个时间轮定时器。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：管理大量延时任务（超时/心跳/重试），插入删除 <code>O(1)</code></li>
+<li>约束：tick 精度、长跨度任务、取消要快</li>
+<li>方案：环形数组按刻度分槽，任务按 <code>expire % slots</code> 挂链表；长跨度用 <code>remainingRounds</code> 或分层时间轮；配 <code>taskId -&gt; 槽</code> 映射支持 <code>O(1)</code> 取消</li>
+<li>取舍：<code>O(1)</code> 插入但精度受 tick 限制；最小堆 <code>O(log n)</code> 但精度高、实现简单</li>
+<li>度量：触发时刻误差 ≤ 1 个 tick、取消 P99 ≤ 1ms、空转 tick CPU 占比 ≤ 1%</li>
+<li>兜底：任务集中到期时分批执行避免卡顿；进程重启后从持久化任务重建</li>
+</ol>
+<blockquote>
+<p>追问：什么时候该选堆而不是时间轮？—— 任务数量只有几百、要求毫秒精度且频繁取消时，堆足够且实现与调试都简单；时间轮的优势在上万级任务才显现。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个-lru--lfu-混合缓存"><summary><span class="qn">Q24</span><span class="qt">设计一个 LRU / LFU 混合缓存。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：既抗扫描污染，又能让新热点进来</li>
+<li>约束：内存上限固定、读写都高频、需要命中率指标</li>
+<li>方案：小 LRU 窗口区吸收新访问 + 主区 SLRU（ probation / protected 两段）；用频次草图（Count-Min Sketch）做准入，新元素需比被淘汰者更热才进主区</li>
+<li>取舍：纯 LRU 怕一次批量遍历把热点全冲掉；纯 LFU 怕历史热点僵化；混合实现复杂、需衰减机制</li>
+<li>度量：命中率较纯 LRU 提升 ≥ 10%（回放真实访问序列）、CPU 开销增幅 ≤ 15%</li>
+<li>兜底：频次草图定期衰减；结构异常时降级为纯 LRU 并远程开关</li>
+</ol>
+<blockquote>
+<p>追问：为什么"准入过滤"是关键？—— 扫描型流量产生大量只访问一次的 key，直接进缓存会把真热点挤走；先比频次再决定是否进入，能从根上解决污染。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五定时与调度"></a>五、定时与调度</h2>
+<details class="q" id="设计一个延时队列"><summary><span class="qn">Q25</span><span class="qt">设计一个延时队列。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：任务在指定时间后才可执行，支持取消</li>
+<li>约束：任务量大、允许秒级误差、需持久化</li>
+<li>方案：按到期时间建最小堆 + 持久化表；到期扫描取堆顶，执行成功删记录，失败重排；大体量用时间轮</li>
+<li>取舍：堆实现简单但 <code>O(log n)</code>；时间轮 <code>O(1)</code> 但精度与分层逻辑复杂</li>
+<li>度量：到期执行延迟 P95 ≤ 5s、重复执行次数 = 0（幂等 + 状态机）</li>
+<li>兜底：进程重启从持久化表重建；长期积压时按优先级分批消费并告警</li>
+</ol>
+<blockquote>
+<p>追问：为什么"执行成功后才删记录"？—— 先删再执行，进程崩溃会永久丢任务；先执行后删可能重复，靠幂等键兜底，两害相权取其轻。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个定时任务调度器"><summary><span class="qn">Q26</span><span class="qt">设计一个定时任务调度器。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：按 cron/周期触发任务，不重复不漏触发</li>
+<li>约束：多实例部署、进程可能重启、系统时间可能被调整</li>
+<li>方案：<code>nextFireAt</code> 绝对基准推进（避免累积漂移）+ 分布式锁保证单实例执行 + 执行记录表防重</li>
+<li>取舍：分布式锁强一致但依赖协调服务；幂等执行记录更轻但要处理"两实例同时开始"</li>
+<li>度量：漏触发率 = 0、重复触发率 = 0、触发时刻偏差 ≤ 1s</li>
+<li>兜底：停机期间错过的任务按"最多补一次"处理，不追补全部</li>
+</ol>
+<blockquote>
+<p>追问：为什么"最多补一次"？—— 追补成百上千次会瞬间压垮下游；多数周期任务只需"恢复后刷新一次状态"即可。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个去重定时器同一事件短时间内只触发一次"><summary><span class="qn">Q27</span><span class="qt">设计一个去重定时器（同一事件短时间内只触发一次）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：高频事件合并成一次处理（如搜索联想、状态刷新）</li>
+<li>约束：需区分防抖（停后触发）与节流（保底频率）、退出时不能丢</li>
+<li>方案：<code>(key -&gt; pendingTask)</code> 映射，新事件取消并重置旧任务；节流变体记录 <code>lastFireAt</code>；退出路径显式 flush</li>
+<li>取舍：防抖省请求但最后一次可能延迟；节流频率可控但响应更频繁</li>
+<li>度量：实际执行次数符合策略（构造 100 次连续事件验证）、退出丢事件率 = 0</li>
+<li>兜底：任务必须可取消，且清理映射时处理取消/失败分支，防悬挂</li>
+</ol>
+<blockquote>
+<p>追问：为什么"退出时 flush"常被遗漏？—— 清理 timer 是常规动作，但防抖的最后一次尚未触发；需要在生命周期回调里专门补一次执行或改策略。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个心跳与超时检测机制"><summary><span class="qn">Q28</span><span class="qt">设计一个心跳与超时检测机制。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：及时发现掉线连接，不误判弱网</li>
+<li>约束：大量连接、心跳有流量成本、网络抖动常见</li>
+<li>方案：客户端周期心跳 + 服务端记录 <code>lastSeen</code>；用时间轮/最小堆扫描超时连接；连续 N 次未收到才判离线</li>
+<li>取舍：间隔短发现快但流量/耗电高；间隔长省资源但故障发现慢</li>
+<li>度量：故障发现时间 P95 ≤ 30s、误判率 ≤ 0.1%（弱网模拟）、心跳流量占比 ≤ 1%</li>
+<li>兜底：服务端时间为准；后台/省电模式下放宽阈值并标注状态</li>
+</ol>
+<blockquote>
+<p>追问：为什么"连续 N 次"而不是一次超时就判离线？—— 移动网络一次丢包很常见，单次判离会造成频繁重连与状态抖动；N 次是对抖动的容错。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个批量合并上报组件"><summary><span class="qn">Q29</span><span class="qt">设计一个批量合并上报组件。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：把大量小事件合并成少量请求，省流量省电</li>
+<li>约束：不能丢事件、不能无限延迟、弱网可重试</li>
+<li>方案：内存缓冲 + 双触发（条数或时间达到阈值即 flush）+ 持久化队列；按 <code>eventId</code> 去重，失败整体重试</li>
+<li>取舍：批量大省流量但延迟高、丢包重传代价大；批量小反之</li>
+<li>度量：请求数下降 ≥ 80%、事件丢失率 = 0、端到端延迟 P95 ≤ 30s</li>
+<li>兜底：退出/进后台强制 flush；队列超限时按优先级丢弃低价值事件并上报丢弃量</li>
+</ol>
+<blockquote>
+<p>追问：为什么"丢弃也要上报丢弃量"？—— 否则指标看起来一切正常但数据已缺损；丢弃计数是判断是否需要扩容缓冲或调整批量的依据。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个限频上报埋点组件"><summary><span class="qn">Q30</span><span class="qt">设计一个限频上报（埋点）组件。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：同一事件不在短时间内重复上报，同时保证关键事件不丢</li>
+<li>约束：分层采样、同链路要完整、合规脱敏</li>
+<li>方案：<code>(eventKey, window)</code> 做去重 + 按 <code>traceId</code> 哈希的一致性采样；错误/关键事件 100% 上报</li>
+<li>取舍：按条随机采样会切断链路；按 traceId 采样保完整但样本粒度更粗</li>
+<li>度量：重复上报率 ≤ 1%、关键事件丢失率 = 0、埋点 CPU 占比 ≤ 1%</li>
+<li>兜底：采样率与窗口远程可配；异常时降级为"只上报错误"并告警</li>
+</ol>
+<blockquote>
+<p>追问：为什么"错误 100% 上报"不会拖垮带宽？—— 错误本就是低频事件；正常流量才是大头。分层采样的核心是把稀缺的采样预算留给高价值日志。</p>
+</blockquote>
+<h1 id="附录--实现稿参数账与演练手册">附录 · 实现稿、参数账与演练手册</h1>
+<blockquote>
+<p><strong>本附录定位</strong>：正文给"六段式要点"，附录给"能直接落地的结构、参数、代码与判据"。<br>
+顺序：附录 A 逐题实现稿（Q01~Q30）→ 附录 B 十大组件手写实现 → 附录 C 补充设计题 20 道 → 附录 D 参数速算与判据速查 → 附录 E 作答模板与扣分清单 → 附录 F 练习计划与术语索引。<br>
+指标写法沿用正文口径：<strong>指标 + 目标值 + 采集方式</strong>；代码为 Kotlin 风格伪代码，可等价替换为 Swift / Dart / Rust。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-a--逐题实现稿对应-q01q30"></a>附录 A · 逐题实现稿（对应 Q01~Q30）</h2>
+<div class="md"><blockquote>
+<p>每题固定四件东西：<strong>结构</strong>（数据怎么放）、<strong>接口/伪代码</strong>（怎么读写）、<strong>参数</strong>（怎么定）、<strong>判据</strong>（怎么算答对）。<br>
+复杂度一律标注平均 / 最坏两档；空间一律标注"与 n 的关系"与"单机峰值估算"。</p>
+</blockquote></div>
+<details class="q" id="a1-计数与排行q01q06"><summary><span class="qt">A.1 计数与排行（Q01~Q06）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--排行榜topk--分页">A-Q01 · 排行榜（TopK + 分页）</h4>
+<pre><code>scoreMap : HashMap&lt;UserId, Long&gt;       // 全量分数，n 条
+topHeap  : MinHeap&lt;Entry&gt;              // 容量 K=1000，堆顶 = 第 K 名
+rankArr  : Array&lt;Entry&gt;                // 周期性排序快照，供二分查名次
+Entry    = (score: Long, userId: String)  // 全序键：score 降序 + userId 升序
+</code></pre>
+<p><strong>写路径</strong></p>
+<pre><code>update(u, delta):
+    old = scoreMap[u]; new = old + delta; scoreMap[u] = new
+    if u in topHeap: 调整该节点（上浮或下沉）           // O(log K)
+    else if new &gt; topHeap.peek(): replaceRoot(new, u)   // O(log K)
+rankOf(u): 在 rankArr 上二分 (score, userId)            // O(log K)
+page(cursor, n): 从游标位置向后取 n 条，返回新游标        // O(n)
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>K</td>
+<td>1000</td>
+<td>需求只展示前 1000 名</td>
+</tr>
+<tr>
+<td>内存</td>
+<td>≈ n×48B + K×64B，n=1e6 时 ≈ 48MB</td>
+<td>满足 ≤ 100MB</td>
+</tr>
+<tr>
+<td>rankArr 重建周期</td>
+<td>1s 或每 1 万次写</td>
+<td>名次允许秒级陈旧</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：更新 <code>update→visible</code> P95 ≤ 20ms；连续翻页重复率 = 0；同分用户的相对次序在两次查询间不跳动。<br>
+<strong>取舍</strong>：堆写 <code>O(log K)</code> 但只支持 TopK；跳表任意名次 <code>O(log n)</code> 但内存与指针开销约 3 倍；数据库 <code>ORDER BY</code> 在写多读多时每次都要排序。</p>
+<blockquote>
+<p>追问：为什么同分必须补 <code>userId</code>？—— 只有 <code>(score, userId)</code> 构成全序，游标才有唯一锚点；否则同分页边界会在两次请求间漂移，出现重复或漏项。</p>
+</blockquote>
+<h4 id="a-q02--流式-topk">A-Q02 · 流式 TopK</h4>
+<pre><code>buckets[60] : CountMinSketch   // 每片 1 分钟，覆盖 1 小时
+candidates  : MinHeap&lt;Entry&gt;   // 容量 K，对通过准入的候选精确计数
+exactCount  : HashMap&lt;Key, Long&gt;  // 仅保存候选，规模 O(K)
+</code></pre>
+<p><strong>准入</strong>：<code>cms.estimate(key) ≥ 阈值</code> 才进候选堆；窗口滚动时最老片清零，并把该片的精确计数从候选里扣减。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>片长 / 片数</td>
+<td>60s / 60</td>
+<td>时间精度 1 分钟，误差 ≤ 1 片</td>
+</tr>
+<tr>
+<td>CMS</td>
+<td>宽 2^16、深 4、4B/格 ≈ 1MB/片</td>
+<td>1 万/s × 3600s 下误差可控</td>
+</tr>
+<tr>
+<td>总内存</td>
+<td>60MB（草图） + K×64B</td>
+<td>≤ 50MB 时改为 30 片 × 2min</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：与离线全量结果比 TopK 召回率 ≥ 99%；进程 RSS ≤ 50MB；窗口切换瞬间不返回空榜。<br>
+<strong>取舍</strong>：纯堆精确但要求所有候选都能进内存；前置草图省内存但会高估，因此<strong>必须对候选做精确复核</strong>，不能直接把草图估值当排序分数。</p>
+<blockquote>
+<p>追问：为什么不能用累计计数？—— 老热点会永久占位；必须按时间片分桶，过期片的贡献要减去，否则"最近 1 小时"退化成"有史以来"。</p>
+</blockquote>
+<h4 id="a-q03--去重计数uv">A-Q03 · 去重计数（UV）</h4>
+<pre><code>registers : ByteArray(m)         // HLL，m = 2^p，每寄存器 4~6 bit
+sparse    : HashSet&lt;UInt64&gt;      // 小基数阶段存精确哈希值
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>p</td>
+<td>14 → m = 16384</td>
+<td>标准误差 = 1.04/√m ≈ 0.81%</td>
+</tr>
+<tr>
+<td>单键内存</td>
+<td>16384 × 6bit ≈ 12KB</td>
+<td>满足 ≤ 16KB</td>
+</tr>
+<tr>
+<td>稀疏转稠密</td>
+<td>sparse.size &gt; 4096</td>
+<td>此时集合内存已超过 HLL</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>读写</strong>：<code>add(x) = idx = hash(x) 低 p 位; w = hash(x) 高位; registers[idx] = max(registers[idx], ρ(w))</code>；<code>count()</code> 用调和平均 + 小范围/大范围修正。<br>
+<strong>判据</strong>：每日与离线精确结果对拍，误差 ≤ 2%；单键内存采样 ≤ 16KB；跨天 key 含 <code>yyyyMMdd</code>，不互相污染。<br>
+<strong>取舍</strong>：HashSet 精确但 <code>O(n)</code>；HLL 不可枚举、不可删除、不能判成员；需要"某用户来过吗"必须换布隆或精确集合。</p>
+<blockquote>
+<p>追问：为什么小基数阶段要用稀疏集合？—— HLL 在小基数时偏差大（原始估计在 n&lt;100 明显偏低），稀疏表示既精确又更省内存，转换点按两者内存交点选。</p>
+</blockquote>
+<h4 id="a-q04--点赞--未读计数器">A-Q04 · 点赞 / 未读计数器</h4>
+<pre><code>likes  : Map&lt;(entityId, userId), LikeState&gt;   // 集合语义，覆盖写
+unread : PNCounter = (inc[], dec[])           // 按端分量的增/减
+events : Set&lt;eventId&gt;                        // 幂等窗口，7 天
+</code></pre>
+<p><strong>关键</strong>：点赞用 <code>PUT state</code>（不是 <code>+1</code>）；未读清零用 <code>dec</code> 分量而不是覆盖总数；服务端以 <code>(userId, entityId)</code> 唯一约束收敛为权威值。<br>
+<strong>参数</strong>：事件带 <code>eventId + clientTs</code>；权威值版本号单调递增；端上展示 <code>max(本地估值, 服务端版本)</code> 并在回包时用权威值覆盖。<br>
+<strong>判据</strong>：注入"重放 100 次同一事件"偏差 = 0；多端收敛 P95 ≤ 3s；弱网重试不产生第二条点赞记录。</p>
+<blockquote>
+<p>追问：为什么点赞不能用 <code>delta</code> 累加？—— 网络重试会让 +1 重复执行；把状态建模成"集合成员是否存在"，重复写同一状态天然幂等。</p>
+</blockquote>
+<h4 id="a-q05--滑动窗口统计最近-5-分钟">A-Q05 · 滑动窗口统计（最近 5 分钟）</h4>
+<pre><code>ring : LongArray(30)        // 每片 10s，覆盖 300s
+tail : Int                  // 当前片下标，按 now/10s 取模推进
+</code></pre>
+<p><strong>写</strong>：推进到新片时把途经的片清零；<code>ring[tail] += 1</code>（原子累加）。<br>
+<strong>读</strong>：<code>sum(ring)</code>，或用双窗加权 <code>prevWeight = (片长 - 边界偏移)/片长</code> 消除边界突刺。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>片长</td>
+<td>10s</td>
+<td>误差 ≤ 1 片 = 10s</td>
+</tr>
+<tr>
+<td>片数</td>
+<td>30</td>
+<td>300s / 10s</td>
+</tr>
+<tr>
+<td>精度 vs 内存</td>
+<td>片越多越准，30 片仅 240B/指标</td>
+<td>可给每个接口一份</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：与精确时间戳队列对拍误差 ≤ 1 片；单次查询 P99 ≤ 1ms；跨片推进不出现计数丢失或重复清零。</p>
+<blockquote>
+<p>追问：为什么固定窗口（每分钟清零）不行？—— 窗口边界两侧各取一半会算出两倍峰值，判限流时会误拦；环形分片把边界误差限到一个片内。</p>
+</blockquote>
+<h4 id="a-q06--分位数统计p95p99">A-Q06 · 分位数统计（P95/P99）</h4>
+<pre><code>hist : LongArray(B)     // 桶计数，桶边界按 1% 相对精度指数划分
+total: Long
+</code></pre>
+<p><strong>写</strong>：<code>bucket = floor(log(value)/log(1+ε))</code>，<code>hist[bucket]++</code>；<strong>读</strong>：累加计数直到 <code>total × q</code>，在命中桶内线性插值。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>相对精度 ε</td>
+<td>1%（HDR significantDigits=2）</td>
+<td>P99 误差 ≤ 5% 留足余量</td>
+</tr>
+<tr>
+<td>桶数 B</td>
+<td>1~100000ms 时约 1000 桶</td>
+<td>内存 ≈ 8KB/指标</td>
+</tr>
+<tr>
+<td>上限</td>
+<td>钳到 maxValue 并单独计 overflow</td>
+<td>防异常值撑爆桶数组</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：离线回放对拍 P99 相对误差 ≤ 5%；内存 ≤ 1MB/指标；多指标按 <code>接口×端型×版本</code> 分键。<br>
+<strong>取舍</strong>：精确排序需保存全部样本，内存随 QPS 线性增长；t-digest 在尾部更准但实现复杂，端上先用直方图。</p>
+<blockquote>
+<p>追问：为什么平均值不能替代 P99？—— 平均值会被大量快请求稀释，长尾劣化时几乎不动；分位数才能反映"最慢的那部分用户"。</p>
+</blockquote></div></details>
+<details class="q" id="a2-去重与判等q07q12"><summary><span class="qt">A.2 去重与判等（Q07~Q12）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q07--海量数据去重">A-Q07 · 海量数据去重</h4>
+<pre><code>shardId = stableHash(record) % S        // 稳定哈希，同一条永远落同一片
+disk/shard_&lt;i&gt;.txt                       // 顺序写，不占内存
+for each shard: HashSet&lt;record&gt;         // 逐片载入，精确去重
+merge → 唯一集合
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S</td>
+<td>峰值内存 / 单片可容纳条数，例 1e7 条 / 2GB → S=64</td>
+<td>单片内存 ≤ 上限 70%</td>
+</tr>
+<tr>
+<td>哈希</td>
+<td>64 位 Murmur / xxHash，不能用语言默认 hashCode</td>
+<td>默认哈希跨进程不稳定</td>
+</tr>
+<tr>
+<td>二次校验</td>
+<td>各片输出条数之和 = 全局唯一数</td>
+<td>防分片函数偏差</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：去重精确率 100%（与小数据单机结果对拍）；峰值内存 ≤ 上限 70%；单进程可重入（中断后按片续跑）。</p>
+<blockquote>
+<p>追问：数据倾斜导致某片过大怎么办？—— 先按前缀统计分布，对热点片做二次分裂；分裂时保持 <code>stableHash</code> 一致，避免同一条落两片。</p>
+</blockquote>
+<h4 id="a-q08--布隆过滤器前置层">A-Q08 · 布隆过滤器前置层</h4>
+<pre><code>m = -n·ln p / (ln2)^2 ;  k = (m/n)·ln2 ;  bits : BitSet(m)
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>n=1e7、p=1% 时</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>m</td>
+<td>≈ 9.59e7 bit ≈ 11.4MB</td>
+<td>满足 ≤ 20MB</td>
+</tr>
+<tr>
+<td>k</td>
+<td>≈ 7</td>
+<td>取整后用实测误判率微调</td>
+</tr>
+<tr>
+<td>哈希</td>
+<td>双哈希模拟 <code>h_<wbr>i = h1 + i·h2</code></td>
+<td>避免构造 k 个独立哈希</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>读</strong>：全 k 位为 1 → "可能存在" → 回查精确层；任一位 0 → "一定不存在" → 直接返回。<br>
+<strong>判据</strong>：构造 10 万负样本，实测误判率 ≤ 1%；精确层回查率 = 误判率 + 真实命中率；预热完成后才承接流量。</p>
+<blockquote>
+<p>追问：为什么标准 BF 不能删除？—— 多个 key 可能共享同一位，清零会误删别的 key；要删除需 Counting BF（计数器溢出风险）或按时间分代的旋转布隆。</p>
+</blockquote>
+<h4 id="a-q09--幂等键系统">A-Q09 · 幂等键系统</h4>
+<pre><code>states: (userId, idemKey) -&gt; PROCESSING | SUCCEEDED(result) | FAILED(code)
+</code></pre>
+<p><strong>流程</strong>：客户端生成 UUID 并本地持久化 → 服务端 <code>INSERT ... ON CONFLICT DO NOTHING</code> 抢占位 → 抢到者执行业务并写结果 → 抢不到者读状态：<code>SUCCEEDED</code> 直接返回原结果，<code>PROCESSING</code> 轮询/返回 202，<code>FAILED</code> 允许用新 key 重试。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>key 生成</td>
+<td>UUIDv4 / <code>hash(user<wbr>Id+op+payload<wbr>Nonce)</code></td>
+<td>离线可生成，不依赖中心</td>
+</tr>
+<tr>
+<td>状态 TTL</td>
+<td>24h~7d</td>
+<td>覆盖最长重试周期</td>
+</tr>
+<tr>
+<td>结果缓存</td>
+<td>只存可序列化的返回体</td>
+<td>重放返回一致</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：注入"超时但已成功"故障，重复副作用次数 = 0；重复请求返回一致率 100%；<code>PROCESSING</code> 不会永久卡死（有超时回收）。</p>
+<blockquote>
+<p>追问：为什么 <code>FAILED</code> 不能复用同一个 key 重放？—— 失败可能已产生部分副作用，必须换新 key 并让业务侧先做补偿，否则错误会被永久固化。</p>
+</blockquote>
+<h4 id="a-q10--url--资源去重键">A-Q10 · URL / 资源去重键</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>规则</th>
+<th>易错点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>scheme / host 小写、去默认端口</td>
+<td><code>HTTPS:<wbr>/<wbr>/</code> 与 <code>https:<wbr>/<wbr>/</code> 归一</td>
+</tr>
+<tr>
+<td>2</td>
+<td>去 fragment（<code>#.<wbr>.<wbr>.</code>）</td>
+<td>fragment 不影响资源内容</td>
+</tr>
+<tr>
+<td>3</td>
+<td>移除跟踪参数白名单（<code>utm_<wbr>*</code>、<code>from</code>、<code>spm</code>）</td>
+<td><strong>不能删签名参数</strong>（<code>sign</code>/<code>token</code>/<code>expires</code>）</td>
+</tr>
+<tr>
+<td>4</td>
+<td>参数按 key 排序、同名值按字典序</td>
+<td><code>?a=1&amp;b=2</code> 与 <code>?b=2&amp;a=1</code> 同键</td>
+</tr>
+<tr>
+<td>5</td>
+<td>百分号编码统一、路径 <code>.<wbr>/</code> 与 <code>/<wbr>/</code> 归一</td>
+<td>大小写编码 <code>%2f</code> vs <code>%2<wbr>F</code></td>
+</tr>
+<tr>
+<td>6</td>
+<td>对规范化串做稳定哈希作为 key</td>
+<td>不用原始串做 key</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：重复下载率下降 ≥ 90%（埋 <code>normalizedKey</code> 命中分布）；人工抽检误合并率 = 0；带签名的 URL 不被误合并导致 403。</p>
+<blockquote>
+<p>追问：为什么"误合并率 = 0"比"重复下载率"更重要？—— 少下载只是多花流量，误合并会拿 A 资源的缓存去渲染 B，属于正确性事故；宁可漏合并不可错合并。</p>
+</blockquote>
+<h4 id="a-q11--相似图片去重">A-Q11 · 相似图片去重</h4>
+<pre><code>dHash: 缩放到 9×8 灰度 → 相邻像素比较 → 64bit
+pHash: 32×32 灰度 → DCT → 取低频 8×8 → 均值二值化 → 64bit
+候选: LSH 把 64bit 切成 4 段 × 16bit，同段入同一桶
+确认: 汉明距离 ≤ 5 判为重复（与感知哈希类型一起标定）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>阈值</td>
+<td>dHash ≤ 5 / pHash ≤ 10</td>
+<td>标注集上先测 ROC 再定</td>
+</tr>
+<tr>
+<td>LSH 段数</td>
+<td>4 段（召回优先）→ 2 段复核</td>
+<td>段越长召回越低、精度越高</td>
+</tr>
+<tr>
+<td>端上耗时</td>
+<td>万张 ≤ 5s</td>
+<td>缩略图缓存 + 并发度 = CPU 核数</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：标注集召回率 ≥ 95%、误判率 ≤ 2%；原图不上传（合规）；滤镜/裁剪/压缩三类变体分别统计，不能只报总体。</p>
+<blockquote>
+<p>追问：为什么文件哈希（MD5）不行？—— 任意一个字节变化（重新压缩、改 EXIF）哈希就完全不同；感知哈希比较的是"视觉内容"的低频信息。</p>
+</blockquote>
+<h4 id="a-q12--消息去重与乱序">A-Q12 · 消息去重与乱序</h4>
+<pre><code>seen    : LRU&lt;messageId, Unit&gt;     // 去重窗口，按时间分代
+pending : TreeMap&lt;seq, Message&gt;    // 缺口缓冲，按序应用
+lastSeq : Long                     // 已连续应用到的最大 seq
+</code></pre>
+<p><strong>流程</strong>：收到消息先查 <code>seen</code>；乱序且 <code>seq &gt; lastSeq+1</code> 进 <code>pending</code>，启动补拉 <code>from=lastSeq+1</code>；补拉回填后连续推进 <code>lastSeq</code> 并依次投递。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>去重窗口</td>
+<td>7 天 / 10 万条</td>
+<td>覆盖离线多日的重放</td>
+</tr>
+<tr>
+<td>pending 上限</td>
+<td>1000 条</td>
+<td>超限触发全量快照对账</td>
+</tr>
+<tr>
+<td>补拉退避</td>
+<td>1s/2s/4s 上限 30s</td>
+<td>防弱网下补拉风暴</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：重复展示率 = 0、乱序率 = 0、缺口补齐 P95 ≤ 2s；<code>lastSeq</code> 持久化，进程重启不回退。</p>
+<blockquote>
+<p>追问：seq 不连续但没有缺口怎么办？—— seq 可能因为服务端过滤/撤回而合法跳号；应以"服务端返回的 <code>expectedNext</code>"或显式缺口标记为准，不能简单要求 +1 连续。</p>
+</blockquote></div></details>
+<details class="q" id="a3-限流与熔断q13q18"><summary><span class="qt">A.3 限流与熔断（Q13~Q18）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q13--限流器令牌桶">A-Q13 · 限流器（令牌桶）</h4>
+<pre><code>tokens, lastMs, r(令牌/秒), b(桶容量)
+allow(n):
+    now = clock.nowMs()                      // 单调递增时钟
+    tokens = min(b, tokens + (now - lastMs) * r / 1000)
+    lastMs = now
+    if tokens &gt;= n: tokens -= n; return ALLOW
+    return DENY(retryAfterMs = (n - tokens) * 1000 / r)
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>单机</th>
+<th>分布式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>状态</td>
+<td>原子变量 / 分段锁</td>
+<td>Redis <code>hash(key)</code></td>
+</tr>
+<tr>
+<td>原子性</td>
+<td>CAS 循环</td>
+<td><strong>Lua 脚本一次往返</strong>（读+算+写不可拆）</td>
+</tr>
+<tr>
+<td>时钟</td>
+<td><code>System.<wbr>nano<wbr>Time()</code></td>
+<td>服务端 Redis TIME，不信任端上时间</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：压测 2 倍配额时超限拦截率 100%；正常流量误拦率 ≤ 0.1%；埋 <code>allowed / denied / reason / key</code> 四维，能回答"谁被拦、为什么"。</p>
+<blockquote>
+<p>追问：为什么不能用端上时间算令牌？—— 端时钟可被用户调整、多端也不同步；分布式限流必须让 Redis 服务端提供时间基准。</p>
+</blockquote>
+<h4 id="a-q14--熔断器">A-Q14 · 熔断器</h4>
+<pre><code>CLOSED → (窗口内失败率 ≥ 阈值 且 样本数 ≥ minSamples) → OPEN
+OPEN   → 冷却 cooldown 到期 → HALF_OPEN
+HALF_OPEN → 放行 probeCount 个探针：全成功 → CLOSED，任一失败 → OPEN
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>统计窗口</td>
+<td>10s 滑动窗</td>
+<td>与 Q05 环形数组共用实现</td>
+</tr>
+<tr>
+<td>失败率阈值 / 最小样本</td>
+<td>50% / 20 次</td>
+<td>防止 3 次请求 1 次失败就误熔</td>
+</tr>
+<tr>
+<td>cooldown / probeCount</td>
+<td>30s / 5</td>
+<td>试探流量 ≤ 正常流量的 1%</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：熔断期间下游调用量下降 ≥ 95%；误熔断率 ≤ 1%；恢复耗时 P95 可观测；<code>OPEN</code> 时返回<strong>本地降级结果</strong>而不是抛异常给 UI。</p>
+<blockquote>
+<p>追问：为什么需要"最小样本数"？—— 低流量窗口里 1/2 次失败 statistic 上就是 50%，不设下限会反复误熔，制造比故障本身更大的不可用。</p>
+</blockquote>
+<h4 id="a-q15--令牌桶-r-与-b-的定参">A-Q15 · 令牌桶 r 与 b 的定参</h4>
+<pre><code>r = 下游长期可承载 QPS × 安全系数(0.8) / 实例数
+b = 一次合法用户操作产生的最大请求数 × 1.2
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>r</th>
+<th>b</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>详情页（一次点击 8 个接口）</td>
+<td>10/s</td>
+<td>20</td>
+<td>允许一次连发，不允许连续猛点</td>
+</tr>
+<tr>
+<td>上传（单次 1 个大请求）</td>
+<td>2/s</td>
+<td>3</td>
+<td>突发容量小，防带宽打满</td>
+</tr>
+<tr>
+<td>埋点上报</td>
+<td>50/s</td>
+<td>200</td>
+<td>允许批量补偿，but 长期平均受 r 限制</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>校验</strong>：用真实操作序列回放，统计"正常用户误拦率"与"下游峰值 QPS"；两者同时达标才算定参完成。<br>
+<strong>判据</strong>：误拦率 ≤ 0.1%、下游峰值 ≤ 容量 80%；参数远程可配并带版本，改参不需要发版。</p>
+<blockquote>
+<p>追问：b 设得很大为什么仍不安全？—— b 只决定瞬时突发，长期平均由 r 约束；但 b 过大时一次突发就可能打满下游连接池，所以 b 必须按下游的连接/队列容量再钳一次。</p>
+</blockquote>
+<h4 id="a-q16--滑动窗口计数器">A-Q16 · 滑动窗口计数器</h4>
+<pre><code>ring: AtomicLongArray(60)   // 1s/片，覆盖 60s
+allow(): 清理过期片 → sum = Σring → sum + 1 ≤ limit ? 写入 : 拒绝
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>变体</th>
+<th>精度</th>
+<th>成本</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>环形分片</td>
+<td>±1 片</td>
+<td>O(片数) 读，内存极小</td>
+<td>端上、单机网关</td>
+</tr>
+<tr>
+<td>Redis ZSET</td>
+<td>精确</td>
+<td>O(log n) + 每次写清理</td>
+<td>需要精确审计的场景</td>
+</tr>
+<tr>
+<td>令牌桶</td>
+<td>允许突发</td>
+<td>O(1)</td>
+<td>关注整形而非精确计数</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：窗口内超限放行次数 = 0（用精确 ZSET 对拍）；判定 P99 ≤ 1ms；并发 1000 线程下计数不丢（原子累加）。</p>
+<blockquote>
+<p>追问：ZSET 方案为什么要"先删过期成员再计数"？—— 否则历史成员永远累积，内存与 <code>ZCARD</code> 耗时无限增长；<code>ZREMRANGEBYSCORE + ZADD + ZCARD</code> 也必须放进同一个 Lua 里。</p>
+</blockquote>
+<h4 id="a-q17--并发闸门">A-Q17 · 并发闸门</h4>
+<pre><code>permits = 按设备档位（低 2 / 中 4 / 高 6）
+ready   : PriorityQueue&lt;Task&gt;(priority, enqueueSeq)   // 同优先级 FIFO 防饥饿
+active  : Set&lt;Task&gt;
+</code></pre>
+<p><strong>流程</strong>：<code>submit</code> 入队 → <code>drain</code> 在 <code>active.size &lt; permits</code> 时取队首执行 → 完成/取消/超时都走 <code>release()</code> 并 <code>drain()</code>（放在 <code>finally</code> 里）。<br>
+<strong>参数</strong>：单任务超时 = 30s（超时强制作废许可）；队列上限 = 200，超限按优先级丢弃并上报丢弃数。<br>
+<strong>判据</strong>：并发峰值 ≤ 配置值；等待 P95 ≤ 500ms；OOM 次数 = 0；取消后许可一定归还（用泄漏检测计数断言）。</p>
+<blockquote>
+<p>追问：为什么 <code>release</code> 必须放 <code>finally</code>？—— 一旦异常路径漏掉释放，闸门可用许可会单调递减到 0，表现为"系统逐渐卡死"，且很难从日志定位。</p>
+</blockquote>
+<h4 id="a-q18--重试与退避">A-Q18 · 重试与退避</h4>
+<pre><code>delay(k) = min(cap, base * 2^k) * random(0.5, 1.0)   // full/equal jitter
+k = 0..maxAttempts-1；服务端 Retry-After 优先于本地计算
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>错误分类</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>4xx（参数/鉴权）</td>
+<td>不重试，直接失败</td>
+</tr>
+<tr>
+<td>408 / 429 / 5xx / 网络超时</td>
+<td>可重试，按上式退避</td>
+</tr>
+<tr>
+<td>写入类超时</td>
+<td>必须带幂等键（见 A-Q09）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：临时故障恢复率 ≥ 99%；重试放大倍数 ≤ 1.5×（埋 <code>attempt</code> 分布）；多端同时失败时不会出现同步的"重试尖峰"（抖动生效）。</p>
+<blockquote>
+<p>追问：为什么必须加抖动？—— 无抖动时所有端在同一时刻退避、同一时刻重试，形成自激振荡；<code>random(0.5,1)</code> 把重试铺开，服务端看到的瞬时 QPS 显著下降。</p>
+</blockquote></div></details>
+<details class="q" id="a4-编码与映射q19q24"><summary><span class="qt">A.4 编码与映射（Q19~Q24）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q19--短链生成与解析">A-Q19 · 短链生成与解析</h4>
+<pre><code>id = 发号器.next()               // 单调递增 64 位
+code = base62(id XOR mask)       // 6~8 位；mask 打散，避免被遍历
+KV: code -&gt; (longUrl, createdAt, expireAt)，缓存前置
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>码长</td>
+<td>6 位 ≈ 568 亿种</td>
+<td>足够且不浪费</td>
+</tr>
+<tr>
+<td>防遍历</td>
+<td>发号 + 可逆混淆（Feistel / XOR mask）</td>
+<td>纯自增 Base62 会被顺序爬</td>
+</tr>
+<tr>
+<td>唯一性</td>
+<td>数据库唯一索引 + 冲突重试</td>
+<td>不能只靠"哈希不冲突"</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：解析 P99 ≤ 10ms（缓存命中 ≥ 95%）；碰撞率 = 0；过期链返回 410 而不是静默跳到首页。</p>
+<blockquote>
+<p>追问：为什么哈希方案需要冲突检测？—— 截断哈希必然存在生日碰撞，量一大就出现；发号器把"唯一性"变成单调性保证，成本更低。</p>
+</blockquote>
+<h4 id="a-q20--id-生成器">A-Q20 · ID 生成器</h4>
+<pre><code>Snowflake: 1bit 符号 | 41bit 毫秒时间戳 | 10bit machineId | 12bit 序列
+单节点每毫秒 4096 个；有序、紧凑、可离线生成
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>风险</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时钟回拨 &lt; 100ms</td>
+<td>等待追平，期间不发放</td>
+</tr>
+<tr>
+<td>时钟回拨 &gt; 100ms</td>
+<td>拒绝服务并告警（不可静默继续）</td>
+</tr>
+<tr>
+<td>machineId 冲突</td>
+<td>由注册中心分配，进程启动校验租约</td>
+</tr>
+<tr>
+<td>客户端离线</td>
+<td>UUIDv4 + 服务端映射表（不暴露有序性）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：并发压测 100 万条唯一率 100%；回拨注入时错误率 = 0（不产生重复 ID）；ID 长度 ≤ 64bit 便于跨语言传递。</p>
+<blockquote>
+<p>追问：为什么客户端不能直接用 Snowflake？—— <code>machineId</code> 无法在不可信的端上唯一分配，且端时钟可被修改；端上应该用随机 ID，有序性由服务端映射补齐。</p>
+</blockquote>
+<h4 id="a-q21--一致性哈希分片">A-Q21 · 一致性哈希分片</h4>
+<pre><code>ring: TreeMap&lt;UInt64, Node&gt;       // 虚拟节点 hash(nodeId#v)
+lookup(key): ring.ceilingEntry(hash(key)) ?: ring.firstEntry()
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>虚拟节点数</td>
+<td>128~256 / 物理节点</td>
+<td>分布标准差 ≤ 均值 10%</td>
+</tr>
+<tr>
+<td>权重</td>
+<td>按容量比例分配虚拟节点数</td>
+<td>高配节点分更多槽</td>
+</tr>
+<tr>
+<td>哈希</td>
+<td>64 位 Murmur，跨端一致</td>
+<td>避免各语言 hashCode 不同</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：N→N+1 扩容迁移比例 ≈ 1/(N+1)（误差 ≤ 5%）；key 分布标准差 ≤ 均值 10%；新增节点只影响相邻区间。</p>
+<blockquote>
+<p>追问：为什么要虚拟节点？—— 物理节点少时环上区间长度差异极大，少量节点就能造成热点；虚拟节点把每个物理节点打散到环上多处，使区间长度趋于均匀。</p>
+</blockquote>
+<h4 id="a-q22--附近的人geohash">A-Q22 · 附近的人（GeoHash）</h4>
+<pre><code>code = 交错编码(lat, lon) 每步二分 → base32 字符串；精度 ≈ 5 位 5km / 7 位 150m
+query(center, r): 取中心格 + 8 邻格 → 候选集 → haversine 精确过滤 → 按距离排序分页
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>编码长度</td>
+<td>6~7 位（格边 ~1km / 150m）</td>
+<td>与查询半径同量级</td>
+</tr>
+<tr>
+<td>邻格数</td>
+<td>9（3×3）</td>
+<td>覆盖半径 ≤ 格边长时完备</td>
+</tr>
+<tr>
+<td>边界</td>
+<td>格边两侧用户可能落邻格</td>
+<td><strong>必须查 8 邻格</strong>，否则漏召回</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：与暴力全量比对召回率 ≥ 99%；查询 P95 ≤ 50ms；分页用 <code>(distance, userId)</code> 全序游标，翻页不重复。</p>
+<blockquote>
+<p>追问：GeoHash 前缀相同为什么不代表距离近？—— 编码是空间填充曲线，格边界两侧的点前缀可能完全不同；这就是必须扩邻格、且最后用球面距离复核的原因。</p>
+</blockquote>
+<h4 id="a-q23--时间轮定时器">A-Q23 · 时间轮定时器</h4>
+<pre><code>slots: Array&lt;LinkedList&lt;Task&gt;&gt;(512)   // tick = 100ms → 一圈 51.2s
+index: Int                           // 每 tick 前进一步
+taskIndex: HashMap&lt;taskId, (slot, node)&gt;  // O(1) 取消
+Task = (remainingRounds, callback)
+</code></pre>
+<p><strong>流程</strong>：<code>expire</code> 计算 <code>rounds = Δt / (slots×tick)</code>、<code>slot = (index + Δt/tick) % slots</code>；每 tick 遍历当前槽，<code>rounds&gt;0</code> 则减 1，否则触发并移除。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>tick</td>
+<td>100ms</td>
+<td>误差 ≤ 1 tick</td>
+</tr>
+<tr>
+<td>长跨度</td>
+<td><code>remaining<wbr>Rounds</code> 或分层轮（时/分/秒）</td>
+<td>避免 rounds 过大反复空转</td>
+</tr>
+<tr>
+<td>取消</td>
+<td>映射表 + 双链表节点引用</td>
+<td>不做全槽扫描</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：触发时刻误差 ≤ 1 tick；取消 P99 ≤ 1ms；空转 tick CPU 占比 ≤ 1%；进程重启后任务可从持久化表恢复。</p>
+<blockquote>
+<p>追问：为什么不用 <code>Timer</code> / 每任务一个线程？—— 万级任务会产生万级线程/定时器对象，调度与唤醒成本 O(n)；时间轮把插入、删除、触发都摊到 O(1)。</p>
+</blockquote>
+<h4 id="a-q24--lru--lfu-混合缓存w-tinylfu-骨架">A-Q24 · LRU / LFU 混合缓存（W-TinyLFU 骨架）</h4>
+<pre><code>window   : LRU(容量 1%)          // 吸收突发新访问
+probation: SLRU(容量 20%)        // 主区候选
+protected: SLRU(容量 80%)        // 二次命中才晋升
+sketch   : CountMinSketch        // 频次准入，按访问量周期衰减（半衰）
+</code></pre>
+<p><strong>准入</strong>：新元素与淘汰候选比 <code>sketch.frequency</code>，更热才替换；命中 <code>probation</code> 晋升 <code>protected</code>。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>window 比例</td>
+<td>1%~10%（扫描型负载调大）</td>
+<td>抗"一次性扫描污染"</td>
+</tr>
+<tr>
+<td>sketch 衰减</td>
+<td>每 10×访问量做一次 halve</td>
+<td>老热点不永久占位</td>
+</tr>
+<tr>
+<td>计量口径</td>
+<td>按<strong>字节</strong>而非条数</td>
+<td>大图不能挤掉 100 张小图</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：真实访问序列回放命中率较纯 LRU 提升 ≥ 10%；CPU 开销增幅 ≤ 15%；内存峰值 ≤ 预算。</p>
+<blockquote>
+<p>追问：纯 LFU 为什么不行？—— 历史热点会永久占据缓存，新热点进不来；频次草图必须带衰减，且要有 window 区给新元素"第一次机会"。</p>
+</blockquote></div></details>
+<details class="q" id="a5-定时与调度q25q30"><summary><span class="qt">A.5 定时与调度（Q25~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q25--延时队列">A-Q25 · 延时队列</h4>
+<pre><code>heap: MinHeap&lt;(fireAt, taskId)&gt;       // 到期时间最小堆
+store: Table(taskId, payload, state)  // WAIT → RUNNING → DONE / FAILED
+</code></pre>
+<p><strong>流程</strong>：<code>add</code> 堆 + 表同事务写；工作线程取堆顶 <code>fireAt ≤ now</code> 的任务，用 <code>CAS(WAIT→RUNNING)</code> 抢占；执行成功标 <code>DONE</code>，失败按退避重排；启动期从表重建堆。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>扫描精度</td>
+<td>1s（允许秒级误差）</td>
+<td>与需求一致，不必追求毫秒</td>
+</tr>
+<tr>
+<td>持久化</td>
+<td>表为真相，堆为索引</td>
+<td>进程崩溃可恢复</td>
+</tr>
+<tr>
+<td>幂等</td>
+<td><code>task<wbr>Id</code> 唯一约束 + 执行侧幂等</td>
+<td>重复执行次数 = 0</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：到期执行延迟 P95 ≤ 5s；重复执行 = 0；堆与表不一致时以表为准可对账修复。</p>
+<blockquote>
+<p>追问：为什么堆不能当真相？—— 堆只在内存里，重启即丢；持久化表配合状态机才能覆盖"取出后进程崩了"这个最常丢任务的窗口。</p>
+</blockquote>
+<h4 id="a-q26--定时任务调度器">A-Q26 · 定时任务调度器</h4>
+<pre><code>nextFireAt = cron.next(上次计划时间 + 1s)    // 绝对基准，不累加执行耗时
+执行记录表: (jobId, fireAt) UNIQUE           // 多实例防重
+分布式锁: lock(jobId, ttl &gt; 最大执行时长)
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>风险</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>累积漂移</td>
+<td>用计划时间推进，不用 <code>now + interval</code></td>
+</tr>
+<tr>
+<td>多实例重复</td>
+<td>唯一执行记录 + 短锁双保险</td>
+</tr>
+<tr>
+<td>系统时间调整</td>
+<td>用单调时钟测间隔，用墙钟算 cron，检测跳变并重新对齐</td>
+</tr>
+<tr>
+<td>漏触发</td>
+<td>启动时补扫 <code>fire<wbr>At &lt; now</code> 的记录并按策略追赶</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：漏触发率 = 0、重复触发率 = 0、触发偏差 ≤ 1s；补扫策略要区分"补一次"与"补每一个错过的周期"。</p>
+<blockquote>
+<p>追问：为什么"执行记录唯一键"比"分布式锁"更关键？—— 锁会过期、会误释放；唯一记录是最终事实，即使两个实例同时进入执行，也只有一个能提交成功。</p>
+</blockquote>
+<h4 id="a-q27--去重定时器防抖--节流">A-Q27 · 去重定时器（防抖 / 节流）</h4>
+<pre><code>debounce(key, delay):  cancel(pending[key]); pending[key] = schedule(delay, fire)
+throttle(key, interval): if now - lastFireAt[key] ≥ interval: fire(); 
+                         else schedule(lastFireAt + interval - now, fire)
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>语义</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>防抖（尾部）</td>
+<td>停止输入后触发一次</td>
+<td>搜索联想、输入校验</td>
+</tr>
+<tr>
+<td>防抖（首部）</td>
+<td>立即触发，之后静默</td>
+<td>按钮防连点</td>
+</tr>
+<tr>
+<td>节流</td>
+<td>保底周期触发</td>
+<td>滚动埋点、进度刷新</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：构造 100 次连续事件，实际执行次数符合策略（防抖 1 次、节流 ≈ 时长/interval）；页面退出/进后台显式 <code>flush()</code>，丢事件率 = 0；key 维度不能混用（不同输入框互不取消）。</p>
+<blockquote>
+<p>追问：为什么退出必须 flush？—— 防抖把执行推迟到"未来"，用户恰好在延迟窗口内退出，事件就永久丢了；关键事件要么立即发，要么在生命周期钩子里补发。</p>
+</blockquote>
+<h4 id="a-q28--心跳与超时检测">A-Q28 · 心跳与超时检测</h4>
+<pre><code>client: 每 hbInterval 发一次心跳（带 seq 与本地状态摘要）
+server: lastSeen[conn] = now；时间轮扫描 lastSeen + timeout &lt; now 的连接
+判定: 连续 N 次未收到才标离线（避免单次抖动误判）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>hbInterval</td>
+<td>15s</td>
+<td>流量 ≤ 1%，发现时间可控</td>
+</tr>
+<tr>
+<td>timeout</td>
+<td>3 × hbInterval = 45s</td>
+<td>容忍 2 次丢包</td>
+</tr>
+<tr>
+<td>N</td>
+<td>3</td>
+<td>弱网误判率 ≤ 0.1%</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：故障发现 P95 ≤ 30s（与 timeout 有冲突时要说明取舍）；弱网模拟误判率 ≤ 0.1%；心跳流量占比 ≤ 1%；服务端扫描用时间轮而非全表轮询。</p>
+<blockquote>
+<p>追问：心跳间隔与发现时间怎么权衡？—— 发现时间 ≈ timeout，缩小间隔会线性增加流量；工程上用"自适应心跳"（弱网时加密、稳定时放宽）+ 业务事件捎带活性来同时改善两端。</p>
+</blockquote>
+<h4 id="a-q29--批量合并上报">A-Q29 · 批量合并上报</h4>
+<pre><code>buffer: MutableList&lt;Event&gt;（同时持久化到队列）
+flush 条件: size ≥ maxCount(50) || now - firstEnqueueAt ≥ maxDelay(10s) || 高优先级事件到达
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>maxCount</td>
+<td>50 条</td>
+<td>单请求体 ≤ 32KB</td>
+</tr>
+<tr>
+<td>maxDelay</td>
+<td>10s</td>
+<td>端到端 P95 ≤ 30s</td>
+</tr>
+<tr>
+<td>失败</td>
+<td>整批重试（带批次号，服务端按 <code>event<wbr>Id</code> 去重）</td>
+<td>不丢不重</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：请求数下降 ≥ 80%；事件丢失率 = 0；退出/进后台强制 flush；队列超限按优先级丢弃并<strong>上报丢弃量</strong>。</p>
+<blockquote>
+<p>追问：为什么整批重试必须靠服务端去重？—— 客户端无法区分"请求没发出去"和"发出去了但响应丢了"，只有服务端按 <code>eventId</code> 幂等，重试才是安全的。</p>
+</blockquote>
+<h4 id="a-q30--限频上报埋点">A-Q30 · 限频上报（埋点）</h4>
+<pre><code>key = (eventKey, window)                     // 时间窗去重
+if event.level in {ERROR, CRITICAL}: 100% 上报
+else if hash(traceId) % 10000 &lt; sampleRate × 10000: 上报
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层级</th>
+<th>采样率</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>错误 / 崩溃 / 支付</td>
+<td>100%</td>
+<td>低频且必须全量</td>
+</tr>
+<tr>
+<td>慢请求 / 关键链路</td>
+<td>20%</td>
+<td>需保留长尾诊断能力</td>
+</tr>
+<tr>
+<td>常规曝光 / 点击</td>
+<td>1%</td>
+<td>高频，统计意义足够</td>
+</tr>
+<tr>
+<td>Debug 日志</td>
+<td>0（正式包）</td>
+<td>只在内测包开启</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：重复上报率 ≤ 1%；关键事件丢失率 = 0；埋点 CPU 占比 ≤ 1%；按 <code>traceId</code> 一致性采样保证同一链路要么全采要么全不采。</p>
+<blockquote>
+<p>追问：为什么按 traceId 而不是按条随机采样？—— 按条采样会把一条链路切成碎片，排障时看不到完整因果；头部采样（入口决策）+ 尾部采样（发现异常后补采）组合可兼顾两者。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-b--十大组件手写实现与复杂度账"></a>附录 B · 十大组件手写实现与复杂度账</h2>
+<div class="md"><blockquote>
+<p>本节给出"能在白板上写出来"的最小实现骨架。每段都附 <strong>复杂度 / 空间 / 边界用例 / 常见踩坑</strong> 四项，<br>
+面试时先写骨架再补边界，比一上来写完整实现更容易拿分。</p>
+</blockquote></div>
+<details class="q" id="b1-小根堆维护-topk"><summary><span class="qt">B.1 小根堆维护 TopK</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class TopK&lt;K&gt;(val k: Int, val cmp: Comparator&lt;Entry&lt;K&gt;&gt;) {
+    private val heap = ArrayList&lt;Entry&lt;K&gt;&gt;(k)
+    private val pos = HashMap&lt;K, Int&gt;()                 // key -&gt; 堆内下标
+    fun offer(e: Entry&lt;K&gt;) {
+        val i = pos[e.key]
+        if (i != null) { heap[i] = e; sift(i) }          // 已在堆内：更新后上浮/下沉
+        else if (heap.size &lt; k) { pos[e.key] = heap.size; heap.add(e); siftUp(heap.size - 1) }
+        else if (cmp.compare(e, heap[0]) &gt; 0) {          // 比第 K 名更热
+            pos.remove(heap[0].key); heap[0] = e; pos[e.key] = 0; siftDown(0)
+        }
+    }
+    fun snapshot(): List&lt;Entry&lt;K&gt;&gt; = heap.sortedWith(cmp.reversed())
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间</td>
+<td>插入 <code>O(log K)</code>、快照 <code>O(K log K)</code>、查名次（排序数组）<code>O(log K)</code></td>
+</tr>
+<tr>
+<td>空间</td>
+<td><code>O(K)</code> 堆 + <code>O(n)</code> 全量分数表（n 为用户数）</td>
+</tr>
+<tr>
+<td>边界</td>
+<td>同分、<code>k=0</code>、分数减小后跌出 TopK、重复 offer 同一 key</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td><code>pos</code> 与堆交换时必须同步更新；否则后续更新会改错节点</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b2-hyperloglog-骨架"><summary><span class="qt">B.2 HyperLogLog 骨架</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class HLL(private val p: Int = 14) {
+    private val m = 1 shl p
+    private val reg = ByteArray(m)
+    fun add(hash: Long) {
+        val idx = (hash and (m - 1).toLong()).toInt()
+        val w = hash ushr p
+        val rho = (Long.numberOfLeadingZeros(w) - p + 1).coerceAtLeast(1)
+        if (rho &gt; reg[idx]) reg[idx] = rho.toByte()
+    }
+    fun estimate(): Double {
+        val sum = reg.sumOf { 1.0 / (1L shl it.toInt()) }
+        var e = alpha(m) * m * m / sum
+        if (e &lt;= 2.5 * m) {                              // 小范围线性计数修正
+            val zeros = reg.count { it.toInt() == 0 }
+            if (zeros &gt; 0) e = m * kotlin.math.ln(m.toDouble() / zeros)
+        }
+        return e
+    }
+    private fun alpha(m: Int) = 0.7213 / (1 + 1.079 / m)
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间</td>
+<td><code>add</code> O(1)、<code>estimate</code> O(m)（可缓存并增量维护 sum）</td>
+</tr>
+<tr>
+<td>空间</td>
+<td>m 字节（p=14 → 16KB 用 1B 寄存器；6bit 压缩后 ≈ 12KB）</td>
+</tr>
+<tr>
+<td>边界</td>
+<td>空集合返回 0、hash 为 0、寄存器溢出（rho &gt; 63 需钳位）</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td><code>estimate</code> 的 sum 若每次全扫，高频查询会吃 CPU；用"仅当寄存器变化时增量更新"</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b3-布隆过滤器骨架"><summary><span class="qt">B.3 布隆过滤器骨架</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class Bloom(private val m: Int, private val k: Int) {
+    private val bits = java.util.BitSet(m)
+    fun add(x: Long) { repeat(k) { i -&gt; bits.set(slot(x, i)) } }
+    fun mightContain(x: Long): Boolean = (0 until k).all { bits.get(slot(x, it)) }
+    private fun slot(x: Int, i: Int): Int {           // 双哈希模拟 k 个哈希
+        val h1 = x * 0x9E3779B1.toInt()
+        val h2 = (x xor (x ushr 16)) or 1
+        return Math.floorMod(h1 + i * h2, m)
+    }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间</td>
+<td>读写均 <code>O(k)</code>（k≈7 时约百纳秒级位运算）</td>
+</tr>
+<tr>
+<td>空间</td>
+<td><code>m</code> bit；n=1e7、p=1% → 11.4MB</td>
+</tr>
+<tr>
+<td>边界</td>
+<td>位数组耗尽（p 实际远超标称）、<code>slot</code> 为负、哈希质量差导致聚集</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>用 <code>floor<wbr>Mod</code> 而非 <code>%</code>（负数会抛越界）；上线前必须用负样本实测误判率</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b4-令牌桶含懒计算"><summary><span class="qt">B.4 令牌桶（含懒计算）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class TokenBucket(private val r: Double, private val b: Double, private val clock: () -&gt; Long) {
+    private var tokens = b
+    private var last = clock()
+    @Synchronized fun tryTake(n: Int = 1): Long? {      // 返回 null 表示放行，否则返回 retryAfterMs
+        val now = clock()
+        require(now &gt;= last) { &quot;clock went backwards&quot; }
+        tokens = minOf(b, tokens + (now - last) * r / 1000.0)
+        last = now
+        if (tokens &gt;= n) { tokens -= n; return null }
+        return ((n - tokens) * 1000.0 / r).toLong()
+    }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间 / 空间</td>
+<td><code>O(1)</code> / 每 key 两个 double = 16B</td>
+</tr>
+<tr>
+<td>边界</td>
+<td>首次访问（tokens 初值应为 b 还是 0）、时钟回拨、n &gt; b 永远拒绝</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td><code>last</code> 用墙钟会被 NTP 调整影响；端上用 <code>nano<wbr>Time</code>、分布式用 Redis TIME</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b5-滑动窗口环形计数"><summary><span class="qt">B.5 滑动窗口环形计数</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class SlidingCounter(private val slices: Int, private val sliceMs: Long, private val clock: () -&gt; Long) {
+    private val ring = LongArray(slices)
+    private val idxAt = LongArray(slices)
+    @Synchronized fun inc(v: Long = 1) {
+        val s = clock() / sliceMs
+        val i = (s % slices).toInt()
+        if (idxAt[i] != s) { ring[i] = 0; idxAt[i] = s }   // 懒清理旧片
+        ring[i] += v
+    }
+    @Synchronized fun sum(): Long {
+        val s = clock() / sliceMs
+        return ring.indices.sumOf { i -&gt; if (s - idxAt[i] &lt; slices) ring[i] else 0L }
+    }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间</td>
+<td>写 <code>O(1)</code>、读 <code>O(slices)</code>（30~60 片可忽略）</td>
+</tr>
+<tr>
+<td>空间</td>
+<td><code>16 × slices</code> 字节</td>
+</tr>
+<tr>
+<td>边界</td>
+<td>时钟跳变跨越多个片、进程刚启动时 <code>idx<wbr>At</code> 全 0 被误计入</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>初始化 <code>idx<wbr>At</code> 应为当前片号；<code>sum()</code> 必须过滤过期片，否则旧数据被永久计入</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b6-lruhashmap--双向链表"><summary><span class="qt">B.6 LRU（HashMap + 双向链表）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class Lru&lt;K, V&gt;(private val capBytes: Long) {
+    data class Node&lt;K, V&gt;(val k: K, var v: V, val size: Long)
+    private val map = HashMap&lt;K, Node&lt;K, V&gt;&gt;()
+    private val head = Node&lt;K, V?&gt;(null as K, null, 0)   // 哨兵，简化边界
+    private var used = 0L
+    fun get(k: K): V? = map[k]?.let { moveToFront(it); it.v }
+    fun put(k: K, v: V, size: Long) {
+        map.remove(k)?.let { unlink(it); used -= it.size }
+        val n = Node(k, v, size); linkFront(n); map[k] = n; used += size
+        while (used &gt; capBytes &amp;&amp; map.isNotEmpty()) {
+            val tail = head.prev!!; map.remove(tail.k); unlink(tail); used -= tail.size
+        }
+    }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间 / 空间</td>
+<td>读写 <code>O(1)</code> / <code>O(cap)</code>，额外每条约 2 指针 + 1 map 项</td>
+</tr>
+<tr>
+<td>边界</td>
+<td>单条 size &gt; cap（应拒绝或单独走磁盘，不能无限淘汰）、命中后顺序变化</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>按"条数"限容量的 LRU 会被一张大图挤空；正文 Q24 要求按<strong>字节</strong>计量</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b7-前缀索引排序词表--二分"><summary><span class="qt">B.7 前缀索引（排序词表 + 二分）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class PrefixIndex(words: List&lt;Pair&lt;String, Int&gt;&gt;) {   // (词, 权重)，已按词排序
+    private val w = words
+    fun topN(prefix: String, n: Int): List&lt;String&gt; {
+        var lo = lowerBound(prefix)                    // 第一个 &gt;= prefix 的位置
+        val out = ArrayList&lt;Pair&lt;String, Int&gt;&gt;()
+        while (lo &lt; w.size &amp;&amp; w[lo].first.startsWith(prefix) &amp;&amp; out.size &lt; 4096) {
+            out.add(w[lo]); lo++
+        }
+        return out.sortedByDescending { it.second }.take(n).map { it.first }
+    }
+    private fun lowerBound(p: String): Int {           // 标准二分
+        var l = 0; var r = w.size
+        while (l &lt; r) { val m = (l + r) ushr 1; if (w[m].first &lt; p) l = m + 1 else r = m }
+        return l
+    }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间</td>
+<td><code>O(log n + L)</code> 定位 + <code>O(L·log L)</code> 取 TopN；L 为前缀命中条数</td>
+</tr>
+<tr>
+<td>空间</td>
+<td>排序数组 <code>O(n)</code>，无指针开销，比 Trie 省 2~5 倍内存</td>
+</tr>
+<tr>
+<td>边界</td>
+<td>空前缀、全表同前缀（L 爆炸需截断 4096 后取权重 TopN）、中文/拼音双索引</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>前缀命中集合很大时不能全排序；按权重维护小根堆，或建 Trie 时每节点缓存 TopN</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b8-一致性哈希"><summary><span class="qt">B.8 一致性哈希</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class ConsistentHash(private val vnodes: Int = 160) {
+    private val ring = java.util.TreeMap&lt;Long, String&gt;()
+    fun add(node: String, weight: Int = 1) {
+        repeat(vnodes * weight) { i -&gt; ring[hash(&quot;$node#$i&quot;)] = node }
+    }
+    fun remove(node: String) = ring.entries.removeIf { it.value == node }
+    fun nodeOf(key: String): String? =
+        (ring.ceilingEntry(hash(key)) ?: ring.firstEntry())?.value
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间</td>
+<td>查 <code>O(log V)</code>（V = 物理节点 × 虚拟节点数）；增删 <code>O(vnodes log V)</code></td>
+</tr>
+<tr>
+<td>空间</td>
+<td><code>O(V)</code>，V=160×100 节点 ≈ 1.6 万项，内存可忽略</td>
+</tr>
+<tr>
+<td>边界</td>
+<td>环为空、权重为 0、哈希冲突（同 key 覆盖）、扩容时的迁移量</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>虚拟节点数太少会倾斜；<code>hash</code> 必须跨端一致，否则 iOS/Android 分片结果不同</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b9-时间轮骨架"><summary><span class="qt">B.9 时间轮骨架</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class TimingWheel(val slots: Int, val tickMs: Long, val clock: () -&gt; Long) {
+    private val buckets = Array(slots) { ArrayList&lt;Task&gt;() }
+    private val index = HashMap&lt;String, Task&gt;()
+    private var cursor = 0
+    data class Task(val id: String, var rounds: Int, val run: () -&gt; Unit)
+    fun add(id: String, delayMs: Long, run: () -&gt; Unit) {
+        val ticks = delayMs / tickMs
+        val r = (ticks / slots).toInt()
+        val slot = (cursor + ticks % slots).toInt() % slots
+        val t = Task(id, r, run); buckets[slot].add(t); index[id] = t
+    }
+    fun cancel(id: String) = index.remove(id)?.let { t -&gt; t.rounds = Int.MIN_VALUE }
+    fun tick() {
+        cursor = (cursor + 1) % slots
+        val it = buckets[cursor].iterator()
+        while (it.hasNext()) { val t = it.next()
+            if (t.rounds &lt; 0) { it.remove(); continue }
+            if (t.rounds &gt; 0) { t.rounds--; continue }
+            it.remove(); index.remove(t.id); t.run()
+        }
+    }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间</td>
+<td>插入/取消 <code>O(1)</code>、每 tick <code>O(当前槽任务数)</code></td>
+</tr>
+<tr>
+<td>空间</td>
+<td><code>O(任务数)</code> + <code>O(slots)</code> 空槽</td>
+</tr>
+<tr>
+<td>边界</td>
+<td><code>delay<wbr>Ms &lt; tick<wbr>Ms</code>（入下一槽）、取消正在执行的任务、任务回调里再 add</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>回调中修改同一槽会触发并发修改异常；先摘除再执行（本例用 remove 后 run）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b10-指数退避状态机"><summary><span class="qt">B.10 指数退避状态机</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-kotlin">class RetryPolicy(val baseMs: Long = 200, val capMs: Long = 30_000,
+                  val maxAttempts: Int = 5, val jitter: () -&gt; Double = { 0.5 + Math.random() * 0.5 }) {
+    fun nextDelay(attempt: Int, retryAfterMs: Long? = null): Long =
+        retryAfterMs ?: (minOf(capMs, baseMs shl attempt.coerceAtMost(20)) * jitter()).toLong()
+    fun shouldRetry(err: Err, attempt: Int): Boolean =
+        attempt &lt; maxAttempts &amp;&amp; when (err) {
+            is Err.Http -&gt; err.code in setOf(408, 429) || err.code &gt;= 500
+            is Err.Timeout, is Err.Network -&gt; true
+            is Err.Business -&gt; false
+        }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>时间 / 空间</td>
+<td><code>O(1)</code> / 每请求一个 attempt 计数</td>
+</tr>
+<tr>
+<td>边界</td>
+<td><code>base shl attempt</code> 溢出（用 <code>coerce<wbr>At<wbr>Most(20)</code> + <code>min<wbr>Of(cap)</code>）、<code>Retry-<wbr>After</code> 超大</td>
+</tr>
+<tr>
+<td>踩坑</td>
+<td>4xx 业务错误重试只会放大无效流量；写入类请求必须叠加幂等键（A-Q09）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="b11-复杂度与空间速查十组件汇总"><summary><span class="qt">B.11 复杂度与空间速查（十组件汇总）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>组件</th>
+<th>写</th>
+<th>读</th>
+<th>空间</th>
+<th>最坏输入</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>小根堆 TopK</td>
+<td>O(log K)</td>
+<td>O(K log K) 快照</td>
+<td>O(K)+O(n)</td>
+<td>全体分数频繁交替</td>
+</tr>
+<tr>
+<td>HLL</td>
+<td>O(1)</td>
+<td>O(m)</td>
+<td>O(m) 固定</td>
+<td>哈希分布不均</td>
+</tr>
+<tr>
+<td>布隆</td>
+<td>O(k)</td>
+<td>O(k)</td>
+<td>O(m) bit</td>
+<td>位数组饱和</td>
+</tr>
+<tr>
+<td>令牌桶</td>
+<td>O(1)</td>
+<td>O(1)</td>
+<td>O(1)/key</td>
+<td>时钟回拨</td>
+</tr>
+<tr>
+<td>环形计数</td>
+<td>O(1)</td>
+<td>O(片数)</td>
+<td>O(片数)</td>
+<td>时钟跨越整圈</td>
+</tr>
+<tr>
+<td>LRU</td>
+<td>O(1)</td>
+<td>O(1)</td>
+<td>O(cap)</td>
+<td>顺序扫描污染</td>
+</tr>
+<tr>
+<td>前缀索引</td>
+<td>构建 O(n log n)</td>
+<td>O(log n + L)</td>
+<td>O(n)</td>
+<td>全表同前缀</td>
+</tr>
+<tr>
+<td>一致性哈希</td>
+<td>O(v log V)</td>
+<td>O(log V)</td>
+<td>O(V)</td>
+<td>虚拟节点过少</td>
+</tr>
+<tr>
+<td>时间轮</td>
+<td>O(1)</td>
+<td>O(槽任务)</td>
+<td>O(n)</td>
+<td>单槽堆积</td>
+</tr>
+<tr>
+<td>退避重试</td>
+<td>O(1)</td>
+<td>O(1)</td>
+<td>O(1)</td>
+<td>服务端全量 5xx</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>追问：为什么"最坏输入"必须单独列？—— 面试里给平均复杂度只能算及格；能指出"顺序扫描会让 LRU 命中率归零""全表同前缀会让联想退化成全表排序"才算理解算法在真实负载下的行为。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-c--补充设计题-20-道组件级"></a>附录 C · 补充设计题 20 道（组件级）</h2>
+<div class="md"><blockquote>
+<p>用法：每题限时 8 分钟，按六段式口述；只写要点不写代码，写完对照正文同类题自查"度量段是否给了采集方式"。<br>
+这 20 题是正文 30 题的<strong>变体</strong>，用来检验"换一个业务外壳还能不能认出同一个算法骨架"。</p>
+</blockquote></div>
+<details class="q" id="c-q01-设计一个最近联系人列表"><summary><span class="qt">C-Q01. 设计一个&quot;最近联系人&quot;列表。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：最多 50 条、按最近会话排序、重启后保留、同一人只出现一次。</li>
+<li>方案骨架：<code>HashMap&lt;id, Node&gt;</code> + 双链表（LRU），容量按条数即可；持久化只存 id 顺序，内容从主数据补齐。</li>
+<li>度量：置顶操作 P95 ≤ 2ms；重启后顺序一致率 100%；重复条目数 = 0。</li>
+<li>兜底 / 追问：持久化写失败时以内存为准，下次启动回退到上次快照；为什么不用"按时间排序数组"？—— 每次置顶都要移动元素，且去重需额外扫表。</li>
+</ul></div></details>
+<details class="q" id="c-q02-设计一个分页去重器"><summary><span class="qt">C-Q02. 设计一个分页去重器。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：服务端分页数据在翻页期间发生插入，不能出现重复项或漏项。</li>
+<li>方案骨架：游标携带 <code>(sortKey, id)</code> 全序键，服务端用 <code>WHERE (sortKey,id) &gt; cursor</code>；端上另保留最近 200 条 id 做二次去重。</li>
+<li>度量：翻页重复率 = 0、漏项率 = 0（构造插入注入）、游标长度 ≤ 128B。</li>
+<li>兜底 / 追问：游标过期则回第一页并提示；为什么 <code>offset</code> 不行？—— 插入会让后续页整体偏移，第 2 页重复显示第 1 页尾部。</li>
+</ul></div></details>
+<details class="q" id="c-q03-设计一个限速下载器"><summary><span class="qt">C-Q03. 设计一个限速下载器。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：总带宽上限 2MB/s、大文件可断点续传、弱网可暂停。</li>
+<li>方案骨架：令牌桶按字节发令牌（r=2MB/s、b=256KB）+ 分块 Range 请求 + 已下载块位图；令牌不足时等待而不是报错。</li>
+<li>度量：实测速率 ≤ 上限 110%；续传重复下载字节 = 0；暂停 100ms 内停止读盘。</li>
+<li>兜底 / 追问：为什么令牌按字节而不是按请求？—— 单个请求体大小差异可达千倍，按请求限流挡不住大块下载。</li>
+</ul></div></details>
+<details class="q" id="c-q04-设计一个本地搜索高亮匹配器"><summary><span class="qt">C-Q04. 设计一个本地搜索高亮匹配器。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：千条标题、输入即出结果、多关键词需全部命中、中文按字/词混合。</li>
+<li>方案骨架：预处理小写归一化 term 集合 → 倒排 <code>term -&gt; docId</code> → 多 term 求交 → 返回命中位置数组供 UI 高亮。</li>
+<li>度量：首字符 P95 ≤ 30ms；高亮区间与文本对拍一致率 100%；内存 ≤ 5MB。</li>
+<li>兜底 / 追问：term 过多退化为全表扫描并截断；为什么不能直接 <code>String.contains</code> 全扫？—— 千条 × 每键一次输入，主线程会被拖出掉帧。</li>
+</ul></div></details>
+<details class="q" id="c-q05-设计一个表单校验状态机"><summary><span class="qt">C-Q05. 设计一个表单校验状态机。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：手机号/邮箱/密码多规则、错误提示要稳定、异步校验（唯一性）可能乱序返回。</li>
+<li>方案骨架：<code>(field, version)</code> 单调递增，只有最新版本的结果可写回；同步规则纯函数、异步规则带 <code>requestId</code>。</li>
+<li>度量：乱序覆盖导致错误提示错误次数 = 0；校验耗时 P95 ≤ 5ms。</li>
+<li>兜底 / 追问：异步超时视为"未校验"而非"通过"；为什么不能忽略版本号？—— 用户已改输入，旧结果回来会覆盖成过期错误提示。</li>
+</ul></div></details>
+<details class="q" id="c-q06-设计图片加载的请求合并器"><summary><span class="qt">C-Q06. 设计图片加载的请求合并器。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：列表中同一 URL 出现 20 次，只应发起一次网络请求与一次解码。</li>
+<li>方案骨架：<code>Map&lt;normalizedKey, InFlightTask&gt;</code>，后来的订阅者挂到同一 Task 回调列表；成功写内存/磁盘两级缓存，失败所有订阅者收到同一错误。</li>
+<li>度量：单 URL 请求数 = 1；重复解码率 = 0；取消最后一个订阅者时真正取消任务。</li>
+<li>兜底 / 追问：key 需含尺寸与变换（见 A-Q10）；为什么"取消"要引用计数？—— 一个 Item 滑出屏幕不该让其他仍可见的 Item 丢图。</li>
+</ul></div></details>
+<details class="q" id="c-q07-设计一个帧对齐的任务调度器"><summary><span class="qt">C-Q07. 设计一个帧对齐的任务调度器。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：每帧预算 16.6ms，多个模块都要刷 UI，不能在一帧里挤满。</li>
+<li>方案骨架：按帧把任务切片放进队列，每帧只取 <code>budgetMs</code> 内可完成的任务；超预算任务顺延到下一帧并记录帧耗时。</li>
+<li>度量：掉帧率 ≤ 1%；单帧任务总耗时 P99 ≤ 12ms；任务最长等待 ≤ 3 帧。</li>
+<li>兜底 / 追问：后台态降级为按秒合并；为什么"平均分摊"不够？—— 任务耗时方差大，平均分摊仍会有帧超预算。</li>
+</ul></div></details>
+<details class="q" id="c-q08-设计一个列表预加载器"><summary><span class="qt">C-Q08. 设计一个列表预加载器。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：滚动到列表 70% 时预取下一页，不能重复触发、不能过早浪费流量。</li>
+<li>方案骨架：<code>(page, state)</code> 状态机 + 阈值触发 + 防抖；只在 <code>IDLE</code> 且 <code>lastIndex ≥ 0.7×count</code> 时发起，成功后 <code>page++</code>。</li>
+<li>度量：重复请求率 = 0；首屏流量增幅 ≤ 20%；到底前空白时间 ≤ 100ms。</li>
+<li>兜底 / 追问：快速滑动时跳过中间页；为什么需要状态机？—— 滚动事件高频，仅靠布尔标记会在请求未回时重复触发。</li>
+</ul></div></details>
+<details class="q" id="c-q09-设计一个已读过滤去重器"><summary><span class="qt">C-Q09. 设计一个&quot;已读过滤&quot;去重器。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：信息流不展示 7 天内已读内容，量级 10 万条，端上内存有限。</li>
+<li>方案骨架：分代布隆（每天一个 BF）+ 精确 LRU 兜底近期；查询"7 天任一代命中即过滤"，过期代整体丢弃。</li>
+<li>度量：已读再现率 ≤ 1%（含 BF 误判带来的误过滤）；内存 ≤ 20MB；日切时无空窗。</li>
+<li>兜底 / 追问：误过滤比漏过滤更伤体验，阈值取小；为什么不用一个总 BF？—— 无法按时间过期，会永久过滤。</li>
+</ul></div></details>
+<details class="q" id="c-q10-设计一个版本号比较器"><summary><span class="qt">C-Q10. 设计一个版本号比较器。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：<code>1.10.2</code> &gt; <code>1.9.9</code>、支持 <code>-beta.2</code> 预发布、需跨端一致。</li>
+<li>方案骨架：按 <code>.</code> 拆数值段逐段整数比较（<strong>不能转 float</strong>），预发布按 SemVer 字典序且优先级低于正式版；契约向量进 CI。</li>
+<li>度量：100 组向量跨端一致率 100%；异常输入不崩溃（统一返回"不可比较"）。</li>
+<li>兜底 / 追问：段数不等补 0；为什么字符串比较会错？—— <code>"1.10" &lt; "1.9"</code> 在字典序下成立，但语义相反。</li>
+</ul></div></details>
+<details class="q" id="c-q11-设计排行榜同分裁决规则"><summary><span class="qt">C-Q11. 设计排行榜同分裁决规则。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：同分需稳定次序，且新用户不能靠刷时间进前列。</li>
+<li>方案骨架：全序键 <code>(score, achievedAt 升序, userId)</code>；<code>achievedAt</code> 取服务端时间，游标携带完整三元组。</li>
+<li>度量：两次查询间同分组相对次序变化 = 0；分页重复率 = 0。</li>
+<li>兜底 / 追问：并列名次展示需单独定义（并列同名次 or 严格序号）；为什么不能只用 userId？—— 用户会质疑"为什么我总排在他后面"，需可解释的达成时间。</li>
+</ul></div></details>
+<details class="q" id="c-q12-设计离线计数器的合并"><summary><span class="qt">C-Q12. 设计离线计数器的合并。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：多端各自 +1 离线操作，恢复后总数不能多算也不能少算。</li>
+<li>方案骨架：PN-Counter 按端 ID 存 <code>inc[clientId]</code>/<code>dec[clientId]</code>，合并取各分量最大值，总值 = Σinc − Σdec。</li>
+<li>度量：重放一致率 100%；多端收敛 P95 ≤ 3s；离线 7 天数据不丢。</li>
+<li>兜底 / 追问：端 ID 需稳定且不可复用；为什么不能用"最后写入者胜"？—— 会丢掉其他端的离线增量。</li>
+</ul></div></details>
+<details class="q" id="c-q13-设计一个环形日志缓冲"><summary><span class="qt">C-Q13. 设计一个环形日志缓冲。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：崩溃时保留最近 2MB 日志，正常运行时不持续写磁盘。</li>
+<li>方案骨架：固定 2MB <code>ByteArray</code> 环形写 + 索引环；只在崩溃/关键错误信号时一次性落盘。</li>
+<li>度量：崩溃日志完整率 ≥ 99%；正常路径磁盘 I/O = 0；写入 P99 ≤ 0.1ms。</li>
+<li>兜底 / 追问：日志按行切分避免半条；为什么不实时 flush？—— 每条都落盘会拖慢热路径并放大电量消耗。</li>
+</ul></div></details>
+<details class="q" id="c-q14-设计一个省电的定位采样器"><summary><span class="qt">C-Q14. 设计一个省电的定位采样器。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：轨迹精度够用，但 GPS 常开会显著耗电。</li>
+<li>方案骨架：按运动状态自适应间隔（静止 60s / 步行 5s / 驾车 1s）+ 位移阈值去抖 + 后台批量上报。</li>
+<li>度量：日均耗电增量 ≤ 3%；轨迹与高频采样对拍偏移 ≤ 20m；静止时采样次数下降 ≥ 90%。</li>
+<li>兜底 / 追问：状态识别用加速度/系统活动识别，不额外唤醒 GPS；为什么固定间隔不行？—— 静止时全是冗余点，高速时又欠采样。</li>
+</ul></div></details>
+<details class="q" id="c-q15-设计一个接口超时判定器"><summary><span class="qt">C-Q15. 设计一个接口超时判定器。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：弱网下不能"一刀切"判失败，也不能无限等待。</li>
+<li>方案骨架：按接口类型分档超时（读 5s / 写 10s / 上传 60s）+ 连续 N 次慢响应触发降级 + 单调时钟计时。</li>
+<li>度量：误判超时率 ≤ 0.5%；弱网成功率提升可度量；超时后资源释放率 100%。</li>
+<li>兜底 / 追问：超时不等于失败，写入类需查结果（幂等键）；为什么用单调时钟？—— 墙钟被改会让计时瞬间"到期"或永不触发。</li>
+</ul></div></details>
+<details class="q" id="c-q16-设计一个多条件过滤的位图索引"><summary><span class="qt">C-Q16. 设计一个多条件过滤的位图索引。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：万级商品、3~5 个布尔筛选条件可任意组合，需即时出数量。</li>
+<li>方案骨架：每条件取值一个 <code>BitSet</code>，组合用位与/位或，<code>bitCount()</code> 得数量；结果集再取具体 id。</li>
+<li>度量：组合查询 P95 ≤ 10ms；内存 ≤ 2MB；计数与全表扫描对拍一致率 100%。</li>
+<li>兜底 / 追问：条件取值高基数时改倒排表；为什么比逐个 <code>filter</code> 快？—— 位运算一次处理 64 条且无分支。</li>
+</ul></div></details>
+<details class="q" id="c-q17-设计一个按权重随机抽取器"><summary><span class="qt">C-Q17. 设计一个按权重随机抽取器。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：运营位按权重出内容，需可复现（同一用户同一天结果稳定）。</li>
+<li>方案骨架：前缀和数组 + 二分（O(log n)），随机源用 <code>hash(userId + yyyyMMdd + salt)</code> 而非真随机。</li>
+<li>度量：10 万次抽样分布与权重偏差 ≤ 1%；同用户同日复现率 100%；P95 ≤ 0.1ms。</li>
+<li>兜底 / 追问：权重全 0 时回默认项；为什么不用真随机？—— 用户刷新两次看到不同结果会被投诉，且 A/B 归因无法对齐。</li>
+</ul></div></details>
+<details class="q" id="c-q18-设计批量任务的进度聚合"><summary><span class="qt">C-Q18. 设计批量任务的进度聚合。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：100 个子任务并行，进度条不能倒退、可取消、失败可重试。</li>
+<li>方案骨架：原子计数 <code>done/total</code>（按字节或按子任务加权），进度取 <code>max(lastShown, computed)</code>；取消用共享标志位 + 各任务检查点。</li>
+<li>度量：进度倒退次数 = 0；取消后 200ms 内无新任务启动；进度误差 ≤ 1%。</li>
+<li>兜底 / 追问：子任务耗时差异大时按加权进度；为什么 <code>max</code> 有必要？—— 重试会让 <code>done</code> 回退，进度条跳动。</li>
+</ul></div></details>
+<details class="q" id="c-q19-设计一个客户端灰度分桶"><summary><span class="qt">C-Q19. 设计一个客户端灰度分桶。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：同一用户跨端、跨版本稳定落在同一桶，扩量不改已有用户的桶。</li>
+<li>方案骨架：<code>bucket = stableHash(userId + layerSalt) % 10000</code>，配置下发桶区间；分层用不同 salt 保证正交。</li>
+<li>度量：跨端分桶一致率 100%（契约向量）；扩量后已有用户迁移率 = 0；配置生效 ≤ 1min。</li>
+<li>兜底 / 追问：哈希必须跨语言一致（不能用默认 hashCode）；为什么不能用随机数分配？—— 重装 App 后换桶，实验数据被污染。</li>
+</ul></div></details>
+<details class="q" id="c-q20-设计输入联想的防抖缓存"><summary><span class="qt">C-Q20. 设计输入联想的防抖缓存。</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>目标 / 约束：输入高频触发、结果可复用、退格后不应展示旧前缀结果。</li>
+<li>方案骨架：防抖 200ms + <code>Map&lt;prefix, Result(TTL=60s)&gt;</code> + 请求带 <code>prefix</code> 版本，回包前校验当前输入仍匹配。</li>
+<li>度量：请求数下降 ≥ 70%；错配展示次数 = 0；首字符 P95 ≤ 30ms。</li>
+<li>兜底 / 追问：缓存按前缀而非按完整输入；为什么要校验版本？—— 网络乱序时"abc"的旧结果可能覆盖"abcd"的新结果。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-d--参数速算表与判据速查"></a>附录 D · 参数速算表与判据速查</h2>
+<div class="md"><blockquote>
+<p>面试里"给个数"比"说个大概"得分高得多。下列数字可直接引用，但要能说出推导。</p>
+</blockquote></div>
+<details class="q" id="d1-容量估算的常用锚点"><summary><span class="qt">D.1 容量估算的常用锚点</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>量</th>
+<th>估算</th>
+<th>推导</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1e6 条 <code>(id:<wbr>Long, score:<wbr>Long)</code></td>
+<td>≈ 32MB（原始）/ ≈ 64MB（带对象头）</td>
+<td>16B 数据 + 16~32B 开销</td>
+</tr>
+<tr>
+<td>1e7 条布隆（p=1%）</td>
+<td>≈ 11.4MB</td>
+<td><code>m = -<wbr>n·ln0.<wbr>01/<wbr>(ln2)² ≈ 9.<wbr>6n bit</code></td>
+</tr>
+<tr>
+<td>1 个 HLL 键（p=14）</td>
+<td>≈ 12KB</td>
+<td>16384 寄存器 × 6bit</td>
+</tr>
+<tr>
+<td>1e4 QPS × 60s 滑动窗（1s 片）</td>
+<td>60 个 Long = 480B/指标</td>
+<td>关键指标可各存一份</td>
+</tr>
+<tr>
+<td>60s × 100ms 时间轮</td>
+<td>600 槽，空槽 ≈ 4.8KB</td>
+<td>槽对象 + 空链表</td>
+</tr>
+<tr>
+<td>100 万用户排行榜全量分数</td>
+<td>≈ 48~64MB</td>
+<td>满足 ≤ 100MB 约束</td>
+</tr>
+<tr>
+<td>图片内存缓存（中端机）</td>
+<td>32~64MB</td>
+<td>按可用堆的 1/8 取值</td>
+</tr>
+<tr>
+<td>单次主线程预算</td>
+<td>16.6ms（60fps）/ 8.3ms（120fps）</td>
+<td>1s / 帧率</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-概率型结构的参数表"><summary><span class="qt">D.2 概率型结构的参数表</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>关键公式</th>
+<th>n=1e6</th>
+<th>n=1e7</th>
+<th>失效信号</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>布隆（p=1%）</td>
+<td>m≈9.6n bit、k≈7</td>
+<td>1.2MB</td>
+<td>11.4MB</td>
+<td>实测误判率 &gt; 1%（位饱和）</td>
+</tr>
+<tr>
+<td>布隆（p=0.1%）</td>
+<td>m≈14.4n bit、k≈10</td>
+<td>1.8MB</td>
+<td>17.2MB</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>HLL（p=12）</td>
+<td>误差 ≈ 1.63%</td>
+<td>3KB</td>
+<td>3KB</td>
+<td>对拍误差 &gt; 3%</td>
+</tr>
+<tr>
+<td>HLL（p=14）</td>
+<td>误差 ≈ 0.81%</td>
+<td>12KB</td>
+<td>12KB</td>
+<td>对拍误差 &gt; 2%</td>
+</tr>
+<tr>
+<td>Count-Min Sketch</td>
+<td>ε≈e/w、δ≈e^-d</td>
+<td>w=2^16,d=4 → 1MB</td>
+<td>同左</td>
+<td>候选集里混入大量冷 key</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d3-限流--重试参数表"><summary><span class="qt">D.3 限流 / 重试参数表</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>常用值</th>
+<th>调整方向</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>令牌桶 r</td>
+<td>下游容量 × 0.8 / 实例数</td>
+<td>下游扩容后按同比例上调</td>
+</tr>
+<tr>
+<td>令牌桶 b</td>
+<td>单次合法操作最大请求数 × 1.2</td>
+<td>误拦率高则调大 b，不调 r</td>
+</tr>
+<tr>
+<td>熔断失败率 / 最小样本</td>
+<td>50% / 20 次</td>
+<td>低流量接口调大最小样本</td>
+</tr>
+<tr>
+<td>熔断 cooldown / 探针</td>
+<td>30s / 5 个</td>
+<td>恢复慢的下游延长 cooldown</td>
+</tr>
+<tr>
+<td>退避 base / cap / 次数</td>
+<td>200ms / 30s / 5 次</td>
+<td>弱网场景可放宽 cap</td>
+</tr>
+<tr>
+<td>抖动区间</td>
+<td>0.5~1.0（equal jitter）</td>
+<td>多端同步重试时加大抖动</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d4-时间参数的精度与代价"><summary><span class="qt">D.4 时间参数的精度与代价</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>组件</th>
+<th>精度</th>
+<th>代价</th>
+<th>何时需要更精细</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>滑动窗口（10s 片）</td>
+<td>±10s</td>
+<td>30 片 × 8B</td>
+<td>判 1s 级限流时改 1s 片</td>
+</tr>
+<tr>
+<td>时间轮（100ms tick）</td>
+<td>±100ms</td>
+<td>512 槽</td>
+<td>动画/音画同步需 ms 级，改用专用定时器</td>
+</tr>
+<tr>
+<td>延时队列（1s 扫描）</td>
+<td>±1s</td>
+<td>堆 O(log n)</td>
+<td>支付超时需精确，用时间轮</td>
+</tr>
+<tr>
+<td>心跳（15s / 3 次）</td>
+<td>发现 ≈45s</td>
+<td>流量 ≈ 1%</td>
+<td>IM 在线状态要求高时降到 5s</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d5-指标判据速查指标--目标值--采集方式"><summary><span class="qt">D.5 指标判据速查（指标 + 目标值 + 采集方式）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>目标值</th>
+<th>采集方式</th>
+<th>归属题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TopK 更新延迟</td>
+<td>P95 ≤ 20ms</td>
+<td>埋 <code>update→visible</code> 耗时直方图</td>
+<td>Q01</td>
+</tr>
+<tr>
+<td>TopK 召回率</td>
+<td>≥ 99%</td>
+<td>与离线全量结果按窗口对拍</td>
+<td>Q02</td>
+</tr>
+<tr>
+<td>UV 误差</td>
+<td>≤ 2%</td>
+<td>每日离线精确结果对拍</td>
+<td>Q03</td>
+</tr>
+<tr>
+<td>分桶查询延迟</td>
+<td>P99 ≤ 1ms</td>
+<td>组件内埋点 + 帧耗时</td>
+<td>Q05</td>
+</tr>
+<tr>
+<td>P99 相对误差</td>
+<td>≤ 5%</td>
+<td>离线回放精确排序对拍</td>
+<td>Q06</td>
+</tr>
+<tr>
+<td>布隆实测误判率</td>
+<td>≤ 1%</td>
+<td>构造 10 万负样本</td>
+<td>Q08</td>
+</tr>
+<tr>
+<td>重复副作用</td>
+<td>= 0</td>
+<td>故障注入"超时但已成功"</td>
+<td>Q09</td>
+</tr>
+<tr>
+<td>误合并率</td>
+<td>= 0</td>
+<td>人工抽检 + 规范化对拍</td>
+<td>Q10</td>
+</tr>
+<tr>
+<td>限流超限拦截率</td>
+<td>100%</td>
+<td>压测发送 2 倍配额</td>
+<td>Q13</td>
+</tr>
+<tr>
+<td>熔断下游调用下降</td>
+<td>≥ 95%</td>
+<td>按状态埋 <code>open/<wbr>closed</code> 调用量</td>
+<td>Q14</td>
+</tr>
+<tr>
+<td>重试放大倍数</td>
+<td>≤ 1.5×</td>
+<td>埋 <code>attempt</code> 分布</td>
+<td>Q18</td>
+</tr>
+<tr>
+<td>短链解析延迟</td>
+<td>P99 ≤ 10ms</td>
+<td>网关耗时 + 缓存命中率</td>
+<td>Q19</td>
+</tr>
+<tr>
+<td>扩容迁移比例</td>
+<td>≈ 1/N（±5%）</td>
+<td>迁移前后 key 归属 diff</td>
+<td>Q21</td>
+</tr>
+<tr>
+<td>时间轮触发误差</td>
+<td>≤ 1 tick</td>
+<td>计划时刻与实际时刻差</td>
+<td>Q23</td>
+</tr>
+<tr>
+<td>缓存命中率提升</td>
+<td>≥ 10%</td>
+<td>真实访问序列回放</td>
+<td>Q24</td>
+</tr>
+<tr>
+<td>漏触发 / 重复触发</td>
+<td>= 0 / = 0</td>
+<td>执行记录表唯一键 + 对账</td>
+<td>Q26</td>
+</tr>
+<tr>
+<td>事件丢失率</td>
+<td>= 0</td>
+<td>队列入/出/flush 三点计数</td>
+<td>Q29</td>
+</tr>
+<tr>
+<td>关键事件丢失率</td>
+<td>= 0</td>
+<td>关键事件入口与到达数对拍</td>
+<td>Q30</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d6-十类常见反模式与正确写法"><summary><span class="qt">D.6 十类常见反模式与正确写法</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>反模式</th>
+<th>后果</th>
+<th>正确写法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>用 <code>offset</code> 翻动态数据</td>
+<td>重复/漏项</td>
+<td>全序游标 <code>(sort<wbr>Key, id)</code></td>
+</tr>
+<tr>
+<td>点赞用 <code>+1</code> 累加</td>
+<td>重试导致重复计数</td>
+<td>集合语义覆盖写</td>
+</tr>
+<tr>
+<td>固定窗口判限流</td>
+<td>边界 2 倍峰值误拦</td>
+<td>环形分片 / 滑动窗口</td>
+</tr>
+<tr>
+<td>端上时间算令牌 / 超时</td>
+<td>改表即可绕过、乱序</td>
+<td>单调时钟 / 服务端时间</td>
+</tr>
+<tr>
+<td>重试无抖动</td>
+<td>重试尖峰放大故障</td>
+<td>equal/full jitter</td>
+</tr>
+<tr>
+<td>失败也用同一幂等键重放</td>
+<td>错误被永久固化</td>
+<td>失败换新键 + 补偿</td>
+</tr>
+<tr>
+<td>LRU 按条数限容量</td>
+<td>一张大图挤空缓存</td>
+<td>按字节计量 + 单条上限</td>
+</tr>
+<tr>
+<td>纯 LFU 无衰减</td>
+<td>老热点占位、新热点进不来</td>
+<td>频次草图半衰 + window 区</td>
+</tr>
+<tr>
+<td>丢弃事件不上报</td>
+<td>指标看起来正常但数据缺损</td>
+<td>埋 <code>dropped</code> 计数</td>
+</tr>
+<tr>
+<td>平均耗时替代分位数</td>
+<td>长尾劣化不可见</td>
+<td>HDR 直方图 / t-digest</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>追问：为什么"误拦率"和"超限拦截率"要一起看？—— 把阈值设成 0 就能让拦截率 100%，所以必须用误拦率约束另一个方向；所有二选一指标都要成对出现。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="附录-e--六段式作答模板与扣分清单"></a>附录 E · 六段式作答模板与扣分清单</h2>
+<details class="q" id="e1-可直接套用的填空模板"><summary><span class="qt">E.1 可直接套用的填空模板</span><span class="chev"></span></summary><div class="qb md"><pre><code>【目标】一句话说清产出物与边界：为 &lt;场景&gt; 提供 &lt;能力&gt;，只负责 &lt;范围&gt;，不负责 &lt;范围&gt;。
+【约束】给 4 个数：数据规模 n=___、QPS=___、内存/带宽上限=___、允许误差/延迟=___；
+        再给 2 个环境：端型/弱网/多端/离线/时钟可信度。
+【方案】先画分层：输入 → 数据结构 → 读写路径 → 输出；
+        再给核心结构（HashMap/堆/位图/环/草图）与关键伪代码 5~10 行；
+        最后给时间复杂度（平均/最坏）与空间估算。
+【取舍】至少两个候选方案 + 一张 3 列对比表（成本 / 精度 / 失效场景），
+        并明确&quot;本题为什么不选另一个&quot;。
+【度量】三条起：正确性指标（误差/重复率）、性能指标（P95/P99）、资源指标（内存/CPU/流量）；
+        每条写&quot;指标 + 目标值 + 采集方式&quot;。
+【兜底】失效输入（时钟回拨、哈希碰撞、数据倾斜、缓存污染）、
+        降级路径（stale / 只读 / 关闭）、恢复与回滚（重建、对账、开关）。
+</code></pre></div></details>
+<details class="q" id="e2-分段评分点面试官视角"><summary><span class="qt">E.2 分段评分点（面试官视角）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>段</th>
+<th>满分特征</th>
+<th>常见残缺</th>
+<th>权重</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>目标</td>
+<td>明确产出物与<strong>不负责的边界</strong></td>
+<td>复述题目</td>
+<td>10%</td>
+</tr>
+<tr>
+<td>约束</td>
+<td>给出具体数字并据此选结构</td>
+<td>只说"数据量大"</td>
+<td>20%</td>
+</tr>
+<tr>
+<td>方案</td>
+<td>有结构、有读写路径、有复杂度</td>
+<td>只报算法名</td>
+<td>25%</td>
+</tr>
+<tr>
+<td>取舍</td>
+<td>有对比表 + 明确失效场景</td>
+<td>"A 比 B 好"无依据</td>
+<td>15%</td>
+</tr>
+<tr>
+<td>度量</td>
+<td>三要素齐全且可采集</td>
+<td>只写"看监控"</td>
+<td>20%</td>
+</tr>
+<tr>
+<td>兜底</td>
+<td>覆盖至少 2 类异常 + 可恢复</td>
+<td>"应该不会出问题"</td>
+<td>10%</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e3-十二项扣分清单作答前自查"><summary><span class="qt">E.3 十二项扣分清单（作答前自查）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>扣分项</th>
+<th>补救</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>没给规模，直接说"用 Redis / 用堆"</td>
+<td>先问 n、QPS、内存</td>
+</tr>
+<tr>
+<td>2</td>
+<td>只报平均复杂度，不提最坏输入</td>
+<td>补"顺序扫描 / 全表同前缀"等最坏例</td>
+</tr>
+<tr>
+<td>3</td>
+<td>空间只说 <code>O(n)</code>，不算字节</td>
+<td>用 D.1 锚点算一次</td>
+</tr>
+<tr>
+<td>4</td>
+<td>度量缺采集方式</td>
+<td>补埋点字段或离线对拍方法</td>
+</tr>
+<tr>
+<td>5</td>
+<td>用墙钟做超时/限流</td>
+<td>改单调时钟 / 服务端时间</td>
+</tr>
+<tr>
+<td>6</td>
+<td>分页用 offset</td>
+<td>改全序游标</td>
+</tr>
+<tr>
+<td>7</td>
+<td>重试不加抖动、不分类错误</td>
+<td>补 E.3 #5 的退避骨架</td>
+</tr>
+<tr>
+<td>8</td>
+<td>概率结构不提误判率</td>
+<td>布隆/HLL/Sketch 都要给误差与对拍</td>
+</tr>
+<tr>
+<td>9</td>
+<td>缓存按条数计量</td>
+<td>改按字节</td>
+</tr>
+<tr>
+<td>10</td>
+<td>并发结构不提线程安全</td>
+<td>说明原子/CAS/锁粒度</td>
+</tr>
+<tr>
+<td>11</td>
+<td>无降级、无回滚</td>
+<td>至少一条 stale/开关路径</td>
+</tr>
+<tr>
+<td>12</td>
+<td>不提"数据从哪重建"</td>
+<td>说明真相源（表/KV）与重建流程</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e4-正文-30-题与本附录对照索引"><summary><span class="qt">E.4 正文 30 题与本附录对照索引</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>实现稿</th>
+<th>组件实现</th>
+<th>参数表</th>
+<th>变体题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01</td>
+<td>排行榜 TopK</td>
+<td>A-Q01</td>
+<td>B.1</td>
+<td>D.1 / D.5</td>
+<td>C-Q11</td>
+</tr>
+<tr>
+<td>Q02</td>
+<td>流式 TopK</td>
+<td>A-Q02</td>
+<td>B.1 / B.2</td>
+<td>D.2</td>
+<td>C-Q20</td>
+</tr>
+<tr>
+<td>Q03</td>
+<td>UV / HLL</td>
+<td>A-Q03</td>
+<td>B.2</td>
+<td>D.2 / D.5</td>
+<td>C-Q09</td>
+</tr>
+<tr>
+<td>Q04</td>
+<td>点赞 / 未读</td>
+<td>A-Q04</td>
+<td>B.6</td>
+<td>D.6</td>
+<td>C-Q12</td>
+</tr>
+<tr>
+<td>Q05</td>
+<td>滑动窗口统计</td>
+<td>A-Q05</td>
+<td>B.5</td>
+<td>D.4</td>
+<td>C-Q07</td>
+</tr>
+<tr>
+<td>Q06</td>
+<td>分位数</td>
+<td>A-Q06</td>
+<td>B.5</td>
+<td>D.5</td>
+<td>C-Q18</td>
+</tr>
+<tr>
+<td>Q07</td>
+<td>海量去重</td>
+<td>A-Q07</td>
+<td>B.3</td>
+<td>D.1</td>
+<td>C-Q02</td>
+</tr>
+<tr>
+<td>Q08</td>
+<td>布隆前置层</td>
+<td>A-Q08</td>
+<td>B.3</td>
+<td>D.2 / D.5</td>
+<td>C-Q09</td>
+</tr>
+<tr>
+<td>Q09</td>
+<td>幂等键</td>
+<td>A-Q09</td>
+<td>B.10</td>
+<td>D.6</td>
+<td>C-Q05</td>
+</tr>
+<tr>
+<td>Q10</td>
+<td>URL 规范化</td>
+<td>A-Q10</td>
+<td>B.6</td>
+<td>D.6</td>
+<td>C-Q06</td>
+</tr>
+<tr>
+<td>Q11</td>
+<td>相似图片</td>
+<td>A-Q11</td>
+<td>B.3</td>
+<td>D.2</td>
+<td>C-Q16</td>
+</tr>
+<tr>
+<td>Q12</td>
+<td>消息去重乱序</td>
+<td>A-Q12</td>
+<td>B.5</td>
+<td>D.5</td>
+<td>C-Q02</td>
+</tr>
+<tr>
+<td>Q13</td>
+<td>限流器</td>
+<td>A-Q13</td>
+<td>B.4</td>
+<td>D.3 / D.5</td>
+<td>C-Q03</td>
+</tr>
+<tr>
+<td>Q14</td>
+<td>熔断器</td>
+<td>A-Q14</td>
+<td>B.4</td>
+<td>D.3 / D.5</td>
+<td>C-Q15</td>
+</tr>
+<tr>
+<td>Q15</td>
+<td>令牌桶定参</td>
+<td>A-Q15</td>
+<td>B.4</td>
+<td>D.3</td>
+<td>C-Q03</td>
+</tr>
+<tr>
+<td>Q16</td>
+<td>滑动窗口限流</td>
+<td>A-Q16</td>
+<td>B.5</td>
+<td>D.3 / D.4</td>
+<td>C-Q13</td>
+</tr>
+<tr>
+<td>Q17</td>
+<td>并发闸门</td>
+<td>A-Q17</td>
+<td>B.6</td>
+<td>D.1</td>
+<td>C-Q18</td>
+</tr>
+<tr>
+<td>Q18</td>
+<td>重试退避</td>
+<td>A-Q18</td>
+<td>B.10</td>
+<td>D.3 / D.6</td>
+<td>C-Q15</td>
+</tr>
+<tr>
+<td>Q19</td>
+<td>短链</td>
+<td>A-Q19</td>
+<td>B.8</td>
+<td>D.5</td>
+<td>C-Q10</td>
+</tr>
+<tr>
+<td>Q20</td>
+<td>ID 生成器</td>
+<td>A-Q20</td>
+<td>B.8</td>
+<td>D.5</td>
+<td>C-Q19</td>
+</tr>
+<tr>
+<td>Q21</td>
+<td>一致性哈希</td>
+<td>A-Q21</td>
+<td>B.8</td>
+<td>D.5</td>
+<td>C-Q19</td>
+</tr>
+<tr>
+<td>Q22</td>
+<td>GeoHash</td>
+<td>A-Q22</td>
+<td>B.7</td>
+<td>D.5</td>
+<td>C-Q14</td>
+</tr>
+<tr>
+<td>Q23</td>
+<td>时间轮</td>
+<td>A-Q23</td>
+<td>B.9</td>
+<td>D.4 / D.5</td>
+<td>C-Q07</td>
+</tr>
+<tr>
+<td>Q24</td>
+<td>LRU/LFU 混合</td>
+<td>A-Q24</td>
+<td>B.6</td>
+<td>D.1 / D.5</td>
+<td>C-Q01</td>
+</tr>
+<tr>
+<td>Q25</td>
+<td>延时队列</td>
+<td>A-Q25</td>
+<td>B.9 / B.1</td>
+<td>D.4</td>
+<td>C-Q18</td>
+</tr>
+<tr>
+<td>Q26</td>
+<td>定时调度</td>
+<td>A-Q26</td>
+<td>B.9</td>
+<td>D.4 / D.5</td>
+<td>C-Q07</td>
+</tr>
+<tr>
+<td>Q27</td>
+<td>防抖 / 节流</td>
+<td>A-Q27</td>
+<td>B.9</td>
+<td>D.4</td>
+<td>C-Q20</td>
+</tr>
+<tr>
+<td>Q28</td>
+<td>心跳超时</td>
+<td>A-Q28</td>
+<td>B.9</td>
+<td>D.4 / D.5</td>
+<td>C-Q14</td>
+</tr>
+<tr>
+<td>Q29</td>
+<td>批量合并上报</td>
+<td>A-Q29</td>
+<td>B.5</td>
+<td>D.5 / D.6</td>
+<td>C-Q13</td>
+</tr>
+<tr>
+<td>Q30</td>
+<td>限频埋点</td>
+<td>A-Q30</td>
+<td>B.2</td>
+<td>D.5 / D.6</td>
+<td>C-Q19</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e5-一分钟口述示范q13-限流器"><summary><span class="qt">E.5 一分钟口述示范（Q13 限流器）</span><span class="chev"></span></summary><div class="qb md"><blockquote>
+<p>目标：给单接口做按用户限流，只负责准入判定，不负责排队与计费。<br>
+约束：单接口峰值 2000 QPS、10 万活跃用户、单机可承 4 万 key、允许短暂突发、判定 P99 ≤ 2ms。<br>
+方案：每 key 两个字段 <code>tokens/lastMs</code>，懒计算补令牌，<code>b=20</code>、<code>r=10/s</code>；单机用 <code>ConcurrentHashMap</code> + CAS，分布式把读算写放进一段 Redis Lua；时钟用单调钟/Redis TIME。<br>
+取舍：固定窗口实现最简但边界会误拦 2 倍；漏桶能整形但不允许突发；令牌桶在"允许一次合法连发"和"长期平均受限"之间最贴合本题。<br>
+度量：超限拦截率 100%（2 倍配额压测）、误拦率 ≤ 0.1%（回放真实操作序列）、判定 P99 ≤ 2ms（组件内直方图）；埋 <code>allowed/denied/reason/key</code>。<br>
+兜底：Redis 超时按"本地令牌桶降级"放行但记录降级量；规则远程可配并带版本；参数异常（r≤0）时回默认配置并告警。</p>
+<p>追问示范：面试官问"如果用户在 1 秒内连点 30 次呢？"—— <code>b=20</code> 会拦掉 10 次，这正是期望；若产品要求"一次操作最多 30 个请求"，就把 b 提到 36 并复核下游连接池容量，而不是调高 r。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s12"><a class="anc" id="附录-f--练习计划术语索引与三刷自查"></a>附录 F · 练习计划、术语索引与三刷自查</h2>
+<details class="q" id="f1-12-周练习计划每周-34-小时"><summary><span class="qt">F.1 12 周练习计划（每周 3~4 小时）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>周</th>
+<th>主题</th>
+<th>覆盖题目</th>
+<th>产出物</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>容量估算与复杂度</td>
+<td>Q01~Q06</td>
+<td>一张"n→内存"速算表</td>
+<td>口算 1e7 条布隆容量</td>
+</tr>
+<tr>
+<td>2</td>
+<td>哈希与概率结构</td>
+<td>Q03 / Q07 / Q08</td>
+<td>HLL + 布隆手写实现</td>
+<td>负样本实测误判率 ≤ 1%</td>
+</tr>
+<tr>
+<td>3</td>
+<td>计数与排行</td>
+<td>Q01 / Q02 / Q04</td>
+<td>TopK + PN-Counter 单测</td>
+<td>重放 100 次偏差 = 0</td>
+</tr>
+<tr>
+<td>4</td>
+<td>窗口与分位数</td>
+<td>Q05 / Q06</td>
+<td>环形计数 + 直方图</td>
+<td>与精确队列对拍</td>
+</tr>
+<tr>
+<td>5</td>
+<td>去重与幂等</td>
+<td>Q09~Q12</td>
+<td>幂等三态机 + 规范化函数</td>
+<td>故障注入用例通过</td>
+</tr>
+<tr>
+<td>6</td>
+<td>限流与熔断</td>
+<td>Q13~Q16</td>
+<td>令牌桶 + 熔断器状态机</td>
+<td>2 倍配额压测</td>
+</tr>
+<tr>
+<td>7</td>
+<td>并发与重试</td>
+<td>Q17 / Q18</td>
+<td>并发闸门 + 退避策略</td>
+<td>泄漏检测计数 = 0</td>
+</tr>
+<tr>
+<td>8</td>
+<td>编码与映射</td>
+<td>Q19~Q22</td>
+<td>Base62 / Snowflake / 哈希环</td>
+<td>契约向量跨端一致</td>
+</tr>
+<tr>
+<td>9</td>
+<td>时间与调度</td>
+<td>Q23 / Q25~Q28</td>
+<td>时间轮 + 调度器</td>
+<td>触发误差 ≤ 1 tick</td>
+</tr>
+<tr>
+<td>10</td>
+<td>缓存与上报</td>
+<td>Q24 / Q29 / Q30</td>
+<td>W-TinyLFU 骨架 + 批量上报</td>
+<td>回放命中率提升 ≥ 10%</td>
+</tr>
+<tr>
+<td>11</td>
+<td>变体题</td>
+<td>C-Q01~C-Q20</td>
+<td>20 份 8 分钟口述稿</td>
+<td>度量段三要素齐全</td>
+</tr>
+<tr>
+<td>12</td>
+<td>模拟面</td>
+<td>全 30 题抽 6 题</td>
+<td>录音复盘 + 扣分清单勾选</td>
+<td>22/30 通过线</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="f2-术语索引按字母--主题"><summary><span class="qt">F.2 术语索引（按字母 / 主题）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>一句话定义</th>
+<th>出现位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全序键</td>
+<td>能唯一确定次序的复合键，如 <code>(score, user<wbr>Id)</code></td>
+<td>A-Q01 / C-Q02</td>
+</tr>
+<tr>
+<td>游标分页</td>
+<td>用上一页末尾的排序键做锚点，避免 offset 漂移</td>
+<td>C-Q02</td>
+</tr>
+<tr>
+<td>懒计算</td>
+<td>不在后台补令牌，读取时按时间差一次算完</td>
+<td>B.4</td>
+</tr>
+<tr>
+<td>稀疏表示</td>
+<td>小基数阶段用精确集合，超过阈值再转稠密结构</td>
+<td>A-Q03</td>
+</tr>
+<tr>
+<td>分代布隆</td>
+<td>按时间片多个 BF，整体丢弃实现过期</td>
+<td>C-Q09</td>
+</tr>
+<tr>
+<td>全序 / 偏序</td>
+<td>能否为任意两元素定先后；排序稳定性依赖全序</td>
+<td>A-Q01</td>
+</tr>
+<tr>
+<td>防抖 / 节流</td>
+<td>停止后触发 vs 保底周期触发</td>
+<td>A-Q27</td>
+</tr>
+<tr>
+<td>抖动（jitter）</td>
+<td>把重试时间随机化，避免同步尖峰</td>
+<td>B.10</td>
+</tr>
+<tr>
+<td>单调时钟</td>
+<td>不受系统时间调整影响的计时基准</td>
+<td>A-Q13 / C-Q15</td>
+</tr>
+<tr>
+<td>幂等三态</td>
+<td>PROCESSING / SUCCEEDED / FAILED</td>
+<td>A-Q09</td>
+</tr>
+<tr>
+<td>单飞（singleflight）</td>
+<td>同 key 的并发回源合并成一个</td>
+<td>L2 附录</td>
+</tr>
+<tr>
+<td>逻辑过期</td>
+<td>数据仍在但标记过期，先返回 stale 再刷新</td>
+<td>L2 附录</td>
+</tr>
+<tr>
+<td>水位线</td>
+<td>事件时间窗口可关闭的判据</td>
+<td>L2 附录</td>
+</tr>
+<tr>
+<td>契约向量</td>
+<td>一组固定输入输出，用于跨端一致性校验</td>
+<td>L3 附录</td>
+</tr>
+<tr>
+<td>错误预算</td>
+<td>SLO 允许的不达标额度</td>
+<td>L3 附录</td>
+</tr>
+<tr>
+<td>感知哈希</td>
+<td>比较视觉内容而非字节的哈希</td>
+<td>A-Q11</td>
+</tr>
+<tr>
+<td>虚拟节点</td>
+<td>一致性哈希环上同一物理节点的多个映射点</td>
+<td>A-Q21</td>
+</tr>
+<tr>
+<td>邻格</td>
+<td>GeoHash 查询必须扩的 8 个相邻格</td>
+<td>A-Q22</td>
+</tr>
+<tr>
+<td>半衰衰减</td>
+<td>频次草图周期性折半，让老热点退场</td>
+<td>A-Q24</td>
+</tr>
+<tr>
+<td>真相源</td>
+<td>崩溃后可重建的唯一依据（表/KV）</td>
+<td>A-Q25</td>
+</tr>
+<tr>
+<td>一致性采样</td>
+<td>按 traceId 决策，保证链路完整</td>
+<td>A-Q30</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="f3-三刷自查扩展表"><summary><span class="qt">F.3 三刷自查扩展表</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>轮次</th>
+<th>检查内容</th>
+<th>通过标准</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首刷</td>
+<td>六段是否齐全、约束里有没有 4 个数</td>
+<td>30 题逐题勾完</td>
+</tr>
+<tr>
+<td>二刷</td>
+<td>取舍段是否有对比表、度量是否有采集方式</td>
+<td>每题 ≥ 3 条指标</td>
+</tr>
+<tr>
+<td>三刷</td>
+<td>最坏输入、兜底路径、跨题迁移（能否用同一骨架解变体题）</td>
+<td>C 组 20 题限时口述达标</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="f4-与-l2--l3-的衔接"><summary><span class="qt">F.4 与 L2 / L3 的衔接</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>本册（L1）</th>
+<th>L2 的延伸</th>
+<th>L3 的延伸</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单机 LRU</td>
+<td>多级缓存与一致性</td>
+<td>缓存 ROI 与容量分配</td>
+</tr>
+<tr>
+<td>单接口限流</td>
+<td>统一限流平台、自适应过载保护</td>
+<td>端侧算力预算与 SLO</td>
+</tr>
+<tr>
+<td>本地 TopK</td>
+<td>实时排行榜平台、指标聚合链路</td>
+<td>成本模型与单位请求成本</td>
+</tr>
+<tr>
+<td>幂等键</td>
+<td>增量同步引擎、冲突合并框架</td>
+<td>算法契约与跨团队口径治理</td>
+</tr>
+<tr>
+<td>参数写死</td>
+<td>规则可灰度切换</td>
+<td>配置即策略的规则引擎</td>
+</tr>
+<tr>
+<td>手写实现</td>
+<td>子系统协作与失效边界</td>
+<td>平台化、可观测内建、迁移路径</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>使用建议：本册练"把一个组件做完整"，L2 练"让多个组件协同不互相拖垮"，L3 练"让一套能力被多个团队长期用下去"。三册的题号不是递进关系，而是<strong>同一问题在三个尺度上的重问</strong>。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s13"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q06</td>
+<td>计数与排行</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q07~Q12</td>
+<td>去重与判等</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q13~Q18</td>
+<td>限流与熔断</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q19~Q24</td>
+<td>编码与映射</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q25~Q30</td>
+<td>定时与调度</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s6-d05-f02.html">L2 中级</a> ｜ <a href="s6-d05-f03.html">L3 高级</a> ｜ <a href="s1-d05-f01.html">基础题库 算法</a> ｜ <a href="../s6/index.html">设计题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s6-d04-readme.html"><i>上一篇</i><b>Flutter · 说明</b></a><a class="home" href="../s6/index.html">目录</a><a href="s6-d05-f02.html" class="nx"><i>下一篇</i><b>算法 中级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

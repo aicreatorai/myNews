@@ -1,0 +1,2336 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>设计题库 · 构建与发布工程 · L2 中级（2 ~ 5 年） · 设计题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s6/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">构建 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s6-d10-f01.html">构建_初级</a><a href="s6-d10-f03.html">构建_高级</a><a href="s6-d10-readme.html">README</a></div>
+<h1 class="pt">设计题库 · 构建与发布工程 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">设计题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p>30 题 ｜ 维度 <code>D17</code> ｜ 目标：能设计中等规模的构建平台、门禁体系、灰度系统与符号平台，说清取舍<br>
+通过线：21/30</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 7 节 / 69 题</summary><nav><a href="#s1"><span>目录</span><i>30</i></a><a href="#s2"><span>自查表</span></a><a href="#s3"><span>附录索引</span></a><a href="#s4"><span>附录 A · 逐题平台设计稿（对应 Q01~Q30）</span><i>4</i></a><a href="#s5"><span>附录 B · 补充设计题 20 道</span><i>20</i></a><a href="#s6"><span>附录 C · 组件模板与核心算法</span><i>8</i></a><a href="#s7"><span>附录 D · 决策矩阵、度量口径与术语</span><i>7</i></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="目录"></a>目录</h2>
+<div class="md"><ul>
+<li>一、构建平台与流水线设计（Q01-Q08）</li>
+<li>二、门禁与质量卡口（Q09-Q15）</li>
+<li>三、灰度与发布系统（Q16-Q22）</li>
+<li>四、符号平台与配置体系（Q23-Q30）</li>
+</ul></div>
+<details class="q" id="设计一个统一构建平台web-触发构建"><summary><span class="qn">Q01</span><span class="qt">设计一个统一构建平台（Web 触发构建）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D08</code> <code>L2</code></p>
+<p><strong>要点</strong></p>
+<ul>
+<li>模块：触发 API（参数校验+权限）、任务队列（优先级）、执行层（CI runner 封装）、产物服务（下载+元数据）、前端门户（触发/历史/日志）</li>
+<li>关键设计：构建定义进仓库（Pipeline as Code），平台只存"触发记录+产物"；平台接口幂等（重复触发去重）</li>
+<li>权限：按应用/分支分角色（开发可触发测试包，发布需 owner）</li>
+</ul>
+<blockquote>
+<p>追问：为什么平台不存储流水线定义而只存执行记录？—— 定义是代码（需版本化/review），执行记录是数据（需查询）；混淆两者会让平台成为"第二套不可审计的构建配置"——平台做调度与呈现，不做定义。</p>
+</blockquote></div></details>
+<details class="q" id="设计构建队列与优先级策略"><summary><span class="qn">Q02</span><span class="qt">设计构建队列与优先级策略。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>优先级：生产发布（独占资源）&gt; 主干构建 &gt; PR 构建 &gt; 定时任务（夜间低峰）</li>
+<li>公平机制：同优先级内按"等待时长"排队（防饥饿）；PR 构建按仓库配额（防单仓库刷爆）</li>
+<li>抢占策略：低优先级任务可被取消（PR 关闭自动取消未完成任务）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"取消未完成 PR 构建"是必备功能？—— 开发者会连推多 commit（旧构建结果已无意义），继续跑浪费队列资源且排队变长；自动取消让队列资源与真实需求对齐——队列设计的核心是"匹配资源与需求的变化速度"。</p>
+</blockquote></div></details>
+<details class="q" id="设计代码门禁合入前拦截体系"><summary><span class="qn">Q03</span><span class="qt">设计代码门禁（合入前拦截）体系。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>门禁项：编译+单测（绿）、lint 增量零新增、体积 diff、依赖白名单、敏感信息扫描（密钥/内网地址）、lock 一致性</li>
+<li>执行模型：PR 流水线产出各门禁结果 → 保护分支设 required checks → 全绿可合</li>
+<li>豁免机制：管理员豁免通道（记录原因+过期时间），豁免率进看板</li>
+</ul>
+<blockquote>
+<p>追问：为什么门禁要用"required checks"机制而不是口头约定？—— required checks 把门禁变成平台强制（不绿不能合），绕过需要显式 admin 权限（有审计）；口头门禁的执行率取决于人，平台门禁的执行率取决于配置——选择配置。</p>
+</blockquote></div></details>
+<details class="q" id="设计崩溃率门禁的阈值体系"><summary><span class="qn">Q04</span><span class="qt">设计&quot;崩溃率门禁&quot;的阈值体系。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>三重阈值：绝对线（会话崩溃率 &lt; 0.3%）、相对线（新版本/上稳定版 &lt; 1.5x）、新增崩溃签名线（新增 P0 崩溃 = 0）</li>
+<li>分层观察：按机型/OS 版本/渠道分维度（整体达标但单机型爆炸）</li>
+<li>阈值校准：基于历史 3 个月的 P95 数据设定，季度复核</li>
+</ul>
+<blockquote>
+<p>追问：为什么"新增崩溃签名"比崩溃率更敏感？—— 低频致命崩溃（如支付页崩溃 0.1%）在率上不显眼，但按签名是"全新问题"必须归零；签名维度抓"新引入"，率维度抓"总量失控"，两者互补缺一不可。</p>
+</blockquote></div></details>
+<details class="q" id="设计包体积门禁体系"><summary><span class="qn">Q05</span><span class="qt">设计包体积门禁体系。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>架构：基线包存储（制品库按版本取）→ diff 计算（总+分项）→ 阈值判断 → PR 报告/阻断</li>
+<li>预算制：季度体积目标分解到模块（Owner 负责），门禁按模块预算核算</li>
+<li>豁免：新依赖引入的合理增长走审批（记录预算调整）</li>
+</ul>
+<blockquote>
+<p>追问：为什么体积门禁要"按模块"而不是全局总量？—— 全局总量下 A 模块的增长被 B 模块的缩减掩盖（责任稀释）；模块预算让超支可归因、节省可奖励——度量粒度决定治理的精度。</p>
+</blockquote></div></details>
+<details class="q" id="设计启动耗时门禁"><summary><span class="qn">Q06</span><span class="qt">设计启动耗时门禁。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>采集：CI 阶段 Macrobenchmark（标准机型）+ 灰度期线上 APM（P90/P99）</li>
+<li>门禁：CI 冒烟基准（劣化 &gt; 10% 标记）+ 灰度线上阈值（P90 劣化 &gt; 15% 暂停放量）</li>
+<li>归因辅助：启动分阶段 trace 与版本 diff 的初始化项对照</li>
+</ul>
+<blockquote>
+<p>追问：为什么启动门禁必须"实验室+线上"两道？—— 实验室可控但样本小（抓大劣化）、线上真实但滞后（已发布）；两道门禁分别在"发布前"与"放量中"拦截，形成时间上的连续防线。</p>
+</blockquote></div></details>
+<details class="q" id="设计多渠道打包体系渠道号规范校验对账"><summary><span class="qn">Q07</span><span class="qt">设计多渠道打包体系（渠道号规范+校验+对账）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>规范：渠道号编码规则（市场缩写+版本位）、写包方式（Walle 签名块方案）、文档化清单</li>
+<li>校验链：自动安装读取比对 → 统计后台归因对账（周度）→ 差异告警</li>
+<li>演进：渠道收敛策略（大渠道保留、长尾合并"通用包"）</li>
+</ul>
+<blockquote>
+<p>追问：为什么渠道号要"后台对账"而不只构建校验？—— 构建校验证明"写对了"，对账证明"统计端收对了"（SDK 上报、市场归因各环节都可能错）；端到端对账才能发现链路中间的丢失——校验要覆盖完整链路而非单点。</p>
+</blockquote></div></details>
+<details class="q" id="设计构建缓存服务的架构"><summary><span class="qn">Q08</span><span class="qt">设计构建缓存服务的架构。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D05</code> <code>L2</code></p>
+<ul>
+<li>组件：缓存 API（GET/PUT，键=任务指纹哈希）、对象存储（分层：热 SSD/冷 OSS）、命中率监控（按任务类型）</li>
+<li>写策略：仅 CI 可写（防本机污染）、构建后异步上传、去重（同键并发只写一次）</li>
+<li>读策略：下载完整性校验、miss 降级本地执行、大产物限流</li>
+</ul>
+<blockquote>
+<p>追问：为什么"仅 CI 可写"比"全员可写"好？—— CI 环境受控（工具链版本锁定），本机环境不可控（可能产生错误产物）；缓存正确性=键正确+值正确，值的来源必须收敛到受控环境——写入权限即质量边界。</p>
+</blockquote></div></details>
+<details class="q" id="设计敏感信息扫描门禁"><summary><span class="qn">Q09</span><span class="qt">设计敏感信息扫描门禁。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>扫描对象：代码（正则模式：AK/SK/私钥格式）、配置文件（内网域名/测试密钥）、产物（dex/so strings 扫描）</li>
+<li>时机：提交钩子（本地快）+ PR 门禁（全量）+ 产物检查（发布前）</li>
+<li>误报治理：白名单机制 + 模式库持续更新；扫描结果含位置与责任人</li>
+</ul>
+<blockquote>
+<p>追问：为什么产物扫描不可省略（代码扫过了）？—— 代码扫描覆盖源码，产物还包含依赖库带入的内容（三方 SDK 的密钥）、资源文件、编译期注入的字符串；产物是最终泄露面，是最后一道检查——扫描面必须覆盖"实际发布的字节"。</p>
+</blockquote></div></details>
+<details class="q" id="设计权限体系谁能构建谁能发布谁能看产物"><summary><span class="qn">Q10</span><span class="qt">设计权限体系：谁能构建、谁能发布、谁能看产物。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>角色模型：Builder（触发测试构建）、Releaser（生产发布，需双人）、Auditor（只读产物与日志）、Admin（平台配置）</li>
+<li>绑定：角色绑定到"应用+环境"维度（而不是全局）；发布角色与代码权限分离</li>
+<li>审计：所有敏感操作（发布/豁免/密钥访问）留操作日志</li>
+</ul>
+<blockquote>
+<p>追问：为什么"发布角色与代码权限分离"？—— 能写代码的人不应能单方面发布（发布需第二人复核）；权限分离制造"合入-发布"之间的制衡，把双人复核从流程约定升级为权限结构——权限即流程的强制形态。</p>
+</blockquote></div></details>
+<details class="q" id="设计发布审批流双人复核的产品化"><summary><span class="qn">Q11</span><span class="qt">设计发布审批流（双人复核）的产品化。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>审批单自动生成：版本、变更范围（commit diff）、门禁结果汇总（链接）、风险标注</li>
+<li>流转：提交 → 门禁自动校验 → 审批人 1（模块 owner）→ 审批人 2（发布负责人）→ 执行</li>
+<li>设计细节：审批页展示产物哈希（发布时复验）、超时升级（24h 未审自动提醒上级）、审批记录归档</li>
+</ul>
+<blockquote>
+<p>追问：为什么审批单要"自动生成门禁结果"而不让审批人自己查？—— 审批人逐项自查的成本高且易漏（信息分散在多个系统）；自动汇总把审批变成"基于完整信息的判断"，同时留下"审批时看见了什么"的审计证据——审批质量取决于信息的呈现质量。</p>
+</blockquote></div></details>
+<details class="q" id="设计灰度发布系统圈选放量监控联动"><summary><span class="qn">Q12</span><span class="qt">设计灰度发布系统（圈选+放量+监控联动）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>圈选维度：用户 ID 哈希分桶、设备型号白名单、地域、版本段、自定义标签（会员/新用户）</li>
+<li>放量策略：1% → 5% → 20% → 50% → 100%，每档最短观察期（如 24h）</li>
+<li>联动：指标（崩溃/性能/核心转化）对照阈值 → 通过自动进下一档 → 异常自动暂停+告警</li>
+<li>兜底：全局开关一键停发（所有渠道立即暂停）</li>
+</ul>
+<blockquote>
+<p>追问：为什么每档要有"最短观察期"而不是指标一绿就放量？—— 指标有滞后性（崩溃上报延迟、行为指标需要使用周期）；观察期是"给指标足够时间暴露"的缓冲——灰度的本质是用时间换风险信息，压缩时间就压缩了信息量。</p>
+</blockquote></div></details>
+<details class="q" id="设计远程开关feature-flag体系"><summary><span class="qn">Q13</span><span class="qt">设计远程开关（Feature Flag）体系。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>模型：Flag（键/默认值/描述/owner/过期时间）→ 配置下发（CDN+接口）→ 客户端 SDK（缓存+兜底默认值）</li>
+<li>纪律：Flag 必须有 owner 与过期时间（防僵尸开关）；发布前全量 review 新增 Flag 默认值</li>
+<li>架构：客户端"离线默认值=安全值"（拉不到配置时行为可预期）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Flag 需要"过期时间"？—— 无过期的开关无限累积（逻辑分支里全是 if），代码复杂度不可逆增长；过期机制强制"开关用完即删"（到期告警→清理 PR）——开关是借来的复杂度，要还。</p>
+</blockquote></div></details>
+<details class="q" id="设计发布单系统版本管理中枢"><summary><span class="qn">Q14</span><span class="qt">设计&quot;发布单&quot;系统（版本管理中枢）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>聚合：一个发布单关联双端包、模块版本（Flutter/RN bundle）、服务端配置、市场渠道任务</li>
+<li>状态机：草稿 → 门禁中 → 待审批 → 发布中 → 灰度 → 全量 → 关闭；异常路径：暂停/中止</li>
+<li>视图：时间线（谁在何时做了什么）、产物清单、监控链接</li>
+</ul>
+<blockquote>
+<p>追问：为什么发布单要"聚合服务端配置"？—— 客户端新功能常依赖服务端配置（开关默认值、接口路由）；配置漏发是"包发了功能不通"的经典事故——单据让包与配置成为原子发布单元。</p>
+</blockquote></div></details>
+<details class="q" id="设计构建产物的安全分发防篡改传递链"><summary><span class="qn">Q15</span><span class="qt">设计&quot;构建产物&quot;的安全分发（防篡改传递链）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>链路：CI 产出（记录哈希）→ 制品库（哈希校验入库存证）→ 发布系统（分发前复验哈希）→ 市场上传（包哈希记录在变更单）</li>
+<li>校验点设计：每个传递环节"验前哈希=存证哈希"，不一致即阻断</li>
+<li>审计：哈希链条记录（哪个环节哪个操作者）</li>
+</ul>
+<blockquote>
+<p>追问：为什么哈希校验要"逐环节"而不是只验最终包？—— 中间环节（制品库同步、脚本处理）都可能引入篡改或损坏；只验最终包发现问题时无法定位篡改点——完整性校验要覆盖信任链的每一段。</p>
+</blockquote></div></details>
+<details class="q" id="设计符号管理平台"><summary><span class="qn">Q16</span><span class="qt">设计符号管理平台。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D09</code> <code>L2</code></p>
+<ul>
+<li>功能：自动接收 CI 上传（各栈符号）、按 <code>{app, version, build, UUID/hash}</code> 索引、崩溃平台查询 API、人工检索界面</li>
+<li>保障：上传失败=构建失败（门禁）、还原率监控（定期注入测试崩溃验证）、保留策略（线上版本永久）</li>
+<li>扩展：新栈接入协议（type + key 规则），平台不关心符号内部格式</li>
+</ul>
+<blockquote>
+<p>追问：为什么"注入测试崩溃验证还原"是平台必备功能？—— 符号上传成功≠能还原（键不匹配、格式不兼容都可能静默失败）；定期端到端验证把"符号链路健康"变成可观测指标——有验证的依赖才是可信依赖。</p>
+</blockquote></div></details>
+<details class="q" id="设计证书密钥管理服务"><summary><span class="qn">Q17</span><span class="qt">设计证书/密钥管理服务。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>台账：类型/指纹/负责人/有效期/用途/轮换计划；API 拉取（授权+审计）</li>
+<li>自动化：有效期多级告警（60/30/7 天）、轮换 SOP 内嵌（Android rotation、iOS profile 再分发）</li>
+<li>访问控制：按用途授权（CI 构建拉 keystore、运维拉 API key），拉取记录入审计</li>
+</ul>
+<blockquote>
+<p>追问：为什么密钥服务要"API 拉取"而不是文件共享？—— API 可控授权、可审计、可即时吊销；文件共享（网盘/群）无访问边界且副本失控——密钥的传递方式决定其泄露面。</p>
+</blockquote></div></details>
+<details class="q" id="设计崩溃应急的自动化联动"><summary><span class="qn">Q18</span><span class="qt">设计&quot;崩溃应急&quot;的自动化联动。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>联动链：崩溃率越限 → 自动标注关联发布单 → 触发预案（暂停放量/开关关闭候选）→ 通知值班（含自动生成的初步归因：新增崩溃签名+对应 commit diff）</li>
+<li>决策边界：自动化只做"暂停与通知"，恢复/回滚由人决策（防误动作）</li>
+<li>演练：季度演练（模拟崩溃激增，验证联动链路）</li>
+</ul>
+<blockquote>
+<p>追问：为什么自动联动止步于"暂停"而不做"自动回滚"？—— 崩溃异常可能是数据问题（上报延迟/归因错误），自动回滚的误动作成本（撤回正常版本）高于暂停等待；把不可逆动作留给人的判断——自动化的边界画在"可逆动作"上。</p>
+</blockquote></div></details>
+<details class="q" id="设计多-app-团队的共享构建能力架构"><summary><span class="qn">Q19</span><span class="qt">设计多 App 团队的&quot;共享构建能力&quot;架构。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>共享层：统一流水线模板（双端标准流程）、公共插件（签名/符号/通知）、统一制品库与门禁服务</li>
+<li>定制层：各 App 的差异通过配置（参数/插件开关）表达，不 fork 模板</li>
+<li>治理：模板版本化（App 声明使用的模板版本），升级走通告+灰度</li>
+</ul>
+<blockquote>
+<p>追问：为什么"配置表达差异"优于"各 App 复制模板再改"？—— fork 后模板修复/升级无法传播（N 份分叉维护）；配置化让共享层单点演进，App 侧声明版本锁定节奏——平台化的本质是"共享演进+局部定制"的结构。</p>
+</blockquote></div></details>
+<details class="q" id="设计构建数据的效能看板"><summary><span class="qn">Q20</span><span class="qt">设计构建数据的&quot;效能看板&quot;。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D11</code> <code>L2</code></p>
+<ul>
+<li>指标：CI 时长 P50/P90（按流水线类型）、构建失败率与 Top 失败原因、缓存命中率、门禁拦截量、发布频率/MTTR</li>
+<li>呈现：趋势 + 环比 + 责任人归属（失败原因可归因到流水线/模块）</li>
+<li>机制：周报自动推送 + 月度 review 行动项</li>
+</ul>
+<blockquote>
+<p>追问：为什么"失败原因归因"是看板的关键设计？—— 只看失败率无法行动（不知道修什么）；归因到原因类型（环境/依赖/代码）后，每类原因有对应责任人与改进项——看板的价值在"驱动行动"而非展示。</p>
+</blockquote></div></details>
+<details class="q" id="设计构建配置变更的审计与回滚机制"><summary><span class="qn">Q21</span><span class="qt">设计&quot;构建配置变更&quot;的审计与回滚机制。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L2</code></p>
+<ul>
+<li>范围：流水线定义、门禁阈值、插件版本、CI 环境配置</li>
+<li>机制：全部配置进 Git（PR review）→ 变更记录关联发布单（该配置影响哪些发布）→ 出问题回滚= revert PR</li>
+<li>风险点：配置变更的"爆炸半径"评估（影响所有 App 还是单个）</li>
+</ul>
+<blockquote>
+<p>追问：为什么门禁阈值变更也要走 review？—— 阈值是质量与效率的平衡点，单方面放松=绕过质量约束（且无痕迹）；review 让"放松约束"成为显式决策——一切影响质量约束的变更都应有同行评审。</p>
+</blockquote></div></details>
+<details class="q" id="设计产物保留与清理策略"><summary><span class="qn">Q22</span><span class="qt">设计&quot;产物保留与清理&quot;策略。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>分级：线上版本产物（包+符号+manifest）永久保留；测试产物 90 天；CI 中间产物 7 天；日志 180 天</li>
+<li>执行：生命周期规则自动化（存储桶策略）+ 清理前校验（线上版本白名单保护）</li>
+<li>成本：存储成本进看板（按应用分摊）</li>
+</ul>
+<blockquote>
+<p>追问：为什么清理要"白名单保护"？—— 生命周期规则按时间删除，可能误删仍在线上跑的旧版本符号（长尾用户）；白名单（所有未退市版本）是数据安全的硬保护——自动化清理必须有不可自动化的安全边界。</p>
+</blockquote></div></details>
+<details class="q" id="设计移动端配置中心与构建发布的关系"><summary><span class="qn">Q23</span><span class="qt">设计移动端&quot;配置中心&quot;与构建发布的关系。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>边界：构建期配置（编译进包：环境/特性集）vs 运行期配置（配置中心：动态开关/参数）</li>
+<li>原则：频繁变化→运行期（配置中心），安全敏感/编译期裁剪→构建期；配置中心有"离线兜底默认值"</li>
+<li>联动：发布单同时声明"本版本依赖的配置项集合"（配置缺失检测）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"配置依赖声明"重要？—— 新版本代码读取新配置键，若配置中心未下发则走默认值（可能错）；声明+启动校验把"配置缺失"从运行时静默错误变成可检测项——配置与代码的版本耦合需要显式管理。</p>
+</blockquote></div></details>
+<details class="q" id="设计接口兼容性与发布节奏的协同机制"><summary><span class="qn">Q24</span><span class="qt">设计&quot;接口兼容性&quot;与发布节奏的协同机制。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>协同点：客户端新版本依赖新接口 → 后端先发（灰度兼容）→ 客户端后发；接口下线按"最低存活客户端版本"排期</li>
+<li>机制：API 版本策略（URL 版本/协商头）、客户端上报"实际使用的 API 版本"（下线依据）</li>
+<li>门禁：客户端发版前跑"接口兼容性测试"（对生产环境冒烟）</li>
+</ul>
+<blockquote>
+<p>追问：为什么接口下线要看"实际使用"而不是"最低版本"？—— 用户不升级（长尾 5% 用三年前版本），"最低版本支持"承诺形同虚设；使用率遥测给下线提供真实依据（如 &lt; 0.1% 流量再下线）——发布协同的排期依据是数据不是承诺。</p>
+</blockquote></div></details>
+<details class="q" id="设计构建环境升级xcodeagp-大版本的流程化"><summary><span class="qn">Q25</span><span class="qt">设计&quot;构建环境升级&quot;（Xcode/AGP 大版本）的流程化。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<ul>
+<li>流程：评估（兼容矩阵+变更影响）→ 专项分支升级 → 全量验证（编译/测试/产物 diff）→ 灰度（CI 双环境并行一周）→ 切换 → 回滚预案（旧镜像保留）</li>
+<li>产物验证重点：混淆产物行为（R8 升级）、体积变化、启动性能</li>
+<li>节奏：跟随官方支持窗口，不追最新（稳定优先）</li>
+</ul>
+<blockquote>
+<p>追问：为什么环境升级要"CI 双环境并行"？—— 升级引入的风险（工具链行为差异）需要时间暴露，立即切换无对照；并行期新环境的产物与旧环境对比（体积/行为），数据合格才切换——大版本升级的风险控制靠"对照观察期"。</p>
+</blockquote></div></details>
+<details class="q" id="设计构建知识的结构化沉淀不只是文档"><summary><span class="qn">Q26</span><span class="qt">设计&quot;构建知识&quot;的结构化沉淀（不只是文档）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>形态：Runbook（可执行故障手册）+ ADR（架构决策记录）+ FAQ（可搜索）+ 故障案例库（复盘归档）</li>
+<li>机制：故障复盘必产 ADR/Runbook 更新；知识条目有 owner 与复审日期</li>
+<li>度量：知识命中率（新人问题被文档解决的比例）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 ADR 对构建体系特别重要？—— 构建决策（为什么选 Gradle 不选 Bazel、为什么这个阈值）的"理由"比"结论"更易过时遗忘；ADR 保存决策上下文，避免半年后"重复讨论已决策的问题"——决策的持久化是组织记忆的核心。</p>
+</blockquote></div></details>
+<details class="q" id="设计发布周报效能月报的自动化"><summary><span class="qn">Q27</span><span class="qt">设计&quot;发布周报/效能月报&quot;的自动化。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D11</code> <code>L2</code></p>
+<ul>
+<li>数据源：CI（构建数据）、制品库（发布记录）、崩溃平台（质量数据）、门禁（拦截数据）</li>
+<li>内容：本周发布情况、门禁拦截 Top、构建性能趋势、异常事件（事故/回滚）</li>
+<li>机制：自动生成 + 关键异常人工点评（机器给数据、人给判断）</li>
+</ul>
+<blockquote>
+<p>追问：为什么报告要"机器数据+人工点评"混合？—— 数据呈现事实，但"为什么失败率上升、下周怎么办"需要人的判断；纯机器报告无人读，纯人工报告不可持续——混合形态兼顾可信与可读。</p>
+</blockquote></div></details>
+<details class="q" id="设计构建体系的-slo服务级别目标"><summary><span class="qn">Q28</span><span class="qt">设计&quot;构建体系&quot;的 SLO（服务级别目标）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D11</code> <code>L2</code></p>
+<ul>
+<li>CI 可用性：月度成功率 ≥ 98%、故障恢复 &lt; 30 分钟</li>
+<li>性能：PR 流水线 P90 &lt; 10 分钟、主干 &lt; 15 分钟</li>
+<li>发布链路：符号还原率 ≥ 99%、灰度系统可用性 99.9%</li>
+<li>机制：SLO 每季度评审调整；未达标触发改进专项</li>
+</ul>
+<blockquote>
+<p>追问：为什么构建体系也要 SLO？—— 它是全员依赖的基础设施，"偶尔挂"的成本被全团队分摊；SLO 把隐性期望变成显式承诺（可度量可问责）——基础设施的成熟度以"承诺的可信度"衡量。</p>
+</blockquote></div></details>
+<details class="q" id="设计构建平台的用户反馈闭环"><summary><span class="qn">Q29</span><span class="qt">设计&quot;构建平台&quot;的用户反馈闭环。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D11</code> <code>L2</code></p>
+<ul>
+<li>收集：构建失败页一键反馈（带上下文：流水线/任务/日志）、季度问卷（痛点排序）</li>
+<li>处理：反馈分流（bug/需求/文档），反馈量进看板（平台健康度）</li>
+<li>闭环：反馈处理结果通知提交者（"你反馈的 X 已修复"）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"闭环通知"比收集本身更重要？—— 反馈无响应则用户停止反馈（平台失聪）；闭环通知建立"反馈有用"的预期，反馈量与质量才会持续——反馈系统的价值由信任决定，信任由闭环建立。</p>
+</blockquote></div></details>
+<details class="q" id="设计多团队协作的构建规范冲突解决机制"><summary><span class="qn">Q30</span><span class="qt">设计&quot;多团队协作&quot;的构建规范冲突解决机制。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D08</code> <code>L2</code></p>
+<ul>
+<li>冲突场景：A 团队要放宽 lint、B 团队要收紧体积阈值、共享插件的行为变更</li>
+<li>机制：规范变更走"构建委员会"（各团队代表）评审 → 变更灰度（先警告期）→ 全量；决策记录进 ADR</li>
+<li>原则：默认严格、放宽需论证；数据驱动（用拦截率/误报数据说话）</li>
+</ul>
+<blockquote>
+<p>追问：为什么默认方向是"严格"而不是"宽松"？—— 宽松是熵增（约束一旦放松难以恢复，质量债务累积）；收紧是渐进可控（警告期让团队适应）；默认方向的偏置决定体系的长期走向——治理机制的默认值即价值观。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>分区</th>
+<th>题号</th>
+<th>掌握度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>构建平台</td>
+<td>Q01-Q08</td>
+<td></td>
+</tr>
+<tr>
+<td>门禁体系</td>
+<td>Q09-Q15</td>
+<td></td>
+</tr>
+<tr>
+<td>灰度发布</td>
+<td>Q16-Q22</td>
+<td></td>
+</tr>
+<tr>
+<td>平台与配置</td>
+<td>Q23-Q30</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s6-d10-f01.html">01_构建_初级</a> · <a href="s6-d10-f03.html">03_构建_高级</a> · <a href="s1-d10-f02.html">基础题库</a> · <a href="../s6/index.html">设计题库总纲</a></p>
+<h1 id="附录--平台设计稿补充题与度量口径">附录 · 平台设计稿、补充题与度量口径</h1>
+<blockquote>
+<p>正文 30 题给"设计结论"，本附录给"平台长什么样"：分层、接口契约、状态机、度量口径、失效边界与取舍矩阵。<br>
+中级档的判据是<strong>能权衡</strong>：每题都要能说出"放弃了什么、什么时候该换方案、这个方案在什么条件下会失效"。<br>
+示例里的数字是量级参考，落地前必须用本团队历史数据校准。</p>
+</blockquote></div>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="附录索引"></a>附录索引</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>附录</th>
+<th>内容</th>
+<th>回答的问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td>逐题平台设计稿（Q01~Q30）</td>
+<td>这个系统具体怎么拆、怎么验</td>
+</tr>
+<tr>
+<td>B</td>
+<td>补充设计题 20 道</td>
+<td>正文没覆盖的平台边角</td>
+</tr>
+<tr>
+<td>C</td>
+<td>组件模板与核心算法</td>
+<td>接口/状态机/分桶/哈希链怎么落地</td>
+</tr>
+<tr>
+<td>D</td>
+<td>决策矩阵、度量口径与术语</td>
+<td>阈值怎么定、方案怎么选</td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="附录-a--逐题平台设计稿对应-q01q30"></a>附录 A · 逐题平台设计稿（对应 Q01~Q30）</h2>
+<details class="q" id="a1-构建平台与流水线设计q01q08"><summary><span class="qt">A.1 构建平台与流水线设计（Q01~Q08）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--统一构建平台web-触发构建">A-Q01 · 统一构建平台（Web 触发构建）</h4>
+<p><strong>目标</strong>：一个门户触发所有 App 的构建，但流水线定义仍归仓库所有。</p>
+<p><strong>约束</strong>：多 App、双端、构建产物需集中检索；平台不成为"第二套配置中心"。</p>
+<p><strong>分层蓝图</strong>：</p>
+<pre><code>[门户 Web] ──▶ [触发 API] ──▶ [任务队列] ──▶ [执行层 Runner 封装] ──▶ [产物服务]
+   │               │              │                    │                    │
+   └── 只做展示     └ 参数校验/权限/幂等  └ 优先级/去重   └ 拉仓库内定义执行      └ 下载/元数据/哈希
+                            │                                        │
+                            └────────▶ [触发记录 DB ◀── 执行日志/结果回写] ◀────┘
+</code></pre>
+<p><strong>接口契约（触发 API）</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>类型</th>
+<th>约束</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>app<wbr>Id</code></td>
+<td>string</td>
+<td>已注册</td>
+<td>决定可用流水线模板</td>
+</tr>
+<tr>
+<td><code>ref</code></td>
+<td>string</td>
+<td>commit sha 优先</td>
+<td>禁止传可移动分支名做发布</td>
+</tr>
+<tr>
+<td><code>params</code></td>
+<td>object</td>
+<td>schema 校验</td>
+<td>env/variant/channel/abi</td>
+</tr>
+<tr>
+<td><code>idempotency<wbr>Key</code></td>
+<td>string</td>
+<td>必填</td>
+<td><code>app<wbr>Id+ref+params</code> 哈希</td>
+</tr>
+<tr>
+<td><code>triggered<wbr>By</code></td>
+<td>string</td>
+<td>SSO 身份</td>
+<td>权限与审计</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>幂等与去重</strong>：同一 <code>idempotencyKey</code> 在 10 分钟窗口内返回首次 <code>buildId</code>（不新建任务）；并发触发用 Redis <code>SETNX</code> 占位，避免重复占资源。</p>
+<p><strong>状态模型</strong>：<code>queued → running → (succeeded | failed | canceled | timed_out)</code>；每次状态变更写事件表（谁/何时/带什么上下文），门户时间线由事件表渲染。</p>
+<p><strong>度量口径</strong>：触发成功率、排队 P50/P90、端到端时长、幂等拦截次数、平台可用性（月 ≥ 99.5%）。</p>
+<p><strong>失效场景</strong>：仓库内流水线定义被改坏 → 平台所有任务失败；缓解是"模板版本锁定 + 定义语法预校验（触发前跑一次 dry-run）"。</p>
+<p><strong>取舍矩阵</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>优点</th>
+<th>缺点</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>平台存定义（可视化编排）</td>
+<td>上手快</td>
+<td>不可 review/回滚，形成影子配置</td>
+<td>极少</td>
+</tr>
+<tr>
+<td>仓库存定义 + 平台调度</td>
+<td>可审计、可复现</td>
+<td>需写 YAML</td>
+<td>默认</td>
+</tr>
+<tr>
+<td>纯 CI 平台无门户</td>
+<td>零维护</td>
+<td>多 App 检索/权限弱</td>
+<td>单 App</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>追问：为什么平台"只存触发记录与产物"？—— 定义是代码（需版本化、review、回滚），记录是数据（需查询、聚合）；把定义搬进平台即产生第二套不可审计的构建配置，且平台升级会悄悄改变所有 App 的行为。</p>
+</blockquote>
+<h4 id="a-q02--构建队列与优先级策略">A-Q02 · 构建队列与优先级策略</h4>
+<p><strong>目标</strong>：生产发布不被 PR 洪峰堵住，同时不让低优先级任务永久饥饿。</p>
+<p><strong>约束</strong>：runner 数量固定（如 macOS 8 台 + Linux 20 台）；构建时长差异大（3~40 分钟）。</p>
+<p><strong>队列模型</strong>：</p>
+<pre><code>优先级 P0 生产发布（独占，可抢占 P2）
+        P1 主干/发布候选
+        P2 PR 构建（按仓库配额）
+        P3 定时/回填任务（仅夜间低峰）
+同优先级内：effectiveScore = basePriority*10000 - waitSeconds  → 等待越久越靠前（防饥饿）
+</code></pre>
+<p><strong>关键机制表</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>规则</th>
+<th>目的</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>配额</td>
+<td>单仓库 P2 并发 ≤ 3</td>
+<td>防单仓库刷爆队列</td>
+</tr>
+<tr>
+<td>自动取消</td>
+<td>PR 关闭/新 push 取消该 PR 未完成任务</td>
+<td>资源与真实需求对齐</td>
+</tr>
+<tr>
+<td>抢占</td>
+<td>P0 到达时取消最年轻的 P3，P2 不抢占（避免半途浪费）</td>
+<td>保证发布时效</td>
+</tr>
+<tr>
+<td>老化</td>
+<td>等待 &gt; 10 分钟自动升一档</td>
+<td>防饥饿</td>
+</tr>
+<tr>
+<td>超时</td>
+<td>单任务 &gt; 60 分钟强制终止</td>
+<td>防僵尸任务</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量口径</strong>：各优先级排队时长 P50/P90、取消率（应 15%~30%，过低说明取消策略没生效）、抢占次数、队列积压长度、runner 利用率（目标 65%~80%，过高说明无余量）。</p>
+<p><strong>失效场景</strong>：大量长任务（全量回归 40 分钟）占满共享池 → P0 等待超标；缓解是"长任务拆阶段 + 检查点续跑"，并给 P0 预留 1 台独占 runner。</p>
+<p><strong>取舍</strong>：不做严格公平调度（实现复杂且对构建场景收益低）；不做基于预测时长的 SJF（历史时长波动大，预测误差反而造成饥饿）。</p>
+<blockquote>
+<p>追问：为什么"取消未完成 PR 构建"比"提升算力"更优先？—— 连推 commit 时旧构建结果已经无意义，继续跑是纯浪费；先消除无需求任务，再谈扩容，符合"资源与需求变化速度匹配"的原则。</p>
+</blockquote>
+<h4 id="a-q03--代码门禁合入前拦截体系">A-Q03 · 代码门禁（合入前拦截）体系</h4>
+<p><strong>目标</strong>："不绿不能合"，且豁免必须留痕、可统计。</p>
+<p><strong>约束</strong>：PR 时长 &lt; 10 分钟；门禁项可插拔；误报不能长期阻断主干。</p>
+<p><strong>门禁项与数据源</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>门禁</th>
+<th>检查内容</th>
+<th>数据源</th>
+<th>阻断级别</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>编译 + 单测</td>
+<td>全量绿</td>
+<td>CI</td>
+<td>硬阻断</td>
+</tr>
+<tr>
+<td>lint 增量</td>
+<td>仅新增行零告警</td>
+<td>diff + linter</td>
+<td>硬阻断</td>
+</tr>
+<tr>
+<td>体积 diff</td>
+<td>总/分项相对基线</td>
+<td>产物分析</td>
+<td>超预算硬阻断</td>
+</tr>
+<tr>
+<td>依赖白名单</td>
+<td>许可证/黑名单/原生插件</td>
+<td>依赖树</td>
+<td>硬阻断</td>
+</tr>
+<tr>
+<td>敏感信息</td>
+<td>密钥/内网地址/测试域名</td>
+<td>源码 + 产物</td>
+<td>硬阻断</td>
+</tr>
+<tr>
+<td>lock 一致性</td>
+<td>锁文件与清单匹配</td>
+<td>包管理器</td>
+<td>硬阻断</td>
+</tr>
+<tr>
+<td>配置键同步</td>
+<td>双端键集合与值</td>
+<td>config schema</td>
+<td>硬阻断</td>
+</tr>
+<tr>
+<td>覆盖率</td>
+<td>增量行覆盖率 ≥ 60%</td>
+<td>测试报告</td>
+<td>软提醒（首季）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>执行模型</strong>：PR 流水线 → 每项产出统一 <code>CheckResult{name,status,detailUrl,evidenceHash}</code> → 写检查服务 → 保护分支 required checks 全部 <code>success</code> 才可合入。</p>
+<p><strong>豁免通道</strong>：管理员可 <code>override(checkName, reason, expireAt)</code>；豁免率、豁免人、豁免后是否引发事故进看板；豁免超 3 次/月触发规则复核。</p>
+<p><strong>误报治理</strong>：① 每项门禁有 owner；② 误报一键反馈（自动带上下文）；③ 月度误报率 &gt; 5% 的规则进入整改或降级为软提醒；④ 规则变更走 PR。</p>
+<p><strong>度量口径</strong>：拦截量（按类型）、误报率、绕过率（豁免数/合入数）、门禁时长 P90、逃逸率（线上问题可归因到本该拦截的比例）。</p>
+<p><strong>失效场景</strong>：所有门禁依赖同一个 CI 集群 → 集群故障时门禁"全绿跳过"；必须区分 <code>skipped</code> 与 <code>success</code>，前者不算通过。</p>
+<blockquote>
+<p>追问：为什么"required checks"比"团队约定"强一个量级？—— 约定的执行率取决于人，平台强制的执行率取决于配置；绕过需要显式 admin 权限并留审计，把"合规"从自觉变成结构性约束。</p>
+</blockquote>
+<h4 id="a-q04--崩溃率门禁的阈值体系">A-Q04 · 崩溃率门禁的阈值体系</h4>
+<p><strong>目标</strong>：既拦住真实劣化，又不因单机型噪声误停一次正常放量。</p>
+<p><strong>约束</strong>：崩溃上报有延迟（分钟~小时）；灰度初期样本小；存在渠道/机型混杂变量。</p>
+<p><strong>三重阈值 + 分层观察</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>阈值（示例）</th>
+<th>观察窗口</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>绝对线</td>
+<td>会话崩溃率 &lt; 0.3%</td>
+<td>近 2 小时滚动</td>
+<td>抓总量失控</td>
+</tr>
+<tr>
+<td>相对线</td>
+<td>新版本 / 上稳定版 &lt; 1.5x</td>
+<td>同机型同渠道对比</td>
+<td>抓趋势劣化</td>
+</tr>
+<tr>
+<td>新增签名</td>
+<td>新增 P0 崩溃签名 = 0</td>
+<td>全量聚类</td>
+<td>抓低频致命问题</td>
+</tr>
+<tr>
+<td>分层</td>
+<td>按机型/OS/渠道/版本段</td>
+<td>各层独立判</td>
+<td>防"整体达标但单机型爆炸"</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>统计显著性</strong>：小样本下用 Wilson 区间或 Beta 后验，要求"劣化下界 &gt; 阈值"才判定；样本不足时进入"观察期延长"而非直接放过。</p>
+<p><strong>阈值校准流程</strong>：取过去 3 个月各版本 P95 分布 → 按业务风险偏好定分位 → 灰度期用前 3 个版本回测（误报/漏报）→ 季度复核调整。</p>
+<p><strong>度量口径</strong>：门禁触发次数、真实事故命中率（precision）、漏报数（recall 补集）、平均判定延迟、误停次数。</p>
+<p><strong>失效场景</strong>：崩溃平台数据延迟/宕机 → 门禁拿到空数据；必须把"数据新鲜度"作为前置条件（数据陈旧 &gt; 15 分钟时判为 <code>unknown</code> 并暂停自动放量，交人工裁决）。</p>
+<p><strong>取舍</strong>：不用单一绝对阈值（会被版本结构与用户构成变化误伤）；不做实时秒级判定（上报延迟导致抖动，反而制造误动作）。</p>
+<blockquote>
+<p>追问：为什么"新增崩溃签名"必须与"崩溃率"并列？—— 支付页 0.1% 崩溃在总量上几乎不可见，但它是全新问题且影响高价值链路；率维度抓"总量失控"，签名维度抓"新引入"，两者正交。</p>
+</blockquote>
+<h4 id="a-q05--包体积门禁体系">A-Q05 · 包体积门禁体系</h4>
+<p><strong>目标</strong>：体积增长可归因到模块/PR，超预算有明确责任人与处置路径。</p>
+<p><strong>约束</strong>：AAB 需按设备生成 APK 才有稳定口径；双端口径不同；存在合理增长（新功能）。</p>
+<p><strong>架构链</strong>：</p>
+<pre><code>基线包（制品库按版本+渠道存） ─▶ diff 引擎（按分项/文件/模块） ─▶ 预算服务（模块配额）
+        │                              │                              │
+        └── 每次主干构建更新            └── PR 报告（评论 + 明细）        └── 判定：通过/预警/阻断/豁免
+</code></pre>
+<p><strong>预算模型</strong>：季度总体目标（如 -3MB）分解到模块；模块 owner 持有配额；节省可结转（激励优化）；超支需 PR 说明 + owner 审批，审批记录写回预算台账。</p>
+<p><strong>判定分级</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>增量</th>
+<th>动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>&lt; 0.2MB</td>
+<td>静默记录</td>
+</tr>
+<tr>
+<td>0.2 ~ 1MB</td>
+<td>PR 评论提示 + 分项明细</td>
+</tr>
+<tr>
+<td>&gt; 1MB 或模块超预算</td>
+<td>硬阻断，需豁免</td>
+</tr>
+<tr>
+<td>减少</td>
+<td>记录并表扬（形成正反馈）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量口径</strong>：体积趋势（按版本）、拦截量、豁免率、预算达成率、最大增量文件 Top10 分布。</p>
+<p><strong>失效场景</strong>：基线包选错（拿 debug 包当基线）导致全量误报 → 基线必须与待验包"同 env / 同 variant / 同 abi / 同渠道"，校验不过直接报 <code>baseline_mismatch</code> 而非给出体积结论。</p>
+<p><strong>取舍</strong>：不做"总大小硬阈值"（无法反映结构问题，且掩盖模块间此消彼长）；不对 AAB 原始大小设门禁（应用商店还会按设备裁剪）。</p>
+<blockquote>
+<p>追问：为什么按模块预算而不是全局总量？—— 全局口径下 A 模块的增长会被 B 模块的优化抵消，责任被稀释；治理精度取决于度量粒度，可归因才可改进。</p>
+</blockquote>
+<h4 id="a-q06--启动耗时门禁">A-Q06 · 启动耗时门禁</h4>
+<p><strong>目标</strong>：发布前抓大劣化、放量中抓真实用户体验劣化。</p>
+<p><strong>约束</strong>：实验室样本小且机型单一；线上数据真实但滞后且噪声大。</p>
+<p><strong>两道门禁</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>数据源</th>
+<th>指标</th>
+<th>阈值</th>
+<th>动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>发布前 CI</td>
+<td>Macrobenchmark（固定机型/固定温度/冷启动）</td>
+<td>启动 P50/P90，≥ 20 次</td>
+<td>相对基线劣化 &gt; 10%</td>
+<td>标记 + 阻断发布候选</td>
+</tr>
+<tr>
+<td>灰度中线上</td>
+<td>APM 分阶段 trace</td>
+<td>首帧 P90 / 可交互 P90</td>
+<td>相对对照组 &gt; 15%</td>
+<td>自动暂停放量</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>归因辅助</strong>：把启动拆为 <code>进程创建 → Application/AppDelegate 初始化 → 首帧 → 可交互</code>，每段打点；PR 报告同时给出"新增初始化项 diff"（谁在启动路径上新加了 SDK）。</p>
+<p><strong>置信度控制</strong>：CI 侧用多次运行的中位数并剔除冷启动首轮；线上侧要求样本量达标（如每档 ≥ 5000 次启动）且按机型/OS 分层，否则只告警不动作。</p>
+<p><strong>度量口径</strong>：CI 基准稳定性（变异系数 CV &lt; 5% 才可信）、线上 P90、误报率、拦截后确认的劣化案例数。</p>
+<p><strong>失效场景</strong>：CI 机器负载波动让基准整体偏移 → 门禁连续误报；缓解是"基准与待测在同一 job 内交错运行（A/B/A/B）"，用相对差抵消环境漂移。</p>
+<p><strong>取舍</strong>：不把线上阈值设在 CI 上（噪声不同）；不用均值（长尾才是用户抱怨来源，用 P90）。</p>
+<blockquote>
+<p>追问：为什么必须"实验室 + 线上"两道？—— 实验室可控但离真实远、只能抓大劣化；线上真实但已发布、只能止损。两道分别位于"发布前"与"放量中"，形成时间上连续的防线，不能互相替代。</p>
+</blockquote>
+<h4 id="a-q07--多渠道打包体系">A-Q07 · 多渠道打包体系</h4>
+<p><strong>目标</strong>：渠道号写对、装对、统计端也收对。</p>
+<p><strong>约束</strong>：数百渠道时不能逐个重签；渠道归因链路跨 SDK/后台。</p>
+<p><strong>编码与写入</strong>：</p>
+<pre><code>渠道号 = &lt;市场缩写&gt;_&lt;版本位&gt;_&lt;投放位&gt;，例：xm_175_a
+写入：APK Signing Block（Walle / apksigner v2 方案），免重签、免重新编译
+白名单：config/channels.json（生效渠道/停用渠道/合并到 common 的长尾）
+</code></pre>
+<p><strong>三层校验链</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>校验</th>
+<th>发现什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>构建时</td>
+<td>渠道号 ∈ 白名单、格式合法</td>
+<td>写错、拼写错</td>
+</tr>
+<tr>
+<td>安装后</td>
+<td>自动化读取 App 内渠道值比对</td>
+<td>读取逻辑错</td>
+</tr>
+<tr>
+<td>后台</td>
+<td>周度对账：包数 vs 激活数 vs 归因数</td>
+<td>SDK 上报丢失、市场归因偏差</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>对账差异处置</strong>：差异率 &gt; 2% 告警 → 定位维度（渠道/版本/SDK 版本）→ 若为 SDK 缺陷走热修/配置关闭 → 记录到渠道健康台账。</p>
+<p><strong>演进</strong>：大渠道保留独立包；长尾合并 <code>common</code> 包（用安装来源 API 归因），渠道数从 200 收敛到 30，构建时长显著下降。</p>
+<p><strong>度量口径</strong>：渠道包构建时长、校验通过率、对账差异率、长尾渠道覆盖流量占比。</p>
+<p><strong>失效场景</strong>：APK Signing Block 写入方式与 v1 签名/加固工具冲突 → 渠道信息丢失；必须把"加固后再写渠道"或"写入后校验"固化进流水线顺序。</p>
+<blockquote>
+<p>追问：为什么"后台对账"不可省？—— 构建校验只证明"写对了"，从包到统计还经过 SDK 初始化、上报、市场归因多个环节，任一环丢失都表现为"渠道数据为 0"；端到端对账才覆盖完整链路。</p>
+</blockquote>
+<h4 id="a-q08--构建缓存服务架构">A-Q08 · 构建缓存服务架构</h4>
+<p><strong>目标</strong>：命中率可用的同时，绝不因缓存拿到错误产物。</p>
+<p><strong>约束</strong>：缓存键必须完全刻画输入；写入源必须可信；缓存污染可快速恢复。</p>
+<p><strong>组件与数据流</strong>：</p>
+<pre><code>任务指纹 = hash(源码树 + 锁文件 + 工具链版本 + 构建参数 + 环境镜像 tag)
+  ─▶ GET cache/&lt;fingerprint&gt; ─▶ 命中：校验 sha256 + 解压 ─▶ 用于后续阶段
+                          └─▶ 未命中：本地执行 ─▶ 仅 CI 异步 PUT（去重写）
+存储：热层 SSD（近 7 天） / 冷层对象存储（30 天） / 元数据 DB（命中统计）
+</code></pre>
+<p><strong>读写策略表</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>规则</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>写权限</td>
+<td>仅受控 CI runner 可写</td>
+<td>本机工具链不可控，写入即污染</td>
+</tr>
+<tr>
+<td>写入去重</td>
+<td>同键 <code>SETNX</code> 占位，后到者丢弃</td>
+<td>省带宽与存储</td>
+</tr>
+<tr>
+<td>完整性</td>
+<td>下载后校验 sha256/size，失败即 miss</td>
+<td>防损坏产物</td>
+</tr>
+<tr>
+<td>降级</td>
+<td>miss/校验失败 → 本地重算，不阻断</td>
+<td>缓存只影响速度</td>
+</tr>
+<tr>
+<td>逃生</td>
+<td><code>-<wbr>-<wbr>no-<wbr>build-<wbr>cache -<wbr>-<wbr>rerun-<wbr>tasks</code> 一键绕过</td>
+<td>污染时快速恢复</td>
+</tr>
+<tr>
+<td>分层</td>
+<td>按任务类型单独统计命中率</td>
+<td>定位哪类任务键设计不合理</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量口径</strong>：整体/分类型命中率（目标 60%~80%）、节省构建分钟、缓存损坏率（应为 0）、回源流量成本。</p>
+<p><strong>失效场景</strong>：① 键漏了"工具链版本"→ AGP 升级后命中旧产物，编译报大量莫名错误；② 构建失败污染全局缓存 → 后续所有构建从缓存恢复损坏产物，<code>clean</code> 无效（因为又从缓存恢复）；排查判据是"产物符号文件里 string 资源条目为 0"之类的结构性异常，解法是 <code>--no-build-cache --rerun-tasks</code> 或清空缓存目录后重建。</p>
+<p><strong>取舍</strong>：不让开发者本机写共享缓存（正确性优先于命中率）；不做跨版本"模糊命中"（收益小、风险大）。</p>
+<blockquote>
+<p>追问：为什么"仅 CI 可写"是质量边界？—— 缓存正确性 = 键正确 + 值正确；键可以设计，值的可信度只能靠约束产生环境。写权限本质是"谁有资格定义正确产物"。</p>
+</blockquote></div></details>
+<details class="q" id="a2-门禁权限与审批q09q15"><summary><span class="qt">A.2 门禁、权限与审批（Q09~Q15）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q09--敏感信息扫描门禁">A-Q09 · 敏感信息扫描门禁</h4>
+<p><strong>目标</strong>：覆盖"源码 → 配置 → 最终产物"三个泄露面，且误报不拖垮开发。</p>
+<p><strong>约束</strong>：扫描不能显著拉长 PR（&lt; 60 秒）；产物扫描发生在发布前而非每次 PR。</p>
+<p><strong>三时机 × 三对象矩阵</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>时机</th>
+<th>源码</th>
+<th>配置</th>
+<th>产物</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>本地 pre-commit</td>
+<td>正则快扫（增量）</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>PR 门禁</td>
+<td>全量正则 + 熵检测</td>
+<td>内网域名/测试密钥</td>
+<td>—</td>
+</tr>
+<tr>
+<td>发布前</td>
+<td>—</td>
+<td>配置集全量</td>
+<td>dex/so/资源 <code>strings</code> + plist</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>规则库分层</strong>：① 高置信模式（私钥头、<code>AKIA[0-9A-Z]{16}</code>、已知 token 前缀）→ 硬阻断；② 启发式（高熵字符串、内网 IP 段）→ 软提醒；③ 白名单（示例值/测试 fixture/文档片段）→ 带 owner 与过期时间，不允许永久白名单。</p>
+<p><strong>结果结构</strong>：<code>{ruleId, file, line, entropy, matchedPattern, owner(git blame), suggestion}</code>；每条可直接跳转到修复位置。</p>
+<p><strong>误报治理闭环</strong>：一键标记误报 → 自动汇总到规则 owner → 月度误报率 &gt; 5% 的规则降级或重构 → 规则库版本化并跑回归样本集（含 50 条正例 + 50 条负例）。</p>
+<p><strong>度量口径</strong>：拦截真阳性数、误报率、扫描耗时 P90、白名单条目数与过期率、逃逸数（线上发现本该拦住的）。</p>
+<p><strong>失效场景</strong>：密钥被拆成两段拼接、或经 base64 编码 → 正则失效；缓解是产物层扫描 + 熵检测 + 定期人工红队演练（故意植入测试密钥验证能否被发现）。</p>
+<blockquote>
+<p>追问：为什么"产物扫描"不能因为"源码扫过了"就省？—— 产物还包括三方 SDK 带入的字符串、资源文件、编译期注入值与生成代码；最终泄露面是用户拿到的字节，不是仓库里的文本。</p>
+</blockquote>
+<h4 id="a-q10--权限体系谁能构建谁能发布谁能看产物">A-Q10 · 权限体系：谁能构建、谁能发布、谁能看产物</h4>
+<p><strong>目标</strong>：把"合入—发布"的制衡写进权限结构，而不是流程文档。</p>
+<p><strong>约束</strong>：多 App；人员流动；审计要求可追溯。</p>
+<p><strong>RBAC 模型</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>角色</th>
+<th>构建测试包</th>
+<th>触发生产构建</th>
+<th>审批发布</th>
+<th>访问密钥</th>
+<th>查看产物/日志</th>
+<th>平台配置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Builder</td>
+<td>✅</td>
+<td>❌</td>
+<td>❌</td>
+<td>❌</td>
+<td>本 App</td>
+<td>❌</td>
+</tr>
+<tr>
+<td>Releaser</td>
+<td>✅</td>
+<td>✅</td>
+<td>需另一 Releaser</td>
+<td>部分</td>
+<td>✅</td>
+<td>❌</td>
+</tr>
+<tr>
+<td>Auditor</td>
+<td>❌</td>
+<td>❌</td>
+<td>❌</td>
+<td>❌</td>
+<td>✅（全量只读）</td>
+<td>❌</td>
+</tr>
+<tr>
+<td>Admin</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>申请制</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>绑定维度</strong>：角色绑定 <code>(appId, env)</code> 而非全局；生产环境的 Releaser 与代码合入权限分离；关键操作（发布、豁免、密钥访问）二次认证。</p>
+<p><strong>审计事件</strong>：<code>who / when / action / resource / before / after / reason / requestId</code>；日志独立存储且不可编辑，保留 ≥ 1 年。</p>
+<p><strong>度量口径</strong>：越权尝试数、权限变更频率、离岗账号回收时长（目标 &lt; 1 天）、双人复核执行率。</p>
+<p><strong>失效场景</strong>：Admin 单人同时拥有审批与执行权限 → 双人复核形同虚设；强制"发布执行人与审批人不同"（系统校验 <code>approver != executor</code>）。</p>
+<p><strong>取舍</strong>：不做 ABAC 复杂属性模型（团队规模下 RBAC + 维度绑定够用）；不把 Auditor 与 Admin 合并（审计独立性是合规底线）。</p>
+<blockquote>
+<p>追问：为什么"发布角色与代码权限分离"？—— 能写代码的人不应能单方面把代码送到用户手里；分离制造合入与发布之间的制衡，让双人复核从约定变成权限结构上的硬约束。</p>
+</blockquote>
+<h4 id="a-q11--发布审批流双人复核的产品化">A-Q11 · 发布审批流（双人复核）的产品化</h4>
+<p><strong>目标</strong>：审批人在一页内看到完整信息，审批动作留下"当时看见了什么"的证据。</p>
+<p><strong>约束</strong>：审批人时间稀缺；信息分散在 CI、制品库、门禁、监控多个系统。</p>
+<p><strong>审批单自动生成字段</strong>：版本与范围（Tag diff + changelog）、门禁结果汇总（每项带链接与 evidenceHash）、产物哈希（发布时复验）、新增开关与默认值、风险标注（改动模块/历史事故关联）、回滚预案摘要。</p>
+<p><strong>状态机</strong>：</p>
+<pre><code>draft ──submit──▶ gating ──all_green──▶ pending_approval
+                    │                     │
+                    └─ gate_failed        ├─ approve1(模块 owner) ─▶ pending_2nd
+                       (退回 draft)       ├─ approve2(发布负责人) ─▶ approved ─▶ executing ─▶ released
+                                          ├─ reject ─▶ draft
+                                          └─ timeout(24h) ─▶ 提醒上级 + 保持 pending
+异常：approved ─pause─▶ paused ─resume─▶ executing；任一阶段 ─abort─▶ aborted
+</code></pre>
+<p><strong>关键设计</strong>：① 审批快照不可变（门禁结果在审批时冻结，之后变化需重新审批）；② 发布前复验产物哈希，不一致即中止；③ 超时不自动通过（只升级提醒）；④ 审批记录归档并可检索。</p>
+<p><strong>度量口径</strong>：平均审批时长、退回率、超时率、审批后事故率、审批快照与执行产物不一致次数（应为 0）。</p>
+<p><strong>失效场景</strong>：审批人凭"熟悉的提交人"秒批 → 形式化；缓解是审批页强制展示风险标注与新增开关清单，且随机抽审 10% 做质量复盘。</p>
+<blockquote>
+<p>追问：为什么审批单要自动汇总门禁结果？—— 让审批人自己跨系统查证，成本高且必漏；自动汇总把审批变成"基于完整信息的判断"，同时保存"审批时看见了什么"作为审计证据。</p>
+</blockquote>
+<h4 id="a-q12--灰度发布系统圈选--放量--监控联动">A-Q12 · 灰度发布系统（圈选 + 放量 + 监控联动）</h4>
+<p><strong>目标</strong>：用渐进放量把问题限制在小范围，且放量决策由数据驱动。</p>
+<p><strong>约束</strong>：用户升级不可控（客户端灰度主要靠"包内逻辑 + 服务端开关"与商店分批发布）；指标有滞后。</p>
+<p><strong>架构</strong>：</p>
+<pre><code>[配置服务] ──规则(人群/比例/白名单)──▶ [决策 SDK(客户端)] ──▶ 命中: 用新逻辑/提示升级
+     ▲                                      │
+     └──── 指标回写 ◀── [监控/崩溃/业务转化] ◀── 埋点带 releaseId + bucket
+[放量控制台] ── 档位 1%→5%→20%→50%→100% ── 每档最短观察期 24h
+</code></pre>
+<p><strong>分桶算法要点</strong>：<code>bucket = hash(userId + flagKey) % 10000</code>，同一用户在同一 flag 上稳定；白名单优先于分桶；分桶与 flagKey 绑定（避免所有开关命中同一批人）；卸载重装/清空数据导致的 ID 变化要有设备级兜底。</p>
+<p><strong>放量决策表</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>条件</th>
+<th>动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全部指标在阈值内且观察期满</td>
+<td>自动进下一档</td>
+</tr>
+<tr>
+<td>任一护栏指标越限</td>
+<td>自动暂停 + 告警 + 冻结档位</td>
+</tr>
+<tr>
+<td>数据陈旧/样本不足</td>
+<td>延长观察期，不自动放行</td>
+</tr>
+<tr>
+<td>人工暂停</td>
+<td>立即停止全部放量（全局开关）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量口径</strong>：各档观察时长、暂停次数与原因分布、灰度拦截的问题数、升级率（触达效率）、回滚耗时。</p>
+<p><strong>失效场景</strong>：分桶字段用了会变的 ID（如会话 ID）→ 用户在不同档位间跳动，指标抖动且体验不一致；必须做分桶稳定性测试（同一用户 100 次决策结果一致）。</p>
+<p><strong>取舍</strong>：不做"指标一绿就立即放量"（上报延迟会让判定基于不完整数据）；不做无限档位（档位越多运维越复杂，5 档足够）。</p>
+<blockquote>
+<p>追问：为什么每档必须有"最短观察期"？—— 崩塡上报、行为转化都有滞后，指标变绿可能只是"数据还没到"；灰度的本质是用时间换风险信息，压缩观察期就是压缩信息量。</p>
+</blockquote>
+<h4 id="a-q13--远程开关feature-flag体系">A-Q13 · 远程开关（Feature Flag）体系</h4>
+<p><strong>目标</strong>：开关成为可治理的资产，而不是无限累积的 if 分支。</p>
+<p><strong>约束</strong>：离线可用；默认值必须安全；开关必须与发布单关联。</p>
+<p><strong>Flag 元数据模型</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>说明</th>
+<th>约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>key / description</td>
+<td>唯一键与用途</td>
+<td>命名规范校验</td>
+</tr>
+<tr>
+<td>owner / team</td>
+<td>责任人</td>
+<td>必填</td>
+</tr>
+<tr>
+<td>defaultValue</td>
+<td>离线兜底值</td>
+<td>必须等于"旧行为"</td>
+</tr>
+<tr>
+<td>createdAt / expireAt</td>
+<td>生命周期</td>
+<td>默认 90 天，可续期一次</td>
+</tr>
+<tr>
+<td>releaseId</td>
+<td>引入它的版本</td>
+<td>关联发布单</td>
+</tr>
+<tr>
+<td>killSwitch</td>
+<td>是否可作紧急止血</td>
+<td>P0 功能必设</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>下发链路</strong>：配置中心 → CDN（版本化 JSON，带 ETag）→ 客户端 SDK（内存缓存 + 磁盘缓存 + 内置默认值）；拉取失败/超时/解析失败一律回落 defaultValue；SDK 启动时做一次"配置完整性自检"（缺失键告警）。</p>
+<p><strong>生命周期治理</strong>：创建（发布单自动登记）→ 使用 → 到期前 14 天告警 → 清理 PR（同时删代码分支与配置）→ 关闭；僵尸开关数进看板。</p>
+<p><strong>度量口径</strong>：活跃 Flag 数、过期未清理数、默认值非安全值数（应为 0）、关闭生效耗时（P90 &lt; 5 分钟）、开关引发的事故数。</p>
+<p><strong>失效场景</strong>：开关只卡 UI 入口 → 深链/推送/残留页面仍能进入新逻辑；必须在"逻辑入口"卡，且关闭路径要有自动化用例常驻回归。</p>
+<blockquote>
+<p>追问：为什么 Flag 必须有过期时间？—— 无过期开关会无限累积，代码分支复杂度不可逆增长；到期机制强制"用完即删"，把开关定义为借来的复杂度而不是免费的能力。</p>
+</blockquote>
+<h4 id="a-q14--发布单系统版本管理中枢">A-Q14 · 发布单系统（版本管理中枢）</h4>
+<p><strong>目标</strong>：把"包 + 模块 bundle + 服务端配置 + 渠道任务"变成原子发布单元。</p>
+<p><strong>约束</strong>：多端、多模块、跨团队；状态要能反映异常路径。</p>
+<p><strong>聚合模型</strong>：</p>
+<pre><code>ReleaseTicket
+ ├─ artifacts[]   : Android APK/AAB、iOS IPA、Flutter/RN bundle（带 hash + buildNo）
+ ├─ configs[]     : 服务端配置变更单、开关默认值快照
+ ├─ channelTasks[]: Play 分批发布、App Store 提审、国内渠道上传
+ ├─ gates[]       : 每项门禁结果 + 证据链接
+ ├─ approvals[]   : 审批快照
+ └─ timeline[]    : 事件（谁/何时/做了什么/结果）
+</code></pre>
+<p><strong>状态机</strong>：<code>draft → gating → pending_approval → publishing → gray → full → closed</code>；异常边：<code>paused</code>（指标越限）、<code>aborted</code>（人为中止）、<code>rolled_back</code>（止血完成但未回滚包）。</p>
+<p><strong>一致性保证</strong>：所有子任务成功才允许进 <code>full</code>；任一子任务失败（如某渠道上传失败）状态为 <code>partial</code> 并禁止自动推进；发布前复验每个 artifact 的 hash。</p>
+<p><strong>度量口径</strong>：发布单完整率（必填证据齐全）、partial 率、从 <code>draft</code> 到 <code>full</code> 的时长、单据与线上实际版本不一致次数（应为 0）。</p>
+<p><strong>失效场景</strong>：服务端配置漏发 → 包发了功能不通；把配置作为发布单的一等成员并做"配置依赖声明 + 启动自检"，才能把这类事故前置拦截。</p>
+<blockquote>
+<p>追问：为什么发布单要聚合服务端配置？—— 客户端新功能常依赖新开关/新接口路由；配置与包的版本是耦合的，单据让它们成为原子单元，避免"包到了配置没到"。</p>
+</blockquote>
+<h4 id="a-q15--构建产物的安全分发防篡改传递链">A-Q15 · 构建产物的安全分发（防篡改传递链）</h4>
+<p><strong>目标</strong>：从 CI 产出到市场上架，每一段都能验证"我拿到的就是当时构建的那个包"。</p>
+<p><strong>约束</strong>：跨多个系统（制品库 → 发布系统 → 分发平台 → 商店）；有人工搬运环节。</p>
+<p><strong>哈希链</strong>：</p>
+<pre><code>CI 产出 sha256 → ① 制品库入库校验 → ② 发布系统取用校验 → ③ 分发平台上传后回读校验
+      → ④ 商店上传记录哈希 → ⑤ 发布单归档（全链一致才 closed）
+每步记录：operator / timestamp / before_hash / after_hash / action
+</code></pre>
+<p><strong>校验点规则</strong>：<code>验前哈希 == 存证哈希</code> 才允许继续；任何一步不等即阻断并定位到具体环节；禁止"跳过校验继续发布"的隐藏参数。</p>
+<p><strong>人工环节防呆</strong>：需要人工下载再上传时，提供带签名的下载链接 + 上传后自动复验；人工操作留 <code>reason</code>。</p>
+<p><strong>度量口径</strong>：全链校验通过率、不一致事件数（应为 0）、各环节平均校验耗时、人工搬运次数（越少越好）。</p>
+<p><strong>失效场景</strong>：中间脚本对包做了重签/加固/渠道写入，哈希合法变化但未更新存证 → 后续全链误判；解法是把"合法变换"建模为显式步骤，产生新哈希并登记父子关系（<code>derivedFrom</code>）。</p>
+<blockquote>
+<p>追问：为什么要"逐环节"校验而不是只验最终包？—— 只验最终包能在出问题时发现"不对"，但无法定位是哪一段引入的；完整性校验覆盖信任链的每一段，才同时具备发现与定位能力。</p>
+</blockquote></div></details>
+<details class="q" id="a3-符号应急与平台化q16q22"><summary><span class="qt">A.3 符号、应急与平台化（Q16~Q22）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q16--符号管理平台">A-Q16 · 符号管理平台</h4>
+<p><strong>目标</strong>：多栈符号统一索引，崩溃日志能自动找到正确符号。</p>
+<p><strong>约束</strong>：Android mapping / iOS dSYM(UUID) / Flutter symbols / native so(buildId) 键规则各不相同。</p>
+<p><strong>索引模型</strong>：</p>
+<pre><code>SymbolRecord { type, appId, versionName, buildNo, platform, abi,
+               key(UUID|hash|buildId), objectKey, sha256, uploadedAt, releaseId }
+查询 API：GET /symbols/lookup?type=dsym&amp;key=&lt;uuid&gt;&amp;app=&lt;app&gt;&amp;version=&lt;v&gt;
+</code></pre>
+<p><strong>接入协议</strong>：新栈只需实现 <code>type + keyExtractor + 上传格式</code>，平台不解析符号内部内容；CI 插件调用统一上传 API，上传失败 = 构建失败。</p>
+<p><strong>保障机制</strong>：① 定期注入测试崩溃，端到端验证还原（还原率 ≥ 99%）；② 线上版本符号永久保留；③ 缺失符号告警到发布单；④ 冷数据归档到低成本存储但索引不删。</p>
+<p><strong>度量口径</strong>：还原率、上传成功率、查询 P95、注入巡检通过率、缺失符号的平均补齐时长。</p>
+<p><strong>失效场景</strong>：上传成功但键不匹配（dSYM 的 UUID 与崩溃日志 UUID 不同）→ 静默失败，还原率报表仍显示"已上传"；只有端到端注入验证能发现这类问题。</p>
+<blockquote>
+<p>追问：为什么"注入测试崩溃"是平台必备功能？—— 上传成功 ≠ 能还原；格式不兼容、键不匹配、版本错配都会静默失败。有验证的依赖才是可信依赖。</p>
+</blockquote>
+<h4 id="a-q17--证书密钥管理服务">A-Q17 · 证书/密钥管理服务</h4>
+<p><strong>目标</strong>：密钥可控授权、可审计、可即时吊销，且过期不引发发布事故。</p>
+<p><strong>约束</strong>：密钥不能出受控边界；CI 需要自动拉取；存在 debug/release/企业签名多种类型。</p>
+<p><strong>服务形态</strong>：台账 + 授权 API + 审计日志 + 轮换 SOP。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>实现要点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>台账</td>
+<td>类型/指纹/用途/owner/有效期/关联 App/轮换计划</td>
+</tr>
+<tr>
+<td>拉取</td>
+<td>按用途授权，返回短期凭据或注入 runner 环境变量，不落盘</td>
+</tr>
+<tr>
+<td>告警</td>
+<td>60/30/7 天三级，附带轮换 SOP 链接与验证步骤</td>
+</tr>
+<tr>
+<td>轮换</td>
+<td>Android keystore 轮换需考虑签名升级链路；iOS 证书/profile 需重新分发</td>
+</tr>
+<tr>
+<td>吊销</td>
+<td>一键失效 + 通知所有使用方 + 强制重建</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量口径</strong>：到期未轮换数（应为 0）、拉取审计覆盖率、应急吊销耗时、因密钥问题导致的构建失败数。</p>
+<p><strong>失效场景</strong>：profile 过期不只是"不能发新包"，已安装的 Ad Hoc/企业签名 App 也会打不开；台账必须把 profile 与证书同等对待。</p>
+<p><strong>取舍</strong>：不做"密钥文件加密后放仓库"（解密密钥仍是单点且副本失控）；用托管服务 + 短期凭据。</p>
+<blockquote>
+<p>追问：为什么"API 拉取"优于"文件共享"？—— API 有授权边界、访问审计、即时吊销；网盘/群文件的副本数不可控，泄露后连"谁拿过"都答不出。传递方式决定泄露面。</p>
+</blockquote>
+<h4 id="a-q18--崩溃应急的自动化联动">A-Q18 · 崩溃应急的自动化联动</h4>
+<p><strong>目标</strong>：指标越限到止血之间的时间从"人发现"压缩到"系统自动暂停"。</p>
+<p><strong>约束</strong>：不能因数据抖动误停正常版本；自动化边界必须画在可逆动作上。</p>
+<p><strong>联动链</strong>：</p>
+<pre><code>监控越限 ─▶ 关联 releaseId/发布单 ─▶ 生成事故简报 ─▶ 自动暂停放量 + 候选开关清单
+        ─▶ 通知值班（含新增崩溃签名 + 对应 commit diff + 初步归因）
+        ─▶ 【人】决定：继续观察 / 关闭开关 / 服务端降级 / 发 hotfix
+</code></pre>
+<p><strong>决策边界表</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>动作</th>
+<th>自动化</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>暂停放量</td>
+<td>✅</td>
+<td>可逆、无副作用</td>
+</tr>
+<tr>
+<td>关闭候选开关（仅生成建议）</td>
+<td>❌</td>
+<td>需确认关的是哪个功能</td>
+</tr>
+<tr>
+<td>服务端降级</td>
+<td>❌</td>
+<td>影响面跨业务</td>
+</tr>
+<tr>
+<td>回滚版本 / 强制更新</td>
+<td>❌</td>
+<td>不可逆或影响存量用户</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>误动作防护</strong>：连续 2 个窗口越限才触发；数据新鲜度校验；同类告警合并；自动暂停后 15 分钟无人处理则升级通知。</p>
+<p><strong>度量口径</strong>：MTTD（发现）、MTTP（暂停）、误暂停率、演练通过率、事故简报可用率（值班人评价）。</p>
+<p><strong>失效场景</strong>：崩溃平台延迟导致"旧版本数据"被算到新版本 → 误暂停；关联必须按 <code>releaseId + 时间窗 + 样本量</code> 三重过滤。</p>
+<blockquote>
+<p>追问：为什么自动联动止步于"暂停"？—— 异常可能来自数据问题而非版本问题，自动回滚的误动作成本高于暂停等待；把不可逆动作留给人，是"自动化边界画在可逆动作上"的具体应用。</p>
+</blockquote>
+<h4 id="a-q19--多-app-团队的共享构建能力架构">A-Q19 · 多 App 团队的共享构建能力架构</h4>
+<p><strong>目标</strong>：共享层单点演进，各 App 用配置表达差异，避免 N 份模板分叉。</p>
+<p><strong>约束</strong>：App 间工具链版本推进节奏不同；有的 App 有特殊加固/合规步骤。</p>
+<p><strong>分层结构</strong>：</p>
+<pre><code>共享层：标准流水线模板（版本化） / 公共插件（签名·符号·通知·体积·门禁）
+        / 制品库与符号平台 / 门禁服务 / 效能度量
+        ▲
+配置层：app.yaml { templateVersion, plugins[], params, toolchainOverrides }
+        ▲
+定制层：App 自有脚本（仅放真正特有的步骤，需评审）
+</code></pre>
+<p><strong>模板版本化</strong>：App 声明 <code>templateVersion: 1.8</code>；共享层升级时发通告 + 灰度（先 1 个 App 试用一周）→ 各 App 自行升级版本；保留最近 2 个版本，过期强制升级。</p>
+<p><strong>度量口径</strong>：使用最新模板的 App 占比、模板升级扩散周期、自定义脚本行数（越少越健康）、共享层缺陷影响 App 数。</p>
+<p><strong>失效场景</strong>：某 App 直接 fork 模板改两行 → 后续安全修复无法传播；CI 应检测"模板文件被本地修改"并告警。</p>
+<blockquote>
+<p>追问：为什么"配置表达差异"优于"复制模板再改"？—— fork 之后共享层的每次修复都要在 N 份副本里重复，平台化收益归零；平台化的本质就是"共享演进 + 局部定制"这个结构。</p>
+</blockquote>
+<h4 id="a-q20--构建数据的效能看板">A-Q20 · 构建数据的效能看板</h4>
+<p><strong>目标</strong>：看板能驱动行动，而不是展示一堆漂亮但无归属的曲线。</p>
+<p><strong>约束</strong>：数据来自 CI、制品库、门禁、崩溃平台多个系统；口径要统一。</p>
+<p><strong>指标分层</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>指标</th>
+<th>目标</th>
+<th>归因维度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>效率</td>
+<td>CI P50/P90、队列等待、缓存命中率</td>
+<td>P90 &lt; 10min</td>
+<td>流水线/步骤/App</td>
+</tr>
+<tr>
+<td>稳定</td>
+<td>失败率、flaky 率、Top 失败原因</td>
+<td>&lt; 5% / &lt; 2%</td>
+<td>原因类型/模块/提交者</td>
+</tr>
+<tr>
+<td>质量</td>
+<td>门禁拦截量、逃逸率、灰度暂停数</td>
+<td>逃逸率下降</td>
+<td>门禁项/团队</td>
+</tr>
+<tr>
+<td>交付</td>
+<td>发布频率、变更前置时间、MTTR</td>
+<td>稳步改善</td>
+<td>版本/团队</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败原因分类法</strong>：<code>环境/工具链</code> · <code>依赖</code> · <code>代码</code> · <code>测试 flaky</code> · <code>平台故障</code> · <code>配置变更</code>；每类绑定默认责任团队与改进动作。</p>
+<p><strong>机制</strong>：周报自动推送（含环比与 Top3 异常）→ 月度 review 产出行动项（带 owner 与期限）→ 下月对照行动项效果。</p>
+<p><strong>度量口径</strong>：看板活跃度、行动项闭环率、同一失败原因重复出现次数（应递减）。</p>
+<p><strong>失效场景</strong>：口径漂移（"构建时长"是否含排队）导致环比失真 → 每个指标必须有口径文档与计算 SQL，变更走 review。</p>
+<blockquote>
+<p>追问：为什么"失败原因归因"是关键设计？—— 只看失败率无法行动（不知道该修什么）；归因到原因类型后每类都有对应责任人与改进项，看板才从展示变为驱动。</p>
+</blockquote>
+<h4 id="a-q21--构建配置变更的审计与回滚机制">A-Q21 · 构建配置变更的审计与回滚机制</h4>
+<p><strong>目标</strong>：任何影响构建行为的变更都可追溯、可评估爆炸半径、可一键回退。</p>
+<p><strong>约束</strong>：配置散落在流水线定义、门禁阈值、插件版本、CI 镜像、环境清单。</p>
+<p><strong>变更治理</strong>：全部配置进 Git（PR + CODEOWNERS）→ CI 计算"受影响 App 数 / 流水线数"作为爆炸半径 → 灰度（先 1 个 App）→ 全量；变更记录自动关联期间产生的发布单。</p>
+<p><strong>爆炸半径评级</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>评级</th>
+<th>影响</th>
+<th>要求</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>R1</td>
+<td>单 App 单流水线</td>
+<td>常规 review</td>
+</tr>
+<tr>
+<td>R2</td>
+<td>单 App 多流水线</td>
+<td>owner + 构建负责人</td>
+</tr>
+<tr>
+<td>R3</td>
+<td>共享模板/门禁阈值/镜像</td>
+<td>双人 + 灰度 + 通告</td>
+</tr>
+<tr>
+<td>R4</td>
+<td>全公司安全/合规配置</td>
+<td>变更委员会 + 演练</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>回滚</strong>：<code>revert PR</code> 即回滚；但需检查"回滚后正在跑的构建"——采用"配置版本随任务快照"设计，已启动任务不受影响。</p>
+<p><strong>度量口径</strong>：配置变更引发的故障数、R3/R4 变更灰度执行率、回滚耗时、未登记的配置变更数（应为 0）。</p>
+<blockquote>
+<p>追问：为什么"门禁阈值变更"也要 review？—— 阈值是质量与效率的平衡点，单方面放松等于无声地绕过质量约束；把放松变成显式、留痕、有同行评审的决策，才守得住底线。</p>
+</blockquote>
+<h4 id="a-q22--产物保留与清理策略">A-Q22 · 产物保留与清理策略</h4>
+<p><strong>目标</strong>：成本可控的同时，绝不误删仍在服役版本的符号。</p>
+<p><strong>约束</strong>：长尾用户可能跑着一年前的版本；生命周期规则按时间删除是"盲"的。</p>
+<p><strong>分级与保护</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>保留期</th>
+<th>保护条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>线上版本包 + 符号 + manifest</td>
+<td>永久</td>
+<td>在"未退市版本白名单"内，生命周期规则不生效</td>
+</tr>
+<tr>
+<td>测试产物</td>
+<td>90 天</td>
+<td>若关联未关闭的发布单则延长</td>
+</tr>
+<tr>
+<td>CI 中间产物</td>
+<td>7 天</td>
+<td>—</td>
+</tr>
+<tr>
+<td>构建日志</td>
+<td>180 天</td>
+<td>关联事故的日志延长至复盘结束</td>
+</tr>
+<tr>
+<td>灰度候选包</td>
+<td>30 天</td>
+<td>关联 releaseId 未 closed 则保留</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>执行机制</strong>：生命周期规则自动化 + 清理前 dry-run 报告（列出将删对象并比对白名单）+ 双人确认 + 删除记录归档；成本按 App 分摊进看板。</p>
+<p><strong>度量口径</strong>：存储成本趋势、误删事件数（应为 0）、dry-run 拦截数、白名单覆盖率。</p>
+<p><strong>失效场景</strong>：白名单维护滞后（版本已退市但未移出，或反之）；把白名单来源绑定到"发布单状态 + 线上版本分布数据"自动更新，避免人工维护。</p>
+<blockquote>
+<p>追问：为什么自动化清理必须有"不可自动化的安全边界"？—— 时间规则无法理解"这个包还有用户在用"；白名单是语义判断，必须由业务状态驱动且不可被生命周期规则覆盖。</p>
+</blockquote></div></details>
+<details class="q" id="a4-配置体系演进与治理q23q30"><summary><span class="qt">A.4 配置体系、演进与治理（Q23~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q23--配置中心与构建发布的关系">A-Q23 · 配置中心与构建发布的关系</h4>
+<p><strong>目标</strong>：明确哪些配置编译进包、哪些运行期下发，并管理两者的版本耦合。</p>
+<p><strong>边界表</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>例子</th>
+<th>变化时点</th>
+<th>失效风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>构建期</td>
+<td>API 地址、特性集、隐私裁剪、签名配置</td>
+<td>必须重新发版</td>
+<td>改了要重新走全流程</td>
+</tr>
+<tr>
+<td>运行期</td>
+<td>动态开关、阈值参数、灰度规则</td>
+<td>分钟级</td>
+<td>离线默认值必须安全</td>
+</tr>
+<tr>
+<td>混合</td>
+<td>开关默认值（包内置）+ 远端覆盖</td>
+<td>双写</td>
+<td>两边不一致导致行为漂移</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>联动机制</strong>：发布单声明 <code>requiredConfigs[]</code>（本版本代码会读的新键）→ 发布前检查配置中心是否存在且值合法 → 客户端启动自检（缺失键告警）→ 灰度期监控"默认值命中率"（异常升高说明下发链路有问题）。</p>
+<p><strong>度量口径</strong>：配置缺失导致的事故数、默认值命中率、配置变更生效延迟 P90、发布单配置声明覆盖率。</p>
+<p><strong>失效场景</strong>：运行期配置先于客户端版本下发，老版本读到不认识的新键（若解析器不宽容可能崩溃）；要求"配置向后兼容 + 未知键忽略"。</p>
+<blockquote>
+<p>追问：为什么"配置依赖声明"重要？—— 新代码读新键、配置中心没下发时走默认值，往往是静默错误（功能不通但不报错）；声明 + 启动自检把它变成可检测项。</p>
+</blockquote>
+<h4 id="a-q24--接口兼容性与发布节奏协同">A-Q24 · 接口兼容性与发布节奏协同</h4>
+<p><strong>目标</strong>：客户端与服务端发布不同步时不产生线上事故。</p>
+<p><strong>时序原则</strong>：后端先行（新接口对旧客户端兼容）→ 客户端灰度 → 全量；接口下线按"实际使用数据"而非"承诺支持版本"排期。</p>
+<p><strong>协同机制</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>API 版本</td>
+<td>URL 版本或协商头，客户端上报实际使用的版本</td>
+</tr>
+<tr>
+<td>契约测试</td>
+<td>双端对同一 schema 跑，PR 阶段校验破坏性变更</td>
+</tr>
+<tr>
+<td>下线依据</td>
+<td>按版本分布计算旧协议流量占比，&lt; 0.1% 才启动下线</td>
+</tr>
+<tr>
+<td>发布前</td>
+<td>对生产环境跑接口兼容性冒烟（用白名单测试账号）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量口径</strong>：因发布不同步导致的事故占比、旧协议流量、契约测试拦截的破坏性变更数。</p>
+<p><strong>失效场景</strong>：用户不升级（长尾 5% 用三年前版本），"最低支持版本"承诺形同虚设；下线决策必须用真实遥测，不能只看版本策略文档。</p>
+<blockquote>
+<p>追问：为什么接口下线要看"实际使用"？—— 承诺与事实之间隔着用户升级率；只有使用率数据能说明下线会不会真的切断一批用户。</p>
+</blockquote>
+<h4 id="a-q25--构建环境升级xcode--agp-大版本流程化">A-Q25 · 构建环境升级（Xcode / AGP 大版本）流程化</h4>
+<p><strong>目标</strong>：升级可对照、可灰度、可回滚，不把全团队拖进一次大爆炸式迁移。</p>
+<p><strong>五阶段</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>动作</th>
+<th>退出条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>评估</td>
+<td>兼容矩阵、变更日志、已知问题盘点</td>
+<td>影响清单与工作量评估完成</td>
+</tr>
+<tr>
+<td>专项分支</td>
+<td>升级版本清单 + 适配代码</td>
+<td>全量编译/单测通过</td>
+</tr>
+<tr>
+<td>产物验证</td>
+<td>混淆产物行为、体积、启动性能 diff</td>
+<td>差异在可接受范围且可解释</td>
+</tr>
+<tr>
+<td>双环境并行</td>
+<td>CI 新旧镜像并行跑 1 周，产物对照</td>
+<td>无未解释差异</td>
+</tr>
+<tr>
+<td>切换与兜底</td>
+<td>切默认镜像，旧镜像保留 2 周</td>
+<td>观察期无异常</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>重点验证项</strong>：R8/混淆规则行为变化（可能改变反射调用）、资源压缩、签名与隐私清单要求、原生库架构支持、Flutter/插件与新版工具链的兼容。</p>
+<p><strong>度量口径</strong>：升级引发的构建失败数、产物行为差异数、并行期对照覆盖率、回滚次数。</p>
+<p><strong>失效场景</strong>：只验"能编过"就切换 → 混淆后运行时崩溃在灰度才暴露；因此产物验证必须包含"安装 + 核心链路 + 关键反射路径"。</p>
+<blockquote>
+<p>追问：为什么要"CI 双环境并行"？—— 工具链行为差异需要时间与对照数据才能暴露；立即切换等于没有基线，出问题时无法判断是新工具链还是代码改动导致。</p>
+</blockquote>
+<h4 id="a-q26--构建知识的结构化沉淀">A-Q26 · 构建知识的结构化沉淀</h4>
+<p><strong>目标</strong>：知识有 owner、有复审、能被检索命中，而不是一堆过期 wiki。</p>
+<p><strong>形态与触发</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>形态</th>
+<th>内容</th>
+<th>产出触发</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Runbook</td>
+<td>故障处置命令 + 验证步骤</td>
+<td>每次故障复盘</td>
+</tr>
+<tr>
+<td>ADR</td>
+<td>决策上下文、备选方案、理由、后果</td>
+<td>架构/阈值/工具选型决策</td>
+</tr>
+<tr>
+<td>FAQ</td>
+<td>高频问题短答</td>
+<td>同一问题被问 2 次</td>
+</tr>
+<tr>
+<td>案例库</td>
+<td>事故时间线 + 根因 + 改进项</td>
+<td>每次 P0/P1 事故</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>治理机制</strong>：条目带 <code>owner / createdAt / reviewBy / tags</code>；季度复审，过期自动标 <code>stale</code> 并从搜索结果降权；故障复盘工单未附文档更新则不允许关闭。</p>
+<p><strong>度量口径</strong>：知识命中率（新人问题被文档解决的比例）、stale 条目占比、复盘产出文档率、重复提问次数。</p>
+<p><strong>失效场景</strong>：只存结论不存理由 → 半年后同样的讨论重来一遍；ADR 的价值恰在"为什么"，尤其是阈值、工具选型这类易被质疑的决策。</p>
+<blockquote>
+<p>追问：为什么 ADR 对构建体系特别重要？—— 构建决策的理由（为什么选 Gradle 不选 Bazel、为什么这个阈值）比结论更易过时遗忘；保存上下文能阻止组织反复讨论已决策的问题。</p>
+</blockquote>
+<h4 id="a-q27--发布周报--效能月报自动化">A-Q27 · 发布周报 / 效能月报自动化</h4>
+<p><strong>目标</strong>：机器给事实、人给判断，报告能被读完并产生行动项。</p>
+<p><strong>数据源与内容</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>来源</th>
+<th>提供</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CI</td>
+<td>构建次数、时长、失败率、队列</td>
+</tr>
+<tr>
+<td>制品库</td>
+<td>发布记录、产物与符号完整率</td>
+</tr>
+<tr>
+<td>崩溃/监控</td>
+<td>灰度指标、事故与暂停</td>
+</tr>
+<tr>
+<td>门禁</td>
+<td>拦截量、豁免与误报</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>报告结构</strong>：本周发布概览（版本/环境/结果）→ 门禁拦截 Top5（带案例）→ 构建性能趋势（环比 + 归因）→ 异常事件（事故/回滚/豁免）→ <strong>人工点评</strong>（为什么、下周做什么）→ 行动项（owner + 期限）。</p>
+<p><strong>机制</strong>：定时生成草稿 → 构建负责人补点评 → 自动推送 → 月度 review 对照上月行动项闭环。</p>
+<p><strong>度量口径</strong>：报告打开率、行动项闭环率、连续两月重复出现的异常数。</p>
+<p><strong>失效场景</strong>：纯机器报告没人读（无判断）、纯人工报告不可持续（会停更）；混合形态才兼顾可信与可读。</p>
+<blockquote>
+<p>追问：为什么要"机器数据 + 人工点评"？—— 数据陈述事实，但"为什么失败率上升、下周怎么办"需要人的判断；报告的价值在驱动决策，不在展示数据。</p>
+</blockquote>
+<h4 id="a-q28--构建体系的-slo">A-Q28 · 构建体系的 SLO</h4>
+<p><strong>目标</strong>：把"CI 偶尔挂"这种隐性成本变成显式、可问责的承诺。</p>
+<p><strong>SLO 表（示例）</strong>：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>服务</th>
+<th>指标</th>
+<th>目标</th>
+<th>测量窗口</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CI 可用性</td>
+<td>触发成功率（排除用户配置错误）</td>
+<td>≥ 98% / 月</td>
+<td>月度</td>
+</tr>
+<tr>
+<td>CI 恢复</td>
+<td>P0 故障恢复时长</td>
+<td>&lt; 30 分钟</td>
+<td>每次</td>
+</tr>
+<tr>
+<td>PR 流水线</td>
+<td>端到端 P90</td>
+<td>&lt; 10 分钟</td>
+<td>滚动 28 天</td>
+</tr>
+<tr>
+<td>主干流水线</td>
+<td>端到端 P90</td>
+<td>&lt; 15 分钟</td>
+<td>滚动 28 天</td>
+</tr>
+<tr>
+<td>符号平台</td>
+<td>还原率</td>
+<td>≥ 99%</td>
+<td>月度巡检</td>
+</tr>
+<tr>
+<td>灰度系统</td>
+<td>决策 API 可用性</td>
+<td>99.9%</td>
+<td>月度</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>误差预算与动作</strong>：预算耗尽 → 冻结非必要变更、专项整改、下季度目标不上调；预算富余 → 可承接更多门禁/更快的节奏升级。</p>
+<p><strong>度量口径</strong>：SLO 达成率、预算消耗速度、故障分类分布、未达标触发的改进项闭环率。</p>
+<p><strong>失效场景</strong>：把"用户代码导致的失败"算进 CI 不可用 → SLO 被污染；口径必须明确排除项并写进定义。</p>
+<blockquote>
+<p>追问：为什么构建体系也要 SLO？—— 它是全员依赖的基础设施，停机成本被所有团队分摊；显式承诺让优先级、投入与问责有据可依，是基础设施成熟度的标志。</p>
+</blockquote>
+<h4 id="a-q29--构建平台的用户反馈闭环">A-Q29 · 构建平台的用户反馈闭环</h4>
+<p><strong>目标</strong>：让平台持续听到真实痛点，且用户愿意继续反馈。</p>
+<p><strong>闭环链路</strong>：构建失败页一键反馈（自动带流水线/任务/日志片段/工具链版本）→ 自动分流（bug / 需求 / 文档 / 误报）→ 责任人认领 → 处理 → <strong>通知提交者"你反馈的 X 已修复"</strong> → 汇总进季度痛点排序。</p>
+<p><strong>度量口径</strong>：反馈量、响应时长、闭环率、重复反馈数、反馈驱动的改进项数。</p>
+<p><strong>失效场景</strong>：收集了但无响应 → 用户停止反馈，平台"失聪"；闭环通知建立"反馈有用"的预期，是反馈系统能否存活的关键。</p>
+<p><strong>取舍</strong>：不做复杂工单系统（用现有 issue 系统 + 自动打标签即可）；不要求用户描述环境（自动带上下文）。</p>
+<blockquote>
+<p>追问：为什么"闭环通知"比收集更重要？—— 反馈量取决于用户对"反馈会被处理"的信任；没有闭环，收集渠道会迅速枯竭。</p>
+</blockquote>
+<h4 id="a-q30--多团队协作的规范冲突解决机制">A-Q30 · 多团队协作的规范冲突解决机制</h4>
+<p><strong>目标</strong>：规范调整有数据依据、有代表性、有灰度，不靠谁嗓门大。</p>
+<p><strong>机制</strong>：冲突提案（说明诉求 + 数据：拦截率/误报率/受影响 PR 数）→ 构建委员会（各团队代表）评审 → 决策记录进 ADR → <strong>警告期 2 周</strong>（只提示不阻断）→ 全量生效 → 季度复核。</p>
+<p><strong>原则</strong>：默认严格、放宽需论证；用数据说话；变更有回滚（revert 配置 PR）。</p>
+<p><strong>度量口径</strong>：提案数量与通过率、警告期发现的问题数、规范变更后的逃逸率变化、豁免率趋势。</p>
+<p><strong>失效场景</strong>：委员会变成"橡皮图章"或"扯皮会"——用固定议事规则（提案模板必填数据、限时决策、未达成一致则维持现状）约束。</p>
+<blockquote>
+<p>追问：为什么默认方向是"严格"？—— 宽松是熵增：约束一旦放松，恢复需要重新谈判；收紧则可通过警告期渐进推进。治理机制的默认值实际上就是团队的价值观。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="附录-b--补充设计题-20-道"></a>附录 B · 补充设计题 20 道</h2>
+<details class="q" id="b-q01-设计一个门禁规则的插件接口"><summary><span class="qt">B-Q01. 设计一个&quot;门禁规则&quot;的插件接口</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 统一 <code>CheckResult</code> 结构；② 输入为 PR 上下文 + 产物引用；③ 规则可配置阻断/提醒；④ 超时与失败有明确状态；⑤ 规则版本化。<br>
+<strong>判据</strong>：新增一条门禁不改平台核心代码。</p>
+<blockquote>
+<p>追问：为什么门禁要区分 <code>skipped</code> 与 <code>success</code>？—— 依赖故障时"没跑"不能被当成"通过"。</p>
+</blockquote></div></details>
+<details class="q" id="b-q02-设计一个构建任务的幂等键"><summary><span class="qt">B-Q02. 设计一个&quot;构建任务&quot;的幂等键</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 含 appId/ref/参数/模板版本；② 排除易变字段（触发时间）；③ 窗口期与过期策略；④ 重复触发返回原 buildId；⑤ 强制重跑需显式 <code>force=true</code>。<br>
+<strong>判据</strong>：双击触发按钮只产生一个任务。</p>
+<blockquote>
+<p>追问：为什么 <code>ref</code> 要用 commit sha？—— 分支名可移动，同一请求可能指向不同代码。</p>
+</blockquote></div></details>
+<details class="q" id="b-q03-设计一个体积基线的选取算法"><summary><span class="qt">B-Q03. 设计一个&quot;体积基线&quot;的选取算法</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 同 env/variant/abi/渠道；② 取最近 3 个成功主干包的中位数；③ 剔除异常值；④ 基线版本写进报告；⑤ 不匹配时报错而非给结论。<br>
+<strong>判据</strong>：同一 PR 重复跑得到的 diff 一致。</p>
+<blockquote>
+<p>追问：为什么用中位数？—— 抗单次异常构建污染。</p>
+</blockquote></div></details>
+<details class="q" id="b-q04-设计一个flaky-构建的识别与治理"><summary><span class="qt">B-Q04. 设计一个&quot;flaky 构建&quot;的识别与治理</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 同 commit 重跑结果不一致即标记；② 按失败原因聚类；③ 隔离到 quarantine 队列；④ 有 owner 与修复期限；⑤ 月度 flaky 率进 SLO。<br>
+<strong>判据</strong>：flaky 不再阻断主干合入但也不被遗忘。</p>
+<blockquote>
+<p>追问：为什么不能只靠自动重试？—— 重试掩盖问题，且让时长与失败率口径失真。</p>
+</blockquote></div></details>
+<details class="q" id="b-q05-设计一个构建产物元数据的查询-api"><summary><span class="qt">B-Q05. 设计一个&quot;构建产物元数据&quot;的查询 API</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 支持按 version/build/env/commit/渠道组合查；② 返回哈希与符号引用；③ 分页与排序；④ 权限按 App 过滤；⑤ 审计查询记录。<br>
+<strong>判据</strong>：崩溃还原场景一次查询拿到全套文件。</p>
+<blockquote>
+<p>追问：为什么元数据要独立服务？—— 各系统（发布单、监控、看板）都要查，散落会各存一份不一致的副本。</p>
+</blockquote></div></details>
+<details class="q" id="b-q06-设计一个多环境配置的发布前校验"><summary><span class="qt">B-Q06. 设计一个&quot;多环境配置&quot;的发布前校验</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 指纹比对；② 生产配置禁含测试字段；③ 产物 strings 扫描；④ 双端键集合 diff；⑤ 结果进发布单证据。<br>
+<strong>判据</strong>：串味配置在发布前被拦下。</p>
+<blockquote>
+<p>追问：为什么四层都要？—— 生成、编译、注入、缓存任一环都可能让"配置改了包没改"。</p>
+</blockquote></div></details>
+<details class="q" id="b-q07-设计一个灰度分桶的稳定性测试"><summary><span class="qt">B-Q07. 设计一个&quot;灰度分桶&quot;的稳定性测试</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 同一用户 100 次决策一致；② 扩容档位时旧用户不换组；③ 白名单优先级最高；④ ID 变化有兜底；⑤ 分桶与 flagKey 绑定。<br>
+<strong>判据</strong>：放量 1%→5% 时原 1% 用户全部仍在组内。</p>
+<blockquote>
+<p>追问：为什么要与 flagKey 绑定？—— 否则所有开关永远命中同一批用户，样本偏差。</p>
+</blockquote></div></details>
+<details class="q" id="b-q08-设计一个发布单的并发控制"><summary><span class="qt">B-Q08. 设计一个&quot;发布单&quot;的并发控制</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 同一 App 同时只允许一个 <code>publishing</code> 单；② 状态变更用乐观锁；③ 审批快照不可变；④ 产物哈希复验；⑤ 冲突时明确报错。<br>
+<strong>判据</strong>：两人同时点发布不会产生两个线上版本。</p>
+<blockquote>
+<p>追问：为什么用乐观锁？—— 状态流转低频但冲突后果严重，版本号校验足够且易审计。</p>
+</blockquote></div></details>
+<details class="q" id="b-q09-设计一个密钥轮换的灰度方案"><summary><span class="qt">B-Q09. 设计一个&quot;密钥轮换&quot;的灰度方案</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 新旧密钥并行期；② 先测试包验证再生产包；③ 轮换前后产物签名可校验；④ 回滚到旧密钥的窗口；⑤ 完成后吊销旧凭据。<br>
+<strong>判据</strong>：轮换期间不中断任何发布。</p>
+<blockquote>
+<p>追问：为什么要有并行期？—— 已发出的包与在途构建可能仍引用旧凭据。</p>
+</blockquote></div></details>
+<details class="q" id="b-q10-设计一个构建失败的自动归因分类器"><summary><span class="qt">B-Q10. 设计一个&quot;构建失败&quot;的自动归因分类器</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 规则 + 模式库（错误首行匹配）；② 分类到环境/依赖/代码/flaky/平台；③ 置信度低时标 <code>unknown</code>；④ 分类结果可被人工纠正并回流训练；⑤ 分类准确率进看板。<br>
+<strong>判据</strong>：Top 失败原因可自动汇总，无需人工逐条看日志。</p>
+<blockquote>
+<p>追问：为什么保留 <code>unknown</code>？—— 强行分类比不分类更误导归因。</p>
+</blockquote></div></details>
+<details class="q" id="b-q11-设计一个制品库的目录与权限模型"><summary><span class="qt">B-Q11. 设计一个&quot;制品库&quot;的目录与权限模型</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① <code>app/version/build/</code> 不可变写入；② 写入后禁止覆盖（同名拒绝）；③ 读按 App 授权；④ 删除需白名单校验；⑤ 每次写有 manifest。<br>
+<strong>判据</strong>：任何产物不会被静默覆盖。</p>
+<blockquote>
+<p>追问：为什么禁止覆盖？—— 覆盖会破坏"哈希链"与历史可追溯性。</p>
+</blockquote></div></details>
+<details class="q" id="b-q12-设计一个依赖升级的批量验证流水线"><summary><span class="qt">B-Q12. 设计一个&quot;依赖升级&quot;的批量验证流水线</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 锁文件 diff 自动生成 PR；② 全量编译 + 核心用例；③ 体积/许可证/原生插件报告；④ 多 App 并行验证；⑤ 失败自动关 PR 并附日志。<br>
+<strong>判据</strong>：升级影响面在合入前可见。</p>
+<blockquote>
+<p>追问：为什么要多 App 并行？—— 共享依赖在单一 App 通过不代表其他宿主兼容。</p>
+</blockquote></div></details>
+<details class="q" id="b-q13-设计一个ci-runner的健康检查"><summary><span class="qt">B-Q13. 设计一个&quot;CI runner&quot;的健康检查</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 每任务开跑前 doctor（版本/磁盘/网络/密钥可达）；② 异常 runner 自动摘除；③ 定期空跑基准任务；④ 镜像版本台账；⑤ 健康检查失败不派任务。<br>
+<strong>判据</strong>：环境漂移导致的失败在派单前被挡住。</p>
+<blockquote>
+<p>追问：为什么要有基准任务？—— 静态版本检查发现不了"镜像里某个系统库坏了"。</p>
+</blockquote></div></details>
+<details class="q" id="b-q14-设计一个发布公告的自动生成"><summary><span class="qt">B-Q14. 设计一个&quot;发布公告&quot;的自动生成</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 从发布单取版本/范围/开关；② 附监控链接与值班人；③ 发到相关群 + 归档；④ 含回滚联系人；⑤ 与发布状态联动（暂停时自动补发）。<br>
+<strong>判据</strong>：公告信息与发布单零手工誊抄。</p>
+<blockquote>
+<p>追问：为什么要与状态联动？—— 暂停/中止时人工补发常遗漏，值守信息失真。</p>
+</blockquote></div></details>
+<details class="q" id="b-q15-设计一个监控指标的数据新鲜度守卫"><summary><span class="qt">B-Q15. 设计一个&quot;监控指标&quot;的数据新鲜度守卫</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 每个指标带上报时间戳；② 陈旧 &gt; 15 分钟判 <code>unknown</code>；③ 自动放量在 unknown 时暂停并交人工；④ 数据平台宕机有独立告警；⑤ 新鲜度进 SLO。<br>
+<strong>判据</strong>：数据断流不会表现为"指标全绿"。</p>
+<blockquote>
+<p>追问：为什么 <code>unknown</code> 要暂停自动放量？—— 无证据不能等同于通过，否则数据故障会变成放量放行。</p>
+</blockquote></div></details>
+<details class="q" id="b-q16-设计一个渠道包的自动化对账报表"><summary><span class="qt">B-Q16. 设计一个&quot;渠道包&quot;的自动化对账报表</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 构建侧渠道清单 vs 后台激活归因；② 按渠道/版本/SDK 版本切分差异；③ 差异 &gt; 2% 告警；④ 历史趋势与责任团队；⑤ 月报归档。<br>
+<strong>判据</strong>：能定位到"哪个渠道的哪一步丢了数据"。</p>
+<blockquote>
+<p>追问：为什么按 SDK 版本切？—— 上报丢失常与特定客户端 SDK 版本相关。</p>
+</blockquote></div></details>
+<details class="q" id="b-q17-设计一个构建平台的降级模式"><summary><span class="qt">B-Q17. 设计一个&quot;构建平台&quot;的降级模式</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 门户不可用时保留 CLI 触发；② 制品库不可写时本地暂存并标记 pending；③ 通知通道故障用备用通道；④ 降级状态在门户显著提示；⑤ 恢复后补写审计。<br>
+<strong>判据</strong>：单组件故障不导致"完全不能发版"。</p>
+<blockquote>
+<p>追问：为什么要补写审计？—— 降级期间的操作也必须可追溯，否则合规链断裂。</p>
+</blockquote></div></details>
+<details class="q" id="b-q18-设计一个测试包的过期与自动清理"><summary><span class="qt">B-Q18. 设计一个&quot;测试包&quot;的过期与自动清理</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 分发链接带过期时间；② 90 天自动下架；③ 关联未关闭发布单则延长；④ 清理前 dry-run；⑤ 清理记录进看板。<br>
+<strong>判据</strong>：下载页不出现半年以上的旧包。</p>
+<blockquote>
+<p>追问：为什么旧包必须清理？—— 旧逻辑仍在线上运行会污染崩溃与灰度数据。</p>
+</blockquote></div></details>
+<details class="q" id="b-q19-设计一个跨端版本号的一致性校验"><summary><span class="qt">B-Q19. 设计一个&quot;跨端版本号&quot;的一致性校验</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① 单一版本来源文件；② CI 生成双端版本号并比写；③ 商店后台实际值回填核对；④ 不一致阻断发布单；⑤ hotfix 例外需注明。<br>
+<strong>判据</strong>：发布单上双端版本字段永远相同或带说明。</p>
+<blockquote>
+<p>追问：为什么要回填商店后台值？—— 上传脚本可能被人工改过，构建侧一致不代表线上一致。</p>
+</blockquote></div></details>
+<details class="q" id="b-q20-设计一个构建体系的季度评审议程"><summary><span class="qt">B-Q20. 设计一个&quot;构建体系&quot;的季度评审议程</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code> <strong>要点</strong>：① SLO 达成与预算；② Top 失败原因与闭环；③ 门禁误报/豁免；④ 债务清单与偿还；⑤ 下季度 Top3 改进项（含验收方式）。<br>
+<strong>判据</strong>：会议产出带 owner 的行动项，且下季度能对照。</p>
+<blockquote>
+<p>追问：为什么议程以"行动项闭环"开头？—— 没有对照，评审会退化为数据展示会。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-c--组件模板与核心算法"></a>附录 C · 组件模板与核心算法</h2>
+<div class="md"><blockquote>
+<p>本附录是"平台怎么落地"的零件图：接口契约、状态机、算法伪代码。伪代码用中性语法表达，可直接翻译成任意语言。</p>
+</blockquote></div>
+<details class="q" id="c1-构建平台-api-契约"><summary><span class="qt">C.1 构建平台 API 契约</span><span class="chev"></span></summary><div class="qb md"><pre><code>POST /v1/builds
+  headers: X-Idempotency-Key, Authorization
+  body: { appId, ref(sha), params:{env,variant,channel,abi}, templateVersion, trigger:&quot;manual|webhook&quot; }
+  200: { buildId, status:&quot;queued&quot;, idempotent:false, queuePosition }
+  409: { error:&quot;INVALID_COMBINATION&quot;, detail:&quot;prod+debug&quot; }
+  403: { error:&quot;NO_PERMISSION&quot;, requiredRole:&quot;Releaser&quot; }
+
+GET  /v1/builds/{buildId}          → 状态、步骤耗时、日志链接、产物引用
+POST /v1/builds/{buildId}/cancel   → 仅 P2/P3 可取消；P0 需 reason
+GET  /v1/artifacts?app=&amp;version=&amp;build=&amp;env=   → 产物 + 符号 + manifest + sha256
+POST /v1/releases/{id}/approve     → { approver, snapshotHash, decision, reason }
+POST /v1/releases/{id}/pause       → 全局停发放量（幂等）
+</code></pre>
+<p><strong>契约约束</strong>：所有写接口幂等；所有响应带 <code>requestId</code>；状态变更以事件形式追加（不覆盖历史）；错误码分类（参数/权限/冲突/平台故障）便于调用方处理。</p></div></details>
+<details class="q" id="c2-队列评分与去重伪代码"><summary><span class="qt">C.2 队列评分与去重（伪代码）</span><span class="chev"></span></summary><div class="qb md"><pre><code>function submit(task):
+    key = hash(task.appId, task.ref, sorted(task.params), task.templateVersion)
+    if cache.setnx(key, ttl=10min) == false:
+        return existingBuild(key)                 // 幂等
+    task.priority = classify(task)               // P0 发布 / P1 主干 / P2 PR / P3 定时
+    task.createdAt = now()
+    enqueue(task)
+
+function pickNext(runners):
+    for t in tasks:
+        t.ageBonus = min(now() - t.createdAt, 1h) / 1min      // 老化防饥饿
+        t.score = (4 - t.priority) * 10000 - t.ageBonus
+    candidates = tasks.filter(quotaOK).sortBy(score)
+    return candidates.first()
+
+on event PullRequestClosed(pr) or NewCommit(pr):
+    cancelAll(pr, status=running|queued, reason=&quot;superseded&quot;)
+
+on event P0Arrived:
+    if no freeRunner: cancel(youngest P3, reason=&quot;preempted&quot;)
+</code></pre>
+<p><strong>配额规则</strong>：<code>quotaOK(t) = runningByApp[t.appId] &lt; quota[t.priority][t.appId]</code>，P0 不受配额限制。</p></div></details>
+<details class="q" id="c3-门禁规则-dsl-与结果结构"><summary><span class="qt">C.3 门禁规则 DSL 与结果结构</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-yaml"># gates/rules.yaml（进仓库、走 PR）
+rules:
+  - id: size_budget
+    stage: pr
+    plugin: size-diff
+    params: { baseline: median_last_3, warn: 0.2MB, block: 1MB }
+    level: hard
+    owner: build-platform
+  - id: sensitive_scan
+    stage: [pr, pre_release]
+    plugin: secret-scan
+    params: { ruleset: v3, allowlist: allowlist.yaml }
+    level: hard
+  - id: incremental_coverage
+    stage: pr
+    plugin: coverage
+    params: { threshold: 0.6 }
+    level: soft           # 首季度只提醒
+</code></pre>
+<pre><code>CheckResult {
+  ruleId, version, stage,
+  status: &quot;success&quot; | &quot;failed&quot; | &quot;skipped&quot; | &quot;unknown&quot; | &quot;error&quot;,
+  level: &quot;hard&quot; | &quot;soft&quot;,
+  detailUrl, evidenceHash, durationMs, producedAt,
+  dataFreshnessAt          // 监控类门禁必填
+}
+合并规则：hard 且 failed/error/unknown → 阻断；skipped 不等于 success；
+         全 hard success 且无 error → required check = success
+</code></pre></div></details>
+<details class="q" id="c4-灰度分桶与放量决策伪代码"><summary><span class="qt">C.4 灰度分桶与放量决策（伪代码）</span><span class="chev"></span></summary><div class="qb md"><pre><code>function bucketOf(userId, flagKey):
+    return int(hash(userId + &quot;|&quot; + flagKey)[:8], 16) % 10000      // 0..9999
+
+function isEnabled(flag, user, remoteConfig):
+    if user.id in flag.whitelist: return true
+    if flag.killSwitch and remoteConfig.off(flag.key): return false
+    value = remoteConfig.get(flag.key, fallback = flag.defaultValue) // 离线安全值
+    return bucketOf(user.id, flag.key) &lt; value.percentage * 100
+
+function advance(release, metrics, now):
+    if now - release.lastAdvanceAt &lt; MIN_OBSERVE: return HOLD(&quot;observing&quot;)
+    if any(metric.status == UNKNOWN or metric.freshness &gt; 15min):
+        return HOLD(&quot;data_unknown&quot;)
+    if metrics.anyGuardrailBreached():
+        pause(release); alert(); return STOP
+    if metrics.sampleSize &lt; MIN_SAMPLE: return HOLD(&quot;insufficient_sample&quot;)
+    release.stage = nextStage(release.stage)   // 1→5→20→50→100
+    return ADVANCE
+</code></pre>
+<p><strong>稳定性约束</strong>：<code>percentage</code> 只增不减（回滚走 kill switch 而非改分桶）；放量顺序固定；档位变更写事件，禁止直接跳到 100%（除紧急全量关停）。</p></div></details>
+<details class="q" id="c5-发布单状态机事件--守卫--副作用"><summary><span class="qt">C.5 发布单状态机（事件 / 守卫 / 副作用）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>当前状态</th>
+<th>事件</th>
+<th>守卫</th>
+<th>下一状态</th>
+<th>副作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>draft</td>
+<td>submit</td>
+<td>必填齐全</td>
+<td>gating</td>
+<td>触发门禁、冻结变更范围</td>
+</tr>
+<tr>
+<td>gating</td>
+<td>all_green</td>
+<td>无 hard 失败</td>
+<td>pending_approval</td>
+<td>生成审批快照</td>
+</tr>
+<tr>
+<td>gating</td>
+<td>gate_failed</td>
+<td>—</td>
+<td>draft</td>
+<td>附失败报告</td>
+</tr>
+<tr>
+<td>pending_approval</td>
+<td>approve1</td>
+<td>审批人 ≠ 提交人</td>
+<td>pending_2nd</td>
+<td>记录快照哈希</td>
+</tr>
+<tr>
+<td>pending_approval</td>
+<td>approve2</td>
+<td>审批人 ≠ approve1</td>
+<td>approved</td>
+<td>生成执行计划</td>
+</tr>
+<tr>
+<td>approved</td>
+<td>execute</td>
+<td>产物哈希复验通过</td>
+<td>publishing</td>
+<td>触发渠道任务</td>
+</tr>
+<tr>
+<td>publishing</td>
+<td>all_subtasks_ok</td>
+<td>—</td>
+<td>gray</td>
+<td>启动指标监控</td>
+</tr>
+<tr>
+<td>publishing</td>
+<td>subtask_failed</td>
+<td>—</td>
+<td>partial</td>
+<td>告警、禁止推进</td>
+</tr>
+<tr>
+<td>gray</td>
+<td>guardrail_breach</td>
+<td>连续 2 窗口</td>
+<td>paused</td>
+<td>自动暂停放量</td>
+</tr>
+<tr>
+<td>gray</td>
+<td>all_stages_done</td>
+<td>观察期满</td>
+<td>full</td>
+<td>发布公告</td>
+</tr>
+<tr>
+<td>any(≤gray)</td>
+<td>abort</td>
+<td>发布负责人</td>
+<td>aborted</td>
+<td>记录原因</td>
+</tr>
+<tr>
+<td>paused</td>
+<td>resume</td>
+<td>人工决策</td>
+<td>gray</td>
+<td>记录决策依据</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>关键：状态变更由事件追加，不做"直接改状态"的后台操作；<code>partial</code> 与 <code>aborted</code> 是必须显式建模的异常态，否则线上会出现"单据显示全量、实际只发了一半"。</p>
+</blockquote></div></details>
+<details class="q" id="c6-符号索引与还原率巡检"><summary><span class="qt">C.6 符号索引与还原率巡检</span><span class="chev"></span></summary><div class="qb md"><pre><code>上传：CI → POST /symbols { type, appId, versionName, buildNo, key, objectKey, sha256 }
+        平台校验 (key 格式 + 文件完整性) → 写索引 → 返回 symbolId
+        失败 → 构建失败（禁止&quot;先发后补&quot;）
+
+查询：GET /symbols/lookup?type=&amp;key=&amp;app=&amp;version= → objectKey + 还原命令模板
+
+巡检（每日）：
+    for app in onlineApps:
+        injectCrash(app, sampleBuild) → 收集崩溃日志 → lookup → 执行还原
+        assert 还原结果含函数名与行号
+    还原率 = 通过数 / 总数；&lt; 99% 告警到发布负责人
+</code></pre>
+<p><strong>多栈键规则</strong>：iOS dSYM 用 <code>UUID</code>（注意一个包可能多架构多个 UUID）；Android mapping 用 <code>sha256(mapping)</code>；Flutter/native 用 <code>buildId</code> 或 <code>snapshotHash</code>；索引表要允许同一 buildNo 下多条记录。</p></div></details>
+<details class="q" id="c7-哈希链校验流程"><summary><span class="qt">C.7 哈希链校验流程</span><span class="chev"></span></summary><div class="qb md"><pre><code>step 0: CI 产出 → h0 = sha256(artifact) → 写 manifest
+step 1: 上传制品库 → 服务端回读 h1；assert h1 == h0 → 记录 (operator, h0→h1)
+step 2: 发布系统取用 → 计算 h2；assert h2 == h1
+step 3: 合法变换（加固/重签/渠道写入）→ h3，登记 derivedFrom=h2 + transformId
+step 4: 分发平台上传 → 回读 h4；assert h4 == h3
+step 5: 商店上传记录 h5 + ticketId → 发布单归档全链
+任一 assert 失败 → 阻断 + 输出断点编号 + 告警
+</code></pre>
+<blockquote>
+<p>没有"跳过校验"参数；紧急通道也需留 <code>reason</code> 与双人确认，且事后必须补做全链比对。</p>
+</blockquote></div></details>
+<details class="q" id="c8-效能看板指标口径表"><summary><span class="qt">C.8 效能看板指标口径表</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>定义</th>
+<th>口径排除</th>
+<th>数据源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>构建时长</td>
+<td>任务开始到最后一个必需步骤结束</td>
+<td>排队、用户取消</td>
+<td>CI 事件</td>
+</tr>
+<tr>
+<td>排队时长</td>
+<td>入队到开始执行</td>
+<td>—</td>
+<td>队列事件</td>
+</tr>
+<tr>
+<td>构建失败率</td>
+<td>非成功终态 / 全部终态</td>
+<td>用户主动取消</td>
+<td>CI</td>
+</tr>
+<tr>
+<td>flaky 率</td>
+<td>同 commit 重跑结论不一致 / 重跑数</td>
+<td>明确的环境故障</td>
+<td>CI</td>
+</tr>
+<tr>
+<td>缓存命中率</td>
+<td>命中且校验通过 / 总 GET</td>
+<td>降级回源</td>
+<td>缓存服务</td>
+</tr>
+<tr>
+<td>门禁拦截量</td>
+<td>hard 门禁 failed 的 PR 数</td>
+<td>豁免后通过</td>
+<td>门禁服务</td>
+</tr>
+<tr>
+<td>逃逸率</td>
+<td>线上问题可归因到本应拦截 / 线上问题总数</td>
+<td>—</td>
+<td>事故复盘</td>
+</tr>
+<tr>
+<td>变更前置时间</td>
+<td>commit 合入到线上全量</td>
+<td>hotfix 单列</td>
+<td>发布单 + Git</td>
+</tr>
+<tr>
+<td>MTTR</td>
+<td>事故发生到止血确认</td>
+<td>—</td>
+<td>事故记录</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>口径纪律：每个指标配一段 SQL 与一个"排除项"说明；口径变更走 PR 并在看板标注生效日期，否则环比数据不可比。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-d--决策矩阵度量口径与术语"></a>附录 D · 决策矩阵、度量口径与术语</h2>
+<details class="q" id="d1-常见选型决策矩阵"><summary><span class="qt">D.1 常见选型决策矩阵</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>方案 A</th>
+<th>方案 B</th>
+<th>选择依据</th>
+<th>换方案的信号</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CI 形态</td>
+<td>托管 CI（少维护）</td>
+<td>自建 runner（可控/密钥不出网）</td>
+<td>合规要求、并发量、成本</td>
+<td>排队 P90 持续超 SLO</td>
+</tr>
+<tr>
+<td>流水线定义</td>
+<td>平台可视化编排</td>
+<td>仓库内 YAML（Pipeline as Code）</td>
+<td>审计与可复现优先</td>
+<td>几乎不换（B 为默认）</td>
+</tr>
+<tr>
+<td>多 App 模板</td>
+<td>各 App 复制后改</td>
+<td>共享模板 + 配置差异</td>
+<td>App 数量 &gt; 3 时必选 B</td>
+<td>出现 fork 分叉即回收</td>
+</tr>
+<tr>
+<td>缓存写入</td>
+<td>全员可写</td>
+<td>仅 CI 可写</td>
+<td>正确性优先，选 B</td>
+<td>不换</td>
+</tr>
+<tr>
+<td>门禁豁免</td>
+<td>口头放行</td>
+<td>显式 override + 过期 + 审计</td>
+<td>选 B</td>
+<td>不换</td>
+</tr>
+<tr>
+<td>灰度实现</td>
+<td>商店分批发布</td>
+<td>客户端开关 + 服务端分桶</td>
+<td>需要"功能级"控制时选 B</td>
+<td>只做版本级控制时 A 更省</td>
+</tr>
+<tr>
+<td>崩溃门禁</td>
+<td>单一绝对阈值</td>
+<td>绝对 + 相对 + 新增签名</td>
+<td>有历史数据时选 B</td>
+<td>不换</td>
+</tr>
+<tr>
+<td>应急联动</td>
+<td>全自动回滚</td>
+<td>自动暂停 + 人工决策</td>
+<td>选 B（客户端难回滚）</td>
+<td>数据置信度充分后仅扩大自动范围</td>
+</tr>
+<tr>
+<td>产物分发</td>
+<td>直接传商店</td>
+<td>制品库 + 哈希链中转</td>
+<td>多环节/多团队时选 B</td>
+<td>单 App 小团队可简化</td>
+</tr>
+<tr>
+<td>符号管理</td>
+<td>各端自建脚本</td>
+<td>统一符号平台</td>
+<td>多栈（≥3）时选 B</td>
+<td>还原率 &lt; 99%</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>读表方法</strong>：面试时不要背结论，要能说出"选择依据"这一列——中级档的分水岭正是"知道每个方案在什么条件下失效"。</p></div></details>
+<details class="q" id="d2-阈值设定方法与误报治理"><summary><span class="qt">D.2 阈值设定方法与误报治理</span><span class="chev"></span></summary><div class="qb md"><p><strong>四步法</strong>：① 观测（收集 4~12 周历史分布）→ ② 取分位（用 P95/P99 而非均值）→ ③ 回测（拿历史事故验证：该拦的是否拦住、正常版本是否误伤）→ ④ 试运行（先软提醒 2~4 周，再转硬阻断）。</p>
+<p><strong>误报治理三板斧</strong>：分层判定（按机型/渠道/版本段，避免聚合掩盖或放大）、置信度判定（小样本用区间下界，样本不足则延长观察）、数据新鲜度守卫（陈旧数据判 <code>unknown</code> 而非"通过"）。</p>
+<p><strong>阈值退化信号</strong>：豁免率持续 &gt; 10%（阈值不合实际）、拦截后确认的真是问题 &lt; 30%（门禁在制造噪音）、团队开始习惯性点豁免（公信力崩塌）。出现任一信号，先降级为软提醒再重整规则，不要硬扛。</p>
+<p><strong>常见错误</strong>：拿"理想值"当阈值（如要求崩溃率 0）；用单次测量做判断；阈值长期不随版本结构变化复核；把所有门禁一刀切成硬阻断。</p></div></details>
+<details class="q" id="d3-中级档六段式作答模板"><summary><span class="qt">D.3 中级档六段式作答模板</span><span class="chev"></span></summary><div class="qb md"><pre><code>1. 约束澄清（先问）：几个 App？双端还是多端？团队规模与发布频率？
+   有无合规要求？现有数据积累（能否支撑阈值）？可接受的最大发布时延？
+2. 方案：给分层图 + 关键接口 + 状态机；明确每个组件的输入、产出、失败行为。
+3. 取舍：至少 2 个备选方案，说清各自优点、缺点、失效场景与&quot;何时该换&quot;。
+4. 度量：给出 3~5 个可采集指标 + 目标值 + 口径排除项 + 怎么验证生效。
+5. 兜底：降级路径、人工通道、可逆性边界、演练方式。
+6. 追问预备：数据故障怎么办？规模扩大 10 倍先崩哪？谁有权改这个规则？
+</code></pre>
+<p><strong>减分信号</strong>：① 只讲组件不讲接口与状态；② 说"自动就好"却画不出自动化边界；③ 阈值张口就来没有数据依据；④ 把 <code>skipped</code>/<code>unknown</code> 当作通过；⑤ 忽略"审批快照与执行产物一致性"；⑥ 说"回滚版本"却答不出客户端怎么回滚。</p>
+<p><strong>加分信号</strong>：主动区分"可逆/不可逆动作"、主动提数据新鲜度、主动说明门禁公信力与豁免率、主动给出爆炸半径评估。</p></div></details>
+<details class="q" id="d4-术语表中级档"><summary><span class="qt">D.4 术语表（中级档）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>一句话解释</th>
+<th>易混点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Pipeline as Code</td>
+<td>流水线定义版本化在仓库</td>
+<td>与"平台存配置"相对</td>
+</tr>
+<tr>
+<td>required checks</td>
+<td>平台强制的合入门禁</td>
+<td><code>skipped</code> 不算通过</td>
+</tr>
+<tr>
+<td>幂等键</td>
+<td>请求去重与重复触发保护的键</td>
+<td>必须排除时间字段</td>
+</tr>
+<tr>
+<td>爆炸半径</td>
+<td>一次配置变更影响的 App/流水线范围</td>
+<td>决定是否灰度</td>
+</tr>
+<tr>
+<td>审批快照</td>
+<td>审批时冻结的门禁证据</td>
+<td>之后变化需重新审批</td>
+</tr>
+<tr>
+<td>哈希链</td>
+<td>逐环节校验产物完整性的记录</td>
+<td>合法变换需登记派生关系</td>
+</tr>
+<tr>
+<td>误差预算</td>
+<td>SLO 允许的不达标额度</td>
+<td>耗尽后冻结非必要变更</td>
+</tr>
+<tr>
+<td>数据新鲜度</td>
+<td>指标数据的时间有效性</td>
+<td>陈旧数据不能判"绿"</td>
+</tr>
+<tr>
+<td>逃逸率</td>
+<td>本该被门禁拦住却到线上的比例</td>
+<td>门禁有效性的核心度量</td>
+</tr>
+<tr>
+<td>灰度分桶</td>
+<td>稳定、可复现的用户分组</td>
+<td>不能用会变的会话 ID</td>
+</tr>
+<tr>
+<td>kill switch</td>
+<td>一键关闭功能的紧急开关</td>
+<td>与"调低放量比例"不同</td>
+</tr>
+<tr>
+<td>Flag 默认值</td>
+<td>离线时的安全行为</td>
+<td>必须等于旧行为</td>
+</tr>
+<tr>
+<td>符号还原率</td>
+<td>崩溃能还原出函数/行号的比例</td>
+<td>上传成功 ≠ 能还原</td>
+</tr>
+<tr>
+<td>MTTD / MTTP / MTTR</td>
+<td>发现 / 止血动作 / 恢复时长</td>
+<td>三者不可混用</td>
+</tr>
+<tr>
+<td>变更失败率</td>
+<td>发布引发事故的比例</td>
+<td>DORA 护栏指标</td>
+</tr>
+<tr>
+<td>变更前置时间</td>
+<td>commit 到线上全量</td>
+<td>分段度量才有杠杆点</td>
+</tr>
+<tr>
+<td>契约测试</td>
+<td>双端对同一 schema 的兼容性验证</td>
+<td>防破坏性接口变更</td>
+</tr>
+<tr>
+<td>双环境并行</td>
+<td>工具链升级期新旧镜像对照</td>
+<td>需产物级 diff</td>
+</tr>
+<tr>
+<td>ADR</td>
+<td>记录决策上下文与理由</td>
+<td>不只记结论</td>
+</tr>
+<tr>
+<td>软提醒 / 硬阻断</td>
+<td>门禁的两级强度</td>
+<td>新规则先软后硬</td>
+</tr>
+<tr>
+<td>quarantine</td>
+<td>flaky 用例的隔离区</td>
+<td>隔离不等于遗忘</td>
+</tr>
+<tr>
+<td>partial 发布态</td>
+<td>部分子任务成功</td>
+<td>必须显式建模</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d5-高频追问链-12-条"><summary><span class="qt">D.5 高频追问链 12 条</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>这个门禁的数据源挂了，你的系统会怎么表现？（<code>skipped</code> 还是"通过"？）</li>
+<li>阈值怎么来的？如果豁免率 20% 说明什么？</li>
+<li>审批时看到的证据，执行时还有效吗？怎么保证？</li>
+<li>灰度放量时用户换组了会怎样？怎么测出来？</li>
+<li>缓存命中了错误产物，怎么发现、怎么恢复？</li>
+<li>产物在中间被重签/加固，哈希链怎么处理？</li>
+<li>崩溃率整体达标但某机型翻倍，你拦不拦？</li>
+<li>共享模板升级，某 App 不跟进会怎样？怎么推动？</li>
+<li>符号上传成功但还原失败，哪个环节能发现？</li>
+<li>自动暂停误触发了，损失是什么？怎么降低误触发？</li>
+<li>这个方案在 3 个 App 和 30 个 App 时分别最先崩哪？</li>
+<li>谁有权放宽一条硬门禁？留了什么痕迹？</li>
+</ol></div></details>
+<details class="q" id="d6-动手实验清单"><summary><span class="qt">D.6 动手实验清单</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>实验</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>给门禁加一条规则并让它 <code>skipped</code></td>
+<td>平台拒绝合入而非当通过</td>
+</tr>
+<tr>
+<td>2</td>
+<td>双击触发按钮</td>
+<td>只产生一个 buildId</td>
+</tr>
+<tr>
+<td>3</td>
+<td>故意提交高熵假密钥</td>
+<td>PR 被拦且报告带位置</td>
+</tr>
+<tr>
+<td>4</td>
+<td>构造"整体达标、单机型崩溃翻倍"的数据</td>
+<td>分层门禁能拦</td>
+</tr>
+<tr>
+<td>5</td>
+<td>放量 1%→5%</td>
+<td>原 1% 用户全部仍在组内</td>
+</tr>
+<tr>
+<td>6</td>
+<td>让监控数据陈旧 20 分钟</td>
+<td>自动放量暂停并转人工</td>
+</tr>
+<tr>
+<td>7</td>
+<td>修改产物中间一个字节</td>
+<td>哈希链定位到具体环节</td>
+</tr>
+<tr>
+<td>8</td>
+<td>上传键不匹配的 dSYM</td>
+<td>注入巡检发现还原失败</td>
+</tr>
+<tr>
+<td>9</td>
+<td>缓存里塞一个损坏产物</td>
+<td>干净构建命令能恢复</td>
+</tr>
+<tr>
+<td>10</td>
+<td>放宽一条门禁阈值</td>
+<td>需要 review 且看板出现豁免记录</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d7-与高级档的衔接"><summary><span class="qt">D.7 与高级档的衔接</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>中级结论</th>
+<th>高级追问</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>一条共享流水线模板</td>
+<td>公司级中台的接入协议、资源计费与隔离？</td>
+</tr>
+<tr>
+<td>三道门禁</td>
+<td>如何避免三道卡口共因失效（独立数据源）？</td>
+</tr>
+<tr>
+<td>自动暂停放量</td>
+<td>哪些动作可自动、置信度如何随值守状态动态调整？</td>
+</tr>
+<tr>
+<td>SLO 与看板</td>
+<td>北极星与护栏指标如何平衡、ROI 怎么算？</td>
+</tr>
+<tr>
+<td>多 App 模板统一</td>
+<td>跨 BU 标准分层统一与组织推进路径？</td>
+</tr>
+<tr>
+<td>符号平台</td>
+<td>多栈符号战略升级与 MTTI 度量？</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>中级到高级的跃迁不在"知道更多组件"，而在<strong>决策影响范围</strong>：从中等规模的一个体系，到公司级的治理、组织与资本投入。答题时先问约束、再谈结构，是高级档的入场券。</p>
+</blockquote>
+<p><strong>本册附录完</strong> ｜ 返回 <a href="#目录">正文 30 题</a> ｜ 进阶：<a href="s6-d10-f03.html">03_构建_高级</a> ｜ 回看：<a href="s6-d10-f01.html">01_构建_初级</a></p></div></details>
+</section>
+<nav class="pager"><a href="s6-d10-f01.html"><i>上一篇</i><b>构建 初级</b></a><a class="home" href="../s6/index.html">目录</a><a href="s6-d10-f03.html" class="nx"><i>下一篇</i><b>构建 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

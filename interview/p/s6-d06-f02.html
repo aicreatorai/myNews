@@ -1,0 +1,2632 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>计算机基础 面试题库 · 设计 · L2 中级（2 ~ 5 年） · 设计题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s6/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">计算机基础 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s6-d06-f01.html">初级</a><a href="s6-d06-f03.html">高级</a><a href="s6-d06-readme.html">README</a></div>
+<h1 class="pt">计算机基础 面试题库 · 设计 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">设计题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 目标岗位：负责一个子系统（网络 / 缓存 / 存储 / 并发 / 协议）<br>
+<strong>考察重点：</strong> 子系统级基础设计——多组件协作、一致性边界、容量与降级，仍按 <strong>目标 → 约束 → 方案 → 取舍 → 度量 → 兜底</strong> 六段作答<br>
+<strong>配套：</strong> <a href="s6-d06-f01.html">L1 初级</a> ｜ <a href="s6-d06-f03.html">L3 高级</a> ｜ <a href="s1-d06-f02.html">基础题库 计算机基础</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 13 节 / 73 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、传输层机制</span><i>6</i></a><a href="#s3"><span>二、HTTP 与现代协议</span><i>6</i></a><a href="#s4"><span>三、IO 与内核</span><i>5</i></a><a href="#s5"><span>四、内存与文件系统</span><i>5</i></a><a href="#s6"><span>五、并发原语</span><i>8</i></a><a href="#s7"><span>附录 A · 逐题机制实现稿（对应 Q01~Q30）</span><i>5</i></a><a href="#s8"><span>附录 B · 五大机制专题深挖</span><i>5</i></a><a href="#s9"><span>附录 C · 补充设计题 20 道（L2 换问法）</span><i>20</i></a><a href="#s10"><span>附录 D · 取舍矩阵与失效场景库</span><i>4</i></a><a href="#s11"><span>附录 E · 故障演练剧本、评审清单与对照索引</span><i>5</i></a><a href="#s12"><span>附录 F · 参数速算、术语索引与现场命令</span><i>4</i></a><a href="#s13"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>每题至少给一张文字版分层 / 时序，并写明"为什么不选另一个方案"</li>
+<li>度量段必须含指标、目标值、采集方式三项</li>
+<li>与 L1 的分工：L1 做单个组件，L2 要处理<strong>多个组件协作的边界</strong>（失效传播、并发预算、版本兼容、降级顺序）</li>
+<li>通过线：30 题答对 20 题（≈67%），Q01、Q07、Q13、Q25 必须给出容量估算</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一传输层机制"></a>一、传输层机制</h2>
+<details class="q" id="设计一个拥塞自适应的上传控制器"><summary><span class="qn">Q01</span><span class="qt">设计一个拥塞自适应的上传控制器。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：大文件上传在弱网下自动调速，不拖垮其他请求、不把重试堆成风暴</li>
+<li>约束：带宽与 RTT 波动大、并发与块大小可调、其他业务共享同一连接池、耗电与流量预算</li>
+<li>方案（分层）：「带宽估计（滑动窗口测已确认字节/耗时）→ 目标速率 → 并发/块大小调整 → 全局限流闸门 → 分块上传」；估计低于阈值时降并发并增大退避，恢复采用慢启动式逐步加，避免锯齿</li>
+<li>取舍：固定并发最简单但弱网下必超时；AIMD 式自适应更稳但实现复杂。<strong>不选"每块独立重试无限次"</strong>——它会与拥塞形成正反馈</li>
+<li>度量：上传成功率 ≥ 99%（网络层埋点按文件统计）、带宽利用率 ≥ 70%（已传字节/可用带宽回放）、核心接口 P95 不劣化（分层埋点）、重试放大率 ≤ 1.2</li>
+<li>兜底：估计样本不足时用保守默认值；连续失败降到串行并提示；全局闸门保证上传不让核心请求排队超过 50ms</li>
+</ol>
+<blockquote>
+<p>追问：为什么"上传慢就加并发"是反效果？—— 拥塞时加并发只会制造更多丢包与重传，吞吐反而下降；正确信号是已确认字节的速率，而不是并发数。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个可靠传输接入子系统quic--自建-udp--tcp-回落"><summary><span class="qn">Q02</span><span class="qt">设计一个可靠传输接入子系统（QUIC / 自建 UDP + TCP 回落）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：在支持的链路上拿到低延迟与连接迁移收益，同时保证任何网络都能连通</li>
+<li>约束：UDP 可能被企业/运营商网络封锁、0-RTT 有重放风险、系统/容器支持度不一、服务端要同时维护两套通道</li>
+<li>方案（时序）：「能力探测（H3/UDP 连通性）→ 选路（核心幂等请求走 H3，写操作走 TCP）→ 并发竞速或首请求探测 → 失败自动回落 H2 并缓存该网络的能力位 → 定期重探」；连接迁移用 connection ID，业务会话 ID 仍保留</li>
+<li>取舍：全量 QUIC 收益大但排障复杂、回落路径必须长期维护；<strong>不选"检测到 UDP 不通就永久禁用"</strong>——网络切换后能力会变，要带过期时间重探</li>
+<li>度量：H3 占比与回落成功率 ≥ 99.5%（埋 <code>protocol + fallback</code>）、切网后请求成功率、弱网 P95 首字节、0-RTT 重放拦截数</li>
+<li>兜底：0-RTT 仅用于幂等 GET 且服务端做重放窗口；回落带退避抖动；新协议灰度按域名与比例放量，可一键关闭</li>
+</ol>
+<blockquote>
+<p>追问：为什么连接迁移还需要业务会话 ID？—— QUIC 迁移只保证传输层连接不断，服务端进程重启、容器重建、消息补拉都发生在它之上；跨会话的可靠性必须由业务层 ID 承担。</p>
+</blockquote></div></details>
+<details class="q" id="设计长连接保活与重连状态机"><summary><span class="qn">Q03</span><span class="qt">设计长连接保活与重连状态机。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：断链可发现、重连不风暴、重连后消息不丢不重</li>
+<li>约束：NAT 表项超时、后台挂起、多页面同时触发重连、服务端可能有状态、心跳耗电</li>
+<li>方案（状态机）：<code>DISCONNECTED → CONNECTING → CONNECTED → SUSPECT（心跳超时）→ RECONNECTING</code>；全 App 只有一个连接所有者，其余订阅状态；重连用指数退避 + 抖动，成功后按 <code>lastSeq</code> 增量补拉，消息按 ID 去重</li>
+<li>取舍：每页面各自重连会造成风暴；<strong>不选"断线立即无限重连"</strong>——服务端恢复期会被打垮。集中管理 + 全局闸门是唯一稳的结构</li>
+<li>度量：断链发现 P95 ≤ 2 个心跳周期（埋 <code>lastAck→reconnect</code>）、单机重连并发数 = 1（计数埋点）、补拉后消息缺口 = 0（对账埋点）、后台耗电增量 ≤ 1%</li>
+<li>兜底：连续失败降级为推送/轮询；前后台切换主动探测一次；服务端下发"稍后重试"时按指定时间退避，不自行抢跑</li>
+</ol>
+<blockquote>
+<p>追问：为什么重连退避必须加抖动？—— 大规模客户端同时断线（机房故障、运营商抖动）会在同一时刻重试，形成同步洪峰；抖动把重试摊平，是保护恢复中服务端的必要措施。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个时间轮定时器海量定时任务"><summary><span class="qn">Q04</span><span class="qt">设计一个时间轮定时器（海量定时任务）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：支撑十万级延迟任务（超时、重试、心跳、倒计时）且低开销</li>
+<li>约束：单任务精度要求不高（百毫秒级）、不能为每个任务建一个系统定时器、取消频繁、任务可能跨重启</li>
+<li>方案：分层时间轮（秒/分/时多级）+ 每格双向链表；<code>schedule(taskId, delay)</code> 按跨度落到对应轮，<code>tick</code> 推进并降级到下一级；取消用 <code>Map&lt;taskId, 节点&gt;</code> O(1) 摘除；必须跨重启的任务另存 DB，启动时重新挂载</li>
+<li>取舍：优先队列（最小堆）实现简单，但海量取消是 O(log n) 且要维护索引；<strong>不选"每任务一个 Timer"</strong>——线程/对象数直接爆炸</li>
+<li>度量：单次 schedule/cancel ≤ O(1)（基准测试）、触发偏差 P95 ≤ 100ms（埋 <code>plan→execute</code>）、10 万任务内存 ≤ 30MB（压测采样）、取消后触发数 = 0（单测）</li>
+<li>兜底：系统休眠/时钟回拨时以单调时钟校正；轮推进落后太多时批量补触发并合并同类任务；DB 恢复时按 <code>executeAt</code> 过滤已过期策略</li>
+</ol>
+<blockquote>
+<p>追问：为什么用单调时钟而不是墙钟？—— 用户改时间、NTP 校正、时区切换都会让墙钟跳变，定时器会瞬间触发或永不触发；单调时钟只用于计算经过时间，墙钟只用于展示。</p>
+</blockquote></div></details>
+<details class="q" id="设计全局流量整形与限流器"><summary><span class="qn">Q05</span><span class="qt">设计全局流量整形与限流器。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：控制"单位时间发出的请求数/字节数"，保护服务端与本机</li>
+<li>约束：多个业务模块与容器并发提交、突发流量要允许但不放大、弱网下要能收缩、配置可远程调</li>
+<li>方案：宿主侧单一限流器 = 按接口/优先级分桶的令牌桶 + 全局并发闸门 + 重试调度器（三者必须同层）；超限任务进入有界队列或直接拒绝，队列带超时与可取消；熔断状态广播到各模块</li>
+<li>取舍：固定窗口计数器最简单但有边界突刺；滑动窗口精确但内存大；<strong>不选"各模块各自限流"</strong>——总量无人看得见，叠加必超限</li>
+<li>度量：实际 QPS ≤ 配额（限流器埋点）、重试放大率 ≤ 1.2、核心请求排队 P95 ≤ 50ms、限流命中埋点覆盖率 100%</li>
+<li>兜底：限流器异常时按本地默认配额运行；熔断恢复用半开探测逐步放量；配置用发布新版本回滚，禁止回退版本号</li>
+</ol>
+<blockquote>
+<p>追问：为什么"限流器必须与重试调度器同层"？—— 重试是流量放大的源头，若分散在各模块，限流器只看到首发包，放大后的重试全部绕过配额；只有一处能看到全部在途请求。</p>
+</blockquote></div></details>
+<details class="q" id="设计连接池健康检查与半开连接治理"><summary><span class="qn">Q06</span><span class="qt">设计连接池健康检查与半开连接治理。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：复用连接时不踩到"服务端已关但端上不知道"的半开连接</li>
+<li>约束：服务端 keep-alive 超时不透明、NAT 空闲回收、探测本身有成本、并发取连接要无竞态</li>
+<li>方案：连接归还记录 <code>lastUsedAt</code>；取用时按空闲时长分级（&lt;30s 直接用、30~60s 快速探测、&gt;60s 直接丢弃重建）；使用中发现 <code>RST</code>/EOF 且请求幂等则<strong>新建连接重试一次</strong>；后台定时任务清理空闲连接并维护每域名配额</li>
+<li>取舍：每次取用都探测最安全但多一个 RTT；<strong>不选"完全不检查、失败就报错"</strong>——弱网下会把可恢复问题变成用户可见失败</li>
+<li>度量：半开连接导致的失败率 ≤ 0.1%（埋 <code>staleConnection</code>）、连接复用率 ≥ 90%、健康探测额外 RTT 占比 ≤ 2%</li>
+<li>兜底：幂等判据缺失时禁止自动重试；连续探测失败把该 host 标记降级并临时缩短空闲上限；池状态可导出用于排障</li>
+</ol>
+<blockquote>
+<p>追问：为什么"自动重试一次"只对幂等请求成立？—— 半开连接可能已经把请求发到了服务端并执行成功，只是响应丢了；非幂等写重试会重复执行，需要幂等键或业务去重。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二http-与现代协议"></a>二、HTTP 与现代协议</h2>
+<details class="q" id="设计-h2--h3-迁移与灰度回退方案"><summary><span class="qn">Q07</span><span class="qt">设计 H2 / H3 迁移与灰度回退方案。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：分阶段把核心域从 HTTP/1.1+H2 迁到 H3，收益可度量、风险可回滚</li>
+<li>约束：系统版本与中间网络（UDP 封锁）差异大、服务端 <code>Alt-Svc</code> 与证书配置、旧端不可强制升级、指标口径要按协议分层</li>
+<li>方案（时序）：「能力探测 → 白名单域名灰度 1% → 双跑对比（H2 对照组）→ 按 <code>protocol × version × 网络类型</code> 分层看板 → 逐步放量 → 保留回落链路」；<code>Alt-Svc</code> 发现 + 失败自动回落 H2，回落原因单独埋点</li>
+<li>取舍：一次性全切最快但无法归因；<strong>不选"按整体平均值判断收益"</strong>——H3 在 UDP 被封的网络上会劣化，平均值会掩盖分层回归</li>
+<li>度量：核心域首字节 P95 改善 ≥ 15%（分层埋点）、回落成功率 ≥ 99.5%、任一层指标不劣化、灰度回滚 ≤ 5min</li>
+<li>兜底：回落链路长期保留并定期演练；0-RTT 只允许幂等请求 + 服务端重放窗口；一键关闭 H3 的配置带单调版本号</li>
+</ol>
+<blockquote>
+<p>追问：为什么 UDP 被封时 H3 反而更慢？—— 要先经历 QUIC 尝试超时再回落，多一次无谓等待；能力位要带网络类型与过期时间，避免在该网络里反复重试。</p>
+</blockquote></div></details>
+<details class="q" id="设计统一请求头与压缩治理hpack-意识"><summary><span class="qn">Q08</span><span class="qt">设计统一请求头与压缩治理（HPACK 意识）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：公共头一致、可追踪、体积可控，且升级不漏端</li>
+<li>约束：H2 的 HPACK 动态表是连接级有状态、多模块各加头导致膨胀、敏感头在跨域重定向时必须剥离、压缩会干扰签名</li>
+<li>方案：宿主网络层统一注入公共头（<code>traceId</code>、版本、设备、渠道、<code>Authorization</code>、<code>Accept-Encoding</code>）；头集合由一份契约生成到各端；规范化（键序/大小写/数值格式）后再签名；跨域重定向强制剥离敏感头；HPACK 动态表靠"单域名一连接"共享收益</li>
+<li>取舍：让各模块自由加头灵活但必然漂移且膨胀；<strong>不选"签名放在压缩之后"</strong>——压缩字节各端不一致，签名必然失败</li>
+<li>度量：公共头契约覆盖率 100%（契约测试）、平均头大小 ≤ 1KB（埋点）、签名失败率 ≤ 0.01%、敏感头跨域泄露 = 0（自动化测试）</li>
+<li>兜底：未知头默认不注入并上报；规范化规则版本化，旧端读到新规则按"仅上报"过渡；头过大触发告警而非静默丢弃</li>
+</ol>
+<blockquote>
+<p>追问：为什么重定向时要剥离 <code>Authorization</code>？—— 重定向目标可能是第三方域名，自动携带会把凭证送出去；主流网络库会剥离，但自研代理层必须自己实现并测试。</p>
+</blockquote></div></details>
+<details class="q" id="设计-tls-会话复用与-pin-轮换体系"><summary><span class="qn">Q09</span><span class="qt">设计 TLS 会话复用与 Pin 轮换体系。</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：既省握手 RTT，又能在换证书时零不可用</li>
+<li>约束：TLS 1.3 会话票证与 0-RTT、Pin 指纹会随证书轮换变化、多容器信任库不同、debug 需要抓包例外</li>
+<li>方案：宿主统一连接池承载会话票证（多容器共享一条连接才共享复用）；Pin 钉 SPKI 公钥 + 至少 1 个 backup pin + 配置单调版本号；轮换流程「新证书上线前先下发新指纹（仅上报不阻断）→ 观察一个发版周期 → 切阻断 → 保留旧 pin 至旧端退场」；0-RTT 仅幂等 GET</li>
+<li>取舍：固定 Pin 最省事但轮换即全端故障；<strong>不选"换证书当天同时切 pin"</strong>——灰度与存量端没有缓冲窗口</li>
+<li>度量：会话复用率 ≥ 80%（埋 <code>resumed/full</code>）、握手耗时 P95、<code>pinMatched</code> 覆盖率 100%、轮换演练零不可用、0-RTT 重放拦截数</li>
+<li>兜底：Pin 异常时临时切"仅上报"；debug 用 <code>debug-overrides</code> 且限定域名与构建类型；票证泄露风险通过短有效期与服务端轮换控制</li>
+</ol>
+<blockquote>
+<p>追问：为什么 backup pin 必须提前预置？—— 配置下发也可能失败，若新证书已启用而端上只有旧指纹，所有请求会被自己拦死；backup 是"下发链路失效"时的最后保险。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个-httpdns-客户端子系统"><summary><span class="qn">Q10</span><span class="qt">设计一个 HTTPDNS 客户端子系统。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：抗劫持、精准调度、解析服务故障时仍可用</li>
+<li>约束：多级缓存（进程/OS/LocalDNS/权威）导致生效延迟、IPv4/IPv6 双栈、IP 直连要保留 SNI/Host、出口 IP 涉及隐私</li>
+<li>方案（分层）：「解析服务（HTTP 接口携带出口 IP）→ 本地缓存（TTL 分层 + stale-while-revalidate）→ 备用 IP 池 → 系统 DNS 回退 → 连接层（IP 直连 + SNI/Host）」；<code>resolveSource</code> 全链路埋点；核心域与静态域分策略</li>
+<li>取舍：全量 IP 直连调度最准但运维复杂且 TLS/CDN 易踩坑；<strong>不选"解析失败就报错"</strong>——必须有系统 DNS 与备用池两级兜底</li>
+<li>度量：解析成功率 ≥ 99.9%、劫持演练核心域失败率 ≤ 0.1%、解析耗时 P95 ≤ 20ms（分段埋点）、容灾切换 ≤ 5min（含旧 TTL 过期）</li>
+<li>兜底：降 TTL 演练需提前一个旧 TTL 周期；缓存条目 LRU 上限 + 失败即清空该 host；一键回到系统 DNS 的开关常备</li>
+</ol>
+<blockquote>
+<p>追问：为什么"切换 5min"要算上旧 TTL？—— 各级缓存仍持有旧记录，新配置要等旧 TTL 过期才全网生效；不提前降 TTL，容灾就只能以小时计。</p>
+</blockquote></div></details>
+<details class="q" id="设计证书吊销与透明度校验策略"><summary><span class="qn">Q11</span><span class="qt">设计证书吊销与透明度校验策略。</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：在不过度增加握手延迟的前提下，识别已吊销/误签发证书</li>
+<li>约束：OCSP 在线查询多一次 RTT 且泄露访问、CRL 体积大、移动端软失败普遍、CT 日志属签发侧治理</li>
+<li>方案：优先 OCSP Stapling（服务端随握手带签名响应，端上校验有效期）+ 系统信任库的 CRLSet/本地阻断列表；对高风险接口（支付/登录）叠加"仅上报的在线校验"作为观测，不阻断主链路；证书异常统一埋 <code>failStage</code></li>
+<li>取舍：每次在线校验最严但拖慢握手且依赖第三方可用性；<strong>不选"校验失败就全局放行且不留痕"</strong>——至少要能按域名/版本统计异常</li>
+<li>度量：吊销校验覆盖率（埋点按域名）、握手耗时增量 ≤ 20ms、证书异常上报完整率 ≥ 99%、误拦率 ≤ 0.01%</li>
+<li>兜底：Stapling 缺失时按系统策略软失败并上报；设备时间错误单独归类（否则会被误判为证书过期）；高风险接口失败可临时提升校验强度</li>
+</ol>
+<blockquote>
+<p>追问：为什么"设备时间偏移"要单独归类？—— 用户改时间会让所有证书看起来"尚未生效/已过期"，把它当证书问题查会完全跑偏；埋点里带上时间偏移是最有效的分组维度。</p>
+</blockquote></div></details>
+<details class="q" id="设计-api-契约与版本化治理"><summary><span class="qn">Q12</span><span class="qt">设计 API 契约与版本化治理。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：多端、多版本共存时接口语义不漂移，旧端能读新包</li>
+<li>约束：字段增删、64 位 ID 精度、枚举新增值、时间单位、错误码字典、灰度期新旧并存</li>
+<li>方案：一份 schema（<code>.proto</code> / JSON Schema）→ 生成各端模型、序列化代码与<strong>测试向量</strong>；协议头带 <code>version + encoding</code>；字段只增不删、废弃保留编号/名称；错误码字典带 <code>retryable/userMessage/reportLevel</code>；CI 跑"六端编解码对拍 + 旧端读新包"用例</li>
+<li>取舍：手写模型最快但必然漂移；<strong>不选"靠文档约定"</strong>——文档会过期，向量能被 CI 执行</li>
+<li>度量：契约对拍一致率 100%、旧端兼容率 100%、未知枚举导致的崩溃 = 0、生成物与 schema 漂移 = 0（CI 卡口）</li>
+<li>兜底：未知字段按"跳过并保留"处理；版本不认识时按安全默认（不重试、不跳登录）；schema 变更走评审 + 灰度 + 可回滚的双版本兼容期</li>
+</ol>
+<blockquote>
+<p>追问：为什么 64 位 ID 要在 schema 里定为字符串？—— JS/JSON 的 Number 只有 53 位精度，两个不同 ID 可能解析成同一个值；ID 是标识符不参与运算，字符串是唯一跨语言无损的表达。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三io-与内核"></a>三、IO 与内核</h2>
+<details class="q" id="设计统一事件循环抽象层"><summary><span class="qn">Q13</span><span class="qt">设计统一事件循环抽象层。</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：上层任务不关心自己跑在哪个线程/队列，且取消与优先级语义一致</li>
+<li>约束：底层有 Looper/主队列/GCD 队列/Dart 事件循环/JS 事件循环等多种实现、微任务优先级不同、取消后回调仍可能到达</li>
+<li>方案（分层）：「统一 <code>Scheduler</code> 接口（submit / delay / cancel / priority）→ 平台适配器（映射到各端队列）→ 任务信封（taskId + deadline + cancelToken + traceId）→ 统一回调归一化（切回指定线程 + 三态结果）」；所有异步能力只经这一层暴露</li>
+<li>取舍：直接用各平台 API 最灵活但语义无法对齐；<strong>不选"在抽象层里做同步等待"</strong>——跨队列等待极易形成死锁</li>
+<li>度量：取消后回调处理数 = 0（单测）、任务投递 P95 ≤ 1ms（埋点）、优先级倒挂次数 = 0（压测）、抽象层 CPU 占比 ≤ 1%</li>
+<li>兜底：适配器异常时降级为串行本地队列；任务超时上报并隔离，不阻断队列；页面销毁级联取消所属任务</li>
+</ol>
+<blockquote>
+<p>追问：为什么"回调切回哪个线程"必须由抽象层统一决定？—— 各端默认回调线程不同，业务若各自假设主线程，就会在某些端出现后台线程更新 UI；把线程策略收在一处才能用测试向量验收。</p>
+</blockquote></div></details>
+<details class="q" id="设计零拷贝大文件--大图传输通道"><summary><span class="qn">Q14</span><span class="qt">设计零拷贝大文件 / 大图传输通道。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：4K 图、视频、大文件在模块间传递不产生多次内存拷贝与峰值翻倍</li>
+<li>约束：跨进程/跨语言、内存所有权不同、生命周期要显式、沙箱限制可见性</li>
+<li>方案（时序）：「生产者写入共享文件/共享内存 → 生成句柄（URI / fd / <code>ashmem</code> / <code>IOSurface</code>）→ 经桥只传句柄 + 元信息（尺寸/长度/版本）→ 消费者 mmap/纹理直接读 → 双方按引用计数释放」；网络发送走 <code>sendfile</code>/流式分块，禁止先整体读进内存</li>
+<li>取舍：值传递（字节数组/base64）实现最简但每过一层复制一份；<strong>不选"把大图 base64 过 JSON 桥"</strong>——编码膨胀 33% 且多两次拷贝</li>
+<li>度量：峰值内存 ≤ 1.5×单份位图（压测采样）、传输 P95 ≤ 50ms（埋点）、拷贝次数 ≤ 1（instrumentation）、句柄泄漏 = 0</li>
+<li>兜底：句柄无效/沙箱不可见时回落到临时文件复制；消费者异常退出由宿主超时回收；句柄带版本与所有权方，禁止双方同时写</li>
+</ol>
+<blockquote>
+<p>追问：为什么"零拷贝"仍可能内存爆掉？—— 它只解决搬运，若每个消费者各自解码出一份位图，物理内存里仍有多份；必须统一解码缓存并约束生命周期。</p>
+</blockquote></div></details>
+<details class="q" id="设计网络层-reactor-线程模型"><summary><span class="qn">Q15</span><span class="qt">设计网络层 Reactor 线程模型。</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：一个事件循环处理连接就绪，工作线程池处理业务，职责清晰不互相阻塞</li>
+<li>约束：回调里不能做阻塞 IO、CPU 密集任务会拖住循环、任务有优先级、取消要传播</li>
+<li>方案（分层）：「1 个 IO 事件循环（epoll/kqueue 等价物，只做就绪通知与读写）→ 有界任务队列 → CPU 池（≈核数）/ IO 池分离 → 结果回投主线程」；循环内只做非阻塞读写与投递，超时/重试由调度器管；队列按优先级分通道</li>
+<li>取舍：每连接一线程模型直观但 C10K 下不可行；<strong>不选"在回调里同步解析大 JSON"</strong>——一次解析就能卡住整个循环</li>
+<li>度量：事件循环单次 tick P99 ≤ 5ms（埋点）、队列积压 P95 ≤ 20、连接数达配额时 CPU ≤ 预算（压测）、取消传播延迟 ≤ 10ms</li>
+<li>兜底：循环检测到长任务即上报并隔离；队列满按 <code>CallerRuns</code> 式反压，不静默丢弃；IO 线程异常重启并从持久化状态恢复连接</li>
+</ol>
+<blockquote>
+<p>追问：为什么"回调里不能做 IO"是硬规则？—— Reactor 只有一条循环线程，一次阻塞就让所有连接停在就绪队列里，表现为全局超时而非局部慢；排查时 CPU 往往还是闲的。</p>
+</blockquote></div></details>
+<details class="q" id="设计-io-优先级与-qos-体系"><summary><span class="qn">Q16</span><span class="qt">设计 IO 优先级与 QoS 体系。</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：用户可见的操作优先拿到 IO 与带宽，后台任务不抢占首屏</li>
+<li>约束：任务来自多模块、系统 QoS 语义各端不同、优先级过高会饿死低优任务、低优任务也需要最终完成</li>
+<li>方案：任务声明 <code>class</code>（交互 / 可见 / 预取 / 后台）+ <code>deadline</code>；调度器按类分配队列与并发配额，采用加权公平而非绝对优先；前后台切换时整体降档；启动阶段只放行关键路径；每个类有最小配额防止饥饿</li>
+<li>取舍：绝对优先级实现简单但会饿死日志/补发，最终引发数据缺失；<strong>不选"所有任务同一队列 FIFO"</strong>——一个大上传会把登录请求堵在后面</li>
+<li>度量：交互类排队 P95 ≤ 20ms（埋点）、低优任务完成率 ≥ 99%（对账）、启动期关键路径耗时不劣化、饥饿次数 = 0（压测）</li>
+<li>兜底：队列积压超阈值时按类降级（预取直接丢弃、日志合批）；系统给出内存/省电信号时整体收缩配额；策略配置版本化可灰度</li>
+</ol>
+<blockquote>
+<p>追问：为什么"预取"可以丢而"补发"不能丢？—— 预取是可重建的优化，补发是业务正确性；降级顺序必须按"可重建性"排序，而不是按任务大小或到达顺序。</p>
+</blockquote></div></details>
+<details class="q" id="设计异步日志--mmap-落盘子系统"><summary><span class="qn">Q17</span><span class="qt">设计异步日志 / mmap 落盘子系统。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：高频日志不拖慢主线程、崩溃时尽量留住现场、敏感信息不落盘</li>
+<li>约束：逐行 <code>write</code> 系统调用成本高、进程被杀会丢缓冲、多进程并发追加、磁盘空间有限</li>
+<li>方案（分层）：「写入口（结构化 + 字段脱敏）→ 无锁环形缓冲（单生产者多消费者）→ mmap 追加写（批量 <code>msync</code>）→ 分块滚动 + 保留天数清理」；多进程用文件锁或按进程分文件；崩溃/内存警告/进后台强制 flush</li>
+<li>取舍：<code>printf</code> 直写最简单但每次 syscall 1~10μs，10 万条/秒足以吃掉一个核；<strong>不选"只在进程退出时 flush"</strong>——移动端大多是被系统杀，没有退出回调</li>
+<li>度量：日志写入 CPU 占比 ≤ 1%（性能采样）、崩溃前 5s 日志保留率 ≥ 99%（kill 演练）、敏感字段漏出 = 0（规则单测 + 抽样扫描）、磁盘占用 ≤ 配额</li>
+<li>兜底：缓冲满时按优先级丢弃 DEBUG 级（并计数），绝不阻塞业务；mmap 失败回落缓冲批量 <code>write</code>；脱敏规则远程更新且带版本号</li>
+</ol>
+<blockquote>
+<p>追问：为什么 mmap 仍需要锁？—— 它省的是拷贝与 syscall，不提供并发追加的原子性；多进程/多容器写一个文件时偏移会互相覆盖，必须有文件锁或按进程分文件。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四内存与文件系统"></a>四、内存与文件系统</h2>
+<details class="q" id="设计多级缓存一致性含失效广播"><summary><span class="qn">Q18</span><span class="qt">设计多级缓存一致性（含失效广播）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：内存 / 磁盘 / 网络三层缓存对同一份数据视图一致，且不长期展示脏数据</li>
+<li>约束：缓存 key 维度多（用户、schema、Vary）、失效事件可能丢、离线期间无法回源、多模块各自缓存</li>
+<li>方案（时序）：「写操作由单一所有者执行 → 生成 <code>invalidate(key, version)</code> → 宿主事件总线广播 → 各层按 key 精确失效 → 下次读回源并逐级回填」；快照带 <code>version + generatedAt</code>，关键写前校验版本；离线期间记录待失效队列，恢复后重放</li>
+<li>取舍：全量清空最简单但会引发缓存雪崩与抖动；<strong>不选"靠 TTL 自然过期保证一致"</strong>——TTL 内用户已能看到旧数据，尤其切账号场景</li>
+<li>度量：跨层版本一致率 100%（契约向量进 CI）、失效到端 P95 ≤ 1s（埋点）、缓存命中率 ≥ 70%、旧版本写被拒数（对账）</li>
+<li>兜底：失效事件丢失时按版本号在读取时校验并强制回源；注销/切账号按用户维度枚举清理所有持有者；缓存损坏可整体重建</li>
+</ol>
+<blockquote>
+<p>追问：为什么缓存 key 必须含用户与 schema 版本？—— 切账号命中上个用户缓存、新版本字段按旧结构解析，是这类系统最常见也最难查的两类事故；TTL 与广播都补不了 key 维度的缺失。</p>
+</blockquote></div></details>
+<details class="q" id="设计对象池与内存分配治理"><summary><span class="qn">Q19</span><span class="qt">设计对象池与内存分配治理。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：热路径少分配、少 GC 抖动，同时不让池本身变成内存泄漏</li>
+<li>约束：对象大小不一、复用对象必须彻底重置、线程安全、池容量要受控、不同设备档位预算不同</li>
+<li>方案：按尺寸/类型分池（字节缓冲、<code>Rect</code>/<code>Matrix</code>、请求对象），<code>acquire → reset → use → release</code>；池用有界队列 + 线程本地缓存；容量按设备档位配置；热路径外的对象不进池；分配速率与 GC 暂停进性能基线</li>
+<li>取舍：全局池命中率高但锁竞争大；<strong>不选"无上限池"</strong>——它只是把泄漏换了个地方，峰值内存照样失控</li>
+<li>度量：热路径分配速率下降 ≥ 50%（allocation 采样）、GC 暂停 P95 ≤ 5ms、池常驻内存 ≤ 配额、reset 遗漏导致的脏数据 = 0（单测）</li>
+<li>兜底：内存告警时按比例清空池；<code>release</code> 时校验对象状态，异常对象直接丢弃；池参数可配置且有上限校验</li>
+</ol>
+<blockquote>
+<p>追问：为什么"复用对象"必须强制 reset？—— 池里的对象可能带着上一个请求的字段（ID、时间戳、buffer 残留），漏重置会产生极难复现的数据串扰；这比新分配一点内存的代价高得多。</p>
+</blockquote></div></details>
+<details class="q" id="设计-sqlite-schema-演进与迁移治理"><summary><span class="qn">Q20</span><span class="qt">设计 SQLite schema 演进与迁移治理。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：跨多个 App 版本升级不丢数据、不因迁移失败起不来</li>
+<li>约束：用户可能跨版本跳升、迁移脚本只执行一次、大表加列可能锁表、回滚发版不等于回滚数据、多模块可能各自建表</li>
+<li>方案：每个 schema 版本对应一个<strong>幂等迁移脚本</strong>（<code>v1→v2→...</code> 顺序执行，事务包裹）；<code>PRAGMA user_version</code> 记录进度；大表变更走"建新表 → 分批搬 → 校验 → 原子 rename"；迁移前备份 + 校验和与行数对账；所有脚本进仓库并跑跨版本矩阵测试</li>
+<li>取舍：<code>DROP + CREATE</code> 最省事但丢用户数据；<strong>不选"只在启动时同步执行全部脚本而不设备份"</strong>——中途失败会让 App 永久起不来</li>
+<li>度量：跨版本迁移成功率 ≥ 99.9%（矩阵测试）、<code>integrity_check</code> 通过率 100%、迁移耗时 P95 ≤ 2s（埋点）、数据行数对账差异 = 0</li>
+<li>兜底：迁移失败恢复备份并降级到只读模式 + 上报；长迁移放后台并允许延后；schema 只增不删，废弃列保留一个兼容期</li>
+</ol>
+<blockquote>
+<p>追问：为什么"回滚 App 版本"不能回滚数据库？—— 数据文件已经升级，旧代码可能读不懂新列/新表；要么保证新 schema 向后兼容，要么在旧版本里也带上兼容读取逻辑。</p>
+</blockquote></div></details>
+<details class="q" id="设计原子写与崩溃一致性wal--fsync"><summary><span class="qn">Q21</span><span class="qt">设计原子写与崩溃一致性（WAL / fsync）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：进程被杀/断电后，关键数据要么完整保留旧值、要么完整是新值</li>
+<li>约束：<code>fsync</code> 有明显成本、文件与 DB 两套机制、多进程并发写、断电演练难做</li>
+<li>方案：文件走"临时文件 → 写 → <code>fsync</code> → 原子 rename → 目录 <code>fsync</code>"；DB 走 WAL + 事务 + 按级别配 <code>synchronous</code>（关键写用 FULL）；关键状态写两处（主存 + 校验文件）并用版本号判定哪份有效；写操作串行化到单一所有者</li>
+<li>取舍：每次写都 <code>fsync</code> 最稳但拖慢高频写；<strong>不选"只靠 flush 不 fsync"</strong>——数据仍可能在内核页缓存里，断电即丢</li>
+<li>度量：kill/断电演练 100 次后损坏率 = 0、<code>integrity_check</code> 通过率 100%、关键写耗时 P95 ≤ 20ms（埋点）、版本冲突检出率 100%</li>
+<li>兜底：检测到半写状态按校验和与版本选择可用副本；无法恢复时降级到默认值并保留现场文件供回捞；临时文件带超时清理</li>
+</ol>
+<blockquote>
+<p>追问：为什么 rename 之后还要 <code>fsync</code> 目录？—— rename 改的是目录项，只 <code>fsync</code> 文件内容时目录变更可能尚未落盘，断电后名字回退到旧文件；两个 <code>fsync</code> 才构成完整保证。</p>
+</blockquote></div></details>
+<details class="q" id="设计文件监控与空间治理"><summary><span class="qn">Q22</span><span class="qt">设计文件监控与空间治理。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：磁盘占用可预测、异常增长能定位、空间不足时不影响核心功能</li>
+<li>约束：缓存/日志/离线包/下载各模块各写各的、删除文件可能因仍被 fd 持有而不释放、用户可用空间动态变化</li>
+<li>方案：统一文件注册表（归属模块、大小、创建时间、可重建标记）+ 定期扫描校验 + 按优先级清理（可重建缓存 → 过期日志 → 过期离线包，用户数据永不自动删）；写入前检查剩余空间配额；<code>FileObserver</code>/inotify 只用于热路径，定期全量对账兜底</li>
+<li>取舍：每次写都统计最准但成本高；<strong>不选"磁盘满了再全量清理"</strong>——清理期间写入会连续失败，且核心功能被非核心缓存挤掉</li>
+<li>度量：磁盘占用 ≤ 配额（运行时统计）、注册表与实际差异率 ≤ 1%、空间不足导致的核心写失败 = 0、清理耗时 P95 ≤ 1s</li>
+<li>兜底：空间低于阈值提前触发分级清理并通知各模块停止预取；发现"已删但空间未释放"时用 <code>lsof | grep deleted</code> 思路定位持有者；清理动作全部可审计</li>
+</ol>
+<blockquote>
+<p>追问：为什么"删了日志但磁盘没释放"？—— 还有进程持有该 fd，inode 引用计数未归零，空间不回收；统一关闭流与句柄、必要时重启持有者，比反复删除有效。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五并发原语"></a>五、并发原语</h2>
+<details class="q" id="设计无锁计数器与-cas-边界规范"><summary><span class="qn">Q23</span><span class="qt">设计无锁计数器与 CAS 边界规范。</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：高频计数（埋点、限流、序号）不因锁竞争成为瓶颈</li>
+<li>约束：CAS 只保护单个变量的单次读改写、高竞争下自旋浪费 CPU、多变量一致性仍需事务、ABA 风险</li>
+<li>方案：单变量用原子 <code>incrementAndGet</code>（或分片计数再聚合降竞争）；复合操作明确写成"状态机 + 单一所有者"而非多个 CAS；规范文档写清<strong>允许用 CAS 的场景</strong>（计数、标志位、序列号）与<strong>禁止场景</strong>（多字段一致更新、业务事务）</li>
+<li>取舍：锁更通用、可读性更好，只有实测竞争成为瓶颈才换无锁；<strong>不选"CAS 代替事务"</strong>——多变量组合会读到半更新状态</li>
+<li>度量：计数吞吐 ≥ 基线 3 倍（基准测试）、CPU 占用不升（采样）、并发计数丢失 = 0（压测对账）、ABA 演练通过率 100%</li>
+<li>兜底：竞争激烈时退化为分片 + 定期聚合；检测到活锁（重试次数超阈值）切换为加锁路径；计数持久化用批量合并写</li>
+</ol>
+<blockquote>
+<p>追问：为什么"CAS 就不需要锁"是错的？—— 它只保证一个变量的一次读改写不可分割；<code>count+1 且写日志</code>这类复合业务操作必须靠事务或单一所有者串行化，否则会出现中间状态。</p>
+</blockquote></div></details>
+<details class="q" id="设计内存屏障--可见性发布协议"><summary><span class="qn">Q24</span><span class="qt">设计内存屏障 / 可见性发布协议。</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：多线程读写共享配置/状态时，读者不会看到"写了一半"的值</li>
+<li>约束：编译器与 CPU 重排、各语言内存模型不同、<code>volatile</code> 不解决复合操作原子性、快照一旦发布就与源解耦</li>
+<li>方案：发布协议 = 「构建不可变对象 → 填充所有字段 → <code>release</code> 语义写版本号 → 读者 <code>acquire</code> 读版本号 → 读字段」；写路径串行化到单一所有者；读者只拿不可变快照，禁止就地修改；跨进程/跨模块用事件 + 版本号而不是共享变量</li>
+<li>取舍：细粒度屏障性能极致但极易写错；<strong>不选"给每个字段加 volatile"</strong>——它保证不了字段之间的组合一致性</li>
+<li>度量：并发读写中"半更新状态"出现次数 = 0（压力单测）、版本单调递增 100%、发布延迟 P95 ≤ 1ms（埋点）</li>
+<li>兜底：版本号校验失败就重读或回源；检测时钟/顺序异常时降级为加锁读；协议规则进静态检查（禁止直接写快照字段）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>volatile</code> 解决不了 <code>i++</code>？—— 它只保证读到最新值，<code>i++</code> 是读-改-写三步，多线程下仍会丢更新；要么原子自增，要么把写收归一处。</p>
+</blockquote></div></details>
+<details class="q" id="设计协程调度封装结构化并发"><summary><span class="qn">Q25</span><span class="qt">设计协程调度封装（结构化并发）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：异步任务可取消、异常不丢、页面销毁不泄漏</li>
+<li>约束：各语言协程模型不同（可并行 / 单线程事件循环）、阻塞调用会占死承载线程、全局 Scope 易泄漏、取消要级联</li>
+<li>方案（分层）：「页面级 <code>Scope</code> → 任务组（父取消级联子任务）→ 调度器映射（CPU 密集投线程池、IO 投 IO 池、纯等待走事件循环）→ 统一结果三态（成功/失败/取消）」；禁止在协程里同步阻塞，提供检测规则；所有任务绑定生命周期与 <code>deadline</code></li>
+<li>取舍：<code>GlobalScope</code> 写起来最省事但页面销毁后仍在跑；<strong>不选"所有任务都丢同一个调度器"</strong>——CPU 密集循环会占死事件循环，让整页停摆</li>
+<li>度量：页面销毁后存活任务 = 0（泄漏检测）、异常丢失率 = 0（单测）、任务 P95 延迟、承载线程数 ≤ 配额（采样，按 4 核设备估算 CPU 池 5 / IO 池 20）</li>
+<li>兜底：任务超时自动取消并上报；调度器过载按优先级让路；检测到同步阻塞调用时降级到独立线程并告警</li>
+</ol>
+<blockquote>
+<p>追问：为什么"明明用了协程却整体卡住"？—— 挂起是编译器级的协作让出，而同步阻塞 IO 不会触发挂起，承载线程被占死，该线程上排队的所有协程都无法推进。</p>
+</blockquote></div></details>
+<details class="q" id="设计线程池参数自适应"><summary><span class="qn">Q26</span><span class="qt">设计线程池参数自适应。</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：线程数随任务类型与设备能力调整，不靠拍脑袋写死</li>
+<li>约束：核数、内存、后台额度、任务等待/计算比动态变化；调参过快会震荡；无界队列让 max 失效</li>
+<li>方案：采集 <code>队列积压 / 任务等待时长 / CPU 利用率 / 活跃线程数</code>，按"IO 密集 ≈ 核数 ×(1+等待/计算)"估算目标，用带滞回的步进调整（一次 ±1~2，冷却期 ≥30s）；CPU 池与 IO 池分开，均有硬上限；有界队列 + <code>CallerRunsPolicy</code> 反压</li>
+<li>取舍：自适应能贴合负载但引入不确定性与排障难度；<strong>不选"按 CPU 利用率单独调"</strong>——IO 等待时 CPU 低，会误判成"线程太多"而收缩</li>
+<li>度量：任务 P95 延迟不劣化、线程数 ≤ 全局配额（采样）、调整震荡次数 ≤ 1 次/10min（埋点）、队列积压 P95 ≤ 20</li>
+<li>兜底：采集异常时回到静态默认配置；出现内存/省电信号立即收缩到下限；参数上下限与冷却期写死，配置只能改边界不能关掉上限</li>
+</ol>
+<blockquote>
+<p>追问：为什么调整要带滞回与冷却期？—— 负载指标本身在抖，逐秒调参会让线程数反复扩缩，切换与栈内存开销反超收益；迟滞是控制系统稳定性的基本要求。</p>
+</blockquote></div></details>
+<details class="q" id="设计跨语言序列化协议与测试向量"><summary><span class="qn">Q27</span><span class="qt">设计跨语言序列化协议与测试向量。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：同一份数据在多端编解码后逐字段一致，且旧端能读新包</li>
+<li>约束：64 位整数、可空、枚举、时间单位、字符串归一化各语言不同；桥层与网络层目标不同；协议会演进</li>
+<li>方案：共享 schema + 代码生成（模型/序列化/错误码/测试向量一起产出）；字段规则写死（ID 用字符串、时间 UTC 毫秒、金额字符串、枚举未知值保留原始码、字符串 NFC）；协议头带 <code>version + encoding</code>；CI 跑六端对拍与"旧端读新包"矩阵</li>
+<li>取舍：JSON 好调试但无 schema 且精度受限；Protobuf 强 schema 但要维护 <code>.proto</code> 与生成链。<strong>不选"两边手写模型 + 文档约定"</strong></li>
+<li>度量：对拍一致率 100%、旧端兼容率 100%、编解码 P95 ≤ 1ms（基准测试）、schema 漂移 = 0（CI 卡口）</li>
+<li>兜底：未知字段跳过并保留、未知枚举按安全默认处理；字段只增不删、废弃编号永不复用；异常时可回落到上一版生成物并阻断发布</li>
+</ol>
+<blockquote>
+<p>追问：为什么"未知枚举"不能映射成默认值就完事？—— 会静默改变业务语义且无法追溯；应保留原始码 + 上报，让服务端与端上版本对账时能发现是哪一端落后。</p>
+</blockquote></div></details>
+<details class="q" id="设计-aba-防护与乐观锁版本机制"><summary><span class="qn">Q28</span><span class="qt">设计 ABA 防护与乐观锁版本机制。</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D12</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：并发/离线下"改走又改回"不被误判为无变化，冲突可见可合并</li>
+<li>约束：CAS 只比值不辨历史、多端各持旧版本快照、设备时钟不可信、冲突不能完全靠自动合并</li>
+<li>方案：所有可写实体带<strong>单调逻辑版本号</strong> <code>version + writerId</code>；提交走 <code>UPDATE ... WHERE version = old</code>（等价带标记的 CAS）或服务端 <code>If-Match</code>；失败按字段级规则合并或提示刷新；版本号由服务端/单一所有者分配，不用时间戳；埋点记录冲突与合并结果</li>
+<li>取舍：LWW（最后写入胜）实现简单但丢更新且依赖时钟；<strong>不选"冲突静默重试"</strong>——用户会以为操作成功但数据没变</li>
+<li>度量：并发提交丢更新 = 0（并发单测）、冲突检出率 100%、自动合并正确率（离线双改对拍）、冲突提示到达率 100%</li>
+<li>兜底：版本号溢出/缺失时拒绝写入并回源；服务端权威值与端上快照不一致时以服务端为准并保留本地草稿；冲突处理规则版本化可灰度</li>
+</ol>
+<blockquote>
+<p>追问：为什么版本号要带 <code>writerId</code>？—— 只知道"版本变了"无法归因是哪一端、哪次操作造成的；带写入者才能做对账、回放与客诉定位，也便于识别同一端的重复提交。</p>
+</blockquote></div></details>
+<details class="q" id="设计多进程缓存一致性协议"><summary><span class="qn">Q29</span><span class="qt">设计多进程缓存一致性协议。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：主进程与独立进程（WebView / 推送 / 扩展）读到同一份状态</li>
+<li>约束：地址空间隔离、无共享内存或受沙箱限制、进程可能被单独杀、消息可能丢、状态有用户维度</li>
+<li>方案：单一所有者进程持有权威状态；其余进程持有带 <code>version</code> 的本地副本；变更广播 <code>invalidate(key, version)</code>（系统广播 / Binder / XPC / App Group 文件 + 文件锁）；读前校验版本，落后则回源拉取；进程启动先做一次全量对账；写操作统一转发给所有者</li>
+<li>取舍：各进程各自读写最快但必然分叉；<strong>不选"靠共享文件直接读写当共享内存"</strong>——没有锁与版本就会出现半写状态</li>
+<li>度量：跨进程版本一致率 100%（契约测试）、失效到端 P95 ≤ 1s（埋点）、进程重启后对账差异 = 0、写冲突数（埋点）</li>
+<li>兜底：广播丢失时靠版本号在读时兜住；所有者进程被杀后按持久化状态重新选主并全量对账；进程副本损坏可整体重建</li>
+</ol>
+<blockquote>
+<p>追问：为什么"进程启动先全量对账"不可省？—— 该进程被杀期间可能错过任意多条失效广播，本地副本整体不可信；只按 key 补增量永远不知道缺了哪些，必须先用版本号对齐基线。</p>
+</blockquote></div></details>
+<details class="q" id="设计死锁检测与治理体系"><summary><span class="qn">Q30</span><span class="qt">设计死锁检测与治理体系。</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：死锁可预防、可发现、可留证、可恢复，且新代码不引入新的等待环</li>
+<li>约束：锁可能跨模块/跨线程/跨回调、主线程阻塞时无法自报、静态扫描看不到运行时锁顺序</li>
+<li>方案（分层）：「预防（统一锁层级编号 + 锁内禁止回调/IO/跨模块调用，进静态检查）→ 运行时（统一 <code>tryLock(timeout)</code> 封装，记录持锁者/等待者/<code>callId</code>）→ 检测（watchdog 心跳超时抓全线程栈，资源分配图找环）→ 治理（死锁缺陷复盘进 lint 规则与评审清单）」</li>
+<li>取舍：银行家算法理论完整但需要预知最大资源需求，工程上不实用；<strong>不选"只加超时不管结构"</strong>——超时后重试可能再次撞上同一个环</li>
+<li>度量：线上死锁类 ANR 数环比下降、检测发现 P95 ≤ 5s（演练）、现场日志可用率 ≥ 95%、锁层级违规静态拦截率 100%</li>
+<li>兜底：确认卡死后降级为"重启该模块/提示用户重试"，不强杀线程；等待链日志带全量 callId 便于离线还原；规则可临时降级为警告但发布阻断不解禁</li>
+</ol>
+<blockquote>
+<p>追问：为什么"按固定顺序加锁"是最常用的预防手段？—— 它直接破坏"循环等待"，只需约定一个全序（模块层级或锁地址），无运行时开销、不牺牲并发度；相比之下超时回退会引入重试与业务不确定性。</p>
+</blockquote>
+<h1 id="附录--逐题机制稿与排障补充">附录 · 逐题机制稿与排障补充</h1>
+<blockquote>
+<p><strong>定位</strong>：正文 30 题给的是"子系统级六段结论"，本附录给的是"机制怎么实现、参数怎么算、失效怎么验"。<br>
+<strong>用法</strong>：正文答完一遍后按 <code>A-Qxx</code> 默写机制与参数推导；附录 B 是五个跨题机制专题；附录 C/D 用于二刷与评审；附录 E 的演练剧本用于验证兜底真的生效。<br>
+<strong>约定</strong>：伪代码为 Kotlin / Python / 伪 bash 的最小片段；所有数字给出可复算依据；<code>C-Qxx</code> 为补充题，不计入正文题量。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-a--逐题机制实现稿对应-q01q30"></a>附录 A · 逐题机制实现稿（对应 Q01~Q30）</h2>
+<div class="md"><blockquote>
+<p>每题固定五件东西：<strong>机制与结构</strong>、<strong>关键路径（伪代码/时序）</strong>、<strong>参数与推导</strong>、<strong>判据（含采集方式）</strong>、<strong>失效边界与追问</strong>。</p>
+</blockquote></div>
+<details class="q" id="a1-传输层机制q01q06"><summary><span class="qt">A.1 传输层机制（Q01~Q06）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--拥塞自适应上传控制器">A-Q01 · 拥塞自适应上传控制器</h4>
+<pre><code>estimator : EMA(ackedBytes / elapsed)        # 已确认字节速率，不是并发数
+controller: AIMD(concurrency, blockSize)     # 加性增、乘性减
+gate      : 全局并发闸门（与其他业务共享）
+</code></pre>
+<pre><code class="language-python">def on_window(acked_bytes, dt, loss):
+    rate = ema(acked_bytes / dt, alpha=0.3)         # 平滑，避免单窗口抖动
+    if loss or rate &lt; 0.8 * last_rate:
+        concurrency = max(1, concurrency // 2)       # 乘性减
+        block = min(MAX_BLOCK, block * 2)            # 弱网减少请求数
+    elif stable_for(3):
+        concurrency = min(cap, concurrency + 1)      # 加性增，慢启动恢复
+    return schedule(concurrency, block, gate)
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>推导</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>估计窗口</td>
+<td>2~4 RTT</td>
+<td>太短被抖动主导，太长对拥塞反应慢</td>
+</tr>
+<tr>
+<td>EMA <code>alpha</code></td>
+<td>0.3</td>
+<td>兼具平滑与响应速度</td>
+</tr>
+<tr>
+<td>并发上限</td>
+<td>4（弱网 1~2）</td>
+<td>移动端上行带宽通常 ≤ 数 Mbps</td>
+</tr>
+<tr>
+<td>块大小</td>
+<td>1~4MB</td>
+<td>弱网缩小块降低重传代价，WiFi 增大块省请求</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：上传成功率 ≥ 99%（按文件埋点）、带宽利用率 ≥ 70%（回放已传字节/可用带宽）、核心接口 P95 不劣化、重试放大率 ≤ 1.2（埋 <code>attempt</code>）。<br>
+<strong>失效边界</strong>：样本不足（首 3 个窗口）用保守默认并发；连续 3 次失败降到串行；<code>gate</code> 保证上传不让核心请求排队 &gt; 50ms。</p>
+<blockquote>
+<p>追问：为什么"上传慢就加并发"是反效果？—— 拥塞时加并发制造更多丢包与重传，吞吐反而下降；唯一可信的反馈是单位时间<strong>已确认</strong>的字节数。</p>
+</blockquote>
+<h4 id="a-q02--可靠传输接入quic--udp--tcp-回落">A-Q02 · 可靠传输接入（QUIC / UDP + TCP 回落）</h4>
+<pre><code>capability : Map&lt;networkKey, (h3Ok, udpOk, checkedAt, ttl)&gt;
+router     : 接口等级 × 容器能力 → H3 / H2 / 长连接
+</code></pre>
+<pre><code class="language-python">def route(req):
+    cap = capability.get(network_key(), ttl=10min)
+    if cap is None or cap.expired: cap = probe_async()      # 不阻塞首请求
+    if req.is_idempotent and cap.h3Ok and req.class != WRITE_CRITICAL: return H3
+    return H2
+def on_failure(req, err):
+    if err is UDP_BLOCKED: capability.mark(network_key(), h3Ok=False, ttl=10min)
+    return retry_over_H2(req, backoff_with_jitter())
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>接口等级</th>
+<th>H3/0-RTT</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>幂等 GET（配置、列表）</td>
+<td>允许</td>
+<td>重放无副作用，0-RTT 收益最大</td>
+</tr>
+<tr>
+<td>非幂等 POST（下单、支付）</td>
+<td>禁止 0-RTT</td>
+<td>重放会造成重复执行</td>
+</tr>
+<tr>
+<td>长连接消息</td>
+<td>宿主统一通道</td>
+<td>与业务会话 ID 绑定，便于补拉</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：H3 占比与回落成功率 ≥ 99.5%（埋 <code>protocol + fallbackReason</code>）、切网后请求成功率、0-RTT 重放拦截数、弱网 P95 首字节。<br>
+<strong>失效边界</strong>：能力位带 TTL，避免"一次 UDP 被封就永久禁用"；回落链路长期保留并定期演练；0-RTT 服务端必须做重放窗口。</p>
+<blockquote>
+<p>追问：为什么连接迁移还需要业务会话 ID？—— QUIC 只保证传输层连接不断；服务端进程重启、容器重建、消息补拉都在它之上，可靠性必须由业务层 ID 承担。</p>
+</blockquote>
+<h4 id="a-q03--长连接保活与重连状态机">A-Q03 · 长连接保活与重连状态机</h4>
+<pre><code>DISCONNECTED → CONNECTING → CONNECTED → SUSPECT → RECONNECTING → CONNECTED
+                    ↑                       ↓            │
+                    └────── 退避重试 ─────────┴────────────┘
+lastSeq : 业务消息序号（非 TCP 序号）；inflight : Map&lt;msgId, msg&gt;
+</code></pre>
+<pre><code class="language-python">def on_timeout():
+    state = SUSPECT
+    if consecutive_pong_miss &gt;= 2: reconnect()
+def reconnect():
+    delay = min(1 * 2**attempt, 32) * random(0.5, 1.0)   # 抖动防惊群
+    connect(); session = resume(sessionId); pull_since(lastSeq)
+    dedup(inflight, by='msgId')                            # 重连后的重复投递
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>推导</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>判死</td>
+<td>2 个心跳周期</td>
+<td>单次丢包不误判</td>
+</tr>
+<tr>
+<td>退避</td>
+<td>1→2→4→8→16→32s + 抖动</td>
+<td>服务端恢复期防同步洪峰</td>
+</tr>
+<tr>
+<td>心跳</td>
+<td>前台 45~60s / 后台 120~240s</td>
+<td>小于 NAT 表项超时 60~300s</td>
+</tr>
+<tr>
+<td>补拉</td>
+<td><code>pull_<wbr>since(last<wbr>Seq)</code></td>
+<td>靠业务序号而非四元组</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：断链发现 P95 ≤ 2 个心跳周期（埋 <code>lastAck→reconnect</code>）、单机重连并发数 = 1、补拉后消息缺口 = 0（对账）、后台耗电增量 ≤ 1%。<br>
+<strong>失效边界</strong>：全 App 只有一个连接所有者；连续失败降级为推送/轮询；服务端下发"稍后重试"时按指定时间退避，不抢跑。</p>
+<blockquote>
+<p>追问：为什么退避必须加抖动？—— 机房故障会让百万客户端同时断线、同时重试，无抖动时退避时刻完全一致，恢复瞬间形成尖峰把服务端再次打垮。</p>
+</blockquote>
+<h4 id="a-q04--分层时间轮定时器">A-Q04 · 分层时间轮定时器</h4>
+<pre><code>L0 秒轮: slots=60, tick=1s     覆盖 60s
+L1 分轮: slots=60, tick=60s    覆盖 60min
+L2 时轮: slots=24, tick=3600s  覆盖 24h
+index : Map&lt;taskId, (level, slot, node)&gt;   # O(1) 取消
+</code></pre>
+<pre><code class="language-python">def schedule(taskId, delay_s):
+    for lv, (slots, tick) in enumerate(WHEELS):
+        if delay_s &lt; slots * tick:
+            i = (cur[lv] + delay_s // tick) % slots
+            return add(lv, i, taskId)
+    return clamp_to_L2_tail(taskId)           # 超长任务挂到最大轮尾
+def tick(lv):
+    for t in pop(cur[lv]):
+        if t.remaining_rounds &gt; 0: t.remaining_rounds -= 1; re_add(t)
+        elif lv &gt; 0: demote_to_lower_wheel(t)  # 降级到更细粒度轮
+        else: fire(t)
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>推导</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>10 万任务内存</td>
+<td>≈ 30MB</td>
+<td>每任务约 200~300B（节点 + Map 项）</td>
+</tr>
+<tr>
+<td>schedule/cancel</td>
+<td>O(1)</td>
+<td>最小堆的 cancel 是 O(log n) 且要维护索引</td>
+</tr>
+<tr>
+<td>触发偏差</td>
+<td>≤ 1 tick</td>
+<td>精度来自 tick，不是来自任务数</td>
+</tr>
+<tr>
+<td>跨重启</td>
+<td>必须 DB 重建</td>
+<td>内存轮只管短期任务</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：schedule/cancel 基准 O(1)、触发偏差 P95 ≤ 100ms、10 万任务内存 ≤ 30MB、取消后触发数 = 0。<br>
+<strong>失效边界</strong>：系统休眠/时钟回拨用单调时钟校正；<code>tick</code> 落后太多时批量补触发并合并同类任务，避免雪崩。</p>
+<blockquote>
+<p>追问：为什么不用"每任务一个 Timer"？—— 线程与对象数随任务数线性增长，十万级直接爆炸；时间轮的价值就在于与任务量解耦的调度成本。</p>
+</blockquote>
+<h4 id="a-q05--全局流量整形与限流器">A-Q05 · 全局流量整形与限流器</h4>
+<pre><code>同层三件套（必须共享在途请求视图）
+  tokenBuckets : Map&lt;(api, class), TokenBucket(r, b)&gt;
+  gate         : Semaphore(globalMax) + 按类配额
+  retryQueue   : 有界优先队列（退避 + 抖动 + 幂等键）
+</code></pre>
+<pre><code class="language-python">def submit(req):
+    if not tokenBuckets[req.class].allow(): return throttle(req)
+    if not gate.try_acquire(req.class): return enqueue_with_deadline(req)
+    try: return transport.send(req)
+    finally: gate.release()
+# 重试统一由 retryQueue 产生，禁止业务模块自行 sleep 重发
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>推导</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>r</code></td>
+<td>按下游容量的 80%</td>
+<td>留 20% 余量给突发与恢复探针</td>
+</tr>
+<tr>
+<td><code>b</code></td>
+<td>一次业务操作最大请求数 ×1.2</td>
+<td>太小会把合法批量操作拆散</td>
+</tr>
+<tr>
+<td>全局并发</td>
+<td>8~16（移动端）</td>
+<td>与连接池配额一致</td>
+</tr>
+<tr>
+<td>队列</td>
+<td>有界 + deadline</td>
+<td>无界队列在故障期无限积压</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：实际 QPS ≤ 配额（限流器埋点）、重试放大率 ≤ 1.2、核心请求排队 P95 ≤ 50ms、限流命中埋点覆盖率 100%。<br>
+<strong>失效边界</strong>：限流器异常按本地默认配额运行；熔断恢复用半开探测；配置用发布更高版本回滚。</p>
+<blockquote>
+<p>追问：为什么三者必须同层？—— 重试是流量放大的源头；若分散在业务里，限流器只看到首发包，放大后的重试全部绕过配额，平台所有指标都失真。</p>
+</blockquote>
+<h4 id="a-q06--连接池健康检查与半开治理">A-Q06 · 连接池健康检查与半开治理</h4>
+<pre><code>Conn = (socket, lastUsedAt, protocol, state: FRESH|PROBED|STALE)
+分级：idle&lt;30s 直接用；30~60s 快速探测；&gt;60s 直接重建
+</code></pre>
+<pre><code class="language-python">def acquire(host):
+    c = pick_idle(host)
+    if not c: return new_conn(host)
+    if stale(c): close(c); return new_conn(host)
+    if need_probe(c) and not probe(c, timeout=1s):
+        close(c); return new_conn(host)            # 半开连接
+    return c
+def on_io_error(req, err):
+    if err in (RST, EOF) and req.is_idempotent: return retry_once_on_new_conn(req)
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>推导</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>空闲上限</td>
+<td>60s</td>
+<td>服务端 keep-alive 常见 60~120s</td>
+</tr>
+<tr>
+<td>探测超时</td>
+<td>1s</td>
+<td>探测本身不能拖慢取连接路径</td>
+</tr>
+<tr>
+<td>重试</td>
+<td>仅幂等 + 1 次</td>
+<td>半开连接可能已执行成功，只是响应丢了</td>
+</tr>
+<tr>
+<td>配额</td>
+<td>host 6 / global 16</td>
+<td>与 H2 单连接多流配合可再降</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：半开连接导致失败率 ≤ 0.1%（埋 <code>staleConnection</code>）、复用率 ≥ 90%、健康探测额外 RTT 占比 ≤ 2%。<br>
+<strong>失效边界</strong>：幂等判据缺失时禁止自动重试；连续探测失败把该 host 降级并临时缩短空闲上限；池状态可导出用于排障。</p>
+<blockquote>
+<p>追问：为什么"完全不检查、失败就报错"不可取？—— 弱网下服务端/NAT 静默关连接是常态，一次自动重建即可恢复；把它变成用户可见失败，是放弃了最低成本的兜底。</p>
+</blockquote></div></details>
+<details class="q" id="a2-http-与现代协议q07q12"><summary><span class="qt">A.2 HTTP 与现代协议（Q07~Q12）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q07--h2--h3-迁移与灰度回退">A-Q07 · H2 / H3 迁移与灰度回退</h4>
+<pre><code>时序：能力探测 → 白名单域名 1% → 双跑（H2 对照组）→ 分层看板 → 逐步放量 → 保留回落
+分层维度：protocol × appVersion × osVersion × networkType × 地域
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>放量</th>
+<th>放行判据</th>
+<th>回滚动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1%</td>
+<td>白名单静态域</td>
+<td>回落成功率 ≥ 99.5%</td>
+<td>关闭该域 H3</td>
+</tr>
+<tr>
+<td>10%</td>
+<td>核心只读域</td>
+<td>分层 P95 无劣化</td>
+<td>降回 1%</td>
+</tr>
+<tr>
+<td>50%</td>
+<td>全部幂等域</td>
+<td>0-RTT 重放拦截 = 100%</td>
+<td>关闭 0-RTT</td>
+</tr>
+<tr>
+<td>100%</td>
+<td>长期运行</td>
+<td>季度回落演练通过</td>
+<td>一键关闭 H3</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>参数</strong>：<code>Alt-Svc: h3=":443"; ma=86400, h2=":443"; ma=86400</code>；能力位 TTL 10min（网络切换后需重探，但不永久禁用）。<br>
+<strong>判据</strong>：核心域首字节 P95 改善 ≥ 15%（分层埋点）、任一层不劣化、回滚 ≤ 5min、回落成功率 ≥ 99.5%。<br>
+<strong>失效边界</strong>：UDP 被封的网络先经历 QUIC 超时再回落，比直接 H2 更慢；能力位必须带网络类型与过期时间。</p>
+<blockquote>
+<p>追问：为什么不能按整体平均值判断收益？—— H3 在 UDP 被封的子集里明显劣化，原生端的改善会把这批用户掩盖掉；分层看板是灰度放量的前提。</p>
+</blockquote>
+<h4 id="a-q08--统一请求头与压缩治理">A-Q08 · 统一请求头与压缩治理</h4>
+<pre><code>契约层：公共头集合 → 生成到各端 → 规范化（键序/大小写/数值格式）→ 签名 → 压缩/发送
+HPACK：动态表是「连接级」状态，靠单域名一连接共享收益
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>头</th>
+<th>归属</th>
+<th>备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Host</code></td>
+<td>必带</td>
+<td>IP 直连时仍为域名（CDN 虚拟主机）</td>
+</tr>
+<tr>
+<td><code>Authorization</code></td>
+<td>宿主注入</td>
+<td>跨域重定向强制剥离</td>
+</tr>
+<tr>
+<td><code>X-<wbr>Trace-<wbr>Id</code></td>
+<td>宿主注入</td>
+<td>全链路追踪</td>
+</tr>
+<tr>
+<td><code>Accept-<wbr>Encoding</code></td>
+<td>宿主注入</td>
+<td>gzip/br 协商</td>
+</tr>
+<tr>
+<td><code>Idempotency-<wbr>Key</code></td>
+<td>写操作</td>
+<td>一次业务一个 key</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>参数</strong>：平均头大小 ≤ 1KB；HPACK 动态表容量默认 4KB；<code>Content-Length</code> 与 <code>Transfer-Encoding: chunked</code> 二选一。<br>
+<strong>判据</strong>：公共头契约覆盖率 100%（契约测试）、敏感头跨域泄露 = 0、签名失败率 ≤ 0.01%。<br>
+<strong>失效边界</strong>：未知头默认不注入并上报；规范化规则版本化，旧端读到新规则按"仅上报"过渡。</p>
+<blockquote>
+<p>追问：为什么签名必须在压缩之前、规范化之后？—— 各端键序/空白/数字格式不同会让字节不同；压缩则是传输层变换，不应参与签名语义。</p>
+</blockquote>
+<h4 id="a-q09--tls-会话复用与-pin-轮换">A-Q09 · TLS 会话复用与 Pin 轮换</h4>
+<pre><code>复用：宿主统一连接池承载 session ticket（多容器共享一条连接才共享收益）
+Pin ：SPKI 指纹 + backup pin + 单调 configVersion + mode(REPORT_ONLY|BLOCK)
+</code></pre>
+<pre><code>T-14d  下发新指纹，mode=REPORT_ONLY
+T-7d   观察 pinMatched ≥ 99.9%
+T-0    服务端启用新证书，mode 切 BLOCK
+T+30d  旧端 &lt;1% 后移除旧指纹
+</code></pre>
+<p><strong>参数</strong>：TLS 1.3 完整握手 1 RTT、复用/0-RTT 0 RTT；ticket 有效期按服务端轮换（数小时~1 天）。<br>
+<strong>判据</strong>：会话复用率 ≥ 80%（埋 <code>resumed/full</code>）、<code>pinMatched</code> 覆盖 100%、轮换演练零不可用、0-RTT 重放拦截数。<br>
+<strong>失效边界</strong>：配置下发失败时 backup pin 是最后保险；debug 例外用 <code>debug-overrides</code> 且限定域名与构建类型。</p>
+<blockquote>
+<p>追问：为什么 backup pin 必须提前预置？—— 若新证书已启用而端上只有旧指纹，所有请求会被自己拦死，且此时已无法再下发新配置，形成自锁。</p>
+</blockquote>
+<h4 id="a-q10--httpdns-客户端子系统">A-Q10 · HTTPDNS 客户端子系统</h4>
+<pre><code>解析服务（HTTP + 出口 IP）→ 本地缓存（TTL 分层 + stale-while-revalidate）
+   → 备用 IP 池 → 系统 DNS 回退 → 连接层（IP 直连 + SNI/Host）
+</code></pre>
+<p><strong>TTL 推导</strong>：100 万台设备各自缓存、TTL=300s ⇒ 权威 QPS ≈ <code>1e6/300 ≈ 3333</code>；TTL=30s ⇒ 约 3.3 万 QPS（涨 10 倍），换来的只是故障切换从 5 分钟缩到 30 秒。<br>
+<strong>参数</strong>：核心域 60s、静态域 300~600s；演练前提前一个旧 TTL 周期降到 30~60s；缓存条目 LRU 上限 200。<br>
+<strong>判据</strong>：解析成功率 ≥ 99.9%、劫持演练核心域失败率 ≤ 0.1%、解析 P95 ≤ 20ms、切换 ≤ 5min（含旧 TTL 过期）。<br>
+<strong>失效边界</strong>：多级缓存（进程/OS/LocalDNS/权威）会让"改了没生效"持续到旧 TTL 过期；备用池与系统 DNS 是两级兜底。</p>
+<blockquote>
+<p>追问：为什么"临时降 TTL"等于没有容灾？—— 降 TTL 本身也要等旧 TTL 过期才全网生效；容灾窗口必须提前一个旧周期准备。</p>
+</blockquote>
+<h4 id="a-q11--证书吊销与透明度校验">A-Q11 · 证书吊销与透明度校验</h4>
+<pre><code>Stapling：服务端随握手带 CA 签名的 OCSP 响应，端上验有效期（不额外 RTT）
+系统层  ：CRLSet / 本地阻断列表
+高风险接口：仅上报的在线校验（观测，不阻断主链路）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>额外 RTT</th>
+<th>隐私</th>
+<th>可用性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>OCSP 在线查询</td>
+<td>+1</td>
+<td>泄露访问站点</td>
+<td>依赖第三方</td>
+</tr>
+<tr>
+<td>CRL 下载</td>
+<td>0（但体积大）</td>
+<td>较好</td>
+<td>更新滞后</td>
+</tr>
+<tr>
+<td>OCSP Stapling</td>
+<td>0</td>
+<td>好</td>
+<td>依赖服务端配置</td>
+</tr>
+<tr>
+<td>软失败</td>
+<td>0</td>
+<td>好</td>
+<td>移动端普遍</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：吊销校验覆盖率（按域名埋点）、握手耗时增量 ≤ 20ms、证书异常上报完整率 ≥ 99%、误拦率 ≤ 0.01%。<br>
+<strong>失效边界</strong>：Stapling 缺失按系统策略软失败并上报；设备时间偏移单独归类，否则会被误判成"证书过期"而排查跑偏。</p>
+<blockquote>
+<p>追问：为什么"校验失败就全放行且不留痕"不可接受？—— 至少要能按域名/版本统计异常，才能区分企业代理、调试抓包与真实攻击。</p>
+</blockquote>
+<h4 id="a-q12--api-契约与版本化治理">A-Q12 · API 契约与版本化治理</h4>
+<pre><code>schema(.proto / JSON Schema) → 生成模型 / 序列化 / 桥签名 / 错误码 / 测试向量
+   → CI：六端编解码对拍 + 旧端读新包矩阵 + 生成物漂移检查
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>易错项</th>
+<th>契约规定</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>64 位 ID</td>
+<td>字符串（JS Number 仅 53 位精度）</td>
+</tr>
+<tr>
+<td>时间</td>
+<td>UTC 毫秒，单位写死，禁止秒/毫秒混用</td>
+</tr>
+<tr>
+<td>字符串</td>
+<td>NFC 归一化后签名</td>
+</tr>
+<tr>
+<td>枚举</td>
+<td>未知值保留原始码 + 上报，不静默映射默认</td>
+</tr>
+<tr>
+<td>字段演进</td>
+<td>只增不删，废弃编号永不复用</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：对拍一致率 100%、旧端兼容率 100%、生成物与 schema 漂移 = 0、未知枚举崩溃 = 0。<br>
+<strong>失效边界</strong>：字典/协议变更走评审 + 灰度 + 双版本兼容期；未知字段"跳过并保留"，版本不认识按安全默认。</p>
+<blockquote>
+<p>追问：为什么"靠文档约定"不够？—— 文档会过期、人工同步必然漏端；由生成器同时产出测试向量并进 CI，任何一端改了类型映射都会立刻失败。</p>
+</blockquote></div></details>
+<details class="q" id="a3-io-与内核q13q17"><summary><span class="qt">A.3 IO 与内核（Q13~Q17）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q13--统一事件循环抽象层">A-Q13 · 统一事件循环抽象层</h4>
+<pre><code>Scheduler 接口：submit / delay / cancel / priority
+  → 平台适配器（Looper / 主队列 / GCD / Dart event loop / JS microtask）
+  → 任务信封 (taskId, deadline, cancelToken, traceId)
+  → 回调归一化（切回指定线程 + 三态结果）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>语义</th>
+<th>统一约定</th>
+<th>各端差异</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>优先级</td>
+<td>交互 &gt; 可见 &gt; 预取 &gt; 后台</td>
+<td>Dart microtask 优先于 event；GCD 有 QoS</td>
+</tr>
+<tr>
+<td>取消</td>
+<td>级联 + 按 taskId 丢弃迟到回调</td>
+<td>各语言取消传播规则不同</td>
+</tr>
+<tr>
+<td>回调线程</td>
+<td>由抽象层统一决定</td>
+<td>默认线程各不相同</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：取消后回调处理数 = 0、投递 P95 ≤ 1ms、优先级倒挂 = 0、抽象层 CPU ≤ 1%。<br>
+<strong>失效边界</strong>：适配器异常降级为串行本地队列；单任务超时隔离上报，不阻断队列；抽象层内禁止同步等待。</p>
+<blockquote>
+<p>追问：为什么"回调切回哪个线程"必须收口？—— 业务若各自假设主线程，就会在某些端出现后台线程更新 UI；线程策略只有一处，才能用测试向量验收。</p>
+</blockquote>
+<h4 id="a-q14--零拷贝大文件--大图通道">A-Q14 · 零拷贝大文件 / 大图通道</h4>
+<pre><code>生产者写入共享文件/共享内存 → 句柄(URI/fd/ashmem/IOSurface) → 经桥只传句柄+元信息
+   → 消费者 mmap/纹理直接读 → 双方按引用计数释放
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>拷贝次数</th>
+<th>体积</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>base64 过 JSON 桥</td>
+<td>≥ 3</td>
+<td>+33%</td>
+<td>编码膨胀 + 两次拷贝</td>
+</tr>
+<tr>
+<td>字节数组过桥</td>
+<td>2</td>
+<td>原样</td>
+<td>桥缓冲峰值翻倍</td>
+</tr>
+<tr>
+<td>句柄 / mmap</td>
+<td>0~1</td>
+<td>原样</td>
+<td>生命周期与所有权要显式</td>
+</tr>
+<tr>
+<td><code>sendfile</code> 网络发送</td>
+<td>0（内核内）</td>
+<td>原样</td>
+<td>需要平台支持</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：峰值内存 ≤ 1.5×单份位图（压测）、传输 P95 ≤ 50ms、句柄泄漏 = 0、拷贝次数 ≤ 1（instrumentation）。<br>
+<strong>失效边界</strong>：句柄无效/沙箱不可见回落临时文件复制；消费者异常退出由宿主超时回收；禁止双方同时写。</p>
+<blockquote>
+<p>追问：为什么"零拷贝"仍可能爆内存？—— 它只解决搬运；若每个消费者各自解码出一份位图，物理内存里仍有多份，必须统一解码缓存与生命周期。</p>
+</blockquote>
+<h4 id="a-q15--reactor-线程模型">A-Q15 · Reactor 线程模型</h4>
+<pre><code>1 × IO 事件循环（epoll/kqueue 等价物，只做就绪通知与非阻塞读写）
+   → 有界任务队列（按优先级分通道）
+   → CPU 池（≈核数）/ IO 池 分离
+   → 结果回投主线程
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>推导</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>事件循环数</td>
+<td>1~2</td>
+<td>多了徒增同步成本</td>
+</tr>
+<tr>
+<td>单次 tick</td>
+<td>P99 ≤ 5ms</td>
+<td>一次阻塞 IO 就能卡住所有连接</td>
+</tr>
+<tr>
+<td>队列</td>
+<td>有界 + 反压</td>
+<td>队列满用 CallerRuns 式降速</td>
+</tr>
+<tr>
+<td>取消传播</td>
+<td>≤ 10ms</td>
+<td>需贯穿循环 → 队列 → 工作线程</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：tick P99 ≤ 5ms、队列积压 P95 ≤ 20、达配额连接数时 CPU ≤ 预算、取消传播 ≤ 10ms。<br>
+<strong>失效边界</strong>：循环检测到长任务即隔离上报；IO 线程异常重启并从持久化状态恢复连接。</p>
+<blockquote>
+<p>追问：为什么"回调里不能做 IO"是硬规则？—— Reactor 只有一条循环线程，一次阻塞让所有连接停在就绪队列，表现为全局超时，而 CPU 往往还是闲的。</p>
+</blockquote>
+<h4 id="a-q16--io-优先级与-qos">A-Q16 · IO 优先级与 QoS</h4>
+<pre><code>TaskClass = INTERACTIVE | VISIBLE | PREFETCH | BACKGROUND
+调度：加权公平队列（每类最小配额防饥饿）+ deadline + 前后台整体降档
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类</th>
+<th>配额</th>
+<th>降级动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>INTERACTIVE</td>
+<td>50%</td>
+<td>不降，高优可抢占</td>
+</tr>
+<tr>
+<td>VISIBLE</td>
+<td>25%</td>
+<td>弱网时降并发</td>
+</tr>
+<tr>
+<td>PREFETCH</td>
+<td>15%</td>
+<td>队列积压直接丢弃（可重建）</td>
+</tr>
+<tr>
+<td>BACKGROUND</td>
+<td>10%</td>
+<td>合批 + 延后，省电信号时暂停</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：交互类排队 P95 ≤ 20ms、低优任务完成率 ≥ 99%、启动关键路径不劣化、饥饿次数 = 0。<br>
+<strong>失效边界</strong>：降级顺序按"可重建性"排；预取可丢、补发不可丢；策略配置版本化可灰度。</p>
+<blockquote>
+<p>追问：为什么绝对优先级会出问题？—— 日志/补发被长期饿死，最终造成数据缺失；加权公平用最小配额保证"低优但必须完成"的任务仍有出路。</p>
+</blockquote>
+<h4 id="a-q17--异步日志--mmap-落盘">A-Q17 · 异步日志 / mmap 落盘</h4>
+<pre><code>写入口（结构化 + 字段脱敏）→ 无锁环形缓冲（SPSC）
+   → mmap 追加写（批量 msync）→ 分块滚动 + 保留天数清理
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>推导</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>缓冲</td>
+<td>8~64KB</td>
+<td>单次小 <code>write</code> 1~10μs；10 万条/秒逐行写 ≈ 1s 纯 syscall</td>
+</tr>
+<tr>
+<td>滚动</td>
+<td>2MB / 7 天</td>
+<td>控制磁盘与回捞体积</td>
+</tr>
+<tr>
+<td>强制 flush</td>
+<td>内存警告 / 进后台 / 捕获异常</td>
+<td>移动端大多被杀，没有退出回调</td>
+</tr>
+<tr>
+<td>并发追加</td>
+<td>文件锁或按进程分文件</td>
+<td>mmap 不提供追加原子性</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：日志 CPU ≤ 1%、kill 演练后崩溃前 5s 日志保留率 ≥ 99%、敏感字段漏出 = 0、磁盘 ≤ 配额。<br>
+<strong>失效边界</strong>：缓冲满按优先级丢 DEBUG（并计数），绝不阻塞业务；mmap 失败回落批量 <code>write</code>。</p>
+<blockquote>
+<p>追问：为什么 mmap 仍需要锁？—— 它省的是拷贝与 syscall，不提供并发追加的原子性；多进程写一个文件时偏移会互相覆盖。</p>
+</blockquote></div></details>
+<details class="q" id="a4-内存与文件系统q18q22"><summary><span class="qt">A.4 内存与文件系统（Q18~Q22）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q18--多级缓存一致性">A-Q18 · 多级缓存一致性</h4>
+<pre><code>key = resource + userId + schemaVersion + varyHeaders + locale
+失效时序：写 → 单一所有者提交 → invalidate(key, version) → 各层按 key 精确失效
+   → 待失效队列（离线时）→ 恢复重放 → 下次读回源并逐级回填
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>容量</th>
+<th>失效方式</th>
+<th>一致性风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L1 内存</td>
+<td>堆 1/8</td>
+<td>立即失效</td>
+<td>多模块各存一份 → 视图分叉</td>
+</tr>
+<tr>
+<td>L2 磁盘</td>
+<td>50~200MB</td>
+<td>按 key 删 + TTL</td>
+<td>崩溃时删一半</td>
+</tr>
+<tr>
+<td>L3 服务端</td>
+<td>—</td>
+<td>版本号校验</td>
+<td>离线期间无法回源</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：跨层/跨端版本一致率 100%（契约向量进 CI）、失效到端 P95 ≤ 1s（埋点）、命中率 ≥ 70%、切账号串数据 = 0。<br>
+<strong>失效边界</strong>：广播丢失时读取按 version 强制回源；注销按用户维度枚举清理；缓存损坏整体重建。</p>
+<blockquote>
+<p>追问：为什么不能靠 TTL 保证一致？—— TTL 内用户已经能看到脏数据，切账号场景尤其严重；TTL 只管"新鲜度"，不管"归属"。</p>
+</blockquote>
+<h4 id="a-q19--对象池与内存分配治理">A-Q19 · 对象池与内存分配治理</h4>
+<pre><code>pools : Map&lt;(type, sizeClass), BoundedQueue&lt;T&gt;&gt;     # 有界 + 线程本地缓存
+acquire → reset（强制）→ use → release（校验状态）→ 回填
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>推导</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>池容量</td>
+<td>按设备档位（低端减半）</td>
+<td>无上限池只是把泄漏换了个地方</td>
+</tr>
+<tr>
+<td>常驻预算</td>
+<td>≤ 8MB</td>
+<td>峰值内存可预测</td>
+</tr>
+<tr>
+<td>reset 检查</td>
+<td>校验和/魔数</td>
+<td>漏重置会产生极难复现的数据串扰</td>
+</tr>
+<tr>
+<td>热路径阈值</td>
+<td>分配速率 &gt; 1000/s 才入池</td>
+<td>低频路径入池收益不抵复杂度</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：热路径分配速率下降 ≥ 50%（allocation 采样）、GC 暂停 P95 ≤ 5ms、池内存 ≤ 配额、脏数据 = 0。<br>
+<strong>失效边界</strong>：内存告警按比例清空；<code>release</code> 时状态异常的对象直接丢弃；池参数可配置但上限写死。</p>
+<blockquote>
+<p>追问：为什么"复用"必须强制 reset？—— 池里的对象带着上一个请求的 ID/时间戳/buffer 残留，漏重置比多分配一点内存危险得多。</p>
+</blockquote>
+<h4 id="a-q20--sqlite-schema-演进">A-Q20 · SQLite schema 演进</h4>
+<pre><code>v1 → v2 → v3 ... 每个脚本幂等、事务包裹；PRAGMA user_version 记录进度
+大表变更：CREATE new → 分批搬 → 行数/校验和对账 → 原子 rename → DROP old
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>失败处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>迁移前备份</td>
+<td>备份失败则拒绝迁移</td>
+</tr>
+<tr>
+<td>单脚本事务</td>
+<td>失败回滚到该版本起点</td>
+</tr>
+<tr>
+<td>对账（行数 + 校验和）</td>
+<td>不一致则恢复备份 + 只读模式</td>
+</tr>
+<tr>
+<td>标记 user_version</td>
+<td>最后一步，保证中断后能重跑</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：跨版本矩阵（v1→v5 跳升）成功率 ≥ 99.9%、<code>integrity_check</code> 通过率 100%、迁移 P95 ≤ 2s、行数差异 = 0。<br>
+<strong>失效边界</strong>：长迁移放后台并允许延后；字段只增不删，废弃列保留一个兼容期；长事务用 WAL 避免锁表。</p>
+<blockquote>
+<p>追问：为什么"回滚 App 版本"不能回滚数据库？—— 数据文件已升级，旧代码读不懂新列；要么新 schema 向后兼容，要么旧版本也带兼容读取逻辑。</p>
+</blockquote>
+<h4 id="a-q21--原子写与崩溃一致性">A-Q21 · 原子写与崩溃一致性</h4>
+<pre><code>文件：open(tmp) → write → fsync(tmp) → rename → fsync(dir)
+DB  ：WAL + 事务 + synchronous(FULL 用于关键写) + integrity_check
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th><code>synchronous</code></th>
+<th>落盘保证</th>
+<th>成本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>OFF</td>
+<td>崩溃可能损坏</td>
+<td>最快</td>
+</tr>
+<tr>
+<td>NORMAL</td>
+<td>WAL 下多数场景安全</td>
+<td>中</td>
+</tr>
+<tr>
+<td>FULL</td>
+<td>每次提交 <code>fsync</code></td>
+<td>关键写推荐</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：kill/断电 100 次损坏率 = 0、<code>integrity_check</code> 100%、关键写 P95 ≤ 20ms、半写检出率 100%。<br>
+<strong>失效边界</strong>：关键状态写两处（主存 + 校验文件）并用版本号选可用副本；临时文件超时清理；恢复失败保留现场供回捞。</p>
+<blockquote>
+<p>追问：为什么 rename 之后还要 <code>fsync</code> 目录？—— 目录项变更未落盘时断电会回退到旧文件名；两次 <code>fsync</code> 才是完整保证。</p>
+</blockquote>
+<h4 id="a-q22--文件监控与空间治理">A-Q22 · 文件监控与空间治理</h4>
+<pre><code>registry : Map&lt;path, (owner, size, createdAt, rebuildable)&gt;
+清理优先级：可重建缓存 → 过期日志 → 过期离线包；用户数据永不自动删
+写入前：检查 availableBytes &gt; quota + 单文件大小
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>信号</th>
+<th>动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>剩余空间 &lt; 20%</td>
+<td>停止预取 + 清可重建缓存</td>
+</tr>
+<tr>
+<td>注册表与实际差异 &gt; 1%</td>
+<td>全量对账扫描</td>
+</tr>
+<tr>
+<td><code>df</code> 未降但已删</td>
+<td><code>lsof \| grep deleted</code> 找持有 fd 的进程</td>
+</tr>
+<tr>
+<td>文件 &gt; 单文件配额</td>
+<td>分块或拒绝写入并提示</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：磁盘 ≤ 配额、注册表偏差 ≤ 1%、空间不足导致核心写失败 = 0、清理 P95 ≤ 1s。<br>
+<strong>失效边界</strong>：<code>FileObserver</code>/inotify 只用于热路径，定期全量对账兜底；清理动作全部可审计。</p>
+<blockquote>
+<p>追问：为什么"删了日志但空间没释放"？—— 还有进程持有 fd，inode 引用计数未归零；反复删除无效，要关闭句柄或重启持有者。</p>
+</blockquote></div></details>
+<details class="q" id="a5-并发原语q23q30"><summary><span class="qt">A.5 并发原语（Q23~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q23--无锁计数器与-cas-边界">A-Q23 · 无锁计数器与 CAS 边界</h4>
+<pre><code>低竞争：AtomicLong.incrementAndGet()
+高竞争：LongAdder 式分片（按线程/CPU 核分片）→ 读时求和
+复合操作：状态机 + 单一所有者（禁止多个 CAS 拼业务事务）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>允许 CAS</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>计数、标志位、序号</td>
+<td>是</td>
+<td>单变量单次读改写</td>
+</tr>
+<tr>
+<td><code>count+1 且写日志</code></td>
+<td>否</td>
+<td>多变量一致性需事务/串行化</td>
+</tr>
+<tr>
+<td>ABA 敏感状态</td>
+<td>带版本号 CAS</td>
+<td>值被改走又改回会误判</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：吞吐 ≥ 基线 3 倍（基准测试）、并发计数丢失 = 0、ABA 演练通过、CPU 不升。<br>
+<strong>失效边界</strong>：竞争激烈退化为分片 + 定期聚合；活锁（重试超阈值）切换加锁路径；持久化用批量合并写。</p>
+<blockquote>
+<p>追问：为什么"CAS 就不需要锁"是错的？—— 它只保护一个变量的一次读改写；多字段一致更新会读到半更新状态。</p>
+</blockquote>
+<h4 id="a-q24--可见性发布协议">A-Q24 · 可见性发布协议</h4>
+<pre><code>写：build immutable snapshot → 填全部字段 → release_store(version)
+读：v = acquire_load(version) → 读字段 → 再校验 version 未变
+跨进程/跨模块：事件 + 版本号，禁止依赖共享变量
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>手段</th>
+<th>能保证</th>
+<th>不能保证</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>volatile</code></td>
+<td>可见性、禁止部分重排</td>
+<td><code>i++</code> 原子性</td>
+</tr>
+<tr>
+<td>原子引用替换</td>
+<td>快照完整性</td>
+<td>多个快照之间的一致性</td>
+</tr>
+<tr>
+<td>内存屏障</td>
+<td>顺序</td>
+<td>业务事务</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：压力单测中"半更新状态" = 0、version 单调 100%、发布延迟 P95 ≤ 1ms。<br>
+<strong>失效边界</strong>：版本校验失败重读或回源；时钟/顺序异常降级为加锁读；静态检查禁止直接写快照字段。</p>
+<blockquote>
+<p>追问：为什么给每个字段加 <code>volatile</code> 不够？—— 它保证不了字段之间的组合一致；读者仍可能看到 A 新值 + B 旧值。</p>
+</blockquote>
+<h4 id="a-q25--协程调度封装结构化并发">A-Q25 · 协程调度封装（结构化并发）</h4>
+<pre><code>页面 Scope → 任务组（父取消级联子任务）→ 调度器映射
+   CPU 密集 → CPU 池；IO → IO 池；纯等待 → 事件循环
+结果三态：SUCCESS / FAILURE / CANCELLED
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>4 核设备</th>
+<th>推导</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CPU 池</td>
+<td>5</td>
+<td><code>N_<wbr>cpu + 1</code></td>
+</tr>
+<tr>
+<td>IO 池</td>
+<td>20</td>
+<td><code>4 ×(1+4/<wbr>1)</code>，等待:计算 ≈ 4:1</td>
+</tr>
+<tr>
+<td>硬上限</td>
+<td>32</td>
+<td>防线程爆炸</td>
+</tr>
+<tr>
+<td>任务 deadline</td>
+<td>必填</td>
+<td>无 deadline 的任务会永久占位</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：页面销毁后存活任务 = 0、异常丢失率 = 0、承载线程 ≤ 配额、任务 P95 延迟达标。<br>
+<strong>失效边界</strong>：调度器过载按优先级让路；检测到同步阻塞调用降级到独立线程并告警；<code>GlobalScope</code> 静态检查禁用。</p>
+<blockquote>
+<p>追问：为什么"明明用了协程却整体卡住"？—— 挂起是编译器级协作让出；同步阻塞 IO 不触发挂起，承载线程被占死，该线程上所有协程停摆。</p>
+</blockquote>
+<h4 id="a-q26--线程池参数自适应">A-Q26 · 线程池参数自适应</h4>
+<pre><code>采集：队列积压 / 等待时长 / CPU 利用率 / 活跃线程数
+估算：target ≈ N_cpu ×(1 + wait/compute)
+调整：步进 ±1~2，冷却 ≥30s，带滞回
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>输入信号</th>
+<th>单独用它的风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CPU 利用率</td>
+<td>IO 等待时 CPU 低，会误判"线程太多"而收缩</td>
+</tr>
+<tr>
+<td>队列积压</td>
+<td>瞬时尖峰会引起扩缩震荡</td>
+</tr>
+<tr>
+<td>等待/计算比</td>
+<td>采样窗口太短噪声大</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：任务 P95 不劣化、线程 ≤ 配额、震荡 ≤ 1 次/10min、队列积压 P95 ≤ 20。<br>
+<strong>失效边界</strong>：采集异常回到静态默认；内存/省电信号立即收缩到下限；上下限与冷却期写死。</p>
+<blockquote>
+<p>追问：为什么要滞回与冷却期？—— 负载指标本身在抖，逐秒调参会让线程反复扩缩，切换与栈内存开销反超收益。</p>
+</blockquote>
+<h4 id="a-q27--跨语言序列化协议">A-Q27 · 跨语言序列化协议</h4>
+<pre><code>schema → 生成模型/序列化/错误码/测试向量 → 六端对拍 + 旧端读新包矩阵
+字段规则：ID 字符串、时间 UTC 毫秒、金额字符串、字符串 NFC、未知枚举保留原始码
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>协议</th>
+<th>体积</th>
+<th>调试</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>JSON</td>
+<td>大</td>
+<td>好</td>
+<td>联调、低频接口</td>
+</tr>
+<tr>
+<td>Protobuf</td>
+<td>小</td>
+<td>需工具</td>
+<td>高频、强 schema</td>
+</tr>
+<tr>
+<td>FlatBuffers</td>
+<td>小、零拷贝读</td>
+<td>构造复杂</td>
+<td>只读大对象</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：对拍一致率 100%、旧端兼容率 100%、编解码 P95 ≤ 1ms、schema 漂移 = 0（CI 卡口）。<br>
+<strong>失效边界</strong>：未知字段跳过并保留；字段只增不删、废弃编号永不复用；生成器异常回退上一版产物并阻断发布。</p>
+<blockquote>
+<p>追问：为什么"未知枚举映射成默认值"是隐患？—— 会静默改变业务语义且无法追溯；保留原始码 + 上报才能发现是哪一端落后。</p>
+</blockquote>
+<h4 id="a-q28--aba-防护与乐观锁版本">A-Q28 · ABA 防护与乐观锁版本</h4>
+<pre><code>实体：version（单调递增） + writerId（端标识）
+提交：UPDATE ... WHERE version = old   或   If-Match: &quot;v42&quot;
+冲突：字段级合并 / 提示刷新；冲突必须可见，禁止静默重试
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>冲突类型</th>
+<th>合并规则</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>不同字段</td>
+<td>字段级合并（各自保留）</td>
+</tr>
+<tr>
+<td>同字段、可交换</td>
+<td>按 <code>writer<wbr>Id + version</code> 定序</td>
+</tr>
+<tr>
+<td>同字段、不可交换</td>
+<td>服务端权威值 + 保留本地草稿</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：并发提交丢更新 = 0、冲突检出率 100%、自动合并正确率（离线双改对拍）、冲突提示到达 100%。<br>
+<strong>失效边界</strong>：版本号溢出/缺失拒绝写入并回源；规则版本化可灰度；不用时间戳 LWW（时钟可回拨）。</p>
+<blockquote>
+<p>追问：为什么版本号要带 <code>writerId</code>？—— 只知道"版本变了"无法归因是哪端、哪次操作；带写入者才能对账、回放与客诉定位。</p>
+</blockquote>
+<h4 id="a-q29--多进程缓存一致性">A-Q29 · 多进程缓存一致性</h4>
+<pre><code>单一所有者持有权威状态；其余进程持带 version 的副本
+变更 → 广播 invalidate(key, version)（Binder/XPC/App Group 文件 + 文件锁）
+读前校验版本；进程启动先全量对账；写统一转发给所有者
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>事件</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>广播丢失</td>
+<td>读取时版本号兜住</td>
+</tr>
+<tr>
+<td>所有者被杀</td>
+<td>按持久化状态重新选主 + 全量对账</td>
+</tr>
+<tr>
+<td>副本损坏</td>
+<td>整体重建</td>
+</tr>
+<tr>
+<td>进程被单独杀</td>
+<td>重启时先对账，不能信任本地副本</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：跨进程版本一致率 100%（契约测试）、失效到端 P95 ≤ 1s、重启后对账差异 = 0。<br>
+<strong>失效边界</strong>：不做"共享文件直接读写当共享内存"——没有锁与版本会读到半写状态。</p>
+<blockquote>
+<p>追问：为什么启动要全量对账？—— 该进程被杀期间可能错过任意多条失效广播，只按 key 补增量永远不知道缺了哪些。</p>
+</blockquote>
+<h4 id="a-q30--死锁检测与治理体系">A-Q30 · 死锁检测与治理体系</h4>
+<pre><code>预防：锁层级编号 + 锁内禁止回调/IO/跨模块调用（进静态检查）
+运行时：统一 tryLock(timeout) 封装，记录 owner/waiter/callId
+检测：watchdog 心跳超时抓全线程栈；资源分配图找环
+治理：事故复盘 → 新 lint 规则 / 评审清单
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>工具</th>
+<th>判读</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>jstack \| grep -<wbr>A20 BLOCKED</code></td>
+<td>"waiting to lock" 与 "locked" 成闭环</td>
+</tr>
+<tr>
+<td>Xcode 暂停</td>
+<td>栈顶 <code>*_<wbr>lock</code> / <code>semaphore_<wbr>wait</code></td>
+</tr>
+<tr>
+<td>ANR trace</td>
+<td>主线程 BLOCKED + 持锁线程栈 = 直接证据</td>
+</tr>
+<tr>
+<td><code>vmstat 1</code> / <code>pidstat -<wbr>w</code></td>
+<td><code>cs</code> 与非自愿切换（争抢）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判据</strong>：死锁类 ANR 环比下降、演练发现 P95 ≤ 5s、现场日志可用率 ≥ 95%、锁层级违规静态拦截 100%。<br>
+<strong>失效边界</strong>：确认卡死后重启模块/提示重试，不强杀线程；等待链日志带全部 callId；规则可降级为警告但发布阻断不解禁。</p>
+<blockquote>
+<p>追问：为什么只加超时不算解法？—— 超时能避免永久挂起，但循环等待结构还在，重试可能再次撞上；根治是统一锁顺序 + 全链路异步。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-b--五大机制专题深挖"></a>附录 B · 五大机制专题深挖</h2>
+<div class="md"><blockquote>
+<p>正文与附录 A 按题展开，本附录按<strong>机制</strong>横切：同一个知识点散落在多题里时，在这里一次讲透，用于二刷建立体系感。</p>
+</blockquote></div>
+<details class="q" id="b1-拥塞控制速率估计与弱网信号"><summary><span class="qt">B.1 拥塞控制、速率估计与弱网信号</span><span class="chev"></span></summary><div class="qb md"><p><strong>两套窗口</strong>：<code>rwnd</code>（接收方通告，看接收能力）、<code>cwnd</code>（发送方估算，看网络能力），实际发送窗口 = <code>min(rwnd, cwnd)</code>。抓包里 <code>TCP Window Full</code> / <code>ZeroWindow</code> 指向<strong>接收端应用读得慢</strong>，不是带宽不够；移动端常见根因是大响应体在主线程解析、或容器事件循环被占住。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>行为</th>
+<th>触发</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>慢启动</td>
+<td><code>cwnd</code> 每 RTT 翻倍</td>
+<td>建连 / 重传超时后</td>
+</tr>
+<tr>
+<td>拥塞避免</td>
+<td>每 RTT +1 MSS</td>
+<td>达到 <code>ssthresh</code></td>
+</tr>
+<tr>
+<td>快速重传</td>
+<td>3 个重复 ACK 即重发</td>
+<td>丢包但仍有后续包到达</td>
+</tr>
+<tr>
+<td>快速恢复</td>
+<td><code>cwnd</code> 减半而非归 1</td>
+<td>配合 SACK</td>
+</tr>
+<tr>
+<td>RTO 超时</td>
+<td><code>cwnd</code> 归 1、慢启动</td>
+<td>最严重的拥塞信号</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>CUBIC</strong>：以丢包为拥塞信号，窗口按三次函数增长，高带宽长肥管道下收敛快；<strong>BBR</strong>：对 <code>BtlBw</code>（瓶颈带宽）与 <code>RTprop</code>（最小 RTT）建模，不把丢包当唯一信号，在高丢包弱网上通常更稳。两者都在<strong>内核/系统网络栈</strong>里，App 层能做的是"选哪条通道"（系统 HTTP 栈 / Cronet / QUIC）而不是直接换算法。</li>
+<li><strong>RTT 分层（100ms 链路可复算）</strong>：DNS 0~1 RTT、TCP 1 RTT、TLS 1.2 约 2 RTT、TLS 1.3 约 1 RTT、会话复用 0 RTT；一次全新 HTTPS 首请求至少 2~3 RTT 才能发出去，光握手就是 200~300ms。</li>
+<li><strong>观测命令</strong>：<code>curl -o /dev/null -s -w '%{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total}\n' URL</code>；<code>ss -anti</code> 看 <code>cwnd/rtt/retrans</code>；<code>tcpdump</code>/Wireshark 用 <code>tcp.analysis.retransmission</code> 过滤。</li>
+<li><strong>判读</strong>：TTFB 大与包体无关；<code>time_total - TTFB</code> 大才与包体/带宽/解析相关。把 TTFB 大归因"包体大"是常见失分点。</li>
+</ul></div></details>
+<details class="q" id="b2-http2--h3hpackqpack-与-tls-13"><summary><span class="qt">B.2 HTTP/2 → H3、HPACK/QPACK 与 TLS 1.3</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>版本</th>
+<th>传输</th>
+<th>队头阻塞</th>
+<th>头部压缩</th>
+<th>握手</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>H1.1</td>
+<td>TCP 多连接</td>
+<td>应用层（串行）</td>
+<td>无</td>
+<td>TCP + 可选 TLS</td>
+</tr>
+<tr>
+<td>H2</td>
+<td>单 TCP 多流</td>
+<td>仍受 TCP 丢包影响</td>
+<td>HPACK（有序、有状态）</td>
+<td>TCP + TLS</td>
+</tr>
+<tr>
+<td>H3</td>
+<td>QUIC over UDP</td>
+<td>流级独立</td>
+<td>QPACK（允许乱序）</td>
+<td>握手与加密合并</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>HPACK 动态表是连接级状态</strong>：每个容器各建一条连接就各维护一份动态表，公共头重复压缩收益下降；这也是"合并域名 + 单连接池"在 H2 时代仍有效的原因。</li>
+<li><strong>QPACK 为什么不能直接复用 HPACK</strong>：QUIC 允许流乱序到达，HPACK 依赖"按序插入动态表"的隐式同步，会阻塞；QPACK 用独立编码器流 + 确认机制解耦。</li>
+<li><strong>TLS 1.3</strong>：<code>key_share</code> 随 ClientHello 发出 ⇒ 1 RTT；握手后半段加密（证书不再明文），因此现场抓包看不到证书，排障必须靠端侧/服务端日志提前埋 <code>tlsVersion + failStage + 时间偏移</code>。</li>
+<li><strong>0-RTT 的重放风险</strong>：早期数据可被重放，只允许幂等请求，且服务端要有重放窗口与去重；这是"协议能力"与"业务幂等"必须成对出现的典型例子。</li>
+</ul></div></details>
+<details class="q" id="b3-事件循环系统调用与多运行时对照"><summary><span class="qt">B.3 事件循环、系统调用与多运行时对照</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>运行时</th>
+<th>循环</th>
+<th>阻塞后果</th>
+<th>并行能力</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Android</td>
+<td><code>Looper</code> / <code>epoll</code></td>
+<td>主线程卡 UI，后台线程仍可跑</td>
+<td>线程池</td>
+</tr>
+<tr>
+<td>iOS</td>
+<td><code>Run<wbr>Loop</code> / GCD / kqueue</td>
+<td>主队列卡 UI</td>
+<td>GCD 队列</td>
+</tr>
+<tr>
+<td>Dart</td>
+<td>isolate 单线程事件循环（microtask 优先）</td>
+<td>冻结整个 isolate</td>
+<td>需开 <code>Isolate</code>（内存不共享）</td>
+</tr>
+<tr>
+<td>JS / RN / 小程序</td>
+<td>事件循环（微/宏任务）</td>
+<td>冻结整页</td>
+<td><code>Worker</code> 或原生线程</td>
+</tr>
+<tr>
+<td>WebView</td>
+<td>独立渲染进程</td>
+<td>页面白屏，主进程不受影响</td>
+<td>进程内多线程</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>系统调用成本构成</strong>：陷入（~0.1~1μs）→ 参数校验 → <code>copy_from_user</code>（随长度）→ VFS/页缓存 → 返回；单次小 <code>write</code> 约 1~10μs。每秒 10 万条日志逐行写 ≈ 0.1~1s 纯 syscall，还不含锁竞争与磁盘唤醒 ⇒ 移动端直接体现为掉帧与耗电。</li>
+<li><strong>优化四件套</strong>：用户态缓冲（攒 8~64KB）、批量 <code>writev</code>、mmap 追加、异步日志线程 + 环形缓冲。</li>
+<li><strong>零拷贝的硬件基础</strong>：DMA 让外设直接与内存搬运，完成后只发一个中断；网卡收包路径是「DMA 写环形缓冲 → 硬中断 → 软中断轮询 → 协议栈 → socket 缓冲」。</li>
+<li><strong>易错</strong>：系统调用是<strong>同进程</strong>的模式切换，不是上下文切换；进程切换才额外换页表并冲掉 TLB。</li>
+</ul></div></details>
+<details class="q" id="b4-wal原子写与崩溃点矩阵"><summary><span class="qt">B.4 WAL、原子写与崩溃点矩阵</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>崩溃点</th>
+<th>文件原子写</th>
+<th>DB（WAL + FULL）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>写 tmp 途中</td>
+<td>旧文件完好，tmp 残留待清理</td>
+<td>WAL 未提交帧被忽略</td>
+</tr>
+<tr>
+<td><code>fsync(tmp)</code> 后</td>
+<td>数据已落盘但未改名</td>
+<td>提交标记未写</td>
+</tr>
+<tr>
+<td>rename 后、目录未 fsync</td>
+<td>可能回退到旧名字（<strong>需两次 fsync</strong>）</td>
+<td>WAL 可重放</td>
+</tr>
+<tr>
+<td>提交标记写入后</td>
+<td>—</td>
+<td>重放已提交事务</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>三层结构</strong>：进程 fd 表 → 打开文件表（偏移/标志）→ inode（元数据）；<code>unlink</code> 只删目录项，仍有 fd 时 inode 引用计数不为 0，磁盘不释放（<code>lsof +L1</code> 可查）。</li>
+<li><strong><code>synchronous</code> 取舍</strong>：<code>FULL</code> 每次提交 <code>fsync</code>，关键写推荐；<code>NORMAL</code> 在 WAL 下多数场景安全；<code>OFF</code> 崩溃可能损坏，禁止用于关键数据。</li>
+<li><strong>验证实验</strong>：跑 100 次「写一半 kill -9」，每次检查 <code>PRAGMA integrity_check</code> 与文件校验和；比"读一遍代码"更有说服力。</li>
+</ul></div></details>
+<details class="q" id="b5-内存模型缓存一致性与锁"><summary><span class="qt">B.5 内存模型、缓存一致性与锁</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li><strong>各语言内存模型</strong>：Java/Kotlin JMM（<code>volatile</code> + happens-before）、C++/Rust（<code>atomic</code> + memory order）、Swift 依赖 <code>actor</code>/串行队列（无公开内存模型）、Dart isolate 无共享内存、JS <code>Atomics</code> 仅在 <code>SharedArrayBuffer</code>（WebView 常因跨域隔离不可用）。</li>
+<li><strong>MESI 与伪共享</strong>：Modified/Exclusive/Shared/Invalid 通过侦听保证多核 cache 行一致；两个无关变量落在同一 64B cache line 会互相触发失效，热路径应按缓存行填充对齐。</li>
+<li><strong>futex 快/慢路径</strong>：无竞争时用户态原子操作完成（锁本身不贵），竞争时才陷入内核挂起（贵在等待）。因此"CPU 闲但页面卡死"通常不是忙等，而是跨线程/跨容器等待，看 CPU 指标无用，要看线程状态与 <code>callId</code> 链。</li>
+<li><strong>发布协议</strong>：不可变快照 + <code>release_store(version)</code> / <code>acquire_load(version)</code>；跨边界只有"复制出的快照"，必须带版本号判断副本何时过期。</li>
+<li><strong>ABA</strong>：值被改走又改回时 CAS 会误判成功；业务层等价形式是 <code>WHERE version = old</code> 或 <code>If-Match</code>，版本号必须单调且带写入者。</li>
+<li><strong>观测</strong>：<code>vmstat 1</code>（<code>cs</code>、<code>r</code>）、<code>pidstat -w</code>（自愿/非自愿切换）、<code>jstack | grep -A20 BLOCKED</code>、Xcode 暂停看 <code>*_lock</code> 栈。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-c--补充设计题-20-道l2-换问法"></a>附录 C · 补充设计题 20 道（L2 换问法）</h2>
+<details class="q" id="c-q01-设计-tcp-fast-open-的接入评估"><summary><span class="qt">C-Q01. 设计 TCP Fast Open 的接入评估。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：TFO 用 cookie 在 SYN 带数据省 1 RTT，但要求幂等（SYN 可能重放）、中间设备兼容性差、系统支持不一。<strong>度量</strong>：首请求 P95 改善、回落率、重复执行 = 0。 &gt; 追问：为什么没有全面铺开？—— 重放风险 + 中间件丢弃带数据 SYN。</p></div></details>
+<details class="q" id="c-q02-设计-ecn-不丢包报拥塞的端侧观测"><summary><span class="qt">C-Q02. 设计 ECN 不丢包报拥塞的端侧观测。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：ECT/CE 标记由网络设备置位，端上看 <code>ss -anti</code> 的 <code>ecn</code> 字段；需服务端与网络同时支持。<strong>度量</strong>：CE 标记率、丢包率对比。 &gt; 追问：为什么 ECN 常不可用？—— 路径上任一设备清标记即失效，只能作为增强观测。</p></div></details>
+<details class="q" id="c-q03-设计-rack--tlp-重传盲区的验证"><summary><span class="qt">C-Q03. 设计 RACK / TLP 重传盲区的验证。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：RACK 按时间而非重复 ACK 判丢、TLP 在 RTO 前发探测包，解决"尾部丢包无重复 ACK"。<strong>度量</strong>：尾包超时率下降、重传放大率。 &gt; 追问：为什么尾包最容易超时？—— 后面没有包可产生重复 ACK，只能等 RTO。</p></div></details>
+<details class="q" id="c-q04-设计-pmtud-与-mss-clamping-的落地"><summary><span class="qt">C-Q04. 设计 PMTUD 与 MSS Clamping 的落地。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：<code>ping -s 1472 -M do</code> 逐步找路径 MTU；隧道/VPN/PPPoE 再吃几十字节；MSS Clamping 由中间设备改写握手 MSS。<strong>度量</strong>：大包成功率、分片丢弃数。 &gt; 追问：为什么"小包通、大包超时"？—— 大包被静默丢弃且 PMTUD 依赖的 ICMP 常被过滤。</p></div></details>
+<details class="q" id="c-q05-设计-tcp-keepalive-参数与单-socket-覆盖"><summary><span class="qt">C-Q05. 设计 TCP keepalive 参数与单 socket 覆盖。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：默认约 2 小时（7200s + 75s×9 ≈ 2h11m 才发现死连接），可在原生 socket 上按 socket 覆盖；App 层心跳仍是主力。<strong>度量</strong>：死连接发现时长、心跳流量。 &gt; 追问：为什么不能替代业务心跳？—— 它只探连接级，无法发现服务端进程假死。</p></div></details>
+<details class="q" id="c-q06-设计-so_reuseaddr--so_reuseport-与惊群治理"><summary><span class="qt">C-Q06. 设计 SO_REUSEADDR / SO_REUSEPORT 与惊群治理。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：前者允许 TIME_WAIT 地址复用，后者允许多进程绑同端口并由内核分发；惊群靠 <code>EPOLLEXCLUSIVE</code> 或单 acceptor 线程。<strong>度量</strong>：accept 延迟 P95、CPU 空转。 &gt; 追问：为什么多 acceptor 会惊群？—— 一个连接到来唤醒全部等待者，只有一个成功。</p></div></details>
+<details class="q" id="c-q07-设计-http2-优先级迁移rfc-9218"><summary><span class="qt">C-Q07. 设计 HTTP/2 优先级迁移（RFC 9218）。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：老优先级树依赖与权重、实现复杂且易被误用；新用 <code>urgency</code> + <code>incremental</code> 简单头字段。<strong>度量</strong>：关键资源首字节、队头阻塞时长。 &gt; 追问：为什么"设了优先级"仍不生效？—— 各端实现与服务端调度策略不一致，契约必须带验证。</p></div></details>
+<details class="q" id="c-q08-设计-qpack-乱序下的头部解码治理"><summary><span class="qt">C-Q08. 设计 QPACK 乱序下的头部解码治理。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：控制流与编码器流分离、<code>Required Insert Count</code> 阻塞上限；超出即按"不引用动态表"降级。<strong>度量</strong>：头部阻塞时长 P95、解码失败率。 &gt; 追问：为什么 QPACK 不能复用 HPACK？—— QUIC 流可乱序，HPACK 依赖按序插入表。</p></div></details>
+<details class="q" id="c-q09-设计-alt-svc-发现与回退矩阵"><summary><span class="qt">C-Q09. 设计 Alt-Svc 发现与回退矩阵。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：<code>ma</code> 有效期、失败原因分 UDP 被封/协商失败/证书问题；能力位按网络类型缓存。<strong>度量</strong>：回落成功率 ≥ 99.5%、回落额外耗时。 &gt; 追问：为什么 UDP 被封时 H3 更慢？—— 先经历 QUIC 超时再回落，多一次无谓等待。</p></div></details>
+<details class="q" id="c-q10-设计-0-rtt-重放的服务端防护"><summary><span class="qt">C-Q10. 设计 0-RTT 重放的服务端防护。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：重放窗口（时间 + 单次票据）、只允许幂等方法、票据绑定 ALPN/SNI、重放请求直接拒绝并计数。<strong>度量</strong>：重放拦截率 100%、误拒率。 &gt; 追问：为什么"只靠客户端不重发"不够？—— 链路上的攻击者可原样重放抓到的早期数据。</p></div></details>
+<details class="q" id="c-q11-设计-mtls-双向认证在移动端的落地"><summary><span class="qt">C-Q11. 设计 mTLS 双向认证在移动端的落地。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：客户端证书存 Keystore/Keychain，证书轮换走灰度；H5 无法可靠持有客户端证书，需宿主代理。<strong>度量</strong>：握手成功率、证书过期导致失败 = 0。 &gt; 追问：为什么 H5 是短板？—— 页面层无可信存储，证书只能由容器/宿主托管。</p></div></details>
+<details class="q" id="c-q12-设计-ocsp-stapling-的端侧校验与降级"><summary><span class="qt">C-Q12. 设计 OCSP Stapling 的端侧校验与降级。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：验签名与 <code>thisUpdate/nextUpdate</code>，Device Time 偏移单独归类；Stapling 缺失按系统策略软失败并上报。<strong>度量</strong>：握手增量 ≤ 20ms、异常上报完整率 ≥ 99%。 &gt; 追问：为什么不能全局硬失败？—— 第三方 OCSP 不可用会让全站请求失败，可用性代价过高。</p></div></details>
+<details class="q" id="c-q13-设计-io_uring--异步-io-的收益评估"><summary><span class="qt">C-Q13. 设计 io_uring / 异步 IO 的收益评估。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：批量提交 + 批量收割摊薄陷入成本；移动端收益主要在高频小 IO，需系统版本支持与回退。<strong>度量</strong>：syscall 次数下降、CPU 占比。 &gt; 追问：为什么"异步"不等于"更快"？—— 小 IO 下完成队列轮询与内存屏障成本可能反超。</p></div></details>
+<details class="q" id="c-q14-设计-reactor-里的背压策略"><summary><span class="qt">C-Q14. 设计 Reactor 里的背压策略。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：有界队列 + <code>CallerRuns</code> 式反压 + 按类配额；队列满时拒绝可重建任务，必达任务入持久化队列。<strong>度量</strong>：队列积压 P95、核心任务排队 ≤ 50ms。 &gt; 追问：为什么静默丢弃最危险？—— 日志与补发会被悄悄丢掉，线上表现为"偶现没执行"且无迹可查。</p></div></details>
+<details class="q" id="c-q15-设计大图跨线程的解码所有权"><summary><span class="qt">C-Q15. 设计大图跨线程的解码所有权。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：句柄传递、单一解码缓存所有者、引用计数释放；禁止各容器各解一份。<strong>度量</strong>：峰值内存 ≤ 1.5×单份位图、句柄泄漏 = 0。 &gt; 追问：为什么零拷贝仍会爆内存？—— 每个消费者各自解码就各占一份物理页。</p></div></details>
+<details class="q" id="c-q16-设计-schema-迁移的跨版本矩阵测试"><summary><span class="qt">C-Q16. 设计 schema 迁移的跨版本矩阵测试。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：覆盖 v1→v2→…→v5 顺序升级与 v1→v5 跳升；每次校验行数、校验和、<code>integrity_check</code>。<strong>度量</strong>：矩阵通过率 100%、迁移 P95 ≤ 2s。 &gt; 追问：为什么必须测跳升？—— 老用户可能跨多个版本才升级，中间脚本的依赖不会被顺序测试覆盖。</p></div></details>
+<details class="q" id="c-q17-设计-wal-膨胀治理"><summary><span class="qt">C-Q17. 设计 WAL 膨胀治理。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：<code>wal_autocheckpoint</code>、长事务监控、只读连接不阻塞 checkpoint；异常增长按写入速率与长事务定位。<strong>度量</strong>：WAL 大小 ≤ 配额、checkpoint 耗时。 &gt; 追问：为什么 WAL 会一直涨？—— 存在长时间未结束的读事务，checkpoint 无法推进。</p></div></details>
+<details class="q" id="c-q18-设计乐观锁冲突的-ux"><summary><span class="qt">C-Q18. 设计乐观锁冲突的 UX。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：冲突可见（提示"数据已更新，请确认"）、保留本地草稿、字段级合并优先、服务端权威兜底。<strong>度量</strong>：冲突提示到达率 100%、用户数据丢失投诉 = 0。 &gt; 追问：为什么静默重试不可取？—— 用户以为保存成功，实际已被覆盖或丢弃。</p></div></details>
+<details class="q" id="c-q19-设计跨端一致性对拍工具"><summary><span class="qt">C-Q19. 设计跨端一致性对拍工具。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：一份固定测试向量（错误码、编解码、时间、排序、哈希、缓存 key）生成到各端，CI 逐条比对并输出差异字段。<strong>度量</strong>：一致率 100%、新增端接入 ≤ 1 周。 &gt; 追问：为什么向量要进 CI 而不是文档？—— 文档会过期，可执行向量能在改坏的第一时间拦住。</p></div></details>
+<details class="q" id="c-q20-设计灰度配置的分层覆盖与回滚"><summary><span class="qt">C-Q20. 设计灰度配置的分层覆盖与回滚。</span><span class="chev"></span></summary><div class="qb md"><p><strong>要点</strong>：默认 &lt; 远程 &lt; 实验 &lt; 本地调试；版本号单调；回滚用"发布更高版本"，禁止回退版本号。<strong>度量</strong>：生效收敛 ≤ 5min、错误配置拦截率 100%。 &gt; 追问：为什么不能回退版本号？—— 端上只接受单调版本，旧版本会被直接丢弃。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-d--取舍矩阵与失效场景库"></a>附录 D · 取舍矩阵与失效场景库</h2>
+<details class="q" id="d1-五组经典取舍矩阵"><summary><span class="qt">D.1 五组经典取舍矩阵</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>方案 A</th>
+<th>方案 B</th>
+<th>判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>一致性</td>
+<td>单一所有者 + 失效广播</td>
+<td>各层短 TTL 自然过期</td>
+<td>切账号/写后读是否允许脏数据</td>
+</tr>
+<tr>
+<td>重试</td>
+<td>集中重试调度器</td>
+<td>各模块自行重试</td>
+<td>是否要求可控的放大率</td>
+</tr>
+<tr>
+<td>缓存淘汰</td>
+<td>按字节 LRU</td>
+<td>按条目 LRU</td>
+<td>对象大小差异是否显著</td>
+</tr>
+<tr>
+<td>并发</td>
+<td>全局线程池 + 配额</td>
+<td>各模块自建池</td>
+<td>是否出现线程爆炸</td>
+</tr>
+<tr>
+<td>协议</td>
+<td>Protobuf + 生成代码</td>
+<td>JSON + 手写模型</td>
+<td>是否有强 schema 与旧端兼容要求</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-失效场景库现象--检测--兜底"><summary><span class="qt">D.2 失效场景库（现象 → 检测 → 兜底）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>最可能原因</th>
+<th>检测</th>
+<th>兜底</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Cannot assign requested address</code></td>
+<td>短连接 + TIME_WAIT 占满临时端口</td>
+<td><code>ss -<wbr>ant state time-<wbr>wait \| wc -<wbr>l</code></td>
+<td>连接复用、域名合并</td>
+</tr>
+<tr>
+<td><code>TCP Window Full / Zero<wbr>Window</code></td>
+<td>接收端应用读得慢</td>
+<td>抓包窗口字段</td>
+<td>流式解析、减并发</td>
+</tr>
+<tr>
+<td>浏览器正常、App 证书失败</td>
+<td>服务端没配中间证书</td>
+<td><code>openssl s_<wbr>client -<wbr>showcerts</code></td>
+<td>服务端配全链，不放宽校验</td>
+</tr>
+<tr>
+<td>设备改时间后请求全挂</td>
+<td>证书"未生效/已过期"</td>
+<td>埋点带时间偏移分组</td>
+<td>服务端时间 + 单调时钟</td>
+</tr>
+<tr>
+<td><code>Too many open files</code></td>
+<td>Cursor/Stream/Socket 未 close</td>
+<td><code>ls /<wbr>proc/<wbr>pid/<wbr>fd \| wc -<wbr>l</code></td>
+<td><code>use{}</code> + 泄漏卡口</td>
+</tr>
+<tr>
+<td>删了日志 <code>df</code> 不降</td>
+<td>仍有进程持有 fd</td>
+<td><code>lsof +L1</code></td>
+<td>关闭句柄/重启持有者</td>
+</tr>
+<tr>
+<td><code>Transaction<wbr>Too<wbr>Large<wbr>Exception</code></td>
+<td>Binder/桥传大对象（约 1MB 上限）</td>
+<td>桥 payload 大小埋点</td>
+<td>传句柄/文件 URI</td>
+</tr>
+<tr>
+<td>接口 302 后解析错</td>
+<td>自动跟随到 HTML 登录页</td>
+<td>记录跟随链路</td>
+<td>接口改 401 + 业务码</td>
+</tr>
+<tr>
+<td>用了协程却整体卡住</td>
+<td>同步阻塞 IO 占死承载线程</td>
+<td>线程栈 + 协程 dump</td>
+<td><code>with<wbr>Context(IO)</code> / 异步 API</td>
+</tr>
+<tr>
+<td>HashMap 查不到刚放的 key</td>
+<td>key 字段被改 / 只重写 equals</td>
+<td>契约单测</td>
+<td>key 不可变 + hashCode 一致</td>
+</tr>
+<tr>
+<td>大请求超时、小请求正常</td>
+<td>MTU/PMTUD 丢大包</td>
+<td>禁止分片 ping 探测</td>
+<td>MSS Clamping / 分块</td>
+</tr>
+<tr>
+<td>明明有网却全部失败</td>
+<td>半开连接 + 无健康检查</td>
+<td><code>stale<wbr>Connection</code> 埋点</td>
+<td>探测 + 重建 + 幂等重试一次</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d3-度量三要素对照缺一即扣分"><summary><span class="qt">D.3 度量三要素对照（缺一即扣分）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>目标值</th>
+<th>采集方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>弱网成功率</td>
+<td>≥ 99%</td>
+<td>按 <code>protocol × 版本 × 网络类型</code> 分层埋点</td>
+</tr>
+<tr>
+<td>重试放大率</td>
+<td>≤ 1.2</td>
+<td>限流器记录首发/重试计数</td>
+</tr>
+<tr>
+<td>连接复用率</td>
+<td>≥ 90%</td>
+<td><code>reuse/<wbr>new</code> 埋点</td>
+</tr>
+<tr>
+<td>缓存一致率</td>
+<td>100%</td>
+<td>契约向量进 CI 对拍</td>
+</tr>
+<tr>
+<td>迁移成功率</td>
+<td>≥ 99.9%</td>
+<td>跨版本矩阵测试 + <code>integrity_<wbr>check</code></td>
+</tr>
+<tr>
+<td>崩溃前日志保留率</td>
+<td>≥ 99%</td>
+<td>kill 演练 + 落盘抽样</td>
+</tr>
+<tr>
+<td>事件循环 tick P99</td>
+<td>≤ 5ms</td>
+<td>循环内打点</td>
+</tr>
+<tr>
+<td>死锁现场可用率</td>
+<td>≥ 95%</td>
+<td>演练 + 线程栈 + callId 链</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d4-中级十项扣分点"><summary><span class="qt">D.4 中级十项扣分点</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>只给结论不给分层/时序（使用说明明确要求）。</li>
+<li>没有写"为什么不选另一个方案"。</li>
+<li>度量缺目标值或采集方式。</li>
+<li>把重试、限流、连接池分散到不同层，导致放大率不可控。</li>
+<li>缓存 key 漏用户/schema/Vary 维度。</li>
+<li>协议演进没考虑旧端读新包。</li>
+<li>把同步阻塞 IO 放进事件循环或协程。</li>
+<li>迁移/原子写没有备份与恢复路径。</li>
+<li>用时间戳 LWW 代替单调版本号。</li>
+<li>降级顺序按任务大小而非可重建性。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="附录-e--故障演练剧本评审清单与对照索引"></a>附录 E · 故障演练剧本、评审清单与对照索引</h2>
+<div class="md"><blockquote>
+<p>降级与兜底逻辑平时不执行，"代码写了"不等于"能用"。以下 10 个剧本按季度轮跑，每个都要给出通过的量化判据。</p>
+</blockquote></div>
+<details class="q" id="e1-十个故障演练剧本"><summary><span class="qt">E.1 十个故障演练剧本</span><span class="chev"></span></summary><div class="qb md"><p><strong>演练 1 · 全站 502 持续 5 分钟</strong><br>
+注入：Mock 网关对所有请求返回 502。预期：仅幂等请求重试 1~2 次、放大率 ≤ 1.2、熔断 1min 内生效、L0 接口展示缓存兜底、恢复用半开探测逐步放量。失败信号：重试风暴、全量放量、4xx 也被重试。</p>
+<p><strong>演练 2 · UDP 被封 / H3 协商失败</strong><br>
+注入：防火墙丢弃 443/UDP。预期：能力位标记该网络 <code>h3Ok=false</code>（带 TTL），回落 H2 成功率 ≥ 99.5%，回落额外耗时可量化；切网后重探。失败信号：每次请求都先等 QUIC 超时。</p>
+<p><strong>演练 3 · DNS 劫持 + 证书链不全</strong><br>
+注入：LocalDNS 返回错误 IP；服务端只发叶子证书。预期：HTTPDNS 命中备用池、证书链校验失败按 <code>failStage</code> 归类上报、不因为"修一下"而放宽校验。失败信号：全局关闭证书校验。</p>
+<p><strong>演练 4 · 证书轮换当天换 Pin</strong><br>
+注入：启用新证书但端上只有旧指纹。预期：因预置 backup pin 与 REPORT_ONLY 灰度，零不可用；<code>pinMatched</code> 覆盖率可见。失败信号：批量请求被自己拦死且无法下发新配置。</p>
+<p><strong>演练 5 · 切网 + 锁屏 30 分钟</strong><br>
+注入：WiFi → 蜂窝切换后锁屏。预期：长连接按 sessionId 重连并补拉、消息缺口 = 0、后台心跳降频、回前台 500ms 内恢复。失败信号：多容器各自重连形成风暴。</p>
+<p><strong>演练 6 · 大图跨容器传递</strong><br>
+注入：4K 图经桥传三份。预期：句柄传递、单一解码缓存、峰值内存 ≤ 1.5×单份位图、句柄无泄漏。失败信号：base64 过桥导致峰值翻倍与 GC 抖动。</p>
+<p><strong>演练 7 · 迁移中途 kill -9</strong><br>
+注入：schema v3→v4 搬表过程中杀进程 100 次。预期：备份可恢复、<code>integrity_check</code> 100% 通过、行数对账差异 = 0、失败时进入只读模式且保留草稿。失败信号：<code>DROP+CREATE</code> 造成数据丢失。</p>
+<p><strong>演练 8 · 断电 / 半写文件</strong><br>
+注入：写 tmp 与 rename 之间断电。预期：旧文件或完整新文件二选一，临时文件按超时清理；DB WAL 可重放。失败信号：出现半个配置文件且无校验和。</p>
+<p><strong>演练 9 · 事件循环被同步 IO 占住</strong><br>
+注入：在回调里同步解析 10MB JSON。预期：抽象层检测长任务并隔离上报，交互类排队 P95 ≤ 20ms，页面不冻结。失败信号：全局超时但 CPU 空闲、线程栈显示循环被阻塞。</p>
+<p><strong>演练 10 · 双锁反序死锁</strong><br>
+注入：两模块以相反顺序加锁。预期：静态检查提前拦截；运行时 watchdog 5s 内抓全线程栈并带 callId 链，降级重启模块而非强杀线程。失败信号：ANR 且无现场日志。</p></div></details>
+<details class="q" id="e2-设计评审清单十五项"><summary><span class="qt">E.2 设计评审清单（十五项）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>检查项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>约束里写清端数量、网络、容量、时间、历史实现了吗</td>
+</tr>
+<tr>
+<td>2</td>
+<td>有文字版分层或时序吗</td>
+</tr>
+<tr>
+<td>3</td>
+<td>每个组件的状态归属唯一吗</td>
+</tr>
+<tr>
+<td>4</td>
+<td>缓存 key 包含用户 + schema + Vary 吗</td>
+</tr>
+<tr>
+<td>5</td>
+<td>重试是否只对幂等请求、是否与限流同层</td>
+</tr>
+<tr>
+<td>6</td>
+<td>降级顺序按可重建性排了吗</td>
+</tr>
+<tr>
+<td>7</td>
+<td>取消是否级联、迟到回调是否按 ID 丢弃</td>
+</tr>
+<tr>
+<td>8</td>
+<td>锁内是否有回调 / IO / 跨模块调用</td>
+</tr>
+<tr>
+<td>9</td>
+<td>大对象是否走句柄而非值传递</td>
+</tr>
+<tr>
+<td>10</td>
+<td>协议演进做旧端读新包测试了吗</td>
+</tr>
+<tr>
+<td>11</td>
+<td>迁移与原子写有备份、对账、恢复吗</td>
+</tr>
+<tr>
+<td>12</td>
+<td>度量是否含指标 + 目标值 + 采集方式</td>
+</tr>
+<tr>
+<td>13</td>
+<td>失败边界与回滚条件明确吗（含配置单调版本）</td>
+</tr>
+<tr>
+<td>14</td>
+<td>是否有可执行的验证/演练，而不只是"看监控"</td>
+</tr>
+<tr>
+<td>15</td>
+<td>明确写了"为什么不选另一个方案"吗</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e3-正文-30-题与附录对照索引"><summary><span class="qt">E.3 正文 30 题与附录对照索引</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>实现稿</th>
+<th>专题/补充</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01</td>
+<td>拥塞自适应上传</td>
+<td>A-Q01</td>
+<td>B.1、C-Q01~C-Q04</td>
+</tr>
+<tr>
+<td>Q02</td>
+<td>可靠传输接入</td>
+<td>A-Q02</td>
+<td>B.2、C-Q09 C-Q10</td>
+</tr>
+<tr>
+<td>Q03</td>
+<td>保活重连状态机</td>
+<td>A-Q03</td>
+<td>B.1、C-Q05、演练 5</td>
+</tr>
+<tr>
+<td>Q04</td>
+<td>时间轮</td>
+<td>A-Q04</td>
+<td>D.2、C-Q13</td>
+</tr>
+<tr>
+<td>Q05</td>
+<td>全局限流</td>
+<td>A-Q05</td>
+<td>B.1、D.1、C-Q14</td>
+</tr>
+<tr>
+<td>Q06</td>
+<td>连接池健康检查</td>
+<td>A-Q06</td>
+<td>B.1、D.2、C-Q06</td>
+</tr>
+<tr>
+<td>Q07</td>
+<td>H2/H3 迁移</td>
+<td>A-Q07</td>
+<td>B.2、C-Q07~C-Q09</td>
+</tr>
+<tr>
+<td>Q08</td>
+<td>请求头与压缩</td>
+<td>A-Q08</td>
+<td>B.2、C-Q08</td>
+</tr>
+<tr>
+<td>Q09</td>
+<td>TLS 复用与 Pin 轮换</td>
+<td>A-Q09</td>
+<td>B.2、C-Q10~C-Q12、演练 4</td>
+</tr>
+<tr>
+<td>Q10</td>
+<td>HTTPDNS</td>
+<td>A-Q10</td>
+<td>B.1、D.2、演练 3</td>
+</tr>
+<tr>
+<td>Q11</td>
+<td>吊销校验</td>
+<td>A-Q11</td>
+<td>B.2、C-Q12</td>
+</tr>
+<tr>
+<td>Q12</td>
+<td>API 契约版本化</td>
+<td>A-Q12</td>
+<td>B.5、C-Q19</td>
+</tr>
+<tr>
+<td>Q13</td>
+<td>事件循环抽象</td>
+<td>A-Q13</td>
+<td>B.3、C-Q13、演练 9</td>
+</tr>
+<tr>
+<td>Q14</td>
+<td>零拷贝通道</td>
+<td>A-Q14</td>
+<td>B.3、C-Q15、演练 6</td>
+</tr>
+<tr>
+<td>Q15</td>
+<td>Reactor 线程模型</td>
+<td>A-Q15</td>
+<td>B.3、C-Q14</td>
+</tr>
+<tr>
+<td>Q16</td>
+<td>IO QoS</td>
+<td>A-Q16</td>
+<td>B.3、D.1</td>
+</tr>
+<tr>
+<td>Q17</td>
+<td>异步日志 mmap</td>
+<td>A-Q17</td>
+<td>B.3 B.4、C-Q13</td>
+</tr>
+<tr>
+<td>Q18</td>
+<td>多级缓存一致性</td>
+<td>A-Q18</td>
+<td>D.1 D.2、C-Q18</td>
+</tr>
+<tr>
+<td>Q19</td>
+<td>对象池</td>
+<td>A-Q19</td>
+<td>B.5、D.2</td>
+</tr>
+<tr>
+<td>Q20</td>
+<td>schema 迁移</td>
+<td>A-Q20</td>
+<td>B.4、C-Q16 C-Q17、演练 7</td>
+</tr>
+<tr>
+<td>Q21</td>
+<td>原子写 WAL</td>
+<td>A-Q21</td>
+<td>B.4、演练 8</td>
+</tr>
+<tr>
+<td>Q22</td>
+<td>文件空间治理</td>
+<td>A-Q22</td>
+<td>B.4、D.2</td>
+</tr>
+<tr>
+<td>Q23</td>
+<td>无锁计数器 CAS</td>
+<td>A-Q23</td>
+<td>B.5、C-Q18</td>
+</tr>
+<tr>
+<td>Q24</td>
+<td>可见性发布协议</td>
+<td>A-Q24</td>
+<td>B.5</td>
+</tr>
+<tr>
+<td>Q25</td>
+<td>协程调度封装</td>
+<td>A-Q25</td>
+<td>B.3、D.2、演练 9</td>
+</tr>
+<tr>
+<td>Q26</td>
+<td>线程池自适应</td>
+<td>A-Q26</td>
+<td>B.1 B.3、D.4</td>
+</tr>
+<tr>
+<td>Q27</td>
+<td>跨语言序列化</td>
+<td>A-Q27</td>
+<td>B.5、C-Q19</td>
+</tr>
+<tr>
+<td>Q28</td>
+<td>ABA / 乐观锁</td>
+<td>A-Q28</td>
+<td>B.5、C-Q18</td>
+</tr>
+<tr>
+<td>Q29</td>
+<td>多进程缓存一致性</td>
+<td>A-Q29</td>
+<td>B.5、C-Q20</td>
+</tr>
+<tr>
+<td>Q30</td>
+<td>死锁检测治理</td>
+<td>A-Q30</td>
+<td>B.5、C-Q14、演练 10</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e4-三刷自查"><summary><span class="qt">E.4 三刷自查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>轮次</th>
+<th>范围</th>
+<th>判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首刷</td>
+<td>正文 Q01~Q30</td>
+<td>20/30 达标，每题有分层/时序与"为什么不选另一个"</td>
+</tr>
+<tr>
+<td>二刷</td>
+<td>附录 A + B + C</td>
+<td>能推导 5 组参数、默写 3 个专题的关键表；C 20 题限时 35 分钟</td>
+</tr>
+<tr>
+<td>三刷</td>
+<td>附录 D + E</td>
+<td>取舍矩阵遮住能复述；10 个演练至少能口述 5 个的通过判据</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e5-与-l1--l3-的衔接"><summary><span class="qt">E.5 与 L1 / L3 的衔接</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li><strong>回到 L1</strong>：单个组件的实现细节（帧解码、LRU、原子写、字素截断）见 <a href="s6-d06-f01.html">初级册</a> 附录 A/B。</li>
+<li><strong>进入 L3</strong>：把子系统升级为体系——契约与准入卡口、SLO 与成本模型、灰度与回滚、三年演进与"停止做什么"，见 <a href="s6-d06-f03.html">高级册</a>。</li>
+<li><strong>横向对照</strong>：<a href="s1-d06-f02.html">基础题库计算机基础中级</a>（机制概念）、<a href="s5-d06-f02.html">跨端题库计算机基础中级</a>（多运行时差异）。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s12"><a class="anc" id="附录-f--参数速算术语索引与现场命令"></a>附录 F · 参数速算、术语索引与现场命令</h2>
+<details class="q" id="f1-中级参数速算要求能现场推导"><summary><span class="qt">F.1 中级参数速算（要求能现场推导）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>推导过程</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全新 HTTPS 首请求</td>
+<td>2~3 RTT</td>
+<td>DNS 命中时：TCP 1 + TLS1.3 1 + 请求 1（TLS1.2 再多 1）</td>
+</tr>
+<tr>
+<td>100ms RTT 链路握手</td>
+<td>200~300ms</td>
+<td>上条 × 100ms；故"省 RTT"比"优化 JSON"收益大</td>
+</tr>
+<tr>
+<td>权威 DNS QPS</td>
+<td><code>设备数 / TTL</code></td>
+<td>100 万台、TTL=300s ⇒ ≈3333 QPS；TTL=30s ⇒ 3.3 万</td>
+</tr>
+<tr>
+<td>临时端口耗尽</td>
+<td>≈470 连接/秒</td>
+<td>28232 个端口 / 60s TIME_WAIT</td>
+</tr>
+<tr>
+<td>IO 池线程数</td>
+<td><code>N_<wbr>cpu ×(1+等待/<wbr>计算)</code></td>
+<td>4 核、4:1 ⇒ 20；CPU 池 <code>N_<wbr>cpu+1 = 5</code></td>
+</tr>
+<tr>
+<td>10 万定时任务内存</td>
+<td>≈30MB</td>
+<td>每任务节点 + Map 项约 200~300B</td>
+</tr>
+<tr>
+<td>4K 位图</td>
+<td>48MB</td>
+<td><code>4000×3000×4<wbr>B</code>；目标 360×270 降采样后 ≈0.4MB</td>
+</tr>
+<tr>
+<td>日志逐行写成本</td>
+<td>0.1~1s/10 万条</td>
+<td>单次 syscall 1~10μs × 1e5</td>
+</tr>
+<tr>
+<td>家庭 emoji 四口径</td>
+<td>25B / 11 码元 / 7 码点 / 1 字素</td>
+<td>UTF-8 / UTF-16 / 码点 / 字素簇</td>
+</tr>
+<tr>
+<td>重试放大率上限</td>
+<td>≤ 1.2</td>
+<td><code>(首发 + 重试) / 首发</code>，由同层限流器统计</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="f2-术语索引l2-必须能口头解释机制"><summary><span class="qt">F.2 术语索引（L2 必须能口头解释机制）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>一句话</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>滑动窗口 / 拥塞窗口</td>
+<td>看接收方能力 / 看网络能力，发送窗口取 min</td>
+</tr>
+<tr>
+<td>CUBIC / BBR</td>
+<td>以丢包为信号 / 以带宽与 RTT 建模，弱网高丢包下 BBR 更稳</td>
+</tr>
+<tr>
+<td>SACK / RACK / TLP</td>
+<td>选择确认 / 按时间判丢 / RTO 前尾包探测</td>
+</tr>
+<tr>
+<td>PMTUD / MSS Clamping</td>
+<td>探路径 MTU / 中间设备改写握手 MSS</td>
+</tr>
+<tr>
+<td>HPACK / QPACK</td>
+<td>有序动态表 / 允许乱序的独立编码器流</td>
+</tr>
+<tr>
+<td><code>Alt-<wbr>Svc</code></td>
+<td>H3 发现与回退入口，带 <code>ma</code> 有效期</td>
+</tr>
+<tr>
+<td>0-RTT 重放</td>
+<td>早期数据可重放，只允许幂等 + 服务端窗口</td>
+</tr>
+<tr>
+<td>OCSP Stapling</td>
+<td>服务端随握手带签名吊销响应，端上零额外 RTT</td>
+</tr>
+<tr>
+<td>SPKI Pinning</td>
+<td>钉公钥指纹 + backup + 单调配置版本</td>
+</tr>
+<tr>
+<td>HTTPDNS</td>
+<td>HTTP 取 IP 绕开 LocalDNS，必须保留 SNI/Host</td>
+</tr>
+<tr>
+<td>Reactor / Proactor</td>
+<td>就绪后同步读写 / 内核完成后回调</td>
+</tr>
+<tr>
+<td>LT / ET</td>
+<td>只要可读就通知 / 仅状态变化时通知（必须读干净）</td>
+</tr>
+<tr>
+<td>零拷贝 / DMA</td>
+<td>减少内核↔用户态拷贝 / 外设直接搬内存</td>
+</tr>
+<tr>
+<td>时间轮</td>
+<td>分层槽位 + remainingRounds，插入取消 O(1)</td>
+</tr>
+<tr>
+<td>WAL / <code>fsync</code></td>
+<td>先写日志再改数据 / 强制落盘；两次 <code>fsync</code> 才完整</td>
+</tr>
+<tr>
+<td>journaling</td>
+<td>文件系统元数据一致性，断电靠日志重放</td>
+</tr>
+<tr>
+<td>CAS / ABA</td>
+<td>比较旧值再交换 / 值改走又改回的误判，需版本号</td>
+</tr>
+<tr>
+<td>内存屏障</td>
+<td>约束编译器与 CPU 重排，不解决复合操作原子性</td>
+</tr>
+<tr>
+<td>伪共享 / MESI</td>
+<td>无关变量同 cache line 互相失效 / 多核一致性协议</td>
+</tr>
+<tr>
+<td>futex</td>
+<td>无竞争走用户态原子，竞争才陷入内核挂起</td>
+</tr>
+<tr>
+<td>结构化并发</td>
+<td>父取消级联子任务、异常不静默丢失</td>
+</tr>
+<tr>
+<td>不可变快照</td>
+<td>整份替换 + 单调 version，读者不看到半更新</td>
+</tr>
+<tr>
+<td>契约测试向量</td>
+<td>同一输入六端对拍，进 CI 而非写进文档</td>
+</tr>
+<tr>
+<td>头部采样</td>
+<td>按 traceId 哈希保证同一链路要么全采要么全不采</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="f3-现场判读命令速查"><summary><span class="qt">F.3 现场判读命令速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>我想知道</th>
+<th>命令</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>连接状态分布 / CLOSE_WAIT</td>
+<td><code>ss -<wbr>ant \| awk '{print $1}' \| sort \| uniq -<wbr>c</code> / <code>ss -<wbr>antp state close-<wbr>wait</code></td>
+</tr>
+<tr>
+<td>分段耗时（DNS/TCP/TLS/TTFB）</td>
+<td><code>curl -<wbr>o /<wbr>dev/<wbr>null -<wbr>s -<wbr>w '%{time_<wbr>namelookup} %{time_<wbr>connect} %{time_<wbr>appconnect} %{time_<wbr>starttransfer} %{time_<wbr>total}\n' URL</code></td>
+</tr>
+<tr>
+<td>证书链与协商版本</td>
+<td><code>openssl s_<wbr>client -<wbr>connect host:<wbr>443 -<wbr>servername host -<wbr>showcerts</code></td>
+</tr>
+<tr>
+<td>逐级 DNS / 剩余 TTL</td>
+<td><code>dig +trace host A</code> / <code>dig host A +ttlunits</code></td>
+</tr>
+<tr>
+<td>拥塞与 RTT</td>
+<td><code>ss -<wbr>anti</code>（看 <code>cwnd/<wbr>rtt/<wbr>retrans</code>）</td>
+</tr>
+<tr>
+<td>抓重传 / 窗口</td>
+<td><code>tcpdump</code> + Wireshark <code>tcp.<wbr>analysis.<wbr>retransmission</code>、<code>tcp.<wbr>analysis.<wbr>zero_<wbr>window</code></td>
+</tr>
+<tr>
+<td>syscall 热点</td>
+<td><code>strace -<wbr>c -<wbr>p PID</code>（macOS 用 <code>dtruss</code>）</td>
+</tr>
+<tr>
+<td>fd 与已删未释放</td>
+<td><code>ls /<wbr>proc/<wbr>PID/<wbr>fd \| wc -<wbr>l</code> / <code>lsof +L1</code></td>
+</tr>
+<tr>
+<td>线程切换</td>
+<td><code>vmstat 1</code>（<code>cs</code>、<code>r</code>）/ <code>pidstat -<wbr>w</code></td>
+</tr>
+<tr>
+<td>Java 死锁链</td>
+<td><code>jstack PID \| grep -<wbr>A20 BLOCKED</code></td>
+</tr>
+<tr>
+<td>数据库完整性</td>
+<td><code>sqlite3 db "PRAGMA integrity_<wbr>check;"</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="f4-二刷路径"><summary><span class="qt">F.4 二刷路径</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>按 <code>A-Qxx</code> 逐题默写机制与参数推导，重点写 <code>A-Q01</code>（AIMD）、<code>A-Q04</code>（时间轮）、<code>A-Q10</code>（TTL 与 QPS）、<code>A-Q21</code>（两次 fsync）、<code>A-Q28</code>（版本号）。</li>
+<li>附录 B 五个专题各画一张图：拥塞窗口曲线、H2/H3 分层、事件循环对照、崩溃点矩阵、发布协议。</li>
+<li>附录 C 20 题限时 35 分钟；答不出的回正文与对应 <code>A-Qxx</code> 找答案。</li>
+<li>附录 D 取舍矩阵遮住右列复述；E 的 10 个演练至少能口述 5 个的通过判据。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s13"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q06</td>
+<td>传输层机制（自适应、状态机、限流）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q07~Q12</td>
+<td>HTTP 与现代协议（迁移、契约、证书）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q13~Q17</td>
+<td>IO 与内核（事件循环、零拷贝、日志）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q18~Q22</td>
+<td>内存与文件系统（一致性、迁移、原子写）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q23~Q30</td>
+<td>并发原语（无锁、发布协议、死锁治理）</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s6-d06-f01.html">L1 初级</a> ｜ <a href="s6-d06-f03.html">L3 高级</a> ｜ <a href="s1-d06-f02.html">基础题库 计算机基础</a> ｜ <a href="../s6/index.html">设计题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s6-d06-f01.html"><i>上一篇</i><b>计算机基础 初级</b></a><a class="home" href="../s6/index.html">目录</a><a href="s6-d06-f03.html" class="nx"><i>下一篇</i><b>计算机基础 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>
