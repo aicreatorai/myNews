@@ -1,0 +1,2104 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>机制题库 · 鸿蒙 · L2 中级（2 ~ 5 年） · 机制题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s2/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">鸿蒙 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s2-d03-f01.html">初级</a><a href="s2-d03-f03.html">高级</a></div>
+<h1 class="pt">机制题库 · 鸿蒙 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">机制题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong>（Q01~Q06 核心题 + Q07~Q30 扩展题） ｜ 目标岗位：鸿蒙中级<br>
+<strong>考察重点：</strong> V1/V2 观测机制差异、LazyForEach 复用、TaskPool/Worker 线程模型、Sendable、Navigation 栈<br>
+<strong>附录：</strong> 逐题框架内部链路（A-Q01~A-Q06）、框架内部专题 12 讲、补充机制题 20 道、实验与排障口径<br>
+<strong>配套：</strong> <a href="s2-d03-f01.html">L1 初级</a> ｜ <a href="s2-d03-f03.html">L3 高级</a> ｜ <a href="s1-d03-f02.html">基础题库 · 鸿蒙</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 7 节 / 69 题</summary><nav><a href="#s1"><span>使用说明</span><i>6</i></a><a href="#s2"><span>扩展机制题（Q07~Q30）</span><i>24</i></a><a href="#s3"><span>附录 A · 逐题机制深潜（对应 Q01~Q06）</span><i>2</i></a><a href="#s4"><span>附录 B · 框架内部专题 12 讲</span><i>12</i></a><a href="#s5"><span>附录 C · 补充机制题 20 道（L2 默认行为专项）</span><i>20</i></a><a href="#s6"><span>附录 D · 时序速查、实验清单与排障口径</span><i>5</i></a><a href="#s7"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档判据：讲得清框架内部的调度与通知链路</li>
+<li>通过线：30 题答对 21 题（70%）</li>
+</ul></div>
+<details class="q" id="v1-的-observedobjectlink-与-v2-的-observedv2trace-实现差异"><summary><span class="qn">Q01</span><span class="qt">V1 的 @Observed/@ObjectLink 与 V2 的 @ObservedV2/@Trace 实现差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>V1：@Observed 编译期为<strong>类生成子类代理</strong>（拦截属性 set）；子组件 @ObjectLink 持有实例；观察粒度 = 对象属性（一层实例），UI 更新单元 = <strong>组件</strong></li>
+<li>V2：@Trace 对<strong>被标注属性</strong>做依赖收集访问器；build 中读取时记录使用点，set 时只通知依赖的节点；更新单元 = <strong>属性使用点</strong>（更细）</li>
+<li>V1 嵌套需层层 @Observed + 子组件拆分；V2 深层属性直接可追踪</li>
+<li>V1 观察引用赋值（@State 第一层）；V2 显式 opt-in（不标 @Trace 不刷新）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 V2 不默认追踪所有属性？—— 依赖收集与通知有运行时成本，显式标注是性能与易用的折中。</p>
+</blockquote></div></details>
+<details class="q" id="lazyforeach-的按需创建与复用机制"><summary><span class="qn">Q02</span><span class="qt">LazyForEach 的按需创建与复用机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>数据源实现 IDataSource，通过 notifyDataAdd/Change/Reload 精细通知</li>
+<li>框架只创建<strong>可视区 + cachedCount 缓冲区</strong>的 item，离屏销毁（或进 @Reusable 复用池）</li>
+<li>复用流程：离屏组件回收入池 → 滚回时取出 → <code>aboutToReuse(params)</code> 重刷数据（不重建组件）</li>
+<li>key 稳定性：key 变化会被当作新 item 销毁重建，破坏复用</li>
+<li>前提陷阱：item 内 if/else 多布局分支让复用失效（复用仅同类）</li>
+</ol>
+<blockquote>
+<p>追问：cachedCount 调大调小怎么权衡？—— 调大减少快滑白屏但增加创建/内存；一般按屏幕高度倍数配置并用帧率验证。</p>
+</blockquote></div></details>
+<details class="q" id="taskpool-与-worker-的线程模型差异"><summary><span class="qn">Q03</span><span class="qt">TaskPool 与 Worker 的线程模型差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>TaskPool：系统管理的<strong>任务级线程池</strong>——任务（@Concurrent 函数）入队调度、线程复用、结果<strong>自动回宿主线程</strong>；免生命周期管理</li>
+<li>Worker：开发者<strong>手动创建长驻线程</strong>，postMessage/onmessage 双向通信，需自行管理创建销毁与消息时序</li>
+<li>传参：默认<strong>序列化拷贝</strong>；Sendable 对象共享内存零拷贝</li>
+<li>限制：@Concurrent 不能闭包捕获外部变量、不能碰 UI；Worker 有数量上限</li>
+<li>选型：一次性耗时任务 → TaskPool；长驻持续通信 → Worker</li>
+</ol>
+<blockquote>
+<p>追问：TaskPool 结果怎么回到 UI？—— 框架把结果投递回提交任务的宿主线程执行回调，可直接更新状态变量。</p>
+</blockquote></div></details>
+<details class="q" id="sendable-共享内存的约束机制"><summary><span class="qn">Q04</span><span class="qt">Sendable 共享内存的约束机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>默认跨线程传对象 = 序列化拷贝；Sendable 类/并发集合（collections.Array/Map）在<strong>共享内存中同一份</strong></li>
+<li>约束（编译期校验）：Sendable 类不能持有非 Sendable 对象、可变属性受标注限制、方法内不能访问非 Sendable 全局</li>
+<li>目的：共享可变性必须显式声明边界，否则数据竞争不可控</li>
+<li>典型用法：大 JSON 解析结果、图片 buffer、多任务共享配置</li>
+</ol>
+<blockquote>
+<p>追问：两个 TaskPool 同时写一个 Sendable 对象安全吗？—— 同一份内存，无框架锁；需单写者或业务层同步设计。</p>
+</blockquote></div></details>
+<details class="q" id="navigation-的路由栈管理机制"><summary><span class="qn">Q05</span><span class="qt">Navigation 的路由栈管理机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>NavPathStack 是<strong>显式栈对象</strong>：pushPath/pop/replace/remove/clear 任意操作，可序列化恢复</li>
+<li>页面 = NavDestination 组件，按 name 注册到路由表（静态模块内 or 动态注册跨模块）</li>
+<li>生命周期：onShown/onHidden（显隐）、aboutToAppear/Disappear（创建销毁）、onBackPressed（拦截）</li>
+<li>单双栏：Stack/Split 模式由窗口宽度驱动，一套栈两栏布局（大屏适配基础）</li>
+<li>与 router 区别：router 是页面级黑盒栈，Navigation 是组件级可编排栈</li>
+</ol>
+<blockquote>
+<p>追问：跨模块跳转怎么解耦？—— 目标模块注册 NavDestination 到全局路由表，调用方只依赖 name 与参数模型。</p>
+</blockquote></div></details>
+<details class="q" id="uiability-singletonmultitonspecified-的匹配机制"><summary><span class="qn">Q06</span><span class="qt">UIAbility singleton/multiton/specified 的匹配机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>singleton：栈内单实例，重复 startAbility 回调 onNewWant（不新建）</li>
+<li>multiton：每次 startAbility 新实例</li>
+<li>specified：AbilityStage.onAcceptWant 中根据 Want 参数返回 key，系统找 key 匹配的既有实例，无则新建</li>
+<li>配置：module.json5 abilities.launchType</li>
+<li>典型场景：specified 做"同一文档单实例"</li>
+</ol>
+<blockquote>
+<p>追问：singleton 实例在后台被系统回收后再拉起会怎样？—— 重建实例走 onCreate（冷），业务需区分冷热启动做状态恢复。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="扩展机制题q07q30"></a>扩展机制题（Q07~Q30）</h2>
+<div class="md"><blockquote>
+<p>沿用 Q01~Q06 的判据：讲得清框架内部的调度与通知链路，并能说出代价与失效条件。</p>
+</blockquote></div>
+<details class="q" id="v2-的-trace-是怎么收集依赖并通知的"><summary><span class="qn">Q07</span><span class="qt">V2 的 @Trace 是怎么收集依赖并通知的？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>@Trace 标记的属性在编译期被改写成读写访问器</li>
+<li>组件 build 执行时读取属性，会把"当前消费者"登记进依赖表</li>
+<li>属性写入时查依赖表，把相关消费者标脏，下一帧统一刷新</li>
+<li>V2 是<strong>属性级</strong>细粒度；V1 的 @Observed 是对象级代理，粒度更粗</li>
+<li>依赖是动态收集的：本次分支没读到的属性不会建立订阅</li>
+</ol>
+<blockquote>
+<p>追问：为什么这次没 build 到的属性，之后改了不刷新？—— 动态依赖，未读即未订阅；要显式读取或调整设计。</p>
+</blockquote></div></details>
+<details class="q" id="computed-与-monitor-各自解决什么问题"><summary><span class="qn">Q08</span><span class="qt">@Computed 与 @Monitor 各自解决什么问题？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>@Computed 是带缓存的派生值，依赖的 @Trace 变化时置脏，下次读取才重算</li>
+<li>相比"在 build 里算"避免重复计算，且可被多个组件共享</li>
+<li>@Monitor 是变更监听回调，可拿到变更前后的值</li>
+<li>同一帧多次变更可能被合并，回调不保证覆盖每个中间值</li>
+<li>Computed 用于算值（纯计算），Monitor 用于副作用（日志/联动/上报）</li>
+</ol>
+<blockquote>
+<p>追问：在 Computed 里发请求为什么是反模式？—— 计算应纯且可能延迟/多次触发，副作用放 Monitor 或业务层。</p>
+</blockquote></div></details>
+<details class="q" id="local--param--once-的编译产物与同步语义"><summary><span class="qn">Q09</span><span class="qt">@Local / @Param / @Once 的编译产物与同步语义？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>@Local 是组件内部可观测状态，外部不可传入</li>
+<li>@Param 由父传入并单向同步，父侧数据源变化会推给子</li>
+<li>@Once 只在初始化时取一次，之后不随父更新</li>
+<li>V2 不再区分 V1 的 @Link（引用）/@Prop（拷贝），统一按"源 + 同步规则"表达</li>
+<li>深层对象仍需 @ObservedV2 + @Trace 才能观测到属性级变化</li>
+</ol>
+<blockquote>
+<p>追问：V1 的 @Link 双向同步在 V2 怎么表达？—— @Param 传入可观测对象，或子通过回调让父改源，避免隐式双向。</p>
+</blockquote></div></details>
+<details class="q" id="appstoragev2--persistencev2-的存储路径与序列化"><summary><span class="qn">Q10</span><span class="qt">AppStorageV2 / PersistenceV2 的存储路径与序列化？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>AppStorageV2 按 key + 类型连接应用级可观测对象，进程内共享</li>
+<li>PersistenceV2 在此基础上把对象序列化落盘，启动时反序列化恢复</li>
+<li>只有被 @Trace 标记的属性参与持久化，方法与临时字段不落盘</li>
+<li>变更按异步批量写回，高频写入会产生写放大</li>
+<li>类结构变更（字段改名/类型变化）必须有版本号与迁移，否则反序列化回退</li>
+</ol>
+<blockquote>
+<p>追问：升级后用户设置全回默认？—— 类型/字段签名变化导致反序列化失败，缺迁移逻辑。</p>
+</blockquote></div></details>
+<details class="q" id="navpathstack-的栈操作与页面恢复机制"><summary><span class="qn">Q11</span><span class="qt">NavPathStack 的栈操作与页面恢复机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Navigation 用 NavPathStack 管理命名路由：pushPath / pop / replacePath / clear</li>
+<li>每个 navDestination 按 name 注册，参数随路径项一并保存</li>
+<li>出栈时对应组件销毁；栈内页面保留实例（视模式而定）</li>
+<li>Ability 重建时框架可基于保存的栈信息恢复路由</li>
+<li>相比 router，Navigation 支持细粒度栈控制、自定义转场与分栏</li>
+</ol>
+<blockquote>
+<p>追问：pop 回上一页为什么带不回参数？—— 未走返回参数通道或共享状态，出栈即丢。</p>
+</blockquote></div></details>
+<details class="q" id="router-与-navigation-混用会怎样"><summary><span class="qn">Q12</span><span class="qt">router 与 Navigation 混用会怎样？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>两套栈相互独立，返回键默认作用于各自栈顶</li>
+<li>混排常见现象："按两次返回才回上一页"、白屏、转场错乱</li>
+<li>迁移期应设统一路由门面，把 router 页面包装成 navDestination</li>
+<li>生命周期回调不同：onPageShow / onPageHide 对应 onShown / onHidden</li>
+<li>新代码统一 Navigation，存量逐步替换，不要长期双栈并存</li>
+</ol>
+<blockquote>
+<p>追问：为什么返回后出现空白页？—— 两套栈层级错乱，某次 pop 清掉了对方容器里的页面。</p>
+</blockquote></div></details>
+<details class="q" id="taskpool-的调度与负载均衡是怎么做的"><summary><span class="qn">Q13</span><span class="qt">TaskPool 的调度与负载均衡是怎么做的？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>系统维护共享线程池，按优先级、CPU 核数与当前负载分配执行线程</li>
+<li>提交的函数与参数需可序列化（或 Sendable），不能捕获外部闭包变量</li>
+<li>结果经事件循环回主线程；TaskGroup / SeqRunner 提供聚合与顺序约束</li>
+<li>支持 @Concurrent 标记、cancel 取消、超时与任务依赖</li>
+<li>池化复用避免频繁建线程，适合短耗时、无状态、CPU 型任务</li>
+</ol>
+<blockquote>
+<p>追问：耗时 10ms 的任务放 TaskPool 反而更慢？—— 序列化与调度开销大于计算本身，应批量或留主线程。</p>
+</blockquote></div></details>
+<details class="q" id="worker-的消息为什么要序列化"><summary><span class="qn">Q14</span><span class="qt">Worker 的消息为什么要序列化？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Worker 是独立线程 + 独立运行时实例，各有自己的堆</li>
+<li>postMessage / onmessage 走结构化克隆（或转移），对象图被拷贝</li>
+<li>传大对象有明显拷贝成本与内存峰值</li>
+<li>Sendable / SharedArrayBuffer 走共享内存分支，但受类型与写约束</li>
+<li>Worker 常驻、消息驱动，适合长生命周期、有状态的后台任务</li>
+</ol>
+<blockquote>
+<p>追问：Worker 里改了对象主线程没变？—— 那是克隆副本；需 Sendable 共享或显式回传消息。</p>
+</blockquote></div></details>
+<details class="q" id="sendable-的冻结与共享堆约束从哪来"><summary><span class="qn">Q15</span><span class="qt">Sendable 的&quot;冻结&quot;与共享堆约束从哪来？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>普通 ArkTS 对象在线程本地堆，跨线程直接访问会破坏 GC 与并发假设</li>
+<li>@Sendable 对象分配在共享堆，字段与方法受类型和写约束</li>
+<li>共享对象布局发布后不允许随意增删属性（避免并发结构变更）</li>
+<li>集合/数组要用对应 Sendable 容器，普通容器传入会被拒绝或拷贝</li>
+<li>代价是失去动态性，并发写仍需原子操作/锁保护业务一致性</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Sendable 对象不能随便加字段？—— 布局固定是共享与并发安全的前提，动态改结构需同步所有线程视图。</p>
+</blockquote></div></details>
+<details class="q" id="组件复用池-detachattach-时哪些状态被保留"><summary><span class="qn">Q16</span><span class="qt">组件复用池 detach/attach 时哪些状态被保留？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>复用时节点 detach 进缓存池，不执行销毁流程</li>
+<li>组件实例上的 @State / @Local 随实例保留，不会自动重置</li>
+<li>复用时由 aboutToReuse / 参数更新写入新数据</li>
+<li>与节点绑定的动画、焦点、事件订阅要在回收回调里显式清理</li>
+<li>key 或数据类型变化时不能复用，必须销毁重建</li>
+</ol>
+<blockquote>
+<p>追问：复用后偶闪旧图？—— 异步加载回调跨复用周期写回旧项，需在回调校验当前 id 或取消旧任务。</p>
+</blockquote></div></details>
+<details class="q" id="布局的二次测量是怎么产生的"><summary><span class="qn">Q17</span><span class="qt">布局的&quot;二次测量&quot;是怎么产生的？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>父先给子约束（min/max 尺寸），子返回自身测量尺寸</li>
+<li>百分比、权重、matchParent 依赖父尺寸，首轮拿不到确定值需复核</li>
+<li>测量结果有缓存，只有约束或内容变化才重新测</li>
+<li>多层嵌套 wrap_content / 百分比会放大测量次数</li>
+<li>布局阶段再按测量结果摆放子节点位置</li>
+</ol>
+<blockquote>
+<p>追问：为什么少一层嵌套能明显提速？—— 减少约束传递与二次测量，列表项这类高频结构收益最明显。</p>
+</blockquote></div></details>
+<details class="q" id="属性动画的插值结果写到哪一层"><summary><span class="qn">Q18</span><span class="qt">属性动画的插值结果写到哪一层？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>每帧按曲线算出中间值，写入 RenderNode 的属性（transform / opacity 等）</li>
+<li>只改绘制属性时通常跳过测量与布局，直接触发绘制与合成</li>
+<li>改宽高/内容会触发测量布局，代价高、易掉帧</li>
+<li>动画由 VSync 驱动，掉帧时曲线按实际时间推进（可能跳值）</li>
+<li>结束回调在最后一帧之后触发</li>
+</ol>
+<blockquote>
+<p>追问：动画期间列表滑动卡顿？—— 动画改了触发布局的属性，与列表测量叠加超预算；改用 transform 类。</p>
+</blockquote></div></details>
+<details class="q" id="pixelmap-的内存模型与解码缓存"><summary><span class="qn">Q19</span><span class="qt">PixelMap 的内存模型与解码缓存？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>解码后像素缓冲在 native 侧分配，JS 侧持有句柄/引用</li>
+<li>内存 ≈ 宽 × 高 × 每像素字节数，与压缩文件大小不成正比</li>
+<li>图片缓存若存多份解码位图，容易瞬间撑高内存</li>
+<li>按显示尺寸采样（decodingOptions）可显著降低峰值</li>
+<li>及时 release / 解除引用；仅把 JS 变量置 null 不够可靠</li>
+</ol>
+<blockquote>
+<p>追问：500KB 的图为什么占几十 MB？—— 4000×3000×4B 的解码位图，需按显示尺寸采样解码。</p>
+</blockquote></div></details>
+<details class="q" id="hsp-动态加载与-har-静态打包的运行时差别"><summary><span class="qn">Q20</span><span class="qt">HSP 动态加载与 HAR 静态打包的运行时差别？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>HAR 在编译期并入依赖方 HAP，多模块引用会重复打包</li>
+<li>HSP 是独立共享包，运行时按需加载，多 HAP 共享一份代码与资源</li>
+<li>HSP 有独立加载/卸载生命周期，需处理版本与依赖顺序</li>
+<li>HSP 资源引用要带包名，并处理"包未加载"的失败分支</li>
+<li>动态加载减小首包，代价是首次进入该功能的延迟</li>
+</ol>
+<blockquote>
+<p>追问：同一个工具类在多个 HAP 里各有一份？—— HAR 静态打包导致重复，抽成 HSP 共享。</p>
+</blockquote></div></details>
+<details class="q" id="hitrace-怎么把一次跨进程调用串起来"><summary><span class="qn">Q21</span><span class="qt">HiTrace 怎么把一次跨进程调用串起来？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>调用发起时生成 traceId / spanId，随 IPC 或请求上下文透传</li>
+<li>各阶段打点记录时间戳与层级，形成调用链</li>
+<li>跨线程/跨进程需显式透传上下文，断链会产生链路碎片</li>
+<li>与 hilog 结合可按 traceId 聚合日志</li>
+<li>打点本身有开销，全量采样需评估</li>
+</ol>
+<blockquote>
+<p>追问：为什么只看到 App 内一段，系统服务那段没有？—— 上下文未透传或服务端未打点，链路在边界断开。</p>
+</blockquote></div></details>
+<details class="q" id="hiappevent-的事件从采集到落盘经过哪些环节"><summary><span class="qn">Q22</span><span class="qt">HiAppEvent 的事件从采集到落盘经过哪些环节？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>应用 write 写入事件（崩溃/卡死/性能/自定义），系统按类型订阅</li>
+<li>事件写入应用沙箱内事件文件，受配额与大小限制</li>
+<li>观察者按条件触发回调，应用可在回调里读取并上报</li>
+<li>崩溃/卡死类事件由 DFX 在<strong>下次启动</strong>时补齐交付</li>
+<li>高频自定义事件要控制体积与频率，避免写放大</li>
+</ol>
+<blockquote>
+<p>追问：崩溃日志为什么下次启动才拿到？—— 崩溃时进程不可信，系统先落事件，下次启动再交给观察者。</p>
+</blockquote></div></details>
+<details class="q" id="hap-安装时的签名与完整性校验做了什么"><summary><span class="qn">Q23</span><span class="qt">HAP 安装时的签名与完整性校验做了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>BMS 解析签名块与证书链，验签确认来源与完整性</li>
+<li>校验 profile 中 bundleName、证书、允许能力与调试设备范围</li>
+<li>逐文件哈希校验防篡改；调试 profile 限制设备与有效期</li>
+<li>通过后把 abilities / 权限 / 组件信息注册进包管理数据库</li>
+<li>升级时校验签名一致、版本号与兼容关系</li>
+</ol>
+<blockquote>
+<p>追问：换证书后为什么装不上？—— 签名不一致被视为不同来源，升级路径被拒，只能卸载重装或沿用原证书。</p>
+</blockquote></div></details>
+<details class="q" id="应用进程与沙箱隔离在系统侧怎么建立"><summary><span class="qn">Q24</span><span class="qt">应用进程与沙箱隔离在系统侧怎么建立？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>AMS 按进程名/配置创建进程，同 bundle 组件默认共用主进程</li>
+<li>进程以独立 uid 运行，挂载应用沙箱目录（el1/el2 等加密级别）</li>
+<li>能力调用经系统服务按 token / 权限校验，不能直连其他应用数据</li>
+<li>跨进程数据只能经 IPC、URI 授权或公共目录</li>
+<li>加密级别决定锁屏期与解锁后的数据可访问性</li>
+</ol>
+<blockquote>
+<p>追问：后台服务为什么读不到用户数据？—— 用了 el2（需解锁）而进程在锁屏期运行，或 Context 属于不同模块/uid。</p>
+</blockquote></div></details>
+<details class="q" id="aot-与解释执行在同一应用里怎么切换"><summary><span class="qn">Q25</span><span class="qt">AOT 与解释执行在同一应用里怎么切换？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>首次安装通常解释执行 abc 字节码，运行期采集热点 profile</li>
+<li>系统空闲/充电时按 profile 做 AOT 编译生成机器码</li>
+<li>热点方法走机器码，冷方法或需去优化的场景回退解释器</li>
+<li>类型假设失效（内联缓存失配）触发去优化回字节码</li>
+<li>PGO 用 profile 优化内联与布局，重点缩短冷启动</li>
+</ol>
+<blockquote>
+<p>追问：刚装完启动慢、过两天变快？—— 后台 AOT 按热点 profile 完成编译，启动热点路径改走机器码。</p>
+</blockquote></div></details>
+<details class="q" id="arkruntime-的事件循环与微任务顺序"><summary><span class="qn">Q26</span><span class="qt">ArkRuntime 的事件循环与微任务顺序？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>主线程由事件循环驱动，处理 I/O、定时器、UI 回调</li>
+<li>Promise / await 续体进入微任务队列，在当前任务末尾清空</li>
+<li>UI 帧回调由框架注册到 VSync，状态合批后统一刷新</li>
+<li>微任务里塞长循环会推迟渲染，表现为掉帧</li>
+<li>TaskPool / Worker 结果经消息回事件循环，不等于同步返回</li>
+</ol>
+<blockquote>
+<p>追问：await 之后界面为什么还没更新？—— await 只排微任务，UI 刷新要等下一次 VSync。</p>
+</blockquote></div></details>
+<details class="q" id="分布式软总线的建链过程分哪几步"><summary><span class="qn">Q27</span><span class="qt">分布式软总线的建链过程分哪几步？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>发现：按 Wi-Fi/蓝牙/BLE 等介质广播与发现设备能力</li>
+<li>认证：基于账号/凭据/信任关系建立安全上下文</li>
+<li>组网与会话协商：选链路、创建 session</li>
+<li>传输：按 session 提供消息/字节/文件通道，含分片、重传、QoS 与加密</li>
+<li>断链后需重发现或复用会话，上层要有重连与幂等</li>
+</ol>
+<blockquote>
+<p>追问：设备互相看得见却传不过数据？—— 多半卡在认证或会话协商，先看 sessionId 与认证错误码。</p>
+</blockquote></div></details>
+<details class="q" id="分布式-kv-store-的同步与冲突解决"><summary><span class="qn">Q28</span><span class="qt">分布式 KV Store 的同步与冲突解决？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>每设备持有本地库，变更写入带版本/时间戳的同步日志</li>
+<li>组网后按设备/会话交换增量日志，按 key 合并</li>
+<li>同 key 并发写按版本向量或时间戳裁决，默认常见"最后写入胜"</li>
+<li>删除需墓碑记录，否则会被旧设备的离线日志"复活"</li>
+<li>业务可订阅变更通知；需要自定义冲突策略时要上推到应用层</li>
+</ol>
+<blockquote>
+<p>追问：删掉的数据又被同步回来？—— 缺墓碑或旧设备离线日志后到，需版本机制 + 重连全量对齐。</p>
+</blockquote></div></details>
+<details class="q" id="dfx-是怎么判定-app_freeze卡死的"><summary><span class="qn">Q29</span><span class="qt">DFX 是怎么判定 APP_FREEZE（卡死）的？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>系统看门狗监控主线程消息/关键任务响应，超阈值上报</li>
+<li>采集线程栈、Binder 调用、锁等待与最近事件，生成 freeze 报告</li>
+<li>归因区分为死锁、长同步调用、大量 UI 工作、系统服务阻塞</li>
+<li>应用可经 HiAppEvent 订阅该事件并取现场日志</li>
+<li>有阈值与采样，短时卡顿不会都算 freeze</li>
+</ol>
+<blockquote>
+<p>追问：报告里主线程停在 Binder 上？—— 同步 IPC 等系统服务超时，改异步 + 超时 + 降级路径。</p>
+</blockquote></div></details>
+<details class="q" id="内存快照与泄漏检测基于什么"><summary><span class="qn">Q30</span><span class="qt">内存快照与泄漏检测基于什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>堆快照记录对象图与引用链，用"谁还持有它"定位泄漏根</li>
+<li>对比进出页面两次快照，找残留数量持续增长的对象类型</li>
+<li>ArkTS 堆与 native 分配要分开看（PixelMap / so 不在 JS 堆）</li>
+<li>常见根：全局单例、未取消的订阅/定时器、长生命周期回调闭包</li>
+<li>抓快照有开销，适合复现路径下定向使用，不宜线上全量</li>
+</ol>
+<blockquote>
+<p>追问：JS 堆没涨但内存一直涨？—— 增长在 native 侧（图片/纹理/so 缓冲），要看 native 分配与句柄。</p>
+</blockquote>
+<h1 id="附录--框架内部链路调度边界与验证实验">附录 · 框架内部链路、调度边界与验证实验</h1>
+<blockquote>
+<p><strong>本附录的定位</strong>：正文 6 题给的是"机制结论"，附录给出"编译期生成物、运行时数据结构、调度时序与可复现实验"。<br>
+中级机制题的分水岭：能不能说清<strong>观测是怎么建立的、离屏组件去哪了、任务结果怎么回到 UI 线程</strong>。<br>
+建议用法：<code>A-Qxx</code> 按时序图复述链路；附录 B 是 12 个框架内部专题；附录 C 是二刷新题；附录 D 汇总可直接报出的实验与排障口径。<br>
+标"示意"的代码是等价表达，用于理解结构；V2、TaskPool 等能力以当前 SDK 声明文件与 API 版本为准。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="附录-a--逐题机制深潜对应-q01q06"></a>附录 A · 逐题机制深潜（对应 Q01~Q06）</h2>
+<details class="q" id="a1-观测复用与并发q01q03"><summary><span class="qt">A.1 观测、复用与并发（Q01~Q03）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--v1-代理子类-vs-v2-依赖图深层属性是怎么被看见的">A-Q01 · V1 代理子类 vs V2 依赖图：深层属性是怎么被"看见"的</h4>
+<p><strong>场景</strong>：购物车 item 的 <code>count</code> 在子组件里自增要刷新；V1 要写 @Observed + @ObjectLink 一大套，V2 只要标 @Trace。</p>
+<p><strong>时序链路（V1）</strong></p>
+<pre><code class="language-text">编译期：@Observed class CartItem → 生成派生代理类，逐属性 setter 插入通知
+运行期：
+  t0 父 new CartItem(...) → 得到&quot;被包装的实例&quot;（对象字面量 as CartItem 不生效）
+  t1 父 @State 数组持有这些实例（数组只管增删与引用替换）
+  t2 子组件 @ObjectLink item 订阅该实例的属性通知通道
+  t3 item.count = 3 → 代理 setter 发通知 → 只刷新订阅该实例的子组件
+  t4 子组件销毁 → 解除订阅
+  更新单元：组件（订阅它的那个 @ObjectLink 组件）
+</code></pre>
+<p><strong>时序链路（V2）</strong></p>
+<pre><code class="language-text">编译期：@ObservedV2 类 + @Trace 属性 → 访问器改写为&quot;读时收集、写时通知&quot;
+运行期：
+  t0 进入渲染观察窗口（框架设置&quot;当前正在收集依赖&quot;的上下文）
+  t1 build 执行到 Text(user.name) → 读取 @Trace 访问器
+      → 把 (name 属性 → 当前使用点/节点) 登记进依赖图
+  t2 退出观察窗口
+  t3 user.name = 'x' → 沿依赖图精确通知&quot;读过 name 的使用点&quot;
+  t4 依赖图按渲染窗口动态重建（本次没读到的不再依赖）
+  更新单元：属性的使用点（比组件更细）
+</code></pre>
+<p><strong>编译期展开（示意）</strong></p>
+<pre><code class="language-ts">// V1：类级代理（一层实例）
+@Observed
+class ItemV1 { count: number = 0; }
+// 等价：class __ItemV1Proxy extends ItemV1 {
+//   set count(v) { super.count = v; notifySubscribers(this); }
+// }
+
+// V2：属性级访问器 + 依赖图
+@ObservedV2
+class ItemV2 {
+  @Trace count: number = 0;
+  price: number = 0;                 // 未标注：写入不驱动 UI
+  @Monitor('count') onCount(m: IMonitor): void { /* before / after 快照 */ }
+}
+// 等价：get count() { dependencyGraph.record(this, 'count'); return this.__count; }
+//       set count(v) { const before = this.__count; this.__count = v;
+//                      emitMonitor(before, v); dependencyGraph.notify(this, 'count'); }
+</code></pre>
+<p><strong>关键结构对比</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>V1</th>
+<th>V2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>编译期产物</td>
+<td>派生代理类（属性 setter 通知）</td>
+<td>@Trace 访问器（依赖收集）</td>
+</tr>
+<tr>
+<td>依赖建立时机</td>
+<td>组件创建/订阅时（静态）</td>
+<td>每次渲染窗口内（动态）</td>
+</tr>
+<tr>
+<td>依赖存储</td>
+<td>实例 → 订阅组件</td>
+<td>属性 → 使用点集合（依赖图）</td>
+</tr>
+<tr>
+<td>深层观测</td>
+<td>每层都要 @Observed + 组件拆分</td>
+<td>标注即生效（任意层）</td>
+</tr>
+<tr>
+<td>更新单元</td>
+<td>组件</td>
+<td>属性使用点</td>
+</tr>
+<tr>
+<td>变化回调</td>
+<td>@Watch（属性名）</td>
+<td>@Monitor（before/after）</td>
+</tr>
+<tr>
+<td>派生值</td>
+<td>无内建</td>
+<td>@Computed（缓存）</td>
+</tr>
+<tr>
+<td>opt-in</td>
+<td>引用赋值即观察</td>
+<td>不标 @Trace 不观察</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为与边界</strong></p>
+<ol>
+<li>V1 的 @Observed 只对<strong>以该类 new 出来的实例</strong>生效；JSON 解析出的对象字面量必须经 <code>from()</code> 构造。</li>
+<li>V1 多层嵌套要"每层 @Observed + 每层拆子组件用 @ObjectLink"，样板码随深度线性增长。</li>
+<li>V2 是显式 opt-in：不标 @Trace 的属性写入完全不驱动 UI（这是性能取舍，不是 bug）。</li>
+<li>V2 的依赖在<strong>渲染观察窗口内</strong>收集；非渲染期（定时器/回调里）读取不建立依赖。</li>
+<li>条件分支会改变依赖集合：本次没读到的属性，写入时不会通知那个节点。</li>
+<li>同一组件内不能混用 V1/V2 装饰器；跨组件分区共存时状态传递要显式转换。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-ts">@ObservedV2
+class Probe {
+  @Trace a: number = 0;
+  @Trace b: number = 0;
+  c: number = 0;
+}
+
+@Component
+struct ViewA { @Param p: Probe = new Probe();
+  build() { Text(`a=${this.p.a}`) } /* 只依赖 a */ }
+@Component
+struct ViewB { @Param p: Probe = new Probe();
+  build() { Text(`b=${this.p.b}`) } /* 只依赖 b */ }
+
+// 按钮改 p.a → 只有 ViewA 的 build 日志出现
+// 按钮改 p.c → 两个 build 日志都不出现
+</code></pre>
+<ul>
+<li>实验 1：V1 用对象字面量 <code>as ItemV1</code> 塞进列表，点 + 观察不刷新 → 证明"创建时必须被包装"。</li>
+<li>实验 2：V2 改 <code>a</code> 时只打印 ViewA 的 build 日志 → 证明属性级通知。</li>
+<li>实验 3：给 <code>c</code> 加 <code>@Trace</code> 前后对比 → 理解 opt-in。</li>
+<li>实验 4：在 <code>@Monitor</code> 回调里打印 <code>before/after</code>，验证快照在通知前捕获。</li>
+<li>实验 5：在 ArkUI Inspector 看刷新高亮，对比 V1 组件级与 V2 局部节点的差异。</li>
+</ul>
+<p><strong>易错</strong></p>
+<ul>
+<li>以为 <code>@ObservedV2</code> 装饰了类就自动观测所有属性。</li>
+<li>V1 里从网络 JSON 直接断言成 @Observed 类，代理失效。</li>
+<li>在 @Monitor 回调里改被监听属性且无收敛条件 → 循环通知。</li>
+<li>迁移时只改装饰器不改数据流（@Param 组件内赋值、@Event 上报父没回写）。</li>
+</ul>
+<blockquote>
+<p>追问：为什么 V2 不默认追踪所有属性？—— 依赖收集、依赖图维护与精确通知都有运行时成本；显式标注把成本控制在真正需要驱动 UI 的属性上。</p>
+</blockquote>
+<h4 id="a-q02--lazyforeach可视区计算监听器通知与复用池">A-Q02 · <code>LazyForEach</code>：可视区计算、监听器通知与复用池</h4>
+<p><strong>场景</strong>：1 万条数据只创建了十几个组件；快速滑动不卡，但"数据变了 UI 不动"和"复用后显示旧图"轮番出现。</p>
+<p><strong>时序链路</strong></p>
+<pre><code class="language-text">t0 LazyForEach(dataSource, itemGen, keyGen)
+     → 向 dataSource 注册 DataChangeListener（框架作为订阅者）
+     → 调 totalCount() 知道总量，用于滚动条/布局估算
+  ▼
+t1 容器（List/Grid/Swiper/WaterFlow）计算可视区范围 + cachedCount 缓冲
+  ▼
+t2 对范围内的 index 调 getData(index) → keyGen(item) 得 key
+     → 创建 item 组件（aboutToAppear → build）
+  ▼
+t3 滑动：新 index 进入范围 → 创建/复用；旧 index 离开范围
+     → 无 @Reusable：销毁（aboutToDisappear）
+     → 有 @Reusable：回收入复用池（保留实例）
+  ▼
+t4 复用命中：从池中取同类型组件 → aboutToReuse(params) 刷新数据（不重建）
+  ▼
+t5 数据变化：数据源必须调用 notify* → 监听器回调框架
+     → 框架按&quot;哪个 index 变了&quot;做局部 diff / 重建
+</code></pre>
+<p><strong><code>IDataSource</code> 四件套与通知语义</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方法 / 通知</th>
+<th>谁调用</th>
+<th>框架收到后做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>total<wbr>Count()</code></td>
+<td>框架</td>
+<td>计算总量与滚动范围</td>
+</tr>
+<tr>
+<td><code>get<wbr>Data(index)</code></td>
+<td>框架</td>
+<td>取可视区数据、生成 key</td>
+</tr>
+<tr>
+<td><code>register<wbr>Data<wbr>Change<wbr>Listener</code></td>
+<td>框架</td>
+<td>建立订阅通道</td>
+</tr>
+<tr>
+<td><code>unregister<wbr>Data<wbr>Change<wbr>Listener</code></td>
+<td>框架（销毁时）</td>
+<td>解除订阅，防泄漏</td>
+</tr>
+<tr>
+<td><code>on<wbr>Data<wbr>Reloaded</code></td>
+<td>数据源</td>
+<td>全量重建可视区（代价最高）</td>
+</tr>
+<tr>
+<td><code>on<wbr>Data<wbr>Added(i)</code></td>
+<td>数据源</td>
+<td>局部插入</td>
+</tr>
+<tr>
+<td><code>on<wbr>Data<wbr>Changed(i)</code></td>
+<td>数据源</td>
+<td>局部更新该 index</td>
+</tr>
+<tr>
+<td><code>on<wbr>Data<wbr>Deleted(i)</code></td>
+<td>数据源</td>
+<td>局部删除</td>
+</tr>
+<tr>
+<td><code>on<wbr>Data<wbr>Moved(from,to)</code></td>
+<td>数据源</td>
+<td>局部位移</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="language-ts">// 数据源骨架（示意）：变更必须通知，否则框架不知道
+class DS&lt;T&gt; implements IDataSource {
+  private items: Array&lt;T&gt; = [];
+  private listeners: Array&lt;DataChangeListener&gt; = [];
+  totalCount(): number { return this.items.length; }
+  getData(i: number): T { return this.items[i]; }
+  registerDataChangeListener(l: DataChangeListener): void { this.listeners.push(l); }
+  unregisterDataChangeListener(l: DataChangeListener): void {
+    const i = this.listeners.indexOf(l);
+    if (i &gt;= 0) { this.listeners.splice(i, 1); }
+  }
+  append(v: T): void {
+    this.items.push(v);
+    this.listeners.forEach((l) =&gt; l.onDataAdded(this.items.length - 1));
+  }
+}
+</code></pre>
+<p><strong>复用池机制</strong></p>
+<pre><code class="language-text">离屏组件 → 入池（按组件类型分组，带上次参数）
+  → 新 item 需要同类型组件 → 出池
+  → aboutToReuse(params) 覆盖数据
+  ❗ 组件内 if/else 多套布局 → 池中类型相同但结构不同 → 复用失效/错乱
+  ❗ aboutToReuse 漏重置字段 → 显示上一条的图片、选中态、展开态
+</code></pre>
+<p><strong>默认行为与边界</strong></p>
+<ol>
+<li><code>LazyForEach</code> 只能用在支持懒加载的容器里（容器才知道可视区），<code>Column</code> 里无效。</li>
+<li>直接改内部数组不调 notify，UI 永远不更新 —— 框架只认监听器通知。</li>
+<li>key 变化被当作"新 item"：销毁旧 + 创建新，复用失效、局部状态丢失。</li>
+<li><code>cachedCount</code> 增大减少快滑白块但增加创建数量与内存；没有全局最优值。</li>
+<li><code>getData</code> 在删除通知时序不对时可能越界，实现要保护。</li>
+<li><code>@Reusable</code> 只按组件类型匹配；多 itemType 必须拆多个组件分别复用。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>实验 1：在 <code>getData()</code> 打日志，滑动 1 万条列表，统计调用次数 ≈ 可视区 + cachedCount，而非 1 万。</li>
+<li>实验 2：直接 <code>items.push(...)</code> 不调 <code>onDataAdded</code> → UI 不动；补通知后更新 → 证明监听器是唯一通道。</li>
+<li>实验 3：分页加载分别用 <code>onDataReloaded</code> 与 <code>onDataAdded</code>，观察滚动位置是否跳、重建日志数量。</li>
+<li>实验 4：把 <code>cachedCount</code> 设 0 / 5 / 30，对比快滑白块与内存曲线。</li>
+<li>实验 5：在 <code>aboutToReuse</code> 里故意漏重置 <code>liked</code>，来回滑动观察选中态串位。</li>
+<li>实验 6：给同一 @Reusable 组件加两套 if/else 布局，观察复用后结构错乱。</li>
+</ul>
+<p><strong>易错</strong></p>
+<ul>
+<li>只实现 <code>totalCount/getData</code>，忘维护 listeners。</li>
+<li>每次分页都 <code>onDataReloaded</code>，丢掉精细通知收益。</li>
+<li>key 用 index 或可变字段，插入后整屏重建。</li>
+<li><code>aboutToReuse</code> 里做耗时逻辑（它在滑动热路径上，每复用一次执行一次）。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"数据变了 UI 没动"在 LazyForEach 里特别常见？—— ForEach 全量重渲染时数组内容会被重新遍历，而 LazyForEach 完全依赖数据源的显式通知；少了 notify 就没有任何触发源。</p>
+</blockquote>
+<h4 id="a-q03--taskpool--worker任务怎么排队结果怎么回到-ui-线程">A-Q03 · TaskPool / Worker：任务怎么排队、结果怎么回到 UI 线程</h4>
+<p><strong>场景</strong>：图片批量压缩用 TaskPool，蓝牙持续解析用 Worker；要讲清两者在线程与通信上的机制差异。</p>
+<p><strong>时序链路（TaskPool）</strong></p>
+<pre><code class="language-text">t0 主线程：new taskpool.Task(@Concurrent fn, args)
+     → taskpool.execute(task) 提交到系统管理的任务队列
+  ▼
+t1 调度器从线程池取空闲线程（线程复用，不为每个任务新建）
+     → 参数按&quot;序列化拷贝&quot;或 Sendable 共享内存传入
+  ▼
+t2 子线程执行 @Concurrent 函数
+     ❗ 不能闭包捕获外部变量、不能访问 UI/Context、不能用仅主线程的系统服务
+  ▼
+t3 函数返回 / 抛异常
+     → 结果序列化 → 投递回&quot;提交任务的宿主线程&quot;事件循环
+  ▼
+t4 宿主线程 resolve Promise → await 之后的代码在主线程执行 → 可安全改 @State
+</code></pre>
+<p><strong>时序链路（Worker）</strong></p>
+<pre><code class="language-text">t0 主线程 new ThreadWorker('.../Parser.ets')
+     → 系统创建独立线程 + 独立事件循环 + 独立 napi/env 上下文
+  ▼
+t1 主线程 postMessage(data)
+     → 数据序列化（结构化克隆），送入子线程消息队列
+  ▼
+t2 子线程 onmessage 处理 → 可长期持有状态机/连接
+     → postMessage(result) 回主线程
+  ▼
+t3 主线程 onmessage → 更新 UI
+  ▼
+t4 开发者显式 terminate() → 销毁线程与上下文；不调用则常驻
+</code></pre>
+<p><strong>关键结构表</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>TaskPool</th>
+<th>Worker</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>调度单位</td>
+<td>任务（函数 + 参数）</td>
+<td>线程（脚本 + 事件循环）</td>
+</tr>
+<tr>
+<td>生命周期</td>
+<td>系统托管、自动复用</td>
+<td>手动创建/销毁</td>
+</tr>
+<tr>
+<td>上下文</td>
+<td>每次任务隔离</td>
+<td>长驻、可保存状态</td>
+</tr>
+<tr>
+<td>通信通道</td>
+<td>参数传入 + 结果回投递</td>
+<td>双向消息队列</td>
+</tr>
+<tr>
+<td>数据传递</td>
+<td>默认拷贝，Sendable/ArrayBuffer 可共享</td>
+<td>序列化拷贝为主</td>
+</tr>
+<tr>
+<td>结果落点</td>
+<td>自动回宿主线程</td>
+<td>需自己 post 回来</td>
+</tr>
+<tr>
+<td>数量约束</td>
+<td>系统按设备能力限流</td>
+<td>线程数有限（常见约 8）</td>
+</tr>
+<tr>
+<td>异常</td>
+<td>reject 到宿主线程</td>
+<td>onerror / onexit</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为与边界</strong></p>
+<ol>
+<li><code>@Concurrent</code> 函数必须是顶层或 import 的函数，不能闭包捕获外部变量；只能用可序列化/Sendable 数据。</li>
+<li>TaskPool 的回调在<strong>宿主线程</strong>执行，所以能直接改状态；Worker 的 onmessage 也在宿主线程，但数据要自己 post 回来。</li>
+<li>大对象默认拷贝成本高，用 Sendable 共享或 ArrayBuffer 转移（注意所有权）。</li>
+<li>Worker 不 <code>terminate()</code> 会持续占用线程并可能持有页面引用（内存泄漏常见来源）。</li>
+<li>任务取消（cancel）通常只对未开始/可中断点有效，已在跑的 CPU 计算无法被强制掐断。</li>
+<li>组件销毁后结果回来：回调里要检查"是否仍是当前页面/最新请求"，否则写已销毁状态。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-ts">@Concurrent
+function heavy(arr: Array&lt;number&gt;): number {
+  let s = 0;
+  for (const v of arr) { s += v; }
+  return s;
+}
+
+// 实验：结果回调在哪个线程 / 是否可改状态
+async function run(): Promise&lt;void&gt; {
+  const r = await taskpool.execute(heavy, [1, 2, 3]);
+  hilog.info(0x0000, 'Pool', 'result=%{public}s on host thread', String(r));
+  // 此处可安全改 @State
+}
+</code></pre>
+<ul>
+<li>实验 1：在 <code>@Concurrent</code> 函数里引用模块级外部变量 → 编译/运行报错，验证"不能闭包捕获"。</li>
+<li>实验 2：连续 execute 30 个短任务，看线程数不增长 → 验证线程池复用。</li>
+<li>实验 3：创建 Worker 但不 terminate，反复进出页面，用 Profiler 看线程数与内存增长。</li>
+<li>实验 4：普通 <code>Array</code> 与 <code>collections.Array</code> 各传 100 万条，对比耗时与内存峰值 → 理解拷贝 vs 共享。</li>
+<li>实验 5：在结果回调里打 hilog 并改 @State，验证它运行在宿主线程。</li>
+</ul>
+<p><strong>易错</strong></p>
+<ul>
+<li>把长连接/持续流塞进 TaskPool：任务结束状态即消失，反复重建更慢。</li>
+<li>在 @Concurrent 函数里操作 UI 或 Context（跨线程非法）。</li>
+<li>忽略 <code>execute</code> 的异常，失败被吞表现为"结果没回来"。</li>
+<li>Worker 的 onerror 未监听，子线程异常静默丢失。</li>
+</ul>
+<blockquote>
+<p>追问：为什么 TaskPool 的 <code>await</code> 之后能直接改 UI？—— 框架把结果投递回提交任务的宿主线程事件循环，回调本就跑在 UI 线程；这不是"子线程能改 UI"，而是"结果被搬回主线程"。</p>
+</blockquote></div></details>
+<details class="q" id="a2-共享内存路由栈与实例匹配q04q06"><summary><span class="qt">A.2 共享内存、路由栈与实例匹配（Q04~Q06）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q04--sendable共享内存为什么必须有编译期约束">A-Q04 · Sendable：共享内存为什么必须有编译期约束</h4>
+<p><strong>场景</strong>：20MB 解析结果要在主线程与两个子任务间共享，默认传参拷贝造成明显卡顿。</p>
+<p><strong>机制链路（默认拷贝）</strong></p>
+<pre><code class="language-text">主线程对象 → 序列化（结构化克隆）→ 生成一份独立副本 → 子线程反序列化
+  → 子线程改动不影响主线程对象
+  → 结果回传再拷一次
+  代价：时间与内存都 ×2，大对象在滑动/启动路径上表现为主线程卡顿
+</code></pre>
+<p><strong>机制链路（Sendable 共享）</strong></p>
+<pre><code class="language-text">编译期：@Sendable 类 / collections.* 被标记，编译器校验其布局与引用边界
+     → 不允许动态加属性、不允许持有非 Sendable 对象、限制方法内访问的全局
+运行期：对象分配在共享堆，跨线程传的是&quot;同一份引用&quot;
+     → 子线程读写直接作用于同一块内存（零拷贝）
+     → 主线程立即可见
+  ❗ 共享不等于线程安全：并发写仍需业务侧同步（单写者 / 冻结配置 / 锁语义）
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>传递方式</th>
+<th>约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>number/string/boolean</td>
+<td>值传递</td>
+<td>天然可跨线程</td>
+</tr>
+<tr>
+<td>普通 class / 对象字面量</td>
+<td>序列化拷贝</td>
+<td>不能含函数/UI 对象</td>
+</tr>
+<tr>
+<td><code>@Sendable</code> class</td>
+<td>共享引用</td>
+<td>布局固定、属性受约束</td>
+</tr>
+<tr>
+<td><code>collections.<wbr>Array/<wbr>Map/<wbr>Set</code></td>
+<td>共享引用</td>
+<td>元素也要满足 Sendable</td>
+</tr>
+<tr>
+<td><code>Array<wbr>Buffer</code></td>
+<td>共享或转移所有权</td>
+<td>转移后原线程不可再读</td>
+</tr>
+<tr>
+<td>UI 组件 / Context / 闭包</td>
+<td>不可传递</td>
+<td>主线程专属</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="language-ts">@Sendable
+class SharedCfg {
+  threshold: number = 0;                 // 只读配置：最安全的共享模式
+  constructor(t: number) { this.threshold = t; }
+}
+
+// 多任务读同一份配置；写侧收敛为单写者
+@Concurrent
+function countAbove(arr: collections.Array&lt;number&gt;, cfg: SharedCfg): number {
+  let n = 0;
+  for (let i = 0; i &lt; arr.length; i++) { if (arr[i] &gt; cfg.threshold) { n += 1; } }
+  return n;
+}
+</code></pre>
+<p><strong>默认行为与边界</strong></p>
+<ol>
+<li>约束是<strong>编译期静态校验</strong>：对象布局必须可推导，运行时不能突然多一个字段。</li>
+<li>Sendable 类不能持有非 Sendable 对象（含 UI 组件、Context、普通 class 实例）。</li>
+<li>并发集合的元素也要满足约束，不能塞普通对象。</li>
+<li>同一份内存意味着"改动互相可见"，也意味着数据竞争风险由业务承担。</li>
+<li>推荐模式：只读共享配置 + 单写者产出结果；避免多个任务同时改可变 Sendable。</li>
+<li>ArrayBuffer 若发生所有权转移，原线程的 buffer 变为不可用（不是拷贝语义）。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>实验 1：普通 <code>Array&lt;number&gt;</code> 与 <code>collections.Array&lt;number&gt;</code> 各传 100 万条给 TaskPool，对比耗时与内存峰值。</li>
+<li>实验 2：子线程改 <code>@Sendable</code> 实例字段，回主线程读 → 验证"同一份内存"。</li>
+<li>实验 3：试图把 <code>@Component</code> 实例或普通对象塞进 Sendable 类属性 → 编译期报错，理解静态校验。</li>
+<li>实验 4：两个任务同时累加同一个可变 Sendable 计数器，观察结果不稳定 → 证明没有框架锁。</li>
+</ul>
+<p><strong>易错</strong></p>
+<ul>
+<li>把 Sendable 当成"自带线程安全"：它只解决拷贝成本。</li>
+<li>把可变配置在多个任务里改，出现难复现的脏读。</li>
+<li>转移 ArrayBuffer 后原线程继续读写。</li>
+<li>以为普通对象加个 <code>as</code> 断言就能共享 —— 编译期校验挡得住，运行时也拿不到共享语义。</li>
+</ul>
+<blockquote>
+<p>追问：为什么共享内存要求"布局固定"？—— 跨线程并发访问下，若对象能动态加字段，读写偏移与类型都无法静态确定，既无法保证内存安全，也无法让编译器验证数据边界。</p>
+</blockquote>
+<h4 id="a-q05--navpathstack组件级栈的入栈出栈与生命周期映射">A-Q05 · <code>NavPathStack</code>：组件级栈的入栈、出栈与生命周期映射</h4>
+<p><strong>场景</strong>：从列表 → 详情 → 编辑，保存后一次回到列表并带回结果；还要在平板上自动变双栏。</p>
+<p><strong>机制链路</strong></p>
+<pre><code class="language-text">t0 创建 NavPathStack 实例（显式栈对象，通常由根组件或全局持有）
+t1 Navigation(stack) 建立容器 → .navDestination(builder) 注册 name → 目的页映射
+  ▼
+t2 pushPathByName('Detail', param)
+     → 栈内追加一条 path（name + param + 内部 id）
+     → 框架按注册表找到 builder → 创建 NavDestination 组件
+     → aboutToAppear → onReady（拿 context）→ onShown
+     → 首页 NavDestination（或主区内容）onHidden
+  ▼
+t3 pop(result)
+     → 栈顶出栈 → onBackPressed（可拦截）→ aboutToDisappear
+     → 下层目的页 onShown（不是 aboutToAppear）
+     → onPop 回调把 result 交给发起方
+  ▼
+t4 popToIndex / popToName / removeByName / replacePath / clear
+     → 直接操作栈数组，框架按新栈顶 diff 出需要创建/销毁的目的页
+  ▼
+t5 窗口宽度变化 → Stack ↔ Split 模式切换，同一套栈渲染成单栏或双栏
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>对象</th>
+<th>职责</th>
+<th>生命周期归属</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Nav<wbr>Path<wbr>Stack</code></td>
+<td>栈数据（path 数组、参数、id）</td>
+<td>持有者（根组件/全局），不能随页面重建</td>
+</tr>
+<tr>
+<td><code>Navigation</code></td>
+<td>容器与模式（Stack/Split/Auto）</td>
+<td>根组件</td>
+</tr>
+<tr>
+<td><code>Nav<wbr>Destination</code></td>
+<td>目的页组件（非 @Entry）</td>
+<td>由栈是否包含它决定</td>
+</tr>
+<tr>
+<td>路由注册表</td>
+<td>name → builder</td>
+<td>模块启动时注册</td>
+</tr>
+<tr>
+<td><code>on<wbr>Pop</code> 回调</td>
+<td>结果回传</td>
+<td>随 push 请求保存</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>生命周期映射表</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>栈操作</th>
+<th>目的页回调</th>
+<th>下一层回调</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>push（首次）</td>
+<td>aboutToAppear → onReady → onShown</td>
+<td>上一个 onHidden</td>
+</tr>
+<tr>
+<td>pop</td>
+<td>onBackPressed → aboutToDisappear</td>
+<td>onShown</td>
+</tr>
+<tr>
+<td>replacePath</td>
+<td>旧 aboutToDisappear / 新 aboutToAppear</td>
+<td>—</td>
+</tr>
+<tr>
+<td>popToName</td>
+<td>中间全部 aboutToDisappear</td>
+<td>目标 onShown</td>
+</tr>
+<tr>
+<td>clear</td>
+<td>全部销毁</td>
+<td>主区显示</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为与边界</strong></p>
+<ol>
+<li>Navigation 是<strong>一个页面内的组件级栈</strong>，全 App 可只有一个 @Entry；目的页是组件不是页面。</li>
+<li>栈对象是显式的：可 <code>getAllPathName()</code> 观察、可序列化恢复，这是与 router 黑盒栈的根本差别。</li>
+<li>从上层 pop 回来只走 <code>onShown</code>，数据刷新不能只写在 <code>aboutToAppear</code>。</li>
+<li>Split 模式下两个目的页可同时可见，<code>onShown/onHidden</code> 的时机与单栏不同，别假设"显示=全屏"。</li>
+<li>跨模块跳转靠名字注册表：调用方只依赖 name 与参数模型，不 import 目标模块。</li>
+<li><code>popToName</code> 找不到目标时无操作，表现为"点了没反应"，要有兜底。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-ts">class StackProbe {
+  constructor(private stack: NavPathStack) {}
+  go(): void {
+    this.stack.pushPathByName('Edit', { id: '1' }, (info) =&gt; {
+      hilog.info(0x0000, 'Nav', 'pop result=%{public}s', JSON.stringify(info.result));
+    });
+  }
+  backToList(): void {
+    const names = this.stack.getAllPathName();
+    const i = names.indexOf('List');
+    if (i &gt;= 0) { this.stack.popToIndex(i); } else { this.stack.clear(); }
+  }
+}
+</code></pre>
+<ul>
+<li>实验 1：push 三次后打印 <code>getAllPathName()</code>，再 <code>popToName</code> 打印 → 观察栈数组变化与销毁日志。</li>
+<li>实验 2：在 <code>aboutToAppear</code> 与 <code>onShown</code> 各打日志，pop 回来只应看到 <code>onShown</code>。</li>
+<li>实验 3：平板/折叠屏切换 Stack↔Split，观察同一栈渲染成不同栏数且状态保留。</li>
+<li>实验 4：把 <code>NavPathStack</code> 建在会被重建的页面组件里，旋转/切页后观察栈丢失 → 论证持有者设计。</li>
+<li>实验 5：pop 传 result，验证发起方 <code>onPop</code> 收到，且不依赖全局事件。</li>
+</ul>
+<p><strong>易错</strong></p>
+<ul>
+<li>把老的 <code>@Entry</code> 页面直接当 NavDestination 用（生命周期与注册机制都不同）。</li>
+<li>注册表缺兜底分支，非法 name 直接空白页。</li>
+<li>栈对象随页面重建丢失。</li>
+<li>迁移期 router 与 Navigation 两套栈并存，返回键行为不一致。</li>
+</ul>
+<blockquote>
+<p>追问：为什么组件级栈能做分栏而页面级栈不能？—— 目的页是同一组件树里的节点，框架可按窗口宽度把它们摆到主区/详情区；页面级栈是独立窗口内容，无法共享同一棵树的布局编排。</p>
+</blockquote>
+<h4 id="a-q06--launchtype-三模式ams-是怎么选中实例的">A-Q06 · <code>launchType</code> 三模式：AMS 是怎么选中实例的</h4>
+<p><strong>场景</strong>：从通知反复点进"订单详情"，每次都新开一个页面实例，返回要按很多次。</p>
+<p><strong>机制链路</strong></p>
+<pre><code class="language-text">t0 启动方 context.startAbility(want)
+  ▼
+t1 系统服务（AMS 侧）解析 want：bundleName / abilityName / action / uri / parameters
+  ▼
+t2 读 module.json5 的 abilities.launchType
+     ├─ singleton：查该 Ability 是否已有实例
+     │    有 → 复用实例 → onNewWant(want) → onForeground
+     │    无 → 走冷启动 onCreate(want)
+     ├─ multiton：直接新建实例 → onCreate(want)（每次一个新窗口/任务）
+     └─ specified：调 AbilityStage.onAcceptWant(want) 得到业务 key
+          → 按 key 查既有实例
+              命中 → onNewWant（复用）
+              未命中 → 新建实例并绑定该 key
+  ▼
+t3 实例被系统回收后再次拉起 → 走 onCreate（冷），业务需自行恢复状态
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>模式</th>
+<th>实例匹配键</th>
+<th>重复拉起落点</th>
+<th>典型场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>singleton</code>（默认）</td>
+<td>bundleName + abilityName</td>
+<td><code>on<wbr>New<wbr>Want</code></td>
+<td>绝大多数 App 主入口</td>
+</tr>
+<tr>
+<td><code>multiton</code></td>
+<td>无（每次新建）</td>
+<td><code>on<wbr>Create</code></td>
+<td>多窗口、独立编辑任务</td>
+</tr>
+<tr>
+<td><code>specified</code></td>
+<td><code>on<wbr>Accept<wbr>Want</code> 返回的 key</td>
+<td><code>on<wbr>New<wbr>Want</code> 或新建</td>
+<td>同一文档/会话一个实例</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="language-ts">// specified：key 必须稳定且可区分业务实体
+export default class MyStage extends AbilityStage {
+  onAcceptWant(want: Want): string {
+    const id = want.parameters?.['orderId'] as string ?? 'default';
+    return `OrderAbility_${id}`;
+  }
+}
+
+// singleton：在 onNewWant 里刷新已有页面，而不是新起实例
+onNewWant(want: Want): void {
+  AppStorage.setOrCreate&lt;string&gt;('pendingOrder', want.parameters?.['orderId'] as string ?? '');
+  emitter.emit(0x7001);           // 通知页面消费 pending
+}
+</code></pre>
+<p><strong>默认行为与边界</strong></p>
+<ol>
+<li><code>launchType</code> 配在 <code>module.json5</code> 的 abilities 里，选实例的动作发生在<strong>系统侧</strong>，应用只提供 key。</li>
+<li><code>singleton</code> 下 <code>onCreate</code> 只有首次冷启动执行；重复拉起走 <code>onNewWant</code>。</li>
+<li><code>specified</code> 的 key 由应用定义，带时间戳/随机数会退化成 multiton。</li>
+<li>实例被系统回收后拉起走冷链路，但用户感知是"接着用"，需要状态恢复（want + 持久化）。</li>
+<li><code>multiton</code> 会累积实例与内存，非多窗口场景慎用。</li>
+<li>通知/深链"回到已有页面"的标准解法：singleton + onNewWant + pending 暂存消费。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>实验 1：三处回调打日志，连续 <code>startAbility</code> 三次，分别用三种 launchType 观察 <code>onCreate</code> 次数。</li>
+<li>实验 2：<code>onAcceptWant</code> 返回固定 key 与随机 key 对比，观察实例复用是否失效。</li>
+<li>实验 3：冷启动 vs 热启动用深链拉起，观察 uri 分别落在 <code>onCreate</code> 与 <code>onNewWant</code>。</li>
+<li>实验 4：模拟实例回收（杀进程）后再点通知，验证业务是否从 pending/持久化恢复了状态。</li>
+</ul>
+<p><strong>易错</strong></p>
+<ul>
+<li>用 <code>multiton</code> 配深链：每次点击开新实例，返回栈爆炸。</li>
+<li><code>onAcceptWant</code> 的 key 不稳定，specified 形同虚设。</li>
+<li>只在 <code>onCreate</code> 解析 want，热启动时"点通知没反应"。</li>
+<li>以为 <code>singleton</code> 能保证实例永不回收：系统资源紧张时仍可能回收后冷启动。</li>
+</ul>
+<blockquote>
+<p>追问：<code>specified</code> 与 <code>singleton</code> 的本质差别？—— 前者把"实例身份"交给业务 key（可有多个实例，每个 key 一个），后者是全应用唯一实例；差别在匹配键的粒度。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="附录-b--框架内部专题-12-讲"></a>附录 B · 框架内部专题 12 讲</h2>
+<div class="md"><blockquote>
+<p>每讲回答一个"框架替你做了什么"：给出时序、关键数据结构、默认行为、可复现实验与追问。</p>
+</blockquote></div>
+<details class="q" id="b1-v1-观测代理子类订阅登记与解订阅时序"><summary><span class="qt">B.1 V1 观测：代理子类、订阅登记与解订阅时序</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">编译期：@Observed 类 → 派生代理类，属性 setter 插入 notify
+  → @ObjectLink 组件生成&quot;订阅实例通知通道&quot;的初始化代码
+运行期：
+  t0 父 new 出被包装实例 → 放入 @State 数组
+  t1 子组件创建 → @ObjectLink 把自己登记为该实例的订阅者
+  t2 属性写入 → 代理 setter → 遍历订阅者 → 标脏对应组件
+  t3 子组件销毁 → 从实例订阅表移除自己
+  t4 实例不再被任何组件/数组引用 → 可达性消失，等待 GC
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>内容</th>
+<th>泄漏风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>代理 setter</td>
+<td>旧值比较 + notify</td>
+<td>无</td>
+</tr>
+<tr>
+<td>实例订阅表</td>
+<td>实例 → 订阅组件集合</td>
+<td>组件销毁未移除 → 组件被保留</td>
+</tr>
+<tr>
+<td>父 @State 数组</td>
+<td>实例引用列表</td>
+<td>数组替换后旧实例未释放</td>
+</tr>
+<tr>
+<td>依赖表</td>
+<td>状态变量 → 组件</td>
+<td>同左</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li><code>@ObjectLink</code> 是<strong>只读引用</strong>：子组件不能整体重新赋值，只能改实例属性。</li>
+<li>订阅关系在组件创建时建立，销毁时解除；框架负责，但把实例存进全局单例会绕过回收。</li>
+<li>多层嵌套每层都要"@Observed + 拆子组件"，因为代理只覆盖当前这一层实例。</li>
+<li>数组本身不代理元素内容：元素增删靠数组引用变化，元素属性变化靠 @Observed。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>用 <code>as Item</code> 的对象字面量替换 new 出来的实例 → 深层改动不刷新。</li>
+<li>在子组件 <code>aboutToDisappear</code> 打日志，删除列表项后观察解订阅与销毁。</li>
+<li>把实例塞进全局 Map，反复进出页面做内存快照 diff，观察实例被长期持有。</li>
+</ul>
+<blockquote>
+<p>追问：为什么 V1 不做深度代理？—— 每层对象都要插桩并维护订阅表，运行时开销与内存占用随对象图规模增长；V1 用"浅观察 + 显式 @Observed"控制成本。</p>
+</blockquote></div></details>
+<details class="q" id="b2-v2-观察窗口依赖图什么时候建立什么时候失效"><summary><span class="qt">B.2 V2 观察窗口：依赖图什么时候建立、什么时候失效</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">t0 进入渲染观察窗口：框架设置&quot;当前收集节点&quot;上下文
+t1 执行 build 片段 → 每读到一个 @Trace 属性：
+     dependencyGraph.add(属性对象, 当前使用点)
+t2 退出窗口：本次没被读到的旧依赖被清理（依赖集合动态重建）
+t3 属性写入 → 查依赖图 → 精确通知使用点
+t4 条件分支变化 → 下次渲染读到的属性集合变化 → 依赖图随之变化
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>作用</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观察窗口</td>
+<td>区分"渲染期读取"与"普通读取"</td>
+<td>定时器/回调里读取不登记依赖</td>
+</tr>
+<tr>
+<td>依赖图</td>
+<td>属性 → 使用点集合</td>
+<td>动态重建有维护成本</td>
+</tr>
+<tr>
+<td>脏使用点集合</td>
+<td>本帧待更新的局部片段</td>
+<td>合批后统一处理</td>
+</tr>
+<tr>
+<td>@Computed 缓存</td>
+<td>派生值 + 依赖版本</td>
+<td>依赖失效才重算</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>非渲染期读取 @Trace 属性<strong>不建立依赖</strong>，所以"在回调里读了但 UI 没用到"不会引起刷新。</li>
+<li>条件分支切换会改变依赖集合；高频切分支让依赖图反复变动。</li>
+<li><code>@Trace</code> 未标注的属性完全不参与依赖图。</li>
+<li>整体替换对象引用会让所有依赖该对象的节点一起刷新，属性级优化被浪费。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>在 <code>if</code> 的两个分支里分别读 <code>a</code> 与 <code>b</code>，切分支后分别写入，观察哪个节点刷新。</li>
+<li>在 <code>setTimeout</code> 里读 <code>a</code> 并打印，再改 <code>a</code>，观察没有额外刷新。</li>
+<li>用 <code>@Computed</code> 定义派生值并在 build 里读三次，观察计算日志只出现一次。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"结构稳定、只变值"在 V2 里仍重要？—— 属性级更新解决的是追踪粒度，解决不了节点增删、子树重建与依赖图反复变动的开销。</p>
+</blockquote></div></details>
+<details class="q" id="b3-monitor--computed通知顺序与缓存失效"><summary><span class="qt">B.3 @Monitor / @Computed：通知顺序与缓存失效</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">@Trace 属性写入
+  → setter 捕获 before 值
+  → 写入新值
+  → ① 生成 Monitor 变更快照（before/after）并投递回调
+  → ② 使依赖该属性的 @Computed 缓存失效（标脏，不立即重算）
+  → ③ 沿依赖图通知使用点标脏
+  → VSync 合批刷新；build 中读 @Computed → 发现脏 → 重算并缓存
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>概念</th>
+<th>时机</th>
+<th>注意点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@Monitor</code></td>
+<td>set 时（同步投递或按版本排队）</td>
+<td>拿到新旧值，别在回调里改同一属性</td>
+</tr>
+<tr>
+<td><code>@Computed</code></td>
+<td>读取时惰性计算</td>
+<td>依赖不变直接返回缓存</td>
+</tr>
+<tr>
+<td><code>@Watch</code>（V1）</td>
+<td>状态变量变化时</td>
+<td>只给属性名，无快照</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li><code>@Monitor</code> 的 before/after 来自 setter 内的旧值快照，不是异步查出来的。</li>
+<li><code>@Computed</code> 是"惰性重算"：标脏不重算，只有被读到且脏时才计算。</li>
+<li>在 <code>@Monitor</code> 里改被监听属性会形成循环通知，必须加收敛条件。</li>
+<li>计算属性里不应有副作用（网络、日志上报、写库），因为它可能被多次/惰性调用。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>在 <code>@Monitor</code> 里打印 before/after，验证顺序与值。</li>
+<li>在 <code>@Computed</code> 里打日志并在 build 中读三次 → 只计算一次；改依赖后再读 → 重算一次。</li>
+<li>在 <code>@Monitor</code> 里无条件改同一属性 → 观察循环/卡顿，再加收敛条件对比。</li>
+</ul>
+<blockquote>
+<p>追问：<code>@Monitor</code> 和 <code>@Watch</code> 最本质的差别？—— 前者是属性级、带新旧值快照；后者是状态变量级、只给属性名且受 V1 观察范围限制。</p>
+</blockquote></div></details>
+<details class="q" id="b4-idatasource-通知时序与竞态"><summary><span class="qt">B.4 IDataSource 通知时序与竞态</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">数据变更 → 先改内部数组 → 再按&quot;实际变化&quot;调用对应 notify
+  → 框架的监听器收到通知 → 下一帧按 index 做局部 diff
+  → 期间可能调用 getData(index)
+  ❗ 通知顺序错误（先 notify 后改数组 / 删除后仍用旧 index）→ 越界或错位
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>通知</th>
+<th>数组应先做的事</th>
+<th>常见竞态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>on<wbr>Data<wbr>Added(i)</code></td>
+<td>先 push，再用新下标通知</td>
+<td>用旧下标</td>
+</tr>
+<tr>
+<td><code>on<wbr>Data<wbr>Changed(i)</code></td>
+<td>先替换该下标内容</td>
+<td>把内容变更做成 reload</td>
+</tr>
+<tr>
+<td><code>on<wbr>Data<wbr>Deleted(i)</code></td>
+<td>先 splice，再通知删除位置</td>
+<td>通知后仍用旧 index 取数据</td>
+</tr>
+<tr>
+<td><code>on<wbr>Data<wbr>Moved(f,t)</code></td>
+<td>先完成移动</td>
+<td>from/to 计算错</td>
+</tr>
+<tr>
+<td><code>on<wbr>Data<wbr>Reloaded</code></td>
+<td>整体替换完成</td>
+<td>高频用于分页，滚动位置跳</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>通知是"变更事实"的广播，框架不会反过来校验数组内容是否真的变了。</li>
+<li>同一帧多次通知会被框架合批（但不如一次精确通知高效）。</li>
+<li>监听器不注销会导致框架侧引用泄漏（数据源持有框架监听器）。</li>
+<li><code>getData</code> 必须对越界返回安全值或做保护，删除时序不对时会读到 undefined。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>故意"先 notifyDataAdded 再 push"，观察框架取到的数据与 UI 错位。</li>
+<li>分页加载用 <code>onDataReloaded</code> vs <code>onDataAdded</code> 对比滚动位置与重建日志。</li>
+<li>数据源销毁时不 unregister，反复进出页面看监听器数量增长。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"先改数据，再通知"是铁律？—— 通知会触发框架同步读取 getData；顺序反了，框架读到的还是旧数组，后续再改也不会有第二次通知。</p>
+</blockquote></div></details>
+<details class="q" id="b5-复用池入池出池与-abouttoreuse-的参数来源"><summary><span class="qt">B.5 复用池：入池、出池与 aboutToReuse 的参数来源</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">item 滑出可视区
+  → 有 @Reusable：实例不销毁，带&quot;上次参数&quot;入池（按组件类型分组）
+  → 新 index 进入可视区，需要同类型组件
+  → 从池中取出 → 调 aboutToReuse(params) 传入新数据
+  → 组件内部 @State 依据 params 重置 → 局部刷新
+  ❗ 漏重置字段 → 旧图/选中态/展开态残留
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>概念</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>复用池分组键</td>
+<td>组件类型（不是 item 数据 id）</td>
+</tr>
+<tr>
+<td><code>about<wbr>To<wbr>Reuse</code> 参数</td>
+<td>本次 item 的新参数（由框架构造）</td>
+</tr>
+<tr>
+<td>组件内 @State</td>
+<td>不会自动清空，必须手工重置</td>
+</tr>
+<tr>
+<td>生命周期</td>
+<td>入池不触发 aboutToDisappear，出池不触发 aboutToAppear</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>复用只在同类型组件间发生；组件内 if/else 多布局会命中错误结构。</li>
+<li><code>aboutToReuse</code> 在滑动热路径上执行，每复用一次一次，禁止耗时逻辑。</li>
+<li>图片类字段应"先置占位/清空，再赋新值"，避免复用瞬间闪旧图。</li>
+<li>组件内与 item 相关的可变状态（展开、选中、动画进度）都要重置。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>在 <code>aboutToAppear</code> 与 <code>aboutToReuse</code> 各打日志：滑动初期创建若干次，之后只见 reuse。</li>
+<li>故意漏重置 <code>liked</code>，来回滑动观察串位。</li>
+<li>给同一组件加两套 if/else 布局，观察复用后结构错乱。</li>
+<li>在 <code>aboutToReuse</code> 里放 50ms 同步计算，观察快速滑动掉帧。</li>
+</ul>
+<blockquote>
+<p>追问：<code>cachedCount</code> 与复用池是什么关系？—— 前者决定"预创建多少条"，后者决定"离屏组件是否保留实例"；两者共同影响滑动流畅度与内存。</p>
+</blockquote></div></details>
+<details class="q" id="b6-可视区计算与-cachedcount-的调度边界"><summary><span class="qt">B.6 可视区计算与 cachedCount 的调度边界</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">容器（List/Grid/Swiper/WaterFlow）测量自身视口
+  → 结合滚动偏移 offset 与 item 估算高度 → 得出可见 index 区间 [a, b]
+  → 扩展 cachedCount → 预创建区间 [a-c, b+c]
+  → 对区间内 index 调 getData → 创建/复用组件
+  → 滚动使区间移动 → 新增 index 创建、离开区间的 index 回收
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>影响</th>
+<th>过大 / 过小</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>视口高度</td>
+<td>决定可见条数</td>
+<td>—</td>
+</tr>
+<tr>
+<td>item 高度</td>
+<td>固定高度可精确算区间</td>
+<td>高度不定 → 需测量与重排</td>
+</tr>
+<tr>
+<td><code>cached<wbr>Count</code></td>
+<td>缓冲区条数</td>
+<td>大：内存高白块少；小：省内存但快滑白块</td>
+</tr>
+<tr>
+<td>估算高度</td>
+<td>滚动条与预创建</td>
+<td>偏差大 → 跳动与重复创建</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>固定 item 高度/宽高比能显著减少测量抖动；瀑布流因高度不定更容易卡。</li>
+<li><code>cachedCount</code> 没有全局最优值，要按屏幕高度倍数 + 真机帧率验证。</li>
+<li>图片异步加载完成后高度变化会触发重排 → 用 <code>aspectRatio</code> 预留空间。</li>
+<li>容器才知道可视区，所以 LazyForEach 不能放在普通 Column 里。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>把 <code>cachedCount</code> 设 0 / 5 / 30，同速快滑对比白块数、内存台阶与帧率。</li>
+<li>把 item 高度固定 vs 由图片决定，观察滚动中是否频繁重排。</li>
+<li>在 <code>getData</code> 打日志，统计首次创建数量与视口条数的关系。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"服务端下发宽高比"能优化瀑布流？—— 容器不需要等图片解码就能算出 index 区间与 item 高度，避免加载完成后的批量重排。</p>
+</blockquote></div></details>
+<details class="q" id="b7-taskpool-调度队列优先级依赖与取消语义"><summary><span class="qt">B.7 TaskPool 调度队列：优先级、依赖与取消语义</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">execute(task)
+  → 任务对象入队（可带优先级 / 任务组 / 依赖约束，按版本支持）
+  → 调度器按设备能力（CPU 核数、负载、内存）决定并发度
+  → 线程池取空闲线程执行（复用，不逐任务建线程）
+  → 完成 → 结果回宿主线程；异常 → reject
+  → cancel(task)：仅对&quot;尚未开始 / 可中断点&quot;有效
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>概念</th>
+<th>作用</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>任务队列</td>
+<td>待执行任务</td>
+<td>系统级限流</td>
+</tr>
+<tr>
+<td>线程池</td>
+<td>复用执行线程</td>
+<td>数量受设备能力约束</td>
+</tr>
+<tr>
+<td>任务依赖</td>
+<td>串行/顺序编排</td>
+<td>靠显式编排，不靠"猜时序"</td>
+</tr>
+<tr>
+<td>cancel</td>
+<td>取消未开始任务</td>
+<td>已在跑的 CPU 计算无法强制中断</td>
+</tr>
+<tr>
+<td>超时</td>
+<td>业务级 Promise.race</td>
+<td>框架不自动杀任务</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>短任务高频提交时线程池复用，成本远低于反复创建 Worker。</li>
+<li>任务之间默认无状态共享；长驻状态应放 Worker。</li>
+<li>取消与超时是<strong>业务层责任</strong>：外层做兜底，内层对大数据分段以便响应取消。</li>
+<li>结果回来要校验"页面是否还存活 / 是否仍是最新请求"，避免写已销毁状态或旧结果覆盖新结果。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>提交 30 个短任务，观察线程数不随任务数增长。</li>
+<li>在长任务执行中 cancel，观察它仍跑完（理解取消边界），再用分段循环 + 取消标志对比。</li>
+<li>用 <code>Promise.race</code> 加超时，验证业务级兜底与结果迟到处理。</li>
+</ul>
+<blockquote>
+<p>追问：多个任务要严格按序怎么办？—— 用任务依赖编排/串行执行器或合成一个大任务，别用 <code>setTimeout</code> 错开时间"猜"顺序。</p>
+</blockquote></div></details>
+<details class="q" id="b8-worker-消息队列线程上限与异常传递"><summary><span class="qt">B.8 Worker 消息队列、线程上限与异常传递</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">new ThreadWorker(script)
+  → 创建独立线程 + 独立事件循环 + 独立运行上下文
+  → postMessage(data) → 结构化克隆 → 子线程消息队列
+  → 子线程 onmessage 出队处理 → postMessage(result) → 主线程队列
+  → 主线程 onmessage → 更新 UI
+  → terminate() → 销毁线程、上下文与队列
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>说明</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>双向消息队列</td>
+<td>有序、异步</td>
+<td>生产快于消费 → 堆积</td>
+</tr>
+<tr>
+<td>结构化克隆</td>
+<td>每次通信都拷贝</td>
+<td>大对象成本高</td>
+</tr>
+<tr>
+<td><code>onerror</code> / <code>onexit</code></td>
+<td>异常与退出通知</td>
+<td>未监听 → 静默失败</td>
+</tr>
+<tr>
+<td>线程上限</td>
+<td>常见约 8</td>
+<td>超量创建失败/异常</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>Worker 有独立事件循环，可长期持有状态机、连接、缓存。</li>
+<li>消息是拷贝语义，传大对象要考虑 ArrayBuffer 或共享方案。</li>
+<li>未 <code>terminate()</code> 的 Worker 会常驻并可能持有页面引用（泄漏）。</li>
+<li>子线程异常不会自动 reject 到主线程 Promise，必须监听 onerror。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>创建 Worker 后不 terminate，反复进出页面，用 Profiler 看线程数与内存增长。</li>
+<li>主线程每秒 post 100 条、子线程慢处理，观察队列堆积与延迟。</li>
+<li>在子线程抛异常，分别监听/不监听 onerror，对比可观测性。</li>
+</ul>
+<blockquote>
+<p>追问：Worker 与 TaskPool 的"结果回主线程"机制一样吗？—— 不一样：TaskPool 由框架把结果投递回宿主线程；Worker 要自己 postMessage 回来，主线程 onmessage 再处理。</p>
+</blockquote></div></details>
+<details class="q" id="b9-三种跨线程数据传递机制的边界"><summary><span class="qt">B.9 三种跨线程数据传递机制的边界</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路对比</strong></p>
+<pre><code class="language-text">① 序列化拷贝：对象 → 结构化克隆 → 独立副本 → 子线程
+     双向各一次拷贝；子线程改动不回写
+② Sendable 共享：共享堆分配 → 传引用 → 两端同一份内存
+     零拷贝；并发写需业务同步
+③ ArrayBuffer 转移：所有权从 A 线程转到 B 线程
+     A 侧 buffer 置为不可用；需要双向读就不要转移
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>内存份数</th>
+<th>改动可见性</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>序列化拷贝</td>
+<td>2</td>
+<td>互不可见</td>
+<td>小对象、配置快照</td>
+</tr>
+<tr>
+<td>Sendable 共享</td>
+<td>1</td>
+<td>立即可见</td>
+<td>大结构化数据、只读配置</td>
+</tr>
+<tr>
+<td>ArrayBuffer 转移</td>
+<td>1（所有权变更）</td>
+<td>原持有者失效</td>
+<td>图片/音视频帧</td>
+</tr>
+<tr>
+<td>共享 ArrayBuffer</td>
+<td>1</td>
+<td>立即可见</td>
+<td>需要两端读写的二进制</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>默认走拷贝，开发者不显式选择就不会"意外共享"。</li>
+<li>Sendable 的静态约束是共享内存安全的前提。</li>
+<li>转移后原线程继续读写是典型 bug（表现为数据为空/异常）。</li>
+<li>共享内存下的数据竞争没有框架兜底。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>100 万条普通数组 vs <code>collections.Array</code> 传参耗时对比。</li>
+<li>转移 ArrayBuffer 后原线程读取，观察行为。</li>
+<li>两个任务并发累加共享计数器，观察结果不稳定。</li>
+</ul>
+<blockquote>
+<p>追问：Sendable 与"加锁"是什么关系？—— 前者解决拷贝成本，后者解决并发写一致性；两者正交，最省心是"只读共享 + 单写者"。</p>
+</blockquote></div></details>
+<details class="q" id="b10-栈-diff-与跨模块路由注册"><summary><span class="qt">B.10 栈 diff 与跨模块路由注册</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">模块启动时：各模块导出 name → builder，注册到全局路由表
+push(name, param)
+  → 栈追加 path → 框架按 name 查注册表 → 得到 builder
+  → 创建/复用 NavDestination → 渲染
+栈操作（popTo/remove/replace/clear）
+  → 生成新栈数组 → 与旧栈按 path id 做 diff
+  → 只销毁不再存在的目的页、创建新增的目的页
+窗口宽度变化 → Stack ↔ Split：同一栈渲染成不同栏数
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>路由注册表</td>
+<td>name → builder，模块解耦的基础</td>
+</tr>
+<tr>
+<td>path id</td>
+<td>diff 的身份键（不是 name，同名可多次入栈）</td>
+</tr>
+<tr>
+<td>参数模型</td>
+<td>跨模块契约，放 common_api</td>
+</tr>
+<tr>
+<td>NavPathStack</td>
+<td>栈数据本身，需稳定持有者</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>同名页面可以多次入栈（path id 不同），<code>removeByName</code> 会移除所有同名。</li>
+<li>调用方只依赖 name 与参数模型，不 import 目标模块实现。</li>
+<li>注册表缺兜底时非法 name 渲染空白页。</li>
+<li>栈对象若放在会被重建的组件里，旋转/切页会丢栈。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>push 三次同名页面后打印 <code>getAllPathName()</code>，再 <code>removeByName</code> 观察全部销毁。</li>
+<li>平板切换分栏，观察同一栈渲染变化但滚动/输入状态保留。</li>
+<li>把栈对象放在页面组件里，重建后观察栈丢失。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"参数模型"要放 common_api？—— 路由是跨模块契约，模型化后编译期可校验、CR 可审、CI 可检查；裸 <code>Record</code> 只能等线上崩。</p>
+</blockquote></div></details>
+<details class="q" id="b11-want-匹配与隐式跳转的解析链"><summary><span class="qt">B.11 Want 匹配与隐式跳转的解析链</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">startAbility(want)
+  → 显式：bundleName + abilityName 唯一确定目标
+  → 隐式：只给 action / entities / uri / type
+       → 系统按各应用 module.json5 的 skills 声明做匹配
+       → 0 个候选：抛异常（调用方要兜底）
+       → 1 个候选：直接拉起
+       → 多个候选：系统弹选择器 / 按优先级裁决
+  → 匹配成功 → 按 launchType 选实例 → onCreate / onNewWant 收到 want
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>作用</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bundle<wbr>Name/<wbr>ability<wbr>Name</code></td>
+<td>显式定位</td>
+<td>写错即失败</td>
+</tr>
+<tr>
+<td><code>action/<wbr>entities</code></td>
+<td>能力声明与匹配</td>
+<td>声明过宽被意外匹配</td>
+</tr>
+<tr>
+<td><code>uri/<wbr>scheme/<wbr>host/<wbr>path</code></td>
+<td>深链入口</td>
+<td>可能被抢注 scheme</td>
+</tr>
+<tr>
+<td><code>parameters</code></td>
+<td>自定义参数</td>
+<td>外部传入不可信</td>
+</tr>
+<tr>
+<td><code>device<wbr>Id</code></td>
+<td>跨设备目标</td>
+<td>空表示本机</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>隐式跳转匹配失败会抛异常，不处理会崩。</li>
+<li>普通 scheme 可能被多个应用声明，敏感操作要用显式或 App Linking（域名校验）。</li>
+<li>被拉起方 <code>want.parameters</code> 可能为空（外部拉起），字段必须有默认值兜底。</li>
+<li>敏感参数不要明文放 uri；目标侧应校验来源与参数合法性。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>用 <code>hdc shell aa start -a &lt;action&gt; -U &lt;uri&gt;</code> 验证 skills 是否匹配。</li>
+<li>声明两个能匹配同一 action 的 Ability，观察选择器行为。</li>
+<li>外部拉起不带 parameters，验证目标页默认值兜底不崩。</li>
+</ul>
+<blockquote>
+<p>追问：App Linking 与普通 Deep Link 的机制差别？—— 前者增加域名归属校验，跳转不被抢注、免确认弹窗；后者只靠 scheme 声明匹配，安全边界弱。</p>
+</blockquote></div></details>
+<details class="q" id="b12-后台冻结与三类后台任务的调度机制"><summary><span class="qt">B.12 后台冻结与三类后台任务的调度机制</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">应用退后台（onBackground）
+  → 系统给短暂宽限期 → 之后冻结/挂起进程（定时器、普通线程不再可靠执行）
+  ├─ 长时任务：申请类型（audio/location/...）+ 常驻通知 → 系统允许持续运行
+  ├─ 延迟任务：注册条件（网络/充电/电量）→ 系统择机批处理，不保证即时
+  └─ 代理提醒：把&quot;时间点&quot;托管给系统服务 → 应用被杀也由系统触发通知
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>调度者</th>
+<th>可靠性</th>
+<th>用户可感知</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>普通后台定时器</td>
+<td>应用自己</td>
+<td>低（被冻结即失效）</td>
+<td>无</td>
+</tr>
+<tr>
+<td>长时任务</td>
+<td>系统 + 应用声明</td>
+<td>高（申请成功期间）</td>
+<td>常驻通知</td>
+</tr>
+<tr>
+<td>延迟任务</td>
+<td>系统按条件择机</td>
+<td>不保证即时</td>
+<td>无</td>
+</tr>
+<tr>
+<td>代理提醒</td>
+<td>系统服务托管</td>
+<td>高</td>
+<td>通知/响铃</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>"靠定时器在后台跑"的设计一律不可靠，这是机制边界不是 bug。</li>
+<li>长时任务类型必须与行为一致，滥用会被系统限制或审核驳回；结束要主动停止。</li>
+<li>延迟任务要幂等（可能被推迟、重试、合并）。</li>
+<li>代理提醒用于"提醒用户"，不是偷偷执行业务代码的通道。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>不申请长时任务播放音频，退后台观察停止；申请后对比。</li>
+<li>给延迟任务设"仅充电 + WiFi"条件，非充电状态观察推迟。</li>
+<li>杀进程后等待代理提醒触发，验证系统托管。</li>
+<li>长时任务结束后不 stop，观察常驻通知不消失。</li>
+</ul>
+<blockquote>
+<p>追问：<code>onBackground</code> 能当"应用即将被杀"用吗？—— 不能；它只表示退前台，之后可能被冻结也可能恢复，关键持久化要即时做，不能押在 onDestroy。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="附录-c--补充机制题-20-道l2-默认行为专项"></a>附录 C · 补充机制题 20 道（L2 默认行为专项）</h2>
+<details class="q" id="c-q01-v1-的-observed-为什么只认识-new-出来的实例"><summary><span class="qt">C-Q01. V1 的 @Observed 为什么只认识 new 出来的实例？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 代理能力来自编译期生成的派生类；② 对象字面量 <code>as X</code> 不带代理；③ 网络 JSON 必须经 <code>from()</code> 构造实例；④ 后"包装"无效，创建时就得是被观测类型。</p>
+<blockquote>
+<p>追问：<code>Object.assign(existing, {...})</code> 能触发深层刷新吗？—— 改的是同一实例的属性，若实例被代理则部分场景可感知，但更稳的是配合 @ObjectLink 订阅。</p>
+</blockquote></div></details>
+<details class="q" id="c-q02-v2-里未标注-trace-的属性写入会发生什么"><summary><span class="qt">C-Q02. V2 里未标注 @Trace 的属性写入会发生什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 值确实改了，但不进依赖图、不标脏；② 这是显式 opt-in 的设计；③ 下次其他状态触发刷新时可能"顺带"显示新值，造成偶发假象；④ 排查时先看标注再怀疑框架。</p>
+<blockquote>
+<p>追问：为什么"顺带刷新"最迷惑人？—— 它让人误以为属性是可观测的，实际只是被别的刷新带出来的。</p>
+</blockquote></div></details>
+<details class="q" id="c-q03-v2-的观察窗口之外读取-trace-会登记依赖吗"><summary><span class="qt">C-Q03. V2 的观察窗口之外读取 @Trace 会登记依赖吗？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 不会；② 只有渲染期（build 片段执行期间）的读取会记录使用点；③ 定时器、网络回调、事件处理里的读取不登记；④ 因此"读了但 UI 没用到"不应引起刷新。</p>
+<blockquote>
+<p>追问：怎么验证？—— 在 setTimeout 里读属性并打日志，再改属性，观察该处日志不重复、UI 也不因这次读取而刷新。</p>
+</blockquote></div></details>
+<details class="q" id="c-q04-monitor-的-beforeafter-从哪里来"><summary><span class="qt">C-Q04. @Monitor 的 before/after 从哪里来？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① setter 内在写新值前捕获旧值；② 与新值打包成变更快照投递回调；③ 不是异步回查，因此回调里读到的是确定的一次变更；④ 在回调里改同一属性会再次进入 setter，形成循环。</p>
+<blockquote>
+<p>追问：和 V1 <code>@Watch</code> 比呢？—— @Watch 只给属性名，且受 V1 观察范围限制；@Monitor 属性级 + 快照。</p>
+</blockquote></div></details>
+<details class="q" id="c-q05-computed-是变了就算还是读时才算"><summary><span class="qt">C-Q05. @Computed 是&quot;变了就算&quot;还是&quot;读时才算&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 依赖变化只标脏缓存；② 下次被读取且脏时才惰性重算；③ 同一渲染里读多次只算一次；④ 计算函数必须纯净、无副作用。</p>
+<blockquote>
+<p>追问：在计算属性里打日志上报会怎样？—— 执行次数不确定（惰性 + 缓存），埋点数据会失真，甚至产生重复副作用。</p>
+</blockquote></div></details>
+<details class="q" id="c-q06-同一组件里混用-v1v2-装饰器会怎样"><summary><span class="qt">C-Q06. 同一组件里混用 V1/V2 装饰器会怎样？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 官方明确不建议，编译/运行语义都不可靠；② 组件级分区共存可行，跨边界传状态要显式转换；③ 迁移按模块整体切而不是按文件切；④ CI 应扫描混用与遗留 @Link。</p>
+<blockquote>
+<p>追问：为什么"按文件切"会出事？—— 一个组件的状态往往跨多个装饰器协作，文件边界不等于状态边界。</p>
+</blockquote></div></details>
+<details class="q" id="c-q07-lazyforeach-为什么不能放在-column-里"><summary><span class="qt">C-Q07. LazyForEach 为什么不能放在 Column 里？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 懒加载依赖"可视区范围"，只有 List/Grid/Swiper/WaterFlow 等容器才计算；② Column 会把所有子节点都参与布局，无法按需；③ 因此它必须配合支持懒加载的容器；④ <code>getData</code> 的调用次数由容器视口决定。</p>
+<blockquote>
+<p>追问：怎么快速证明？—— 在 <code>getData</code> 打日志，看是否只被调用"视口 + cachedCount"次。</p>
+</blockquote></div></details>
+<details class="q" id="c-q08-直接改数组不调-notifyui-为什么不动"><summary><span class="qt">C-Q08. 直接改数组不调 notify，UI 为什么不动？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 框架只在 <code>DataChangeListener</code> 通知时才知道索引变化；② 它不会轮询/监听普通数组；③ <code>onDataReloaded</code> 最贵，<code>onDataAdded/Changed</code> 最省；④ 通知前必须先改完数组。</p>
+<blockquote>
+<p>追问：分页加载用了 reload 会怎样？—— 可视区全量重建、滚动位置可能跳，且丢掉精细通知的收益。</p>
+</blockquote></div></details>
+<details class="q" id="c-q09-key-变化为什么会让复用失效"><summary><span class="qt">C-Q09. key 变化为什么会让复用失效？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① key 是"是不是同一个 item"的身份；② key 变 = 删除旧 + 创建新，组件实例销毁、局部状态丢失；③ 因此分页追加要用 onDataAdded 而非改 key；④ key 必须不可变且唯一。</p>
+<blockquote>
+<p>追问：用可编辑标题当 key 会怎样？—— 编辑一次就重建一次该 item，输入焦点与动画进度全丢。</p>
+</blockquote></div></details>
+<details class="q" id="c-q10-reusable-里写-ifelse-多套布局为什么错乱"><summary><span class="qt">C-Q10. @Reusable 里写 if/else 多套布局为什么错乱？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 复用池按组件类型分组，不按"这次用的分支"分组；② 取出的是同类型但可能带着上次结构的实例；③ <code>aboutToReuse</code> 只能重置数据，无法重置结构；④ 正解是按 itemType 拆多个组件。</p>
+<blockquote>
+<p>追问：一定要单组件多布局怎么办？—— 放弃复用接受创建开销，或把差异收敛成同一结构下的属性变化。</p>
+</blockquote></div></details>
+<details class="q" id="c-q11-cachedcount-调大一定更流畅吗"><summary><span class="qt">C-Q11. cachedCount 调大一定更流畅吗？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 大：预创建多、快滑白块少，但内存与首次创建成本高；② 小：省内存，快滑可能白块；③ 与复用池配合才有平滑滑动；④ 必须按机型档位与真机帧率验证，没有全局最优值。</p>
+<blockquote>
+<p>追问：低端机怎么定？—— 设备分档的能力开关矩阵，低端偏小并配合图片降质。</p>
+</blockquote></div></details>
+<details class="q" id="c-q12-concurrent-函数为什么不能闭包捕获外部变量"><summary><span class="qt">C-Q12. @Concurrent 函数为什么不能闭包捕获外部变量？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 任务要被搬到独立线程执行，闭包环境无法安全共享；② 编译期静态校验会拦截；③ 所需数据一律通过参数传入（可序列化/Sendable）；④ 不能访问 UI/Context 与仅主线程服务。</p>
+<blockquote>
+<p>追问：模块级 import 的函数能用吗？—— 可以，import 的顶层函数能被静态定位，属于允许的引用。</p>
+</blockquote></div></details>
+<details class="q" id="c-q13-taskpool-的结果为什么可以直接改-state"><summary><span class="qt">C-Q13. TaskPool 的结果为什么可以直接改 @State？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 结果被框架投递回提交任务的宿主线程事件循环；② await 恢复后的代码本就在 UI 线程；③ 不是"子线程能改 UI"；④ 页面销毁后回调要检查存活/请求序号。</p>
+<blockquote>
+<p>追问：Worker 呢？—— Worker 的 onmessage 也在宿主线程，但数据要自己 postMessage 回来。</p>
+</blockquote></div></details>
+<details class="q" id="c-q14-sendable-为什么没有框架锁"><summary><span class="qt">C-Q14. Sendable 为什么没有框架锁？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 它解决的是"零拷贝共享"，不是并发控制；② 编译期约束保证布局与边界可验证，不保证写互斥；③ 并发写要单写者/冻结配置/业务同步；④ 两个任务同时累加会出现不稳定结果。</p>
+<blockquote>
+<p>追问：最省心的共享模式？—— 只读共享配置 + 单写者产出新结果。</p>
+</blockquote></div></details>
+<details class="q" id="c-q15-arraybuffer-转移后原线程还能读吗"><summary><span class="qt">C-Q15. ArrayBuffer 转移后原线程还能读吗？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 所有权转移后原线程 buffer 置为不可用；② 这是为了避免拷贝，不是复制语义；③ 需要两端都读就不要转移，或显式回传；④ 与 Sendable 共享是两种不同机制。</p>
+<blockquote>
+<p>追问：怎么区分"共享"和"转移"？—— 看传递时是否指定了转移语义；共享是两端同一份，转移是所有权换人。</p>
+</blockquote></div></details>
+<details class="q" id="c-q16-poptoname-找不到目标会怎样"><summary><span class="qt">C-Q16. popToName 找不到目标会怎样？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 通常无操作，表现为"点了没反应"；② 栈状态没变，回调也不触发；③ 要先用 <code>getAllPathName()</code> 检查或给兜底（clear + 重新 push 根页）；④ 与 router 的错误回调机制不同。</p>
+<blockquote>
+<p>追问：为什么框架不报错？—— 栈操作是显式的数组操作，找不到名字属于"无匹配"，由业务决定兜底策略。</p>
+</blockquote></div></details>
+<details class="q" id="c-q17-split-模式下-onshown-的语义有什么变化"><summary><span class="qt">C-Q17. Split 模式下 onShown 的语义有什么变化？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 主区与详情区可同时可见；② "显示"不再等于"全屏独占"；③ onShown/onHidden 触发时机与单栏栈不同；④ 数据刷新不能只押在 aboutToAppear 或假设独占交互。</p>
+<blockquote>
+<p>追问：怎么验证？—— 平板切换 Stack/Split，打印各目的页生命周期日志对比。</p>
+</blockquote></div></details>
+<details class="q" id="c-q18-specified-的-key-带时间戳会怎样"><summary><span class="qt">C-Q18. specified 的 key 带时间戳会怎样？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 每次拉起 key 都不同 → 永远匹配不到既有实例 → 退化成 multiton；② key 必须由业务实体稳定派生（如 orderId）；③ 系统只按 key 查实例，不理解业务含义；④ 结果是实例与内存不断累积。</p>
+<blockquote>
+<p>追问：怎么自测？—— 连续拉起三次，数 <code>onCreate</code> 次数；正确实现应只在第一次创建。</p>
+</blockquote></div></details>
+<details class="q" id="c-q19-退后台后普通定时器为什么不可靠"><summary><span class="qt">C-Q19. 退后台后普通定时器为什么不可靠？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 系统会给短暂宽限期，之后冻结/挂起进程；② 定时器与应用线程都不再被调度；③ 长时任务/延迟任务/代理提醒是三种系统托管的替代；④ 关键状态要即时落盘而非押在 onDestroy。</p>
+<blockquote>
+<p>追问：申请了长时任务就一定不被杀吗？—— 不是绝对，系统仍可能因资源回收，业务要支持状态恢复。</p>
+</blockquote></div></details>
+<details class="q" id="c-q20-隐式-want-匹配失败会发生什么"><summary><span class="qt">C-Q20. 隐式 Want 匹配失败会发生什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>L2</code> <strong>参考要点</strong>：① 0 个候选时抛异常，未捕获会崩；② 多个候选时系统弹选择器/按优先级裁决；③ 目标侧 parameters 可能为空，要默认值兜底；④ 敏感操作优先显式或 App Linking。</p>
+<blockquote>
+<p>追问：怎么验证 skills 配对了？—— 用 <code>hdc shell aa start -a &lt;action&gt; -U &lt;uri&gt;</code> 主动拉起，看是否命中目标 Ability。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-d--时序速查实验清单与排障口径"></a>附录 D · 时序速查、实验清单与排障口径</h2>
+<details class="q" id="d1-六题机制一句话速记"><summary><span class="qt">D.1 六题机制一句话速记</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>一句话链路</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01 观测</td>
+<td>V1 代理子类 + 组件订阅 / V2 @Trace 访问器 + 渲染期依赖图</td>
+</tr>
+<tr>
+<td>Q02 懒加载</td>
+<td>容器算可视区 → getData + key → 离屏销毁或入池 → notify 驱动局部 diff</td>
+</tr>
+<tr>
+<td>Q03 并发</td>
+<td>TaskPool 任务入队线程池、结果回宿主线程 / Worker 长驻双向消息队列</td>
+</tr>
+<tr>
+<td>Q04 共享内存</td>
+<td>默认拷贝 / Sendable 共享引用 / ArrayBuffer 转移所有权，约束由编译期校验</td>
+</tr>
+<tr>
+<td>Q05 路由栈</td>
+<td>NavPathStack 显式数组 + 注册表 name→builder，栈 diff 决定创建销毁</td>
+</tr>
+<tr>
+<td>Q06 启动模式</td>
+<td>AMS 按 launchType 匹配实例，singleton→onNewWant、specified→业务 key</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-默认行为速查"><summary><span class="qt">D.2 默认行为速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>机制解释</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>深层属性不刷新（V1）</td>
+<td>没有 @Observed 代理 + @ObjectLink 订阅</td>
+</tr>
+<tr>
+<td>深层属性不刷新（V2）</td>
+<td>属性未标 @Trace（opt-in）</td>
+</tr>
+<tr>
+<td>条件分支切换后依赖变了</td>
+<td>观察窗口每次渲染动态重建依赖图</td>
+</tr>
+<tr>
+<td>数据变了 UI 不动（列表）</td>
+<td>数据源没调 notify</td>
+</tr>
+<tr>
+<td>分页后滚动跳</td>
+<td>用了 onDataReloaded 全量重建</td>
+</tr>
+<tr>
+<td>复用后显示旧图</td>
+<td>aboutToReuse 漏重置字段</td>
+</tr>
+<tr>
+<td>多布局复用错乱</td>
+<td>复用池按组件类型分组</td>
+</tr>
+<tr>
+<td>子线程改 UI 崩</td>
+<td>UI 与状态非线程安全</td>
+</tr>
+<tr>
+<td>TaskPool 能改状态</td>
+<td>结果回投宿主线程</td>
+</tr>
+<tr>
+<td>共享对象数据竞争</td>
+<td>Sendable 无框架锁</td>
+</tr>
+<tr>
+<td>大对象传参卡顿</td>
+<td>默认序列化拷贝</td>
+</tr>
+<tr>
+<td>通知点击开新实例</td>
+<td>没用 singleton + onNewWant</td>
+</tr>
+<tr>
+<td>后台任务不执行</td>
+<td>进程被冻结，需系统托管能力</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d3-验证实验清单"><summary><span class="qt">D.3 验证实验清单</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">① V1 代理：对象字面量 vs new 实例 → 深层刷新差异
+② V2 粒度：两个子组件各读一个 @Trace → 改 a 只刷 ViewA
+③ opt-in：给未标注属性加 @Trace 前后对比
+④ 依赖窗口：setTimeout 里读属性 → 不建立依赖
+⑤ 懒加载：getData 日志计数 ≈ 视口 + cachedCount
+⑥ notify 缺失：直接 push 数组 → UI 不动
+⑦ notify 时序：先通知后改数组 → 数据错位
+⑧ 复用：漏重置 liked → 串位；if/else 多布局 → 结构错乱
+⑨ cachedCount：0 / 5 / 30 三档对比白块、内存、帧率
+⑩ 并发：@Concurrent 引用外部变量报错；30 个短任务线程数不涨
+⑪ Worker：不 terminate → 线程与内存不回落
+⑫ 共享：普通 Array vs collections.Array 传 100 万条耗时对比
+⑬ 路由栈：push×3 → getAllPathName → popToName → 打印销毁日志
+⑭ 启动模式：三种 launchType 各拉起三次，数 onCreate 次数
+⑮ 后台：不申请长时任务播放音频 → 退后台停止
+</code></pre>
+<pre><code class="language-bash"># 常用命令
+hdc list targets
+hdc install -r &lt;signed.hap&gt;
+hdc hilog | grep -E 'V2|Pool|Nav|Boot|JS_ERROR'
+hdc shell aa start -a &lt;action&gt; -U &lt;uri&gt;        # 验证 skills / 深链
+hdc shell bm dump -n &lt;bundleName&gt;              # 查看 Ability 与版本
+</code></pre></div></details>
+<details class="q" id="d4-排障口径现场可直接报"><summary><span class="qt">D.4 排障口径（现场可直接报）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">① &quot;状态变了 UI 没动&quot;
+   V1 代理是否生效 → V2 是否标 @Trace → 是否整体替换引用 → key 是否稳定
+   → 是否漏 notify → 组件是否已销毁 → 回调是否在宿主线程
+② &quot;滑动卡&quot;
+   是否 LazyForEach → cachedCount → @Reusable 与 aboutToReuse 耗时
+   → item 高度是否固定 → 图片是否原图解码 → 主线程是否有重计算
+③ &quot;内存不回落&quot;
+   监听器/订阅是否解绑 → Worker 是否 terminate → 复用池上限
+   → 全局 Map 是否持实例/Context → 图片缓存上限
+④ &quot;点了没反应&quot;
+   栈里是否有目标 name → 注册表是否漏注册 → 深链 skills 是否匹配
+   → launchType 是否导致 onNewWant 未处理 → pending 是否被提前清空
+</code></pre></div></details>
+<details class="q" id="d5-二刷路径"><summary><span class="qt">D.5 二刷路径</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>默写 D.1 六条链路，画不出的回 <code>A-Qxx</code> 补时序图。</li>
+<li>附录 B 优先跑 B.2（观察窗口）、B.4（notify 时序）、B.5（复用池）、B.9（三种传参）四个实验。</li>
+<li>附录 C 20 题限时 25 分钟自答，<code>✗</code> 的回正文找结论。</li>
+<li>达标后进入 <a href="s2-d03-f03.html">L3 高级</a>，重点补渲染管线、编译链路与软总线的<strong>底层数据结构与调度</strong>。</li>
+<li>横向对照 <a href="s1-d03-f02.html">基础题库 · 鸿蒙 L2</a>：基础题问"怎么选"，机制题问"框架怎么调度"。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q03</td>
+<td>观测、复用、并发</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q04~Q06</td>
+<td>共享内存、路由栈、启动模式</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A</td>
+<td>逐题机制深潜 A-Q01~A-Q06</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B</td>
+<td>框架内部专题 B.1~B.12</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C</td>
+<td>补充机制题 C-Q01~C-Q20</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 D</td>
+<td>时序速查、实验清单与排障口径</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<nav class="pager"><a href="s2-d03-f01.html"><i>上一篇</i><b>鸿蒙 初级</b></a><a class="home" href="../s2/index.html">目录</a><a href="s2-d03-f03.html" class="nx"><i>下一篇</i><b>鸿蒙 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

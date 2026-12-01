@@ -1,0 +1,3609 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>计算机基础面试题库 · 机制 · L3 高级（5 年以上） · 机制题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s2/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">计算机基础 高级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s2-d06-f01.html">初级</a><a href="s2-d06-f01-2.html">综合</a><a href="s2-d06-f02.html">中级</a></div>
+<h1 class="pt">计算机基础面试题库 · 机制 · L3 高级（5 年以上）</h1>
+<div class="meta">机制题库 · 25 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 25 题</strong> ｜ 目标岗位：客户端架构 / 基础架构 / 系统方向<br>
+<strong>考察重点：</strong> 底层结构的方案设计与取舍、系统调用到硬件的完整路径、性能度量与工程应对<br>
+<strong>配套：</strong> <a href="s2-d06-f01.html">L1 初级</a> ｜ <a href="s2-d06-f02.html">L2 中级</a> ｜ <a href="s1-d06-f03.html">基础题库 L3</a> ｜ <a href="s2-d06-f01-2.html">综合版</a><br>
+<strong>附录：</strong> A 逐题机制拆解（25 题） ｜ B 补充机制题（20 题） ｜ C 度量口径手册、验证实验与二刷路径</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 7 节 / 31 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、设计与取舍</span><i>12</i></a><a href="#s3"><span>二、路径与度量</span><i>13</i></a><a href="#s4"><span>附录 A · 逐题机制拆解（对应 Q01~Q25）</span><i>2</i></a><a href="#s5"><span>附录 B · 补充机制题（M-Q31 ~ M-Q50）</span></a><a href="#s6"><span>附录 C · 度量口径手册、验证实验与二刷路径</span><i>4</i></a><a href="#s7"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档判据：<strong>先问约束再答</strong>，方案必须带"失效边界 + 度量指标 + 兜底"</li>
+<li>与基础题库 L3 的分工：基础题库 L3 做端到端的方案设计（网络层、缓存体系），本档做"机制层"的设计与底层路径分析</li>
+<li>通过线：25 题答对 17 题（68%），至少 4 题能给出可落地方案</li>
+<li>附录说明：附录 A 是 Q01~Q25 的逐题机制拆解（题号 <code>M-Qxx</code> 与正文一一对应）；附录 B 是 20 道场景设计题（<code>M-Q31</code>~<code>M-Q50</code>）；附录 C 是度量口径手册、验证实验清单与二刷路径</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一设计与取舍"></a>一、设计与取舍</h2>
+<details class="q" id="设计一个端侧内存池"><summary><span class="qn">Q01</span><span class="qt">设计一个端侧内存池。</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>约束先问：对象尺寸分布（固定/多变）、分配频率、是否跨线程、内存预算</li>
+<li>方案：固定尺寸对象池（free list + 惰性初始化）；变尺寸用 size class 分级；大对象直通系统分配</li>
+<li>关键决策：归还时是否清零（安全 vs 性能）、池上限（防囤积）、周期性收缩（防 RSS 不回落）</li>
+<li>失效边界：对象生命周期跨线程 → 归属复杂；分配模式与档位不匹配 → 碎片化反而变差</li>
+<li>度量：分配耗时 P99、碎片率、池命中率、内存峰值变化；兜底：池满降级到系统分配 + 告警</li>
+</ol>
+<blockquote>
+<p>追问：为什么内存池可能让"内存水位"反而变高？—— 池把空闲块留在自己手里不还内核；要设收缩阈值，或在内存警告时主动 trim。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个支持增量-rehash-的哈希表"><summary><span class="qn">Q02</span><span class="qt">设计一个支持增量 rehash 的哈希表。</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>痛点：一次性 rehash 是 O(n) 抖动，服务百万级连接/键时不可接受</li>
+<li>方案：新旧两张表并存；每次增删改顺手搬迁一个桶（bucket-wise），后台任务兜底搬迁</li>
+<li>查找：先查旧表再查新表；插入只进新表；旧表清空即切换</li>
+<li>失效边界：只读负载没有增删改驱动搬迁 → 必须有后台步进；负载数量暴跌时缩容同理</li>
+<li>度量：搬迁进度、单次操作耗时分布（验证无尖刺）、双表期间的内存翻倍代价</li>
+</ol>
+<blockquote>
+<p>追问：为什么"插入只进新表"能保证最终收敛？—— 旧表元素只减不增（删/搬），只要负载持续有操作或后台步进运行，旧表必然清空。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个无锁环形队列spsc-和-mpsc-分别怎么做"><summary><span class="qn">Q03</span><span class="qt">设计一个无锁环形队列，SPSC 和 MPSC 分别怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>SPSC：读写各一个原子游标 + 缓存行对齐；生产者只写写游标，消费者只写读游标 → 天然无锁</li>
+<li>MPSC：多生产者 CAS 抢写游标占坑 → 填数据 → 置"就绪标志"；单消费者直读</li>
+<li>关键细节：游标独占缓存行（防伪共享）；"空间可用"与"数据可用"用两个标志分开</li>
+<li>失效边界：容量取 2 的幂（位运算取模）；满的策略（覆盖旧数据 vs 丢弃 vs 阻塞）按业务定</li>
+<li>度量：吞吐、丢帧率、延迟分布；TSan + 长时间压测验证</li>
+</ol>
+<blockquote>
+<p>追问：为什么"先 CAS 占位、再写数据"必须配"就绪标志"？—— 占位后数据还没写完，消费者可能读到半条记录；标志位把空间与数据的可用性解耦。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个对象池怎么管理生命周期与防误用"><summary><span class="qn">Q04</span><span class="qt">设计一个对象池，怎么管理生命周期与防误用？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>方案：<code>acquire()</code> 从 free list 取（重置状态）→ 使用 → <code>release()</code> 归还（校验 + 清敏感字段）</li>
+<li>防误用：归还后置失效标记；调试模式归还即填毒值（0xDEADBEEF）暴露 use-after-release</li>
+<li>归属策略：单线程池（最简）vs 全局池（CAS/分段防竞争）</li>
+<li>失效边界：对象被外部长期持有（忘 release）→ 池耗尽；配超时回收与泄漏检测（acquire 记录调用栈）</li>
+<li>度量：命中率、池外直配比例、泄漏数；兜底：池空降级系统分配并打点</li>
+</ol>
+<blockquote>
+<p>追问：为什么"release 时校验魔数"值得做？—— 双重归还与悬垂复用是对象池两大事故源；一次 O(1) 校验把事故提前到现场崩溃，而不是远处的数据错乱。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个延迟任务系统时间轮堆有序结构怎么选"><summary><span class="qn">Q05</span><span class="qt">设计一个延迟任务系统：时间轮、堆、有序结构怎么选？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>约束：任务量级、精度要求、是否需要取消、是否持久化</li>
+<li>海量任务（十万级连接超时）+ 粗精度 → 多层时间轮（插入/触发 O(1)）</li>
+<li>任务少 + 需要精确排序与遍历 → 堆（O(log n)）或有序集合</li>
+<li>必须支持：取消（懒删除标记）、重复任务、到期回调丢工作队列不阻塞调度线程</li>
+<li>失效边界：精度受 tick 限制；进程重启任务丢失 → 持久化需求提前定；度量：到期误差分布、调度线程占用</li>
+</ol>
+<blockquote>
+<p>追问：为什么"到期回调要丢到工作队列"而不是原地执行？—— 原地执行会让回调阻塞调度循环，拖后所有任务；调度器只负责"到点了"，执行交给业务池。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个崩溃安全的本地-kv-存储wal-思路"><summary><span class="qn">Q06</span><span class="qt">设计一个崩溃安全的本地 KV 存储（WAL 思路）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：任意时刻掉电/崩溃，数据不损坏、已确认的写不丢</li>
+<li>方案：日志追加写（带 CRC + 序号）→ fsync → 更新内存索引 → 定期 checkpoint 合并成基线</li>
+<li>恢复：从 checkpoint 起重放日志，CRC 校验失败即截断（丢弃最后不完整记录）</li>
+<li>关键参数：fsync 策略（每写/每批/定时，决定丢失窗口）、日志文件轮转与回收</li>
+<li>失效边界：fsync 太频 → 吞吐崩；太懒 → 丢数据窗口大；空间放大靠 checkpoint 控制</li>
+</ol>
+<blockquote>
+<p>追问：为什么"先写日志再改数据"的顺序不能反？—— 反了会出现"数据改了、日志没有"，崩溃后无法判定这次写是否发生过；日志先行让恢复有唯一事实依据。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个高并发日志组件异步--背压"><summary><span class="qn">Q07</span><span class="qt">设计一个高并发日志组件（异步 + 背压）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>结构：调用方格式化入无锁环形队列（O(1)）→ 后台线程批量刷盘 → 文件轮转</li>
+<li>背压三选一：队列满丢弃（低优先级）、阻塞（绝不可在主线程）、降级采样</li>
+<li>关键设计：格式化放调用方还是后台（CPU 分摊）、崩溃时 flush 钩子（最后日志落盘）</li>
+<li>失效边界：后台线程死了日志全丢 → 加看门狗；磁盘满 → 丢弃策略与告警</li>
+<li>度量：入队耗时 P99（不能影响业务）、丢弃率、落盘延迟；开关：远程调级别与采样率</li>
+</ol>
+<blockquote>
+<p>追问：为什么日志组件是"卡顿问题"的常见元凶？—— 同步写盘、加锁格式化、每条一次 write 系统调用都会阻塞业务线程；必须异步化并控制格式化成本。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个令牌桶限流器端侧实现细节"><summary><span class="qn">Q08</span><span class="qt">设计一个令牌桶限流器（端侧实现细节）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>机制：固定速率补充令牌（上限 burst），请求消耗令牌；无令牌则等待/拒绝</li>
+<li>实现要点：懒计算——不靠定时器，每次请求用"距上次的时间 × 速率"补足令牌（单调时钟）</li>
+<li>多维度：按域名/接口分桶；优先级（核心业务预留令牌）；突发容忍度由桶容量定</li>
+<li>失效边界：休眠后时钟推进量要 clamp（防一次性放行巨大突发）；时钟回拨用单调时钟规避</li>
+<li>度量：拒绝率、等待时长、令牌水位；兜底：动态下发速率参数、紧急全关开关</li>
+</ol>
+<blockquote>
+<p>追问：为什么补令牌要"clamp 时间差"？—— 长时间休眠累计的时间差会让桶瞬间满溢，放行一个巨大突发打爆服务端；限幅让突发可控。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个大文件分块传输方案"><summary><span class="qn">Q09</span><span class="qt">设计一个大文件分块传输方案。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>约束：文件大小（GB 级）、弱网占比、断点续传要求、完整性要求</li>
+<li>方案：固定分块（如 4MB）+ 每块独立请求（带 Range/序号）+ 并发度 3~5 + 全文件指纹校验</li>
+<li>续传：本地持久化"已成功块清单"，重启跳过；块级重试 + 指数退避</li>
+<li>失效边界：服务端文件变更 → 下载前取版本指纹，不一致清清单重来</li>
+<li>度量：总耗时 P50/P95、块重试率、断点命中率；兜底：弱网自动降并发、超时合并块</li>
+</ol>
+<blockquote>
+<p>追问：为什么"并发块数越大不一定越快"？—— 无线网络瓶颈带宽有限，过多并发加剧拥塞与丢包重传；需按网络类型自适应并发度。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个端上任务调度器优先级--并发控制"><summary><span class="qn">Q10</span><span class="qt">设计一个端上任务调度器（优先级 + 并发控制）。</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>需求：异构任务（IO/计算/UI 前置）按优先级与依赖执行，防止互相挤压</li>
+<li>方案：多优先级队列 + 分池并发限制 + 依赖 DAG（A 完成触发 B）+ 超时取消</li>
+<li>策略：前台抑制低优先级任务；空闲时段（充电/息屏）跑可延迟任务</li>
+<li>失效边界：优先级反转（低优先级持有资源）→ 资源租约与抢占点；饥饿 → 老化提升</li>
+<li>度量：各优先级等待时长、队列积压、取消率；兜底：积压超阈值丢弃低优先级任务</li>
+</ol>
+<blockquote>
+<p>追问：为什么"依赖图"比"回调嵌套"更可维护？—— 回调嵌套把控制流散落在业务里，取消/错误传播都要手写；DAG 统一管理调度、失败短路与取消级联。</p>
+</blockquote></div></details>
+<details class="q" id="设计一套序列化演进兼容方案"><summary><span class="qn">Q11</span><span class="qt">设计一套序列化演进兼容方案。</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：字段增删改后，新旧版本互读不崩、不丢关键字段</li>
+<li>原则：字段编号永不复用；删除要标记 reserved；新增字段旧端容忍未知字段并跳过</li>
+<li>类型变更：可兼容（int32↔int64）与不兼容（string↔int）分清单管理；枚举只加值，未知值兜底</li>
+<li>版本探测：payload 带 schema 版本号，读取端按版本走解析分支；灰度期双写双读验证</li>
+<li>度量：解析失败率、未知字段出现率；兜底：解析失败降级默认值 + 上报，绝不 crash</li>
+</ol>
+<blockquote>
+<p>追问：为什么"删掉字段后复用它的编号"是最危险的操作？—— 老数据里该编号是旧语义，新代码按新语义解析，类型对得上值全错——静默错乱比崩溃更难发现。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个端侧加密通道的密钥轮换方案"><summary><span class="qn">Q12</span><span class="qt">设计一个端侧加密通道的密钥轮换方案。</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：会话密钥泄露或到期后平滑换钥，不中断业务</li>
+<li>方案：分层密钥——长期身份密钥（证书/预置公钥）+ 会话密钥（ECDHE 派生）+ 定期 rekey（序号/时间驱动）</li>
+<li>轮换流程：新密钥协商成功后才停用旧密钥（双钥过渡窗口）；失败回退旧钥重试</li>
+<li>失效边界：时钟漂移影响有效期判定 → 用消息序号/时间窗双条件；离线设备限用上次有效密钥</li>
+<li>度量：轮换成功率、轮换期间错误率、密钥年龄分布；兜底：轮换失败自动重建连接</li>
+</ol>
+<blockquote>
+<p>追问：为什么必须有"过渡窗口"而不是立即切换？—— 双方切换有先后且消息在途，立即切换会造成"新钥解旧包"的解密失败；过渡期内双钥并存最稳妥。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二路径与度量"></a>二、路径与度量</h2>
+<details class="q" id="一次-malloc-从调用到拿到内存的完整链路是什么怎么度量"><summary><span class="qn">Q13</span><span class="qt">一次 malloc 从调用到拿到内存的完整链路是什么？怎么度量？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>链路：size 分级 → 线程缓存有空块？→ 有：链表摘除（几十 ns）→ 无：中心缓存/arena 取批 → 再无：页堆 → brk/mmap 扩堆 → 首次触碰触发缺页</li>
+<li>关键洞察："分配成功"≠"能用"——首次写才提交物理页，压测要把缺页成本算进去</li>
+<li>度量：分配器自带统计（malloc_zone_statistics / tcmalloc stats）、perf 看 malloc 热点、<code>perf stat -e page-faults</code> 看缺页</li>
+<li>优化杠杆：预分配、对象池、减少分配次数（复用/移入池）、更换分配器</li>
+<li>纪律：看 P99 与"分配次数 × 单次成本"总量，平均值会被掩盖</li>
+</ol>
+<blockquote>
+<p>追问：为什么"冷启动慢"常与 malloc 无直接关系却与缺页有关？—— 分配本身便宜，但每个新页的首次触碰（缺页 + 零填充）贵；大量小对象分散在数千页上时，缺页才是大头。</p>
+</blockquote></div></details>
+<details class="q" id="一次-tcp-send-从应用到网卡的内核路径是什么"><summary><span class="qn">Q14</span><span class="qt">一次 TCP send 从应用到网卡的内核路径是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>路径：<code>send()</code> → 拷入 socket 发送缓冲 → TCP 分段（受 MSS/cwnd/rwnd 约束）→ IP 路由 → qdisc 排队 → 网卡驱动 → DMA 发出</li>
+<li>每层卡点：缓冲满（对端窗口/拥塞）、qdisc 丢包、驱动 ring 满</li>
+<li>观测：<code>ss -tni</code> 看发送队列与 cwnd、<code>ip -s link</code> 看 tx drop、<code>tc -s qdisc</code> 看排队</li>
+<li>优化杠杆：适度加大 SO_SNDBUF、开启 pacing、TSO/GSO 减少协议栈处理次数</li>
+<li>延迟构成：排队时间往往大于传输时间——"队列长度"才是延迟治理的主对象</li>
+</ol>
+<blockquote>
+<p>追问：为什么"缓冲区大"反而可能让延迟变差？—— 缓冲膨胀（bufferbloat）：数据堆在队列里，吞吐没变但 RTT 暴涨；要靠 pacing 与适度缓冲平衡。</p>
+</blockquote></div></details>
+<details class="q" id="一次-tls-13-握手的密钥计算细节是什么"><summary><span class="qn">Q15</span><span class="qt">一次 TLS 1.3 握手的密钥计算细节是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>双方交换 <code>key_share</code>（X25519/P-256 公钥）→ 各自 ECDH 算出共享密钥（pre-master secret）</li>
+<li>用 HKDF 以握手上下文（ClientHello 摘要等）为"盐"逐级展开：early/handshake/application 三套密钥</li>
+<li>服务端用证书私钥签名握手上下文（CertificateVerify），客户端验签完成身份认证</li>
+<li>Finished 消息用派生密钥对全部握手记录做认证——防篡改整个握手过程</li>
+<li>性能要点：ECDH 计算量小；1.2 的 RSA 密钥交换更贵且无前向保密——已废弃</li>
+</ol>
+<blockquote>
+<p>追问：为什么握手后的记录加密不再直接用"ECDH 的结果"？—— 共享密钥分布不均且同一连接长期复用有风险；HKDF 把它"蒸馏"成均匀的、按用途分离的独立密钥。</p>
+</blockquote></div></details>
+<details class="q" id="怎么用缓存行视角优化一个热点数据结构"><summary><span class="qn">Q16</span><span class="qt">怎么用&quot;缓存行&quot;视角优化一个热点数据结构？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>先测量：<code>perf stat</code> 的 LLC miss、cachegrind 的 miss/指令比；没有数据不动手</li>
+<li>分组：热点字段（高频读写）与冷字段分离，避免冷字段污染热点缓存行</li>
+<li>对齐：热点原子变量独占缓存行（alignas(64)/padding）；SoA（字段数组化）代替 AoS 提升批量处理局部性</li>
+<li>访问模式：顺序访问 &gt; 链式访问；同一结构体的高频字段放一起，利用预取</li>
+<li>验证：改前改后吞吐/延迟对比实验，警惕把改进错误归因</li>
+</ol>
+<blockquote>
+<p>追问：为什么 SoA 在批量处理时比 AoS 快？—— AoS 每条记录把所有字段（含不用的）拉进缓存行；SoA 只加载用到的字段数组，缓存与 SIMD 利用率都更高。</p>
+</blockquote></div></details>
+<details class="q" id="numa-架构下的性能瓶颈怎么理解与应对"><summary><span class="qn">Q17</span><span class="qt">NUMA 架构下的性能瓶颈怎么理解与应对？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>架构：每个 CPU 有本地内存，跨节点访问延迟高 1.5~2 倍且占用互联带宽</li>
+<li>瓶颈表现：线程在节点 A、内存在节点 B → 全程 remote 访问；共享数据跨节点乒乓</li>
+<li>策略：NUMA 绑定（线程与内存同节点）、数据分片到各节点、避免全局锁</li>
+<li>移动端关联：手机 SoC 的大小核同理——关键线程绑大核、避免跨簇迁移</li>
+<li>度量：<code>numastat</code> 的 remote 命中率、线程迁移频率；优化前确认瓶颈真在访存</li>
+</ol>
+<blockquote>
+<p>追问：为什么"线程调度迁移"会伤性能？—— 迁移后 L1/L2 全冷需重新填充；关键线程设置亲和性可稳定缓存热点。</p>
+</blockquote></div></details>
+<details class="q" id="原子操作与内存屏障的开销怎么测量"><summary><span class="qn">Q18</span><span class="qt">原子操作与内存屏障的开销怎么测量？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>量级参考：relaxed 原子读 ~1ns；CAS ~5-20ns（缓存行独占）；seq_cst 写（store barrier）~10-30ns；跨核争用同一缓存行可放大 10 倍</li>
+<li>方法：微基准分"竞争/无竞争"两组 + <code>perf stat -e cycles,instructions,cache-misses</code>；对比"原子 vs 普通"差值即代价</li>
+<li>陷阱：微基准会被编译器过度优化——用黑盒（DoNotOptimize）保留；单线程结果不能外推到多核</li>
+<li>屏障的代价主要是"阻碍优化与流水线"，看吞吐差而非指令数</li>
+<li>决策：热路径计数器用 relaxed/分片；发布指针必须 acquire/release；不确定时先用锁，测出瓶颈再降级</li>
+</ol>
+<blockquote>
+<p>追问：为什么"无竞争 CAS 也比普通读写贵"？—— CAS 要求缓存行处于独占态（RFO），即使无竞争也要取得所有权，产生潜在跨核流量。</p>
+</blockquote></div></details>
+<details class="q" id="arm-与-x86-的内存序差异在工程上怎么应对"><summary><span class="qn">Q19</span><span class="qt">ARM 与 x86 的内存序差异在工程上怎么应对？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>差异：x86 是 TSO（强序，仅 store-load 可重排）；ARM 弱序，乱序窗口更大</li>
+<li>后果：x86 上"碰巧正确"的代码（缺 acquire/release）在 ARM 设备上偶现可见性 bug</li>
+<li>应对：只用语言标准原子（C++ memory_order、Java volatile/atomic、Swift atomics），禁止裸 volatile 冒充原子；"写后立即可见"的假设必须显式屏障</li>
+<li>高发翻车点：双检锁、发布-订阅、自旋标志——都有标准写法</li>
+<li>测试策略：ARM 真机长压测 + 压力参数扫描；弱内存模型的 bug 在 ARM 上更易复现</li>
+</ol>
+<blockquote>
+<p>追问：为什么"在 x86 服务器上测了没问题"不能作为发布依据？—— 客户端跑在 ARM 上；x86 的硬件强序掩盖了软件层面的顺序缺失，属于"平台红利"而非正确性。</p>
+</blockquote></div></details>
+<details class="q" id="大页hugepage为什么能提速什么时候用"><summary><span class="qn">Q20</span><span class="qt">大页（hugepage）为什么能提速？什么时候用？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>原理：页从 4KB 变 2MB/1GB → 页表项少 512 倍 → TLB 覆盖范围暴涨、缺页减少</li>
+<li>收益场景：大内存、访问局部性差（随机访问大数组）、内存数据库、JVM 堆</li>
+<li>代价：分配粒度粗 → 内部碎片与提前预留；COW 与压缩效率下降；透明大页（THP）可能引发延迟毛刺</li>
+<li>端侧关联：移动端通常无法控制大页，理解它是为了解读性能分析报告与服务端调优</li>
+<li>度量：<code>perf stat -e dTLB-load-misses</code> 前后对比；收益不达预期就回退</li>
+</ol>
+<blockquote>
+<p>追问：为什么随机访问大数组从大页获益最大？—— 4KB 页下每 2MB 跨 512 个 TLB 项，随机访问频繁 miss；2MB 页一页覆盖，TLB miss 大幅下降。</p>
+</blockquote></div></details>
+<details class="q" id="io_uring-与-epoll-的性能边界在哪里"><summary><span class="qn">Q21</span><span class="qt">io_uring 与 epoll 的性能边界在哪里？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>模型差异：epoll 是"就绪通知 + 应用自己做 IO"（同步）；io_uring 是"提交-完成"真异步，支持批量与注册缓冲</li>
+<li>epoll 更优：连接极多但单次 IO 极小、fd 混合监听、生态成熟</li>
+<li>io_uring 更优：高吞吐文件 IO、批量网络收发、需要零拷贝（registered buffer）的场景</li>
+<li>成本：共享环的设置与回收、内核版本要求（5.1+，完整特性 5.19+）、部分容器安全策略禁用</li>
+<li>结论：迁移前先量"系统调用占比"——占比低则收益有限</li>
+</ol>
+<blockquote>
+<p>追问：为什么 io_uring 对"文件 IO"的提升比"网络 IO"更显著？—— 网络就绪事件 epoll 已很高效；文件读写历史上是真阻塞（要靠线程池中转），io_uring 提供了原生异步文件路径，消除了中转成本。</p>
+</blockquote></div></details>
+<details class="q" id="用户态协议栈dpdk-类的取舍是什么"><summary><span class="qn">Q22</span><span class="qt">用户态协议栈（DPDK 类）的取舍是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>动机：内核路径（中断、协议栈、系统调用、拷贝）占收包成本大头；DPDK 轮询网卡 + 用户态协议栈，单核收包能力提升数倍</li>
+<li>代价：独占 CPU 核轮询（空载也烧 CPU）、绕过内核工具链（ss/tcpdump 失效）、TCP 要自己实现/移植</li>
+<li>适用：专用网关、负载均衡器、防火墙——"网络是主业"的设备</li>
+<li>中间路线：XDP/eBPF 在内核早期处理，兼顾性能与可观测性；AF_XDP 兼顾用户态速度与内核工具</li>
+<li>端侧启示：移动端不可复制，但"减少内核往返"的思想（批量、合并、用户态缓存）同样适用</li>
+</ol>
+<blockquote>
+<p>追问：为什么 DPDK 要"轮询"而不是"中断"？—— 高 PPS 下中断本身（上下文切换、softirq）成为瓶颈；轮询把中断开销换成固定 CPU 占用，用"独占核"换吞吐确定性。</p>
+</blockquote></div></details>
+<details class="q" id="mmapwalsqlite-三种持久化怎么选"><summary><span class="qn">Q23</span><span class="qt">mmap、WAL、SQLite 三种持久化怎么选？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>mmap：适合"大文件随机读 + 只读为主"（资源包、字典）；写崩溃一致性无保障，不能当事务用</li>
+<li>WAL 自研：适合"追加型 + 崩溃安全"（日志、埋点缓存、消息缓冲）；写路径快，fsync 策略换安全</li>
+<li>SQLite：适合"结构化 + 查询/事务"；WAL 模式 + 合理 synchronous 兼顾安全与速度</li>
+<li>决策矩阵：要事务/查询 → SQLite；只追加量小 → WAL；只读映射 → mmap</li>
+<li>共同坑：多进程并发写（mmap 无锁、WAL 要文件锁）、缺校验导致脏数据难排查</li>
+</ol>
+<blockquote>
+<p>追问：为什么"用 mmap 做配置存储"容易出脏数据？—— 写是脏页异步回写，崩溃时回写顺序无保证，文件可能"半新半旧"；要么 WAL，要么整体重写 + 原子替换。</p>
+</blockquote></div></details>
+<details class="q" id="无锁结构的可测试性怎么设计"><summary><span class="qn">Q24</span><span class="qt">无锁结构的可测试性怎么设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>难点：竞态窗口极小，普通单测/功能测试几乎测不出；错误是概率性的</li>
+<li>手段组合：TSan/竞争检测器（编译期插桩）、高并发长压测（数小时级）、随机延迟注入（在 CAS 前随机 sleep 放大窗口）</li>
+<li>模型验证：用形式化工具（如 SPIN/GenMC）验证小规模算法的正确性；与串行版本做"一致性对拍"</li>
+<li>统计验证：并发计数器/队列的进出守恒（入队数 == 出队数 + 队列长度）</li>
+<li>纪律：无锁代码必须比锁代码多一个数量级的测试投入；能用锁就用锁</li>
+</ol>
+<blockquote>
+<p>追问：为什么"随机延迟注入"比单纯压测更有效？—— 压测的调度是"运气"，延迟注入是定向放大竞态窗口（如在 读指针 与 CAS 之间强制让出 CPU），把偶现变成必现。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个端侧内存水位监控与自保机制"><summary><span class="qn">Q25</span><span class="qt">设计一个端侧内存水位监控与自保机制。</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：在被系统杀（jetsam/低内存杀）之前，主动降级释放，保住核心体验</li>
+<li>指标：进程水位（phys_footprint/Dirty 内存）、系统压力（iOS 的 <code>os_proc_available_memory</code>、Android 的 <code>onTrimMemory</code> 级别）、增长斜率</li>
+<li>分级动作：L1 清缓存/图片解码池 → L2 停预加载/降画质 → L3 释放非核心模块/保存状态防杀</li>
+<li>触发设计：阈值 + 斜率双条件（瞬时高不一定是泄漏）；周期性巡检 + 事件触发</li>
+<li>度量：自保触发次数、降级后 OOM 率变化、误降级率；兜底：降级动作本身要防抖，避免反复横跳</li>
+</ol>
+<blockquote>
+<p>追问：为什么"斜率"比"绝对值"更能预示 OOM？—— 绝对值高但稳定可能只是缓存水位；持续正斜率（进出页面不回落）才是泄漏/堆积特征，提前 N 分钟预测比事后报警有价值。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="附录-a--逐题机制拆解对应-q01q25"></a>附录 A · 逐题机制拆解（对应 Q01~Q25）</h2>
+<div class="md"><blockquote>
+<p>L3 档的判据是"<strong>先问约束再答</strong>"。因此每题的拆解统一为五段：<br>
+<strong>约束落点</strong>（先要问什么）→ <strong>机制推导</strong>（内部到底怎么组织）→ <strong>关键取舍</strong>（为什么选 A 不选 B）→ <strong>失效边界</strong>（什么时候这套会崩）→ <strong>度量与验证</strong>（怎么证明它work）。<br>
+题号 <code>M-Qxx</code> 与正文 <code>Qxx</code> 一一对应。</p>
+</blockquote></div>
+<details class="q" id="a1-设计与取舍q01q12"><summary><span class="qt">A.1 设计与取舍（Q01~Q12）</span><span class="chev"></span></summary><div class="qb md"><h4 id="m-q01--端侧内存池档位归属与收缩">M-Q01 · 端侧内存池：档位、归属与收缩</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>对象尺寸分布</strong>：是固定几种（如 64B/256B/1KB）还是连续变化？后者必须分档，档位间隔决定内部碎片上界。</li>
+<li><strong>分配频率</strong>：每秒百万次还是每秒百次？后者用通用分配器也够，前者才需要池。</li>
+<li><strong>是否跨线程</strong>：单线程池可以完全无锁；跨线程需要 per-thread 缓存或分段。</li>
+<li><strong>内存预算</strong>：池的总容量上限是多少？端上这是硬约束（要跟 jetsam 抢内存）。</li>
+<li><strong>对象是否含敏感数据</strong>：决定归还时要不要清零。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>分档（size class）</strong>：把 <code>[1,64) [64,256) [256,1K) [1K,4K)</code> 这样分档，每档一个 free list。<strong>内部碎片 = 档位上界 − 实际请求</strong>，最坏为档位间隔。经验值：档位按 1.25~1.5 倍递增，碎片率控制在 12.5%~20%。</li>
+<li><strong>free list 的存法</strong>：不能额外分配指针数组（那又是一块内存）。做法是<strong>借用空闲对象自身的空间</strong>存 next 指针 → 零额外开销，但要求对象大小 ≥ 指针大小（8 字节），且<strong>归还后不能立刻覆写该区域</strong>。</li>
+<li><strong>归属（ownership）</strong>：<ul>
+<li><strong>单线程池</strong>：无竞争，最快。</li>
+<li><strong>per-thread 池 + 全局池</strong>：分配时先查本线程池，空了从全局批量取（一次取 N 个摊薄锁成本）；释放时本线程池满则批量归还全局。<strong>这就是 tcmalloc 的结构</strong>。</li>
+<li><strong>全局池 + CAS</strong>：每次分配都 CAS 一次 free list 头 → 简单但热点。</li>
+</ul>
+</li>
+<li><strong>收缩（trim）</strong>：池持有的内存不还给系统 → RSS 不降。必须提供 <code>trim()</code>：把空闲块归还系统（<code>malloc_trim</code> / <code>madvise(MADV_DONTNEED)</code>），在收到内存警告时调用。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>归还时清零 vs 不清零</strong>：清零安全（不残留密码/个人信息）但每次归还多一次 memset（对 1KB 对象约 100 ns）。折中：<strong>只对含敏感字段的对象清零</strong>，用类型标记位。</li>
+<li><strong>池上限 vs 命中率</strong>：池太大 → 内存被占住、RSS 高；池太小 → 命中率低、退化为系统分配。做法：<strong>按实际使用量自适应扩容</strong>，但设硬上限。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>对象生命周期跨线程且归属不清 → 归还到别的线程的池 → 数据竞争。</li>
+<li>分配模式与档位不匹配（如全是 129B 但档位是 128/256）→ 碎片反而比通用分配器高。</li>
+<li>池持有大对象 → 池的"批量归还"粒度太粗。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：命中率、分配耗时 P50/P99、碎片率、池内空闲字节、RSS 随时间曲线。</li>
+<li>验证：构造"分配-释放-再分配"的循环压测，看 P99 是否稳定；用 <code>dumpsys meminfo</code>（Android）/ <code>footprint</code>（iOS）观察 RSS 是否随时间下降。</li>
+</ul>
+<pre><code class="language-java">// 分档对象池的核心结构
+final class Pool {
+    private final AtomicReference&lt;Node&gt; freeHead;   // 空闲链表
+    private final int maxSize, curSize;
+    static final class Node {
+        Node next;          // 借用空闲对象自身空间存 next
+        byte[] payload;
+        int generation;     // 代际标记，防 ABA / 误用
+    }
+    Node acquire() {
+        Node head = freeHead.getAndSet(null);        // 单线程可简化
+        // ...
+    }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 池里的对象怎么防止被"释放后继续使用"？—— 加<strong>代际标记（generation）</strong>：每次 acquire 时递增，对象里存的代数不匹配就判定为误用；调试模式下更直接——release 时把整块填 <code>0xDEADBEEF</code>。② 为什么池化在 JVM 里常常适得其反？—— 池里的强引用让对象永远不被 GC，JVM 的 TLAB 分配本就极快；真正值得池化的是<strong>堆外的字节缓冲</strong>。</p>
+</blockquote>
+<h4 id="m-q02--增量-rehash把-on-抖动摊到-o1">M-Q02 · 增量 rehash：把 O(n) 抖动摊到 O(1)</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>键的<strong>数量级</strong>与<strong>增长曲线</strong>（匀速增长还是阶跃）。</li>
+<li>是否允许<strong>查找期间有两张表</strong>（额外内存 = 旧表 + 新表）。</li>
+<li>是否存在<strong>只读负载</strong>（只查不写）——这决定"靠写驱动搬迁"是否可行。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>一次性 rehash 的问题</strong>：<code>HashMap.resize()</code> 要把 n 个元素重新插入新表 → 单次 O(n)，百万级时是<strong>几十到几百毫秒</strong>的卡顿（典型 GC STW 级别的毛刺）。</li>
+<li><strong>增量 rehash（bucket-wise）</strong>：<ul>
+<li>保留两张表 <code>old</code>、<code>new</code>，一个全局游标 <code>rehashIndex</code>。</li>
+<li>每次 <code>get/put/remove</code> 操作<strong>顺带搬迁一个桶</strong>（或按比例搬迁若干个）。</li>
+<li>查找：<strong>先查 old，查不到再查 new</strong>（新表里的元素是新插入的，旧表里的是还没搬的）。</li>
+<li>插入：只进 new（因为 new 的容量更大）。</li>
+<li>旧表搬空 → 丢弃旧表，替换指针。</li>
+</ul>
+</li>
+<li><strong>Redis 的实现</strong>：<code>dictExpand</code> 时不立即 rehash，标记 <code>dict-&gt;ht_size_exp[0] = -1</code> 表示"正在扩容"；每次 <code>dictFind</code>/<code>dictGetRandomKey</code> 等操作调用 <code>dictRehash</code> <strong>搬 1 个桶</strong>；<code>dictExpand</code> 时若负载因子已经超过阈值（<code>ht_used / ht_size &gt; 1</code>），直接扩容到目标大小的两倍。</li>
+<li><strong>Java ConcurrentHashMap 的做法</strong>：用 <code>baseCount</code> + <code>counterCells[]</code> 分散计数；扩容用 <code>transfer()</code> <strong>在</strong> <code>ForwardingNode</code>（转发节点）<strong>的协助下完成</strong>——遍历旧表的线程遇到 ForwardingNode 就去帮忙搬 bucket。<strong>扩容不是单线程的</strong>。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>搬迁驱动方式</strong>：<ul>
+<li><strong>写驱动</strong>（每次操作搬一个桶）：简单，但只读负载下永不收敛 → 必须有<strong>后台步进线程</strong>兜底。</li>
+<li><strong>读驱动</strong>：让查找也顺带搬迁，代价是查找变慢。</li>
+<li><strong>后台线程</strong>：可控，但多一个线程与调度开销。</li>
+<li><strong>协作式</strong>（ConcurrentHashMap）：最优雅，但实现复杂。</li>
+</ul>
+</li>
+<li><strong>新旧表并存的内存代价</strong>：扩容瞬间内存 ×2（老表 + 新表），对端侧是大问题 → 端上要限制扩容阈值或用更省内存的结构。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>键数量暴跌（大规模删除）→ 缩容同样会抖动，且"删除操作驱动搬迁"可能不够（删得慢搬得慢）→ 需要缩容的后台策略。</li>
+<li>哈希质量差 → 搬迁后仍然冲突，扩容无意义。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：单次操作耗时 P99（<strong>不能出现尖刺</strong>）、搬迁进度、双表并存期间的内存峰值。</li>
+<li>验证：在压测中人为在扩容时刻注入采样，统计 P999；用 JFR 的 <code>jdk.HashMap.resize</code> 事件或自埋点。</li>
+</ul>
+<pre><code class="language-java">// 增量 rehash 的骨架
+final class IncrementalHashMap {
+    private volatile Table cur, old;
+    private volatile int cursor;          // 搬迁游标
+
+    Object get(Object k) {
+        Table t = cur;
+        Object v = t.get(k);
+        if (v == null &amp;&amp; old != null) v = old.get(k);   // 查旧表
+        advance();                                          // 顺带搬一个桶
+        return v;
+    }
+    void advance() {
+        Table o = old;
+        if (o == null) return;
+        int i = cursor;
+        if (i &gt;= o.size()) { old = null; return; }          // 搬完
+        o.buckets[i].forEach(e -&gt; cur.put(e.key, e.value));
+        cursor = i + 1;
+    }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"查找旧表 + 查找新表"会让查找成本翻倍？—— 在搬迁期间确实如此，所以搬迁要尽快完成，且查找路径要<strong>先查新表</strong>（新表命中的概率随搬迁推进上升）。② 怎么避免"搬迁期间内存翻倍"？—— 用<strong>分段表</strong>（sharded table）代替单张大表：每片独立扩容，内存峰值只有单片的 2 倍。</p>
+</blockquote>
+<h4 id="m-q03--无锁环形队列vyukov-的-per-slot-sequence-方案">M-Q03 · 无锁环形队列：Vyukov 的 per-slot sequence 方案</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>生产者数量</strong>：1 个（SPSC）还是多个（MPSC/MPMC）？</li>
+<li><strong>元素大小</strong>：能否在队列元素里塞一个"序号"字段？</li>
+<li><strong>是否允许"满时丢最旧"</strong>（环形缓冲常见语义）还是"满时拒绝"？</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li>
+<p><strong>SPSC（单生产者单消费者）</strong>：</p>
+<ul>
+<li>两个游标 <code>head</code>（读位置）、<code>tail</code>（写位置），各自只被一个线程写 → <strong>不需要原子操作</strong>（只需 <code>relaxed</code> 读对方的、release 写自己的）。</li>
+<li>判满：<code>tail - head == capacity</code>；判空：<code>tail == head</code>。</li>
+<li><strong>关键细节</strong>：两个游标必须<strong>独占缓存行</strong>（<code>alignas(64)</code>），否则生产者写 tail 会让消费者读 head 的缓存行失效 → 伪共享。</li>
+</ul>
+</li>
+<li>
+<p><strong>MPSC（多生产者单消费者）—— Vyukov 方案</strong>：</p>
+<ul>
+<li>队列元素<strong>自带一个 <code>sequence</code> 字段</strong>（原子）。</li>
+<li>每个槽位有一个<strong>期望序号</strong> <code>pos</code>：</li>
+<li>生产者要写位置 <code>pos</code> 时，先看 <code>slot.sequence</code>：</li>
+<li>若 <code>sequence == pos</code> → 该槽位可写（上一轮已消费完）→ CAS 把 <code>sequence</code> 设为 <code>pos + 1</code>（<strong>占坑</strong>）→ 写入数据 → release store 更新数据就绪标志。</li>
+<li>若 <code>sequence &lt; pos</code> → 队列满。</li>
+<li>若 <code>sequence &gt; pos</code> → 其他生产者已占坑，CAS 失败 → 重试下一个槽位。</li>
+<li>消费者：只有当 <code>slot.sequence == pos + 1</code>（数据已就绪）时才读取。</li>
+<li><strong>巧妙之处</strong>：用 per-slot 的序号代替全局的"写指针 CAS"，<strong>消除了全局头的争用</strong>——多生产者争的是不同的槽位。</li>
+</ul>
+</li>
+<li>
+<p><strong>MPMC</strong> 需要额外处理"槽位状态"（空/满/消费中三态），实现复杂得多，实践中不推荐。</p>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>per-slot sequence vs 全局游标 CAS</strong>：前者吞吐高（无全局热点），但要求元素可内嵌字段、且实现更复杂。</li>
+<li><strong>满时的策略</strong>：<ul>
+<li><strong>阻塞/等待</strong>：需要条件变量，反而引入系统调用。</li>
+<li><strong>丢弃最旧</strong>（环形缓冲常用于音频/视频帧）：消费者可能丢帧 → 需要"丢帧计数"暴露给业务。</li>
+<li><strong>拒绝新数据</strong>：适合日志/埋点（宁可丢新的不可丢旧的）。</li>
+</ul>
+</li>
+<li><strong>是否需要"恰好一次"</strong>：无锁队列只保证"不丢不重"（通过序号），但<strong>下游处理失败</strong>时的重试语义要另外设计。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>元素本身是"指针 + 指向的对象"时，队列保证的是<strong>指针的传递安全</strong>，对象生命周期要另外管（引用计数/RCU）。</li>
+<li>消费者处理慢 → 队列满 → 策略触发。</li>
+<li>内存序用错 → 读到未就绪的元素（TSan 能查出来）。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：吞吐（items/s）、入队出队延迟 P99、丢帧率、满队列时长。</li>
+<li>验证：TSan 编译跑压测；用"入队总数 == 出队总数 + 队列长度"的守恒校验；<strong>故意填错内存序</strong>看 TSan 是否报警。</li>
+</ul>
+<pre><code class="language-cpp">// Vyukov MPSC 队列的核心
+struct Cell { std::atomic&lt;size_t&gt; sequence; char data[]; };
+
+bool push(const T&amp; v) {
+    Cell* c;
+    size_t pos = tail.load(std::memory_order_relaxed);
+    for (;;) {
+        c = &amp;buf[pos % N];
+        size_t seq = c-&gt;sequence.load(std::memory_order_acquire);
+        if (seq == pos) {
+            if (tail.compare_exchange_weak(pos, pos + 1,
+                    std::memory_order_relaxed)) break;  // 占坑成功
+        } else if (seq &lt; pos) {
+            return false;                                  // 队列满
+        } else {
+            pos = tail.load(std::memory_order_relaxed);   // 被抢，重读
+        }
+    }
+    c-&gt;data = v;                       // 写数据
+    c-&gt;sequence.store(pos + 1, std::memory_order_release); // 发布就绪
+    return true;
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"占坑"要 CAS 全局 tail？—— 保证两个生产者不会占同一个槽位；但 CAS 只在"抢到该槽位"时发生，其他生产者 CAS 不同槽位 → 失败率低。② 为什么消费端要 <code>acquire</code> 读 sequence？—— 生产者的 <code>release store</code> 与之配对，保证数据写入对消费者可见。</p>
+</blockquote>
+<h4 id="m-q04--对象池的误用防护与泄漏检测">M-Q04 · 对象池的误用防护与泄漏检测</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>对象的<strong>唯一标识</strong>是否需要在池外被引用？（决定能否做代际检查）</li>
+<li>是否需要<strong>跨线程归还</strong>？</li>
+<li>泄漏检测的成本上限（记录调用栈很贵）。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>代际标记（generation counter）</strong>：<ul>
+<li>全局 <code>AtomicLong generation</code>，每次 <code>acquire</code> 时 <code>g = generation.incrementAndGet()</code>。</li>
+<li>对象里存 <code>myGen</code>。使用时校验 <code>obj.myGen == expectedGen</code>（<code>expectedGen</code> 由 acquire 时返回的 handle 携带）。</li>
+<li>好处：<strong>不使用对象</strong>（只持有裸指针）也能检测"对象已被归还并复用"。</li>
+</ul>
+</li>
+<li><strong>魔数校验</strong>：归还时写 <code>0xDEADBEEF</code>，acquire 时校验。但<strong>只防"双重归还"</strong>，防不住"归还后继续使用"（因为 acquire 后魔数已被清掉）。</li>
+<li><strong>泄漏检测</strong>：<ul>
+<li>acquire 时记录<strong>调用栈</strong>（栈回溯很贵，只在 debug 或采样模式开启）。</li>
+<li>维护 <code>acquiredCount</code> 计数器，与池容量对比 → 池耗尽即说明有泄漏。</li>
+<li>更有用的是 <strong>LeakCanary 式</strong>方案：给每个对象一个"watchdog"，定期检查"已 acquire 但未 release"的对象 → 定位到持有它的引用链。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>调试模式的成本</strong>：记录调用栈 ≈ 1~10 μs；开启后整体吞吐可能降 10 倍 → 必须可开关、且默认关闭。</li>
+<li><strong>自动"修复"vs "快速失败"</strong>：发现误用后，崩溃（fail fast）比静默恢复更能暴露问题 → 线上可降级为"打点 + 忽略"，debug 下崩溃。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>对象被序列化/反射复制 → 代际标记失效。</li>
+<li>跨线程归还但对象不是线程安全 → 数据竞争（池不解决这个）。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：池命中率、池耗尽次数、代际校验失败次数、泄漏对象数。</li>
+<li>验证：写一个"故意泄漏 100 个对象"的测试，确认泄漏检测能报出数量；写"归还后使用"的测试，确认代际校验能抓住。</li>
+</ul>
+<pre><code class="language-java">final class Pooled&lt;T&gt; {
+    private final AtomicLong gen = new AtomicLong();
+    private final ConcurrentLinkedQueue&lt;Entry&lt;T&gt;&gt; free = new ConcurrentLinkedQueue&lt;&gt;();
+    private final int capacity;
+
+    Handle&lt;T&gt; acquire() {
+        long g = gen.incrementAndGet();
+        Entry&lt;T&gt; e = free.poll();
+        if (e == null) { if (used.get() &gt;= capacity) return null; e = new Entry&lt;&gt;(); used.incrementAndGet(); }
+        e.generation = g;
+        e.reset();                       // 业务重置
+        return new Handle&lt;&gt;(e, g);
+    }
+    void release(Handle&lt;T&gt; h) {
+        if (h.entry.generation != h.gen) throw new IllegalStateException(&quot;double release&quot;);
+        h.entry.reset();
+        free.offer(h.entry);
+    }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"释放时清零敏感字段"是必须项？—— 池里的对象会被下一个使用者拿到，若残留了上一个人的密码/Token，就是信息泄露。② 池里的对象什么时候真正还给系统？—— 池销毁时；更细的做法是"低水位时把整块 chunk 归还"。</p>
+</blockquote>
+<h4 id="m-q05--延迟任务系统的三种结构与选型">M-Q05 · 延迟任务系统的三种结构与选型</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>任务量级</strong>：1 千（用什么都行）还是 100 万（时间轮）。</li>
+<li><strong>精度要求</strong>：秒级（心跳）还是毫秒级（超时）？</li>
+<li><strong>是否需要取消</strong>：能取消 → 需要额外的索引或惰性删除。</li>
+<li><strong>是否需要持久化</strong>：进程重启后任务是否还在（超时任务通常不需要）。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>三种结构的复杂度对比</strong>：</li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>插入</th>
+<th>取出到期</th>
+<th>取消</th>
+<th>内存</th>
+<th>精度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>优先队列（堆）</td>
+<td>O(log n)</td>
+<td>O(log n)</td>
+<td>O(log n)（需索引）</td>
+<td>O(n)</td>
+<td>精确</td>
+</tr>
+<tr>
+<td>有序数组</td>
+<td>O(n)</td>
+<td>O(1)</td>
+<td>O(n)</td>
+<td>O(n)</td>
+<td>精确</td>
+</tr>
+<tr>
+<td>单层时间轮</td>
+<td>O(1)</td>
+<td>O(1)</td>
+<td>O(槽内长度)</td>
+<td>O(轮长)</td>
+<td>tick 级</td>
+</tr>
+<tr>
+<td>多层时间轮</td>
+<td>O(1)</td>
+<td>O(1)</td>
+<td>O(槽内长度)</td>
+<td>O(轮长×层数)</td>
+<td>tick 级</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>堆的实现要点</strong>：<ul>
+<li>堆是<strong>二叉树</strong>，不能"就地删除任意元素" → 取消需要"索引表"（task id → 堆下标），删除时把末尾元素换到该位置再下沉。</li>
+<li>索引表的维护本身有成本（删除时要更新被替换元素的索引）。</li>
+</ul>
+</li>
+<li><strong>时间轮的取消</strong>：<ul>
+<li>槽位内是链表 → 取消是 O(链长)；加"任务 id → 槽位"的 map 可以定位到槽，但要找到具体节点还是 O(链长)。</li>
+<li><strong>惰性删除</strong>：取消时只打标记，到期时检查标记后跳过 → <strong>O(1) 取消</strong>，代价是要扫过已取消的任务。</li>
+</ul>
+</li>
+<li><strong>Redis 的过期字典</strong>：<ul>
+<li>主体是 <strong>hash + 一个有序集合（zset）</strong>：zset 的 score 是过期时间戳 → 用 <code>ZRANGEBYSCORE</code> 取出已过期的 key。</li>
+<li>惰性删除（访问时检查）+ 主动删除（每秒采样 + 慢任务）双管齐下。</li>
+<li><strong>从表（from table）</strong>：zset 只存"过期时间 + key"，hash 存真正的值 → 避免"值被删了 zset 残留"。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>时间轮 vs 堆</strong>：任务量 10 万+、精度秒级 → 时间轮；任务少、需精确到期顺序或需要频繁取消 → 堆。</li>
+<li><strong>"到期执行"必须离开调度线程</strong>：回调丢到工作池，否则一个慢回调拖垮所有任务。</li>
+<li><strong>级联时间轮 vs 单轮 + 定时器</strong>：单轮只能覆盖"轮长 × tick"的时间；超出范围的任务要挂到"远期定时器"上。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>精度受 tick 限制 → 用户设 100ms 超时，实际可能 200ms 才触发。</li>
+<li>进程重启 → 任务丢失（超时检测通常可接受，因为重连会重新建立）。</li>
+<li>单槽任务过多 → 触发集中，毛刺。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：到期误差分布（实际触发时间 − 计划时间）、调度线程 CPU 占用、队列长度。</li>
+<li>验证：挂 10 万个随机延迟的任务，比对触发时刻的误差分布；观察触发是否集中在同一 tick。</li>
+</ul>
+<pre><code class="language-java">// 堆 + 索引表的取消实现骨架
+final class DelayedQueue {
+    private final PriorityQueue&lt;Task&gt; heap;
+    private final Map&lt;Long, Task&gt; index;    // id → task，用于 O(log n) 取消
+    void cancel(long id) {
+        Task t = index.remove(id);
+        if (t != null) { t.cancelled = true; heap.remove(t); }  // remove 是 O(n)!
+    }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么堆的 <code>remove(Object)</code> 是 O(n)？—— 二叉堆没有"按对象删除"的索引，必须线性扫描比较。解法：维护 <code>id → 堆下标</code> 的映射，删除时把末尾元素移到该下标再 sift down。② 取消和惰性删除哪个好？—— 任务量大、取消少 → 惰性删除（O(1)）；取消频繁 → 索引 + 精确定位。</p>
+</blockquote>
+<h4 id="m-q06--崩溃安全的本地-kv记录格式与恢复协议">M-Q06 · 崩溃安全的本地 KV：记录格式与恢复协议</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>数据量级与单条大小</strong>（决定是否要做大对象拆分）。</li>
+<li><strong>写入模式</strong>：只追加、还是需要原地更新？</li>
+<li><strong>崩溃模型</strong>：进程崩溃（数据在 page cache 里也可能丢）还是<strong>整机掉电</strong>（必须 fsync）。</li>
+<li><strong>空间预算</strong>：日志最多留多少？</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>记录格式</strong>（每条日志）：<br>
+<code>[magic(4)][type(1)][keyLen(2)][valueLen(4)][crc32(4)][payload...]</code><ul>
+<li><code>crc32</code> 覆盖 payload → 恢复时校验，失败即认为记录损坏。</li>
+<li><code>magic</code> 用于"快速跳过垃圾"，也便于将来升级格式。</li>
+</ul>
+</li>
+<li><strong>写入协议</strong>：<br>
+<code>序列化 → 追加写（buffered write）→ fsync → 更新内存索引 → 返回成功</code><ul>
+<li><strong>顺序不能反</strong>：先日志后内存索引。若先更新内存索引后写日志，崩溃后内存与磁盘不一致，且无法判断这次写是否发生过。</li>
+</ul>
+</li>
+<li><strong>恢复协议</strong>：<ul>
+<li>从 checkpoint（或空）开始<strong>顺序重放日志</strong>。</li>
+<li>每条校验 CRC；<strong>失败即截断</strong>（丢弃这条及之后的所有记录）——因为日志是追加写的，后面的记录必然更可疑。</li>
+<li>重放到日志末尾 → 用最后一条有效记录作为"已提交位置"。</li>
+</ul>
+</li>
+<li><strong>checkpoint 机制</strong>：<ul>
+<li>定期把内存索引的全量（或增量）写成一个新的<strong>基线文件</strong>。</li>
+<li>写法必须是<strong>原子替换</strong>：写临时文件 → fsync → <code>rename()</code>（同一文件系统内 rename 是原子的）→ fsync 父目录。</li>
+<li>旧 checkpoint 在新 checkpoint 完全落盘后才能删除。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>fsync 频率</strong>：每写一次（安全、TPS 低）/ 每批（group commit）/ 定时（丢失窗口 = 周期）。端上通常选"每批 + 定时"。</li>
+<li><strong>整文件重写 vs 增量日志</strong>：数据量大时增量日志更省 IO，但要处理日志回收；数据量小时"整体重写 + 原子替换"最简单最安全。</li>
+<li><strong>是否需要 mmap</strong>：mmap 写的是脏页，崩溃一致性无保障 → <strong>不能用 mmap 做事务写入</strong>。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>文件系统本身不保证原子性</strong>（某些设备只保证 512B 扇区原子）→ 记录必须做 CRC。</li>
+<li>磁盘写满 → 日志写失败 → 必须有"写失败降级"路径（返回错误、进入只读模式）。</li>
+<li>多进程同时写同一文件 → 必须加文件锁（<code>flock</code>）。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：写入吞吐、fsync P99、恢复耗时、日志大小/数据大小比。</li>
+<li>验证：<strong>掉电测试</strong>（用 <code>dm-flakey</code> 或虚拟机快照 + <code>echo c &gt; /proc/sysrq-trigger</code> 模拟崩溃），反复重启验证数据一致。</li>
+</ul>
+<pre><code class="language-java">// 记录格式与 CRC
+static byte[] encode(long key, byte[] value) {
+    ByteBuffer buf = ByteBuffer.allocate(15 + value.length);
+    buf.putInt(MAGIC).put((byte) 1).putShort((short) 8)
+       .putInt(value.length).putInt(key).put(value);
+    byte[] arr = buf.array();
+    CRC32 crc = new CRC32();
+    crc.update(arr, 0, arr.length - 4);
+    // 写入 crc 到末尾
+    return arr;
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 <code>rename()</code> 是原子的？—— 同一文件系统内 rename 是单个目录项操作，内核保证要么改成功要么不改；<strong>跨文件系统 rename 不是原子的</strong>（会报 EXDEV）。② 为什么"日志先写、内存索引后更新"还可能不一致？—— 如果日志写了但进程在更新索引前崩溃，恢复时重放日志会补上，一致；但若日志写成功而 fsync 失败仍返回成功，就破坏了承诺 → 必须 fsync 成功才返回成功。</p>
+</blockquote>
+<h4 id="m-q07--高并发日志组件异步化与背压">M-Q07 · 高并发日志组件：异步化与背压</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>日志量级与峰值速率</strong>。</li>
+<li><strong>能丢多少</strong>、<strong>丢哪一级</strong>（错误日志不能丢，调试日志可丢）。</li>
+<li><strong>落盘延迟要求</strong>（崩溃时要保留最近多久的日志）。</li>
+<li><strong>格式化放在哪</strong>（调用方 CPU vs 后台 CPU）。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>写入路径</strong>：<br>
+<code>业务线程: format(level, msg) → 拷贝进无锁环形队列 → 返回
+   后台线程: 批量取出 → write(fd, batch, len) → 轮转</code><ul>
+<li><strong>格式化放在调用方</strong>的好处：后台线程不需要理解日志格式，且格式化耗时的 CPU 摊到各业务线程（并行）。坏处：调用方 CPU 占用高，且 format 参数的生命周期必须<strong>拷贝</strong>（否则异步读到已释放的内存）。</li>
+<li><strong>格式化放在后台</strong>：调用方只传参数指针 → 快，但要保证参数生命周期（用"参数池 + 归还"或只在后台做字符串拼接）。</li>
+</ul>
+</li>
+<li><strong>批量写</strong>：一次 <code>write</code> 写多条 → <strong>摊薄系统调用与磁盘 IO</strong>。这是日志组件吞吐的关键。</li>
+<li><strong>文件轮转</strong>：<ul>
+<li><strong>按大小</strong>（如 10MB 一个文件）：简单，但可能在一个大日志中途切换 → 要保证单条日志不跨文件（或跨文件时记录续写标记）。</li>
+<li><strong>按时间</strong>（每小时一个）：便于按时间定位。</li>
+<li><strong>两级轮转</strong>：<code>app.log</code> → 轮转时 rename 为 <code>app.log.1</code>，同时新建 <code>app.log</code>；超过 N 个则删除最老的。<strong>rename + create 之间有空窗</strong>，所以要"先 create 新文件、再 rename 旧文件"的顺序避免丢日志。</li>
+</ul>
+</li>
+<li><strong>崩溃时的 flush</strong>：注册 <code>atexit</code> / 信号处理器 / JVM shutdown hook → 把队列里剩余的日志写完。<strong>注意：信号处理器里不能安全地做复杂操作</strong>，只能置标志。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>背压三选一</strong>：<ul>
+<li><strong>丢弃（低优先级）</strong>：不阻塞业务，但丢日志。适合"调试日志"。</li>
+<li><strong>阻塞</strong>：保证不丢，但会卡业务线程 → <strong>绝不能在主线程/UI 线程做</strong>。</li>
+<li><strong>降级采样</strong>：按比例丢弃。</li>
+<li>实践：<strong>分级策略</strong>——错误日志走"阻塞或同步写"通道，调试日志走"可丢弃"通道。</li>
+</ul>
+</li>
+<li><strong>同步 vs 异步开关</strong>：线上崩溃排查需要同步（保证最后一条落盘）→ 提供远程开关动态切换。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>后台线程崩溃 → 队列积压 → 内存增长 → 必须有<strong>看门狗</strong>（心跳检测 + 自重启）。</li>
+<li>磁盘满 → write 失败 → 必须有降级路径（丢弃 + 告警 + 停止重试以免 CPU 打满）。</li>
+<li>队列满 → 触发背压策略。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：入队耗时 P99（<strong>必须 &lt; 5 μs</strong>，否则会伤业务）、丢弃率、落盘延迟（从产生到落盘）、后台线程 CPU。</li>
+<li>验证：压测"业务线程 + 日志洪峰"场景，观察业务线程 P99 是否被拖高；模拟磁盘满看降级是否生效。</li>
+</ul>
+<pre><code class="language-java">// 批量写 + 轮转
+class AsyncLogger {
+    private final MpscQueue&lt;LogRecord&gt; queue = new MpscQueue&lt;&gt;(1 &lt;&lt; 16);
+    void log(int level, String msg) {
+        LogRecord r = new LogRecord(level, msg);   // 必须拷贝字符串
+        if (!queue.offer(r)) {
+            metrics.dropped.increment();             // 背压：丢弃
+        }
+    }
+    void flushLoop() {
+        List&lt;LogRecord&gt; batch = new ArrayList&lt;&gt;(256);
+        while (running) {
+            LogRecord r = queue.poll(100, TimeUnit.MILLISECONDS);
+            if (r != null) { batch.add(r); while (batch.size() &lt; 256 &amp;&amp; (r = queue.poll()) != null) batch.add(r); }
+            if (!batch.isEmpty()) { writeBatch(batch); batch.clear(); }
+        }
+    }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么日志不能用 <code>System.out.println</code>？—— 它是同步的、加锁的（<code>PrintStream</code> 内部 synchronized），且每行一次系统调用。② 为什么"格式化放调用方"要拷贝字符串？—— 异步读取时原字符串可能已被回收或修改 → 必须拷贝（或用 char[] 池 + 归还）。</p>
+</blockquote>
+<h4 id="m-q08--令牌桶单调时钟与懒计算">M-Q08 · 令牌桶：单调时钟与懒计算</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>速率</strong>（QPS / 字节率）与<strong>突发容忍度</strong>（桶容量）。</li>
+<li>是否需要<strong>多维度</strong>（按接口、按用户分别限流）。</li>
+<li>是否需要<strong>分布式</strong>协调（单机限流在多实例下会超发）。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>令牌桶的状态</strong>：<code>(tokens, lastRefillTime)</code>。</li>
+<li><strong>懒计算（无定时器）</strong>：<br>
+<code>now = monotonicClock()
+   elapsed = now - lastRefillTime
+   tokens = min(capacity, tokens + elapsed * rate)
+   lastRefillTime = now
+   if (tokens &gt;= 1) { tokens -= 1; allow(); } else { reject(); }</code><ul>
+<li><strong>为什么用单调时钟</strong>：系统时间会被 NTP 校正、用户手动改 → 可能<strong>回拨</strong>。回拨会导致 <code>elapsed</code> 为负 → 令牌数变负或计算异常。单调时钟（<code>CLOCK_MONOTONIC</code> / <code>steady_clock</code>）不受影响。</li>
+</ul>
+</li>
+<li><strong>clamp 时间差</strong>：<code>elapsed = min(elapsed, maxBurstInterval)</code>。否则设备休眠 8 小时后回来，一次补 8 小时的令牌 → 桶瞬间满 → 允许一个巨大的突发打爆服务端。</li>
+<li><strong>线程安全</strong>：<ul>
+<li>单线程：普通变量。</li>
+<li>多线程：CAS 循环更新 <code>(tokens, lastRefill)</code> 两个字段 → 要么打包成一个 64 位（tokens 32 位 + 时间戳 32 位）做 CAS，要么用锁。</li>
+<li>更优：<strong>分桶 + 定期归还</strong>（每个线程一个子桶，全局定期按比例合并）→ 避免热点。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>固定窗口计数器</strong>（最简单）：边界处会双倍流量 → 不适合平滑限流。</li>
+<li><strong>滑动窗口日志</strong>（记录每个请求时间戳）：精确但内存与 CPU 成本高。</li>
+<li><strong>漏桶</strong>：输出恒定平滑，但会积压 → 适合"整形"（如音视频发送）。</li>
+<li><strong>令牌桶</strong>：允许一定突发，且实现轻量 → <strong>最常用</strong>。</li>
+<li><strong>分布式限流</strong>：Redis + Lua 脚本做原子令牌扣减；或中心化限流服务。代价是一次网络往返（~1 ms）→ 高频路径要慎重，通常只在网关层做。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>限流阈值需要<strong>动态下发</strong>（服务端调整），端上要能热更新且平滑过渡（不能突变）。</li>
+<li>时钟异常（设备时间被改）→ 用单调时钟 + 服务端下发的时间基准校正。</li>
+<li>令牌桶在多进程/多设备下各自计数 → 总量会超发。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：拒绝率、令牌水位分布、等待时长（漏桶场景）、超发比例（对比服务端实际计数）。</li>
+<li>验证：写一个模拟器，让请求以不同速率涌入，检查"任意 1 秒窗口内的放行数 ≤ burst + rate"。</li>
+</ul>
+<pre><code class="language-java">final class TokenBucket {
+    private final double rate;        // tokens per second
+    private final double capacity;    // burst
+    private double tokens;
+    private long lastNanos;
+
+    synchronized boolean tryAcquire() {
+        long now = System.nanoTime();
+        double elapsed = (now - lastNanos) / 1e9;
+        lastNanos = now;
+        elapsed = Math.min(elapsed, 1.0);          // clamp，防休眠后巨量突发
+        tokens = Math.min(capacity, tokens + elapsed * rate);
+        if (tokens &gt;= 1.0) { tokens -= 1.0; return true; }
+        return false;
+    }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"每次请求都算一次补充"是正确的？—— 因为补充量是"距上次的时间 × 速率"，多次调用的补充量之和等于一次总补充（线性可加）。② 分布式限流为什么常用 Redis + Lua？—— Lua 脚本在 Redis 里<strong>原子执行</strong>，避免了"读-判断-写"的竞态。</p>
+</blockquote>
+<h4 id="m-q09--大文件分块传输分块续传与自适应并发">M-Q09 · 大文件分块传输：分块、续传与自适应并发</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>文件大小、<strong>弱网占比</strong>、是否需要<strong>断点续传</strong>、是否需要<strong>端到端校验</strong>。</li>
+<li>服务端是否支持 <strong>Range 请求</strong>（<code>Accept-Ranges: bytes</code>）。</li>
+<li>是否需要<strong>边下边用</strong>（下载未完成就能用前面部分）。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>分块</strong>：固定大小（4MB / 8MB）。<ul>
+<li>块太大 → 单块失败重传代价大；块太小 → 请求数多、HTTP 头开销占比高。</li>
+<li>经验：<strong>块大小 = 单次 RTT × 目标吞吐的 2~4 倍</strong>，且不小于 1MB。</li>
+</ul>
+</li>
+<li><strong>并发度自适应</strong>：<ul>
+<li>固定并发在高带宽网络下浪费，在弱网下加剧拥塞。</li>
+<li><strong>自适应算法</strong>：每完成一块，计算 <code>实际吞吐 = 块大小 / 耗时</code>，与上一块对比 → 吞吐上升则增并发，下降则减并发。类似 BBR 的"带宽估计"。</li>
+<li><strong>更简单的做法</strong>：按网络类型预设（Wi-Fi 8、5G 4、4G 2、弱网 1）+ 失败重试时自动降级。</li>
+</ul>
+</li>
+<li><strong>断点续传</strong>：<ul>
+<li>本地持久化"已完成的块位图"（bitmap，比列表省空间）。</li>
+<li>重启后读取位图，只请求缺失的块。</li>
+<li><strong>服务端文件变更检测</strong>：下载前取 <code>ETag</code> / <code>Last-Modified</code> / 自定义版本指纹；不一致则<strong>清空位图重来</strong>（否则会拼出"半新半旧"的破损文件）。</li>
+</ul>
+</li>
+<li><strong>完整性校验</strong>：<ul>
+<li>整文件 MD5/SHA（服务端算，客户端算）。</li>
+<li>或<strong>每块带 CRC</strong>（弱网重传单块时局部校验，不必整体重下）。</li>
+<li>或 <strong>Merkle 树</strong>（块级哈希构成树，能快速定位损坏块）。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>并发 vs 耗电</strong>：移动端并发数直接影响功耗与发热。</li>
+<li><strong>预分配磁盘空间</strong>：下载前先 <code>ftruncate</code> 到目标大小 → 避免边下边扩文件导致的碎片与多次元数据更新；也避免"空间不足时下了 90% 才失败"。</li>
+<li><strong>边下边用</strong>：需要"块完成顺序"与"使用顺序"解耦 → 用一张完成位图 + 读时按需等待。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>服务端不支持 Range → 只能整文件重下。</li>
+<li>存储空间不足 → 预分配能提前失败。</li>
+<li>长时间挂起（用户切后台）→ 需要暂停/恢复策略。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：总耗时 P50/P95、块重试率、断点命中率、实际吞吐 vs 理论带宽。</li>
+<li>验证：模拟弱网（<code>tc netem</code>）看自适应并发是否收敛；中途杀进程验证续传正确性。</li>
+</ul>
+<pre><code class="language-java">// 块位图 + Range 请求
+class ChunkDownloader {
+    private final Bitmap done;
+    void resume() {
+        for (int i = 0; i &lt; totalChunks; i++) {
+            if (done.get(i)) continue;
+            long start = (long) i * CHUNK_SIZE;
+            long end = Math.min(start + CHUNK_SIZE - 1, fileSize - 1);
+            Request req = new Request.Builder()
+                .url(url).header(&quot;Range&quot;, &quot;bytes=&quot; + start + &quot;-&quot; + end)
+                .build();
+            // ... 写入 fileChannel at position(start)，成功后 done.set(i)
+        }
+    }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么下载前要预分配文件空间？—— 避免空间不足时白下；避免文件反复增长导致的 inode 扩展与碎片。② 弱网下"整文件 MD5 校验失败"怎么办？—— 用 Merkle 树定位到具体坏块，只重下坏块。</p>
+</blockquote>
+<h4 id="m-q10--端侧任务调度器优先级dag-与反转">M-Q10 · 端侧任务调度器：优先级、DAG 与反转</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>任务类型与优先级</strong>（UI 相关 &gt; 前台业务 &gt; 预加载 &gt; 后台同步）。</li>
+<li><strong>是否需要依赖关系</strong>（B 依赖 A 的结果）。</li>
+<li><strong>并发上限</strong>（受限于 CPU、内存、网络、带宽）。</li>
+<li><strong>是否允许抢占</strong>（取消正在跑的低优先级任务）。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>多优先级队列 + 严格优先级调度</strong>的问题：<strong>低优先级饿死</strong>。解决：<strong>老化（aging）</strong>——等待时间越长，优先级提升一级。</li>
+<li><strong>依赖 DAG</strong>：<ul>
+<li>节点 = 任务，边 = 依赖。</li>
+<li>调度器维护"入度为 0 且资源允许"的可运行集合。</li>
+<li>任务完成 → 减少后继入度 → 新可运行。</li>
+<li><strong>失败传播</strong>：任一节点失败 → 沿 DAG 向下<strong>取消</strong>所有后继（短路）。</li>
+<li><strong>环检测</strong>：拓扑排序时发现环 → 立即报错（不能等到运行时死锁）。</li>
+</ul>
+</li>
+<li><strong>优先级反转</strong>：<ul>
+<li>场景：低优先级任务 L 持有锁 X；高优先级任务 H 需要 X；中等优先级任务 M 抢占 L → H 一直等。</li>
+<li>解法：</li>
+<li><strong>优先级继承（priority inheritance）</strong>：L 持有 X 时被 H 阻塞 → 临时把 L 的优先级提到 H 的级别。</li>
+<li><strong>优先级天花板（priority ceiling）</strong>：拿 X 之前就把优先级提到 X 的天花板。</li>
+<li><strong>资源租约 + 抢占点</strong>：锁只在明确的抢占点释放。</li>
+<li>端上更简单的做法：<strong>尽量少用锁</strong>，用"无锁队列 + 单写者"的结构。</li>
+</ul>
+</li>
+<li><strong>并发上限的分池</strong>：<ul>
+<li><strong>IO 池</strong>（网络/磁盘）与 <strong>CPU 池</strong>分开，避免慢 IO 占住计算资源。</li>
+<li>每类任务有独立的并发上限。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>调度粒度</strong>：任务太粗 → 并行度低；太细 → 调度开销大。</li>
+<li><strong>是否用协程</strong>：Android 用 <code>CoroutineDispatcher</code> + 优先级（<code>Handler</code> 的 <code>Priority</code>）；iOS 用 <code>QOS_CLASS_*</code>（<code>NSQualityOfService</code>）把优先级映射到系统调度。</li>
+<li><strong>前后台切换</strong>：切后台时<strong>主动取消/暂停</strong>低优先级任务（iOS 的 <code>beginBackgroundTask</code> 只给你 ~30 秒）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>前台任务爆发 → 后台任务积压 → 队列无限增长 → 必须有上限与丢弃策略。</li>
+<li>依赖链过长 → 取消传播的延迟大。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：各优先级任务的<strong>等待时长</strong>与<strong>完成时长</strong>（分开看）、队列长度、取消率、CPU 占用。</li>
+<li>验证：构造"高优先级任务被低优先级任务阻塞"的场景，验证优先级继承生效；构造"依赖失败"场景，验证后继被正确取消。</li>
+</ul>
+<pre><code class="language-kotlin">// 优先级 + DAG 的最小实现
+class Scheduler(private val pools: Map&lt;Priority, ExecutorService&gt;) {
+    private val deps = mutableMapOf&lt;Task, MutableSet&lt;Task&gt;&gt;()   // 后继
+    private val indegree = mutableMapOf&lt;Task, Int&gt;()
+
+    fun submit(task: Task) {
+        val pool = pools[task.priority]!!
+        pool.execute {
+            try {
+                task.run()
+                deps[task]?.forEach { nxt -&gt;
+                    if (indegree.merge(nxt, -1, Int::plus)!! == 0) submit(nxt)
+                }
+            } catch (e: Throwable) {
+                cancelDownstream(task, e)     // 失败短路
+            }
+        }
+    }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Android 要用 <code>Dispatchers.IO</code> 而不是自己造 IO 池？—— <code>Dispatchers.IO</code> 是<strong>弹性</strong>的（线程数可扩缩到 64），且共享了 <code>Dispatchers.Default</code> 的 CPU 池的一部分，避免重复创建。② 怎么防止"后台预加载"在用户明确使用时反而卡？—— 给任务设置"降级开关"，检测到用户正在使用相关功能时立即取消预加载。</p>
+</blockquote>
+<h4 id="m-q11--序列化演进兼容把兼容变成可验证的规则">M-Q11 · 序列化演进兼容：把"兼容"变成可验证的规则</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>协议的生命周期</strong>：客户端无法强制升级（用户不更新）→ <strong>必须向前兼容</strong>。</li>
+<li><strong>字段编号的生命周期</strong>：编号一旦使用就<strong>永久占用</strong>。</li>
+<li>是否需要<strong>跨语言</strong>（客户端多端）→ 字段类型语义必须一致。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>Protobuf 的兼容规则</strong>：</li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>变更</th>
+<th>兼容？</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>新增字段</td>
+<td>✅</td>
+<td>旧端忽略未知字段</td>
+</tr>
+<tr>
+<td>删除字段</td>
+<td>✅</td>
+<td>需 <code>reserved</code> 编号与名字，防复用</td>
+</tr>
+<tr>
+<td>新增枚举值</td>
+<td>✅</td>
+<td>旧端必须把未知值当默认分支处理</td>
+</tr>
+<tr>
+<td>改字段编号</td>
+<td>❌</td>
+<td>等于删+增，但语义错位</td>
+</tr>
+<tr>
+<td>int32 → int64</td>
+<td>⚠️</td>
+<td>wire type 相同（varint），可解析但<strong>负数语义变化</strong>，官方建议视为不兼容</td>
+</tr>
+<tr>
+<td>string → bytes</td>
+<td>⚠️</td>
+<td>wire type 都是 length-delimited，UTF-8 不合法时解析失败</td>
+</tr>
+<tr>
+<td>string → int32</td>
+<td>❌</td>
+<td>wire type 不同</td>
+</tr>
+<tr>
+<td>字段改成 repeated</td>
+<td>❌</td>
+<td>wire type 相同但语义不同（pack 差异）</td>
+</tr>
+<tr>
+<td>修改字段名</td>
+<td>✅（语义上）</td>
+<td>但 JSON 编码会变</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>wire type 的兼容性本质</strong>：Protobuf 的兼容性<strong>归根结底是 wire type 的兼容性</strong>。<ul>
+<li>wire type 0 = varint（int32/int64/uint32/uint64/sint/enum/bool）</li>
+<li>wire type 1 = 64-bit（fixed64/sfixed64/double）</li>
+<li>wire type 2 = length-delimited（string/bytes/嵌套消息/packed repeated）</li>
+<li>wire type 5 = 32-bit（fixed32/sfixed32/float）</li>
+<li><strong>同 wire type 的一组类型可以互换而不破坏解析</strong>（只是数值解释可能变）。</li>
+</ul>
+</li>
+<li><strong>JSON 编码的额外坑</strong>：Protobuf 的 JSON 编码中：<ul>
+<li><code>int64</code> / <code>uint64</code> 序列化为<strong>字符串</strong>（避免 JS 的 53 位精度丢失）。</li>
+<li>字段名用 <code>json_name</code>（默认是字段名的 lowerCamelCase）。</li>
+<li>未知字段在解析时被<strong>丢弃</strong>（proto3 默认）→ 向前兼容的前提。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>是否保留已废弃字段</strong>：为了兼容老客户端，新服务端要<strong>继续填充</strong>老字段（"双写"），直到老客户端淘汰率达到阈值才能删。这是"双写"成本的来源。</li>
+<li><strong>schema 版本号 vs 字段编号</strong>：版本号用来做<strong>分支解析</strong>（结构差异大时），字段编号用来做<strong>增量兼容</strong>（结构相似时）。两者都要有。</li>
+<li><strong>灰度验证</strong>：服务端先双写双读，比对新旧解析结果 → 确认一致后再切。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>字段编号复用</strong>是最危险的：类型对得上但语义全错 → <strong>静默数据错误</strong>，比崩溃难发现得多。</li>
+<li><strong>改枚举语义</strong>：加值可以，改已有值的含义不行。</li>
+<li><strong>嵌套消息的深度</strong>：递归嵌套有深度限制（解析器默认 100 层）。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：解析失败率、<strong>未知字段出现率</strong>（说明新版本在给老客户端发它不认识的字段 → 是预期行为，但要监控）、字段缺失率。</li>
+<li>验证：保留一个<strong>老版本客户端</strong>做自动化回归（fuzz + 集成测试）；用 <code>protoc</code> 的兼容检查工具做静态分析。</li>
+</ul>
+<pre><code class="language-protobuf">syntax = &quot;proto3&quot;;
+message User {
+  reserved 4, 7;                 // 永久保留，防止复用
+  reserved &quot;old_name&quot;;
+  int64  id = 1;                  // int64 在 JSON 中是字符串
+  string nickname = 2;
+  UserProfile profile = 3;
+  enum Status {
+    UNKNOWN = 0;                 // 0 必须是默认值
+    ACTIVE = 1;
+    BANNED = 2;
+  }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 protobuf 的 enum 必须有 0 值？—— proto3 中 enum 的第一个值必须是 0，且 0 应该是"未指定"，用于区分"没设置"和"设置为某个值"。② 为什么 JSON 里 int64 是字符串？—— JavaScript 的 Number 只能精确表示 2^53 内的整数，超过就丢精度；用字符串避免。</p>
+</blockquote>
+<h4 id="m-q12--密钥轮换分层密钥与过渡窗口">M-Q12 · 密钥轮换：分层密钥与过渡窗口</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>威胁模型</strong>：会话密钥泄露？长期私钥泄露？设备被 root？</li>
+<li><strong>轮换周期要求</strong>（合规：多少天必须换一次）。</li>
+<li><strong>设备时钟不可信</strong>（端上时间可被改）→ 有效期判定不能只靠时间。</li>
+<li>是否需要<strong>离线设备</strong>也能工作。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>分层密钥体系</strong>：<br>
+<code>身份密钥（长期，硬件/安全区存储，签名用）
+       └── 密钥协商（ECDHE）→ 会话密钥（短期）
+               └── 每 N 条消息 / 每 T 秒 → 派生新会话密钥（rekey）</code><ul>
+<li><strong>长期密钥只用于身份认证</strong>（签名握手上下文），不用于加密数据 → 泄露长期密钥不能解密历史流量（<strong>前向安全</strong>）。</li>
+</ul>
+</li>
+<li><strong>轮换的状态机</strong>（关键：双钥过渡）：<br>
+<code>状态 A：只有 K_old 可用
+   → 发起轮换：生成 K_new，通过旧密钥加密传输（或用 DH 派生）
+   → 状态 B：K_old + K_new 并存（解密用 old，优先用 new；加密用 new）
+   → 收到对端确认 → 状态 C：只有 K_new</code><ul>
+<li><strong>为什么需要过渡窗口</strong>：双方切换有先后，且<strong>消息在途</strong>。若 A 立刻切到 new 而 B 还在用 old，A 收到的包用 old 加密 → 解密失败。</li>
+<li><strong>窗口内的策略</strong>：解密时<strong>先试 new 再试 old</strong>（或按序号判断），并统计"用 old 解密的包数" → 用来判断对端是否已切换。</li>
+</ul>
+</li>
+<li><strong>有效期判定的双条件</strong>：<ul>
+<li><strong>消息序号</strong>：每条消息带单调递增的序号 → 序号超限即拒绝（不依赖时钟）。</li>
+<li><strong>时间窗</strong>：配合时间，但用<strong>服务端下发的时间基准</strong>或"最大容忍时钟偏移"来校正。</li>
+<li><strong>两者取交集</strong>：序号是最可靠的（单调、不受时钟影响），时间是辅助。</li>
+</ul>
+</li>
+<li><strong>离线设备</strong>：设备离线很久 → 密钥过期 → 策略：允许"上次有效密钥 + 有限次数的离线交易"，用<strong>计数器（nonce 计数器）</strong>防止无限重放。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>轮换太频繁</strong> → 握手开销与耗电上升；<strong>太稀疏</strong> → 泄露窗口大。</li>
+<li><strong>主动轮换 vs 被动轮换</strong>：被动（对端要求）简单，主动（自己定时）更能控制泄露窗口。</li>
+<li><strong>轮换失败怎么办</strong>：不能"降级到不加密"。必须<strong>重建连接</strong>或<strong>保持旧钥但标记风险</strong>并上报。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>设备的<strong>安全区（Secure Enclave / TEE）</strong>不可用或被绕过 → 长期密钥泄露。</li>
+<li>密钥派生参数（KDF 的 salt/label）设计不当 → 不同用途的密钥相关联 → 泄露一个等于泄露全部。必须用<strong>不同 label 派生不同用途的密钥</strong>。</li>
+<li>轮换状态机在<strong>并发多条连接</strong>时状态不一致 → 每连接独立维护轮换状态。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：轮换成功率、轮换期间解密失败率、密钥年龄分布（最老密钥的存活时长）、轮换产生的握手 QPS。</li>
+<li>验证：模拟"新旧密钥并存"的混合期，验证双钥解密都能工作；验证"乱序到达的旧包"不会导致误判。</li>
+</ul>
+<pre><code class="language-java">// 过渡窗口内的解密策略
+private byte[] decrypt(SessionKey key, byte[] packet) {
+    // 1) 优先用当前（新的）密钥
+    try { return aesGcmDecrypt(key.current(), packet); }
+    catch (AuthException e) {
+        // 2) 统计&quot;旧密钥仍在使用&quot;的比例
+        oldKeyUsage.increment();
+        if (key.previous() != null) {
+            try { return aesGcmDecrypt(key.previous(), packet); }
+            catch (AuthException ignored) { }
+        }
+        throw e;
+    }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"先试新再试旧"要统计？—— 如果旧密钥解密占比长期不降，说明对端没成功切换，需要告警。② AEAD 的认证失败要不要重试？—— 要，但要<strong>限制重试次数</strong>（防止被用作解密预言机）。</p>
+</blockquote></div></details>
+<details class="q" id="a2-路径与度量q13q25"><summary><span class="qt">A.2 路径与度量（Q13~Q25）</span><span class="chev"></span></summary><div class="qb md"><h4 id="m-q13--一次-malloc-的完整链路与分配成功能用">M-Q13 · 一次 malloc 的完整链路与"分配成功≠能用"</h4>
+<p><strong>约束落点</strong></p>
+<ul>
+<li>先问：<strong>分配器是谁</strong>（glibc ptmalloc / jemalloc / tcmalloc / 系统自带）？<strong>对象大小</strong>？<strong>是否多线程</strong>？</li>
+</ul>
+<p><strong>机制推导</strong></p>
+<ol>
+<li>
+<p><strong>完整路径</strong>：<br>
+<code>malloc(100)
+     → size → size class（glibc: request2size，含 8/16 字节头对齐到 16）
+     → tcache 命中？（每线程每 class 缓存 7 个）
+        → 命中：链表摘除，return（~20 ns）
+     → tcache 未命中 → arena 的 fastbin/smallbin（要拿 arena 锁）
+        → 未命中 → 从 top chunk 切，或 mmap 新页
+        → 首次触摸 → 缺页中断 → 内核零填充该页</code></p>
+</li>
+<li>
+<p><strong>关键洞察：分配成功 ≠ 内存已就绪</strong>。</p>
+<ul>
+<li><code>malloc</code> 只是从自己维护的空闲链表里划出一段；<strong>对应的物理页可能还没被映射</strong>。</li>
+<li>第一次写入这块内存 → <strong>缺页中断（minor fault）</strong> → 内核分配物理页 + 零填充 → 几百 μs~几 ms。</li>
+<li><strong>这解释了"冷启动慢"</strong>：分配本身便宜，缺页才是大头。</li>
+</ul>
+</li>
+<li><strong>glibc 的额外成本</strong>：<ul>
+<li>每个 chunk 有 8/16 字节的头（<code>prev_size</code> + <code>size</code> + flags）→ 内部碎片。</li>
+<li><strong>arena 数量</strong>：默认 <code>M_ARENA_MAX = 8 × CPU 数</code> → 多线程各占一个 arena → 减少锁竞争，但也让 RSS 膨胀（每个 arena 独立向内核要 64MB 的 heap）。</li>
+<li><strong>trim</strong>：<code>free</code> 后若堆顶有足够空闲，<code>malloc_trim</code> 才还给内核 → RSS 不降。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong><code>MALLOC_ARENA_MAX=1</code></strong>：RSS 更低，但多线程分配竞争同一把锁 → 吞吐下降。<strong>这是端上常用的取舍</strong>（内存优先）。</li>
+<li><strong><code>M_TRIM_THRESHOLD</code></strong>：调大 → 少 trim → RSS 稳定但内存占用高；调小 → 及时归还 → 但频繁 brk 造成抖动。</li>
+<li><strong><code>M_MMAP_THRESHOLD</code></strong>：超过此大小走 mmap（每次都新映射 + 页表开销），默认 128KB，且<strong>动态调整</strong>（释放后自动上调到该块大小 → 大块不再走 mmap → RSS 涨）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>分配器的"缓存"让 RSS 高于实际用量</strong> → 端上被 jetsam 杀时会很冤。</li>
+<li><strong><code>fork</code> 之后</strong>：子进程继承了分配器的锁状态 → 某些分配器在 fork 后只允许调用 async-signal-safe 的函数（glibc 会重建 arena）。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：分配耗时 P50/P99、分配次数、RSS vs 实际存活对象大小（<strong>碎片率</strong>）、缺页次数。</li>
+<li>验证：<code>perf stat -e page-faults</code>；<code>MALLOC_PERTURB_</code> 暴露 use-after-free；对比 <code>malloc_usable_size</code> 与请求大小。</li>
+</ul>
+<pre><code class="language-c">#include &lt;malloc.h&gt;
+#include &lt;stdio.h&gt;
+int main(void) {
+    void* p = malloc(100);
+    printf(&quot;request=100 usable=%zu\n&quot;, malloc_usable_size(p));  // 通常是 104 或 112
+    // 观察缺页
+    return 0;
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"大对象走 mmap"反而可能更慢？—— 每次 mmap 都要建页表 + 首次缺页 + munmap 时释放页表，开销大于从堆里切。② 怎么让端上 RSS 更可控？—— <code>mallopt(M_ARENA_MAX, 1)</code> + 定期 <code>malloc_trim(0)</code>（在收到内存警告时）。</p>
+</blockquote>
+<h4 id="m-q14--一次-send-到网卡内核路径与卡点定位">M-Q14 · 一次 send 到网卡：内核路径与卡点定位</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>发送的是<strong>小块高频</strong>还是<strong>大块低频</strong>？2. 是否<strong>长连接</strong>？3. 是否<strong>跨网络类型切换</strong>？</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li>
+<p><strong>完整路径</strong>：<br>
+<code>send(fd, buf, len)
+     → 拷入 socket 发送缓冲区（memcpy；若 SO_SNDBUF 小 → 可能阻塞/部分写）
+     → TCP 协议栈：加头部、序号、校验和 → 分段（MSS 限制）
+     → IP 层：路由查找 → 填 IP 头 → 分片（IPv4）或 PMTUD
+     → qdisc 排队（fq_codel / pfifo_fast）→ 决定出队顺序与整形
+     → 网卡驱动：skb → 描述符环（ring buffer）→ DMA 描述符
+     → 网卡 DMA 读内存 → 物理发送 → 中断/轮询通知完成</code></p>
+</li>
+<li>
+<p><strong>每一层的卡点与观测</strong>：</p>
+</li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>卡点</th>
+<th>观测</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>socket 缓冲</td>
+<td>缓冲满（对端窗口小 / 拥塞）</td>
+<td><code>ss -<wbr>tn</code> 的 Send-Q</td>
+</tr>
+<tr>
+<td>TCP 拥塞</td>
+<td>cwnd 限制</td>
+<td><code>ss -<wbr>ti</code> 的 <code>cwnd</code>、<code>unacked</code></td>
+</tr>
+<tr>
+<td>路由</td>
+<td>路由缺失/ARP 未解</td>
+<td><code>ip route</code>、<code>arp -<wbr>a</code></td>
+</tr>
+<tr>
+<td>qdisc</td>
+<td>队列满 → <strong>丢包</strong></td>
+<td><code>tc -<wbr>s qdisc</code> 的 drops</td>
+</tr>
+<tr>
+<td>驱动环</td>
+<td>ring 满 → 丢包</td>
+<td><code>ethtool -<wbr>S</code> 的 <code>rx_<wbr>dropped</code>/<code>tx_<wbr>errors</code></td>
+</tr>
+</tbody>
+</table></div>
+<ol start="3">
+<li><strong>优化杠杆</strong>：<ul>
+<li><strong>TSO/GSO</strong>：让内核一次把大段数据交给网卡，网卡自己分段 → <strong>减少协议栈处理次数与 CPU 占用</strong>（不是真的"少发包"）。</li>
+<li><strong>GRO/LRO</strong>：接收侧合并小包。</li>
+<li><strong>pacing</strong>：按 <code>cwnd/RTT</code> 匀速出队 → 降低 qdisc 丢包与 bufferbloat。</li>
+<li><strong><code>SO_SNDBUF</code> 调大</strong>：允许更多在途数据 → 弱网吞吐提升（但增加 bufferbloat 风险）。</li>
+</ul>
+</li>
+<li><strong>延迟构成</strong>：<br>
+<code>总延迟 = 排队时间(在 qdisc) + 传输时间(带宽) + 网络 RTT + 处理时间</code><ul>
+<li><strong>排队时间常常是最大项</strong> → 延迟治理的主对象是"队列长度"，不是"带宽"。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>大缓冲 vs 低延迟</strong>：缓冲大 → 吞吐高、延迟可能暴涨（bufferbloat）。这是<strong>必须显式选择</strong>的，不能默认。</li>
+<li><strong><code>TCP_NODELAY</code></strong>：关掉 Nagle，交互式协议需要；批量传输则保持开启（减少包数）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>弱网下 TCP 的<strong>带宽时延积限制</strong>：吞吐 ≈ cwnd / RTO。cwnd 涨不上去（丢包率 1% 时 CUBIC 的 cwnd 会被腰斩）→ 弱网吞吐塌陷。这是 BBR 存在的原因。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：RTT、丢包率、重传率、qdisc 队列长度、<code>ss -ti</code> 的 cwnd/rwnd。</li>
+<li>验证：<code>tc qdisc add dev eth0 root netem delay 100ms loss 2%</code> 复现弱网；<code>ss -ti</code> 观察 cwnd 变化。</li>
+</ul>
+<pre><code class="language-bash"># 关键观测命令
+ss -tin | grep -A1 &quot;ESTAB&quot;
+tc -s qdisc show dev eth0
+ethtool -S eth0 | grep -i drop
+ip -s link show eth0
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"网卡开了 TSO 后抓包看到大包"？—— TSO 让内核交出大段，网卡自己分段，抓包点在分段前。② 怎么区分"网络慢"和"应用慢"？—— 用 <code>tcpdump</code> 看是否有数据发出但应用迟迟不读（接收窗口为 0）。</p>
+</blockquote>
+<h4 id="m-q15--tls-13-的密钥派生从共享秘密到三套密钥">M-Q15 · TLS 1.3 的密钥派生：从共享秘密到三套密钥</h4>
+<p><strong>约束落点</strong></p>
+<ul>
+<li>先问：<strong>要不要前向安全</strong>（是否必须抵御"服务端长期密钥事后被破解"）？<strong>握手 RTT 预算</strong>？</li>
+</ul>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>密钥协商</strong>：<ul>
+<li>客户端在 ClientHello 的 <code>key_share</code> 扩展里发自己的 <strong>X25519 公钥</strong>（32 字节）。</li>
+<li>服务端在 ServerHello 里发自己的公钥。</li>
+<li>双方各自做 <strong>ECDH</strong> → 得到共享秘密 <code>shared_secret</code>（32 字节）。</li>
+<li><strong>前向安全</strong>：长期私钥只用于<strong>签名</strong>（<code>CertificateVerify</code>），不参与密钥派生 → 事后破解长期私钥也无法解密历史流量。</li>
+</ul>
+</li>
+<li><strong>HKDF 派生（TLS 1.3 的核心）</strong>：<br>
+<code>early_secret      = HKDF-Extract(salt=0, ikm=PSK or 0)
+   handshake_secret  = HKDF-Extract(salt=derived, ikm=shared_secret)
+   master_secret     = HKDF-Extract(salt=derived, ikm=0)
+   client_handshake_traffic_secret = HKDF-Expand-Label(master_secret, "c hs traffic", ...)
+   ...</code><ul>
+<li><strong>HKDF = Extract（用 salt 吸收 IKM）+ Expand（按 label/info 展开多段）</strong>。</li>
+<li><strong>关键设计：每种用途用不同的 label</strong>（<code>c hs traffic</code>、<code>s ap traffic</code>…）→ <strong>不同用途的密钥在数学上完全独立</strong>（HKDF 的"域分离"性质）→ 泄露应用数据密钥不影响握手密钥。</li>
+</ul>
+</li>
+<li><strong>认证</strong>：<ul>
+<li>服务端用证书私钥对 <code>Transcript-Hash(Handshake Context)</code> 签名（<code>CertificateVerify</code>）→ 客户端验签 → 确认"对端持有该证书的私钥"。</li>
+<li><code>Finished</code> 消息用派生出的 <code>finished_key</code> 对整个握手的 transcript 做 HMAC → <strong>认证整个握手过程</strong>（防止中间人篡改）。</li>
+</ul>
+</li>
+<li><strong>性能</strong>：<ul>
+<li>X25519：~50 μs（现代 CPU）；P-256：~100 μs。</li>
+<li>RSA 密钥交换（TLS 1.2）：一次 2048 位私钥运算，~1 ms，且<strong>无前向安全</strong> → TLS 1.3 已删除。</li>
+<li><strong>会话恢复（PSK）</strong>：跳过证书验证与部分运算 → 0-RTT/1-RTT。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>0-RTT 数据</strong>：省 1 RTT，但<strong>可重放</strong> → 只能用于幂等请求。</li>
+<li><strong>0-RTT vs 1-RTT vs 2-RTT</strong>：<ul>
+<li>0-RTT：客户端先发数据（不安全，仅幂等）。</li>
+<li>1-RTT：标准 TLS 1.3 握手（+ TCP = 2 RTT 才能传数据）。</li>
+<li>2-RTT：完整握手含证书验证。</li>
+</ul>
+</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>证书验证失败</strong>是最常见的握手失败原因（证书过期、域名不匹配、缺少中间证书、客户端不信任根）。</li>
+<li><strong>会话票据的加密密钥（ticket key）轮换</strong>必须平滑，否则服务端重启后所有票据失效 → 客户端全部重新握手 → 雪崩。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：握手成功率（按失败原因分类）、握手耗时 P50/P99、0-RTT 命中率、票据失效率。</li>
+<li>验证：用 <code>openssl s_client -tls1_3 -state -msg</code> 观察密钥派生过程；用 <code>nghttp2</code>/<code>h2load</code> 压测握手。</li>
+</ul>
+<pre><code class="language-bash"># 观察 TLS 1.3 的密钥派生
+openssl s_client -connect example.com:443 -tls1_3 -state -msg &lt;/dev/null 2&gt;&amp;1 | grep -E &quot;secret|derived|handshake traffic&quot;
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 HKDF 的 label 隔离这么重要？—— 因为 HKDF 的输出在数学上近似独立于输入；即使攻击者拿到 <code>client_ap_traffic_secret</code>，也无法推出 <code>server_ap_traffic_secret</code> 或握手密钥。② 为什么 0-RTT 需要业务层配合？—— TLS 层只能保证"数据可重放"，业务必须自己保证幂等（如带幂等键）。</p>
+</blockquote>
+<h4 id="m-q16--用缓存行视角优化热点结构">M-Q16 · 用"缓存行视角"优化热点结构</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>先确认瓶颈在访存</strong>——不是靠猜。用 <code>perf stat</code> 看 <code>LLC-load-misses</code>、<code>cache-misses</code>、<code>cycles</code>。</li>
+<li>热点是<strong>读多写少</strong>、<strong>写多读少</strong>还是<strong>均衡</strong>？</li>
+<li>数据规模能否装进 L2/L3？</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>缓存层级与代价（数量级）</strong>：</li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层级</th>
+<th>大小</th>
+<th>延迟</th>
+<th>相对 L1</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L1d</td>
+<td>32~64 KB</td>
+<td>~4 cycles</td>
+<td>1×</td>
+</tr>
+<tr>
+<td>L2</td>
+<td>256KB~2MB</td>
+<td>~14 cycles</td>
+<td>~3.5×</td>
+</tr>
+<tr>
+<td>L3</td>
+<td>8~64 MB</td>
+<td>~40 cycles</td>
+<td>~10×</td>
+</tr>
+<tr>
+<td>DRAM</td>
+<td>GB 级</td>
+<td>~200 cycles</td>
+<td>~50×</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>SoA vs AoS</strong>：<br>
+<code>AoS: struct { float x, y, z; float nx, ny, nz; } v[1000];   // 每条 24B
+   SoA: float x[1000], y[1000], z[1000];                        // 只碰需要的数组</code><ul>
+<li><strong>AoS</strong>：遍历所有 x 时，缓存行里混着 y、z、nx… → 有效利用率 1/3。</li>
+<li><strong>SoA</strong>：只加载 x 数组 → 有效利用率 100%，且<strong>连续内存 → 可用 SIMD</strong>（AVX 一次处理 8 个 float）。</li>
+<li>典型收益：<strong>2~5 倍</strong>，且向量化后更多。</li>
+</ul>
+</li>
+<li><strong>缓存行独占与填充</strong>：<ul>
+<li>热点写字段独占 64B 行：<code>alignas(64)</code> / <code>@Contended</code> / 手工 padding。</li>
+<li><strong>读多写少的数据结构</strong>：把只读数据（模板）与热数据分开，减少失效。</li>
+</ul>
+</li>
+<li><strong>预取与访问模式</strong>：<ul>
+<li><strong>顺序访问</strong> → 硬件预取器能提前取 → 接近带宽上限。</li>
+<li><strong>指针链访问</strong>（链表、树、对象图）→ 无法预取 → 每次都 miss。</li>
+<li>所以<strong>数据结构的选择本身就是缓存优化</strong>：连续数组 &gt; 链表。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>AoS 写起来方便</strong>（面向对象自然），SoA 需要额外的转换层（AoS↔SoA）。转换本身有成本 → 常见做法：<strong>核心数据用 SoA，对外接口用 AoS</strong>。</li>
+<li><strong>过度优化的风险</strong>：把代码改成难以维护却不带来可测量的收益。<strong>纪律：先测量，再改，改完再测量</strong>。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>改了但<strong>基准测试方式变了</strong>（编译器把循环优化掉了）→ 收益是假的。</li>
+<li>数据规模变了（从 1 万到 1 亿）→ 缓存行为完全改变，结论不通用。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：改前改后的吞吐/延迟；<code>perf stat -e LLC-load-misses,cache-misses,instructions,cycles</code> 的变化；<code>cachegrind</code> 的 miss 率。</li>
+<li>验证：用<strong>同一份数据、同一份代码路径</strong>做 A/B，只改布局这一项。</li>
+</ul>
+<pre><code class="language-cpp">struct alignas(64) Counter {   // 独占缓存行
+    std::atomic&lt;uint64_t&gt; value{0};
+    char padding[64 - sizeof(std::atomic&lt;uint64_t&gt;)];
+};
+// SoA 布局
+struct Particles { float *x, *y, *z; size_t n; };
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么链表遍历比数组遍历慢一个数量级？—— 数组是连续内存（硬件预取有效），链表每次都要 chase 一个指针 → 每个节点一次 cache miss（~100 ns）→ 100 万节点 = 100 ms。② 怎么在不改变数据结构的前提下优化链表？—— <strong>Unrolled Linked List</strong>（每节点缓存多个后继指针，如每 4 个节点存 4 个指针）或"游标预取"。</p>
+</blockquote>
+<h4 id="m-q17--numa跨节点访问的真实代价">M-Q17 · NUMA：跨节点访问的真实代价</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>机器是<strong>多路（multi-socket）</strong>还是单路多核？内存是不是<strong>交织（interleaved）</strong>？</li>
+<li>访问模式是"<strong>每个线程独占一份数据</strong>"还是"<strong>大量共享</strong>"？</li>
+<li>是否用了<strong>NUMA 感知的分配器</strong>（<code>numactl</code>、<code>libnuma</code>、JVM 的 <code>UseNUMA</code>）？</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>架构</strong>：每个 socket 有自己的内存控制器与内存（NUMA node）。CPU 访问<strong>本地 node</strong> 的内存延迟约 80~100 ns；访问<strong>远端 node</strong> 约 130~200 ns（提升 1.5~2 倍），且<strong>占用互联带宽</strong>（UPI/PCIe），影响所有跨节点通信。</li>
+<li><strong>交织分配（interleaved）</strong>：内核默认把页分散到各 node → <strong>每次访问都是远端</strong>（平均延迟高，但负载均衡）。<code>numactl --interleave=all</code> 可显式配置。</li>
+<li><strong>本地分配（local allocation）</strong>：让每个线程的内存来自它运行的 node → <strong>本地访问</strong>。但要防止线程迁移（迁移后它的数据变远端）。</li>
+<li><strong>"first touch"原则</strong>：内核把页分配给<strong>第一次触碰它的线程</strong>所在的 node → 所以"谁先初始化数据，谁的 node 就拥有这些页"。</li>
+<li><strong>共享数据的乒乓</strong>：一个频繁被多核读写的计数器，若落在 node 0 的内存里 → node 1 的核每次访问都要跨互联 → <strong>比放在 node 1 的内存更慢</strong>（因为跨节点传输成本 &gt; 本地独占成本）。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>绑核（affinity）</strong>：把线程绑到固定核 → 缓存局部性稳定，但降低调度灵活性（可能与系统的负载均衡冲突）。</li>
+<li><strong>数据分片（sharding）</strong>：每个 node 处理自己的分片 → 无共享 → 最佳，但需要处理分片边界（再平衡、跨分片查询）。</li>
+<li><strong>共享只读数据</strong>：可以复制到各 node（copy-on-write 或预复制）→ 读无冲突。</li>
+</ul>
+<p><strong>移动端类比</strong></p>
+<ul>
+<li>手机 SoC 的<strong>大小核 + 簇（cluster）</strong>是类似的 NUMA 结构：<ul>
+<li>大核（L2/L3 大、缓存共享）与小核（缓存小）性能差异大。</li>
+<li><strong>关键线程绑大核</strong>（<code>taskset</code>、Android 的 <code>nice</code>/<code>uclamp</code>、iOS 的 QoS）。</li>
+<li><strong>避免跨簇迁移</strong> → 迁移后缓存全冷。</li>
+</ul>
+</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>伪 NUMA</strong>（虚拟机里的 NUMA 拓扑）与物理不一致 → 优化无效甚至有害。</li>
+<li>容器里的 cgroup CPU 亲和性限制与 NUMA 策略冲突。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：<code>numastat -p &lt;pid&gt;</code> 的 <code>numa_hit</code> vs <code>numa_miss</code>；<code>perf stat</code> 的 <code>node-loads</code> / <code>LLC-load-misses</code>；线程迁移频率（<code>/proc/&lt;pid&gt;/task/&lt;tid&gt;/stat</code> 的 <code>nivcsw</code>）。</li>
+<li>验证：用 <code>numactl --cpunodebind=0 --membind=0</code> 对比默认绑定的命中分布。</li>
+</ul>
+<pre><code class="language-bash">numastat -p $(pgrep myapp)
+numactl --hardware
+# 线程迁移
+perf stat -e migrations ./myapp
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"first touch"能优化？—— 内核在缺页时把页分配给当前 CPU 所在 node → 谁初始化谁拥有。② 移动端怎么把关键线程绑到大核？—— Android 用 <code>Process.setThreadPriority</code> + <code>uclamp</code>；iOS 用 <code>NSQualityOfService</code>（系统会据此选核）。</p>
+</blockquote>
+<h4 id="m-q18--原子操作与内存屏障的开销测量">M-Q18 · 原子操作与内存屏障的开销测量</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>是<strong>单变量</strong>还是<strong>多变量</strong>的一致性需求？</li>
+<li>是否<strong>有竞争</strong>（多核同时访问同一变量）？</li>
+<li>能否接受<strong>最终一致</strong>？</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>量级参考（x86，单核无竞争）</strong>：</li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>操作</th>
+<th>典型耗时</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>普通读/写</td>
+<td>~1 ns</td>
+</tr>
+<tr>
+<td><code>relaxed</code> 原子读</td>
+<td>~1 ns</td>
+</tr>
+<tr>
+<td><code>relaxed</code> 原子写（无屏障）</td>
+<td>~1 ns</td>
+</tr>
+<tr>
+<td>CAS（无竞争）</td>
+<td>~5~20 ns</td>
+</tr>
+<tr>
+<td><code>seq_<wbr>cst</code> 写（<code>mfence</code>）</td>
+<td>~10~30 ns</td>
+</tr>
+<tr>
+<td><code>acquire</code>/<code>release</code></td>
+<td>通常 0（x86 上编译成普通 mov）</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>为什么 CAS 比普通读贵</strong>：CAS 需要<strong>缓存行独占（M 态）</strong>。即使无竞争，也要发起 RFO（Read For Ownership）把行从 S/E 状态转为 M → 产生跨核流量（如果行被其他核共享）。</li>
+<li><strong>有竞争时</strong>：CAS 失败要重试 → 每次失败都是一次完整的 cache line 往返 → <strong>在 8 核竞争同一变量时，吞吐可能比加锁还差</strong>。</li>
+<li><strong>屏障的本质成本</strong>：不是指令本身，而是<strong>限制了编译器与 CPU 的重排自由度</strong> → 周边代码的流水线效率下降。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>热路径计数器</strong> → <code>relaxed</code>（甚至分片后合并）。</li>
+<li><strong>发布指针</strong> → <code>acquire/release</code>（必需）。</li>
+<li><strong>不确定时先用锁</strong>，测出瓶颈后再考虑降级为无锁 —— <strong>正确性优先</strong>。</li>
+<li><strong>用 <code>@Contended</code>/padding 分片</strong>消除伪共享，往往比换内存序收益更大。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>微基准被编译器优化掉</strong>：结果循环里没用的计算会被删除 → 必须用黑盒（<code>DoNotOptimize</code>）隔离。</li>
+<li><strong>单线程结果外推到多核</strong> → 完全不同（竞争的影响在多核才出现）。</li>
+<li><strong>测的是"最小代价"，不是"实际负载"</strong>。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：两组对比（有竞争 / 无竞争）×（原子 / 普通）的延迟差。</li>
+<li>验证：用 <code>perf stat -e cache-misses,LLC-load-misses,cycles</code> 看 CAS 带来的额外 cache 流量；用 <code>perf c2c</code> 看是否伪共享。</li>
+</ul>
+<pre><code class="language-java">// JMH: 无竞争 vs 有竞争
+@Benchmark @Threads(1) public void noContention() { counter.incrementAndGet(); }
+@Benchmark @Threads(8) public void contention()    { counter.incrementAndGet(); }
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 <code>LongAdder</code> 比 <code>AtomicLong</code> 快？—— 分片到多个 Cell（各自独占缓存行）→ 消除了共享行的争用；最后 <code>sum()</code> 汇总。② 什么时候 <code>AtomicLong</code> 反而更快？—— 竞争极低（如只有一个线程写）或需要<strong>精确的即时值</strong>（<code>LongAdder.sum()</code> 是 O(1) 但非原子的快照）。</p>
+</blockquote>
+<h4 id="m-q19--arm-vs-x86-的内存序工程应对清单">M-Q19 · ARM vs x86 的内存序：工程应对清单</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>目标平台是否<strong>包含 ARM</strong>（几乎必然：手机全是 ARM）。</li>
+<li>代码是否用了<strong>裸 volatile</strong> 冒充原子？</li>
+<li>是否有"<strong>写后立即可见</strong>"这类隐含假设？</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>两者的重排能力</strong>：<ul>
+<li><strong>x86-TSO</strong>：Load→Load、Load→Store、Store→Store <strong>不可重排</strong>；<strong>只有 Store→Load 可重排</strong>。因此大多数"发布-订阅"bug 在 x86 上不会出现。</li>
+<li><strong>ARMv8</strong>：允许更多重排（如 Store→Load、Load→Load），且有<strong>Speculation</strong>（推测执行）→ 需要显式屏障。</li>
+</ul>
+</li>
+<li><strong>四种屏障与硬件指令</strong>：</li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>语义</th>
+<th>x86</th>
+<th>ARM</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>LoadLoad</td>
+<td>免费</td>
+<td><code>dmb ishld</code></td>
+</tr>
+<tr>
+<td>StoreStore</td>
+<td>免费</td>
+<td><code>dmb ishst</code></td>
+</tr>
+<tr>
+<td>LoadStore</td>
+<td>免费</td>
+<td><code>dmb ishld</code></td>
+</tr>
+<tr>
+<td>StoreLoad</td>
+<td><code>mfence</code>/<code>lock</code></td>
+<td><code>dmb ish</code></td>
+</tr>
+<tr>
+<td>全序</td>
+<td><code>mfence</code></td>
+<td><code>dmb ish</code> + 必要的 <code>isb</code></td>
+</tr>
+</tbody>
+</table></div>
+<ol start="3">
+<li><strong>语言标准的保护</strong>：<ul>
+<li>C++ <code>std::atomic</code> with <code>memory_order</code>；Java <code>volatile</code>/<code>Atomic*</code>；Kotlin <code>@Volatile</code>；Swift <code>Atomic</code>（新引入）。</li>
+<li><strong>裸 <code>volatile</code> 只保证"不被编译器优化掉"，不保证内存序</strong> → 在 C/C++ 里是错误用法。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>不要依赖"平台红利"</strong>：x86 上正确的代码必须用标准原语；否则在 ARM 上是<strong>偶现 bug</strong>（低概率、高危害）。</li>
+<li><strong>多线程数据结构的正确写法</strong>：优先用<strong>语言提供的并发容器</strong>（<code>ConcurrentHashMap</code>、<code>CopyOnWriteArrayList</code>、<code>Channel</code>/<code>actor</code>），而不是自己拼原子操作。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>第三方库</strong>：有些库在 x86 上写对了，在 ARM 上有 bug → 端上要重点关注<strong>自研的低层并发代码</strong>与<strong>热门的网络/数据库库</strong>。</li>
+<li><strong>JIT 编译器的屏障生成</strong>：JVM 的 <code>volatile</code> 与 <code>sun.misc.Unsafe</code> 会生成对应屏障（ARM 上是 <code>dmb ish</code>）→ 用 JVM 原语是安全的。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：竞态检测工具的告警（TSan）、ARM 真机长压测。</li>
+<li>验证：<strong>在 ARM 设备上跑 TSan 版本</strong>（Android 有 <code>libtsan</code>）或用 stress 测试；用 <code>dmesg</code> 查内核的 lockdep 告警。</li>
+</ul>
+<pre><code class="language-kotlin">// 正确的发布-订阅（Kotlin）
+private val instance = AtomicReference&lt;Foo?&gt;(null)
+// 发布
+instance.compareAndSet(null, Foo())
+// 订阅
+instance.get()?.let { use(it) }   // acquire 语义由 AtomicReference 保证
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"x86 上测过"不能作为发布依据？—— x86 的硬件强序掩盖了软件层面的顺序缺失，这是"平台红利"不是正确性保证。② 怎么在 CI 里抓这类 bug？—— 用 <strong>ARM 机器/模拟器 + TSan + 随机延迟注入</strong>（在关键位置插入随机 sleep 放大窗口）。</p>
+</blockquote>
+<h4 id="m-q20--大页tlb-覆盖与它的代价">M-Q20 · 大页：TLB 覆盖与它的代价</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>工作集有多大？（&lt; 100 MB 用不上大页的 TLB 收益）</li>
+<li>访问是<strong>随机</strong>还是<strong>顺序</strong>？（顺序访问 TLB 命中率高，收益小）</li>
+<li>能否接受<strong>启动时的延迟</strong>（预留大页要花时间）与<strong>内部碎片</strong>？</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>TLB 的作用</strong>：TLB（Translation Lookaside Buffer）缓存"虚拟地址 → 物理页"的映射。<ul>
+<li>4KB 页：L2 TLB 通常 1536~2048 项 → 覆盖 <strong>6~8 MB</strong>。</li>
+<li>2MB 大页：同样条目数 → 覆盖 <strong>3~4 GB</strong>。</li>
+<li>1GB 大页：覆盖更大。</li>
+<li><strong>结论</strong>：访问超过 TLB 覆盖范围的随机内存 → <strong>每次访存都要走页表遍历</strong>（page walk），多几次内存访问。</li>
+</ul>
+</li>
+<li><strong>页表本身也在内存里</strong> → 未命中 TLB 的代价是<strong>多次依赖的内存访问</strong>（不是一次）→ 可能让一次 DRAM 访问变成 3~4 次。</li>
+<li><strong>大页的代价</strong>：<ul>
+<li><strong>内部碎片</strong>：申请 2MB 但只用 100KB → 浪费 1.9MB（按页粒度浪费更糟）。</li>
+<li><strong>COW 效率下降</strong>：4KB 页的 COW 只复制 4KB；大页的 COW 要复制 2MB → <strong>写时复制成本剧增</strong>（这正是 Linux 上大页 + fork 慢的原因）。</li>
+<li><strong>压缩效率下降</strong>：大页里全零的部分无法被压缩算法高效利用。</li>
+<li><strong>延迟毛刺</strong>：THP（透明大页）在 khugepaged 整理页时产生停顿。</li>
+</ul>
+</li>
+<li><strong>两种使用方式</strong>：<ul>
+<li><strong>显式 hugetlbfs</strong>：预留、不可交换、启动时确定 → 可预测，但管理复杂。</li>
+<li><strong>THP（透明大页）</strong>：内核自动把 2MB 匿名页合并 → 简单，但有毛刺与碎片。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>收益场景</strong>：大内存（&gt; 10 GB）、随机访问大数组、内存数据库、JVM 大堆、Redis 大数据集。</li>
+<li><strong>不适用</strong>：小内存应用、移动端（通常不可控）、写密集（COW 代价）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>碎片化：大页需要<strong>连续 2MB 物理内存</strong>，内存紧张时拿不到 → 退回 4KB 页。</li>
+<li>容器里受 <code>hugetlb</code> cgroup 限制。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：<code>perf stat -e dTLB-load-misses,dTLB-store-misses,page-walks</code>；<code>/proc/&lt;pid&gt;/smaps</code> 里的 <code>AnonHugePages</code>。</li>
+<li>验证：同一程序在 THP 开/关下对比 <code>dTLB-load-misses</code> 与吞吐。</li>
+</ul>
+<pre><code class="language-bash">cat /sys/kernel/mm/transparent_hugepage/enabled
+grep -E &quot;AnonHugePages|HugePages&quot; /proc/meminfo
+perf stat -e dTLB-load-misses,page-walks ./app
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么大页对"随机访问大数组"收益最大？—— 4KB 页下 2MB 数据跨 512 个 TLB 项，随机访问几乎必 miss；大页一页覆盖 → miss 大幅下降。② 为什么 THP 有时反而更慢？—— 内存碎片导致无法合并，或 khugepaged 的整理动作产生延迟毛刺。</p>
+</blockquote>
+<h4 id="m-q21--io_uring-与-epoll-的边界">M-Q21 · io_uring 与 epoll 的边界</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>IO 类型</strong>：网络 socket 还是文件？2. <strong>批量程度</strong>：单次 IO 的大小与次数？3. <strong>延迟要求</strong>：P99 还是吞吐？</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>模型差异</strong>：<ul>
+<li><strong>epoll</strong>：就绪通知模型。<code>epoll_wait</code> 返回"可读" → 应用自己 <code>read</code> → <strong>每次 IO 一次系统调用</strong>。</li>
+<li><strong>io_uring</strong>：提交-完成模型。应用写 SQE → 内核执行 → 写 CQE。<strong>批量提交可摊薄系统调用</strong>。</li>
+</ul>
+</li>
+<li><strong>性能边界（关键：什么时候 epoll 已经足够好）</strong>：<ul>
+<li>epoll 的 <code>epoll_wait</code> 一次能返回<strong>多个</strong>就绪 fd → <strong>一次系统调用服务多个连接</strong>。</li>
+<li>真正的成本是<strong>每次 read/write 一次系统调用</strong>（~1~2 μs）。</li>
+<li>算一下：<strong>10 万连接 × 每连接每秒 10 次 IO = 100 万次系统调用/秒</strong> → 约 1~2 秒 CPU/秒 → 已经是几个核的量级。<strong>这时 io_uring 的批量化才有意义</strong>。</li>
+<li>如果是 <strong>1 万连接 × 每秒 1 次 IO = 1 万次/秒</strong> → epoll 完全够用。</li>
+</ul>
+</li>
+<li><strong>io_uring 的额外成本</strong>：<ul>
+<li>需要维护共享环、注册 fd 或用 <code>IORING_REGISTER_FILES</code>。</li>
+<li><code>IORING_SETUP_SQPOLL</code> 占一个核。</li>
+<li>调试工具链不如 epoll 成熟。</li>
+<li><strong>内核版本要求 + 容器安全策略</strong>（很多云厂商禁用）。</li>
+</ul>
+</li>
+<li><strong>registered buffer（零拷贝）</strong>：把用户 buffer 注册到内核 → 内核直接 DMA 到该 buffer，省掉一次 memcpy。对大 IO（&gt; 64KB）收益明显。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>迁移前先量</strong>：用 <code>perf stat -e syscalls:sys_enter_read,sys_enter_write</code> 看系统调用占比与总时长。占比低 → 收益有限。</li>
+<li><strong>分阶段迁移</strong>：先在"文件 IO 密集"的模块试点（收益最明显），网络模块保持 epoll。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>大量小 IO</strong>（每次 100 B）：批量提交的优势被数据量稀释，io_uring 的额外开销可能打平。</li>
+<li><strong>延迟敏感</strong>：io_uring 的完成路径多一次 CQE 读取，延迟可能略高（虽然差距很小）。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：系统调用次数/秒、系统调用占总 CPU 的比例、P99 延迟、吞吐。</li>
+<li>验证：同一压测下对比 <code>strace -c</code> 的系统调用计数与 <code>perf stat</code> 的 cycles。</li>
+</ul>
+<pre><code class="language-bash"># 系统调用占比
+perf stat -e 'syscalls:sys_enter_read,syscalls:sys_enter_write' ./server
+strace -c -f ./server 2&gt;&amp;1 | tail -20
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 io_uring 对文件 IO 提升更明显？—— 文件读写在传统路径上要么阻塞要么靠线程池中转（多一次线程切换 + 拷贝）；io_uring 提供原生异步路径。② 为什么"一次 epoll_wait 返回多个 fd"不能完全替代 io_uring？—— 因为<strong>后续的 read/write 仍是一次系统调用一个</strong>；io_uring 批量化的是<strong>整个 IO 链路</strong>。</p>
+</blockquote>
+<h4 id="m-q22--用户态协议栈把代价从中断换成独占核">M-Q22 · 用户态协议栈：把代价从"中断"换成"独占核"</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>包速率（PPS）</strong>：10 万还是 1000 万？中断模式在 100 万 PPS 就吃满 CPU。</li>
+<li>是否<strong>必须</strong>用标准 TCP 语义（中间设备可能做 NAT、负载均衡、QoS）？</li>
+<li>是否能接受<strong>调试工具失效</strong>？</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li>
+<p><strong>内核路径的成本拆解</strong>（以 100 Gbps 网卡为例）：<br>
+   ```<br>
+   收包成本（每包）：</p>
+<ul>
+<li>硬件中断 + softirq：~1~2 μs（中断本身随 PPS 线性增长）</li>
+<li>skb 分配 + 拷贝：~1 μs</li>
+<li>协议栈处理（TCP/IP）：~1 μs</li>
+<li>交给 socket + 唤醒进程：~1 μs<br>
+   ```<br>
+   → 100 万 PPS ≈ 3~5 秒 CPU/秒 → <strong>3~5 个核</strong>。</li>
+</ul>
+</li>
+<li>
+<p><strong>DPDK 的做法</strong>：</p>
+<ul>
+<li><strong>轮询模式（PMD）</strong>：应用线程直接轮询网卡的接收队列（无中断）。</li>
+<li><strong>用户态协议栈</strong>：在用户态解析/构造 TCP/IP。</li>
+<li><strong>无拷贝</strong>：网卡 DMA 直接写进 mmap 的 ring buffer。</li>
+<li>结果：单核可处理 <strong>1000 万+ PPS</strong>。</li>
+</ul>
+</li>
+<li><strong>代价</strong>：<ul>
+<li><strong>独占 CPU 核</strong>（轮询空载也烧 CPU，浪费功耗）。</li>
+<li><strong>绕过内核</strong> → <code>ss</code>/<code>tcpdump</code> 失效，需要专用工具（DPDK 的 <code>dpdk</code> 工具链、AF_XDP 的 <code>xdpdump</code>）。</li>
+<li><strong>TCP 要自己实现</strong>（重传、拥塞控制、SACK）→ 很难做对。</li>
+<li><strong>与中间设备不兼容</strong>：内核态 TCP 经过 NAT 时能做 ALG、状态跟踪；用户态栈对某些设备不友好。</li>
+</ul>
+</li>
+<li><strong>中间路线</strong>：<ul>
+<li><strong>XDP/eBPF</strong>：在内核网络栈的最早期（驱动层）执行程序 → 可做<strong>重定向、丢弃、采样、统计</strong>，但仍在内核态。</li>
+<li><strong>AF_XDP</strong>：用户态 + 内核态共享的 XDP 驱动 → 兼顾速度与工具兼容。</li>
+<li><strong>tc（traffic control）/ eBPF 挂在 qdisc 或 socket 层</strong>：改写策略而非实现协议。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>专用设备</strong>（网关、防火墙、LB、CDN 节点）→ DPDK 合理。</li>
+<li><strong>通用业务服务</strong> → 不值得：运维成本、协议兼容性、CPU 浪费都不可接受。</li>
+<li><strong>端侧启示</strong>：虽然不能复制 DPDK，但"<strong>减少内核往返</strong>"的思想通用 → 批量 IO、合并写、用户态缓存、<code>sendmmsg</code>/<code>recvmmsg</code>。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>轮询模式在低负载下浪费严重</strong> → DPDK 有 interrupt 模式与自适应切换，但复杂度上升。</li>
+<li><strong>用户态 TCP 在丢包/乱序/连接迁移上的正确性</strong>是巨大工程负担。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：PPS、每包 CPU 周期数（cycles/pkt）、中断次数、丢包率。</li>
+<li>验证：<code>ethtool -S</code> 查中断与丢包；对比中断模式与轮询模式的 <code>cycles/pkt</code>。</li>
+</ul>
+<pre><code class="language-bash"># 观察软中断开销
+perf stat -e 'irq,softirq' ./server
+# 网卡统计
+ethtool -S eth0 | grep -iE &quot;interrupt|drop&quot;
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"轮询"在高 PPS 下更省？—— 中断每次都要陷入内核 + 上下文切换 + 唤醒；PPS 高时中断风暴本身就耗尽 CPU。② XDP 为什么能在内核态的最早期跑 eBPF？—— 它挂在 NAPI poll 之后、协议栈之前，能直接操作 skb 甚至重定向到另一个设备。</p>
+</blockquote>
+<h4 id="m-q23--mmap--wal--sqlite-的选型矩阵">M-Q23 · mmap / WAL / SQLite 的选型矩阵</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>数据模式</strong>：只读、只追加、还是需要随机更新？</li>
+<li><strong>是否需要事务与查询</strong>？</li>
+<li><strong>崩溃一致性要求</strong>：能否容忍"文件损坏但可检测"？</li>
+<li><strong>多进程并发写</strong>？</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>mmap</strong>：<ul>
+<li><strong>优点</strong>：零拷贝（省一次 read 的 memcpy）、可与文件共享（大文件、模型权重）、支持随机访问、RSS 可被系统回收。</li>
+<li><strong>缺点</strong>：</li>
+<li><strong>写没有崩溃一致性</strong>：改的是 page cache 的脏页，回写顺序无保证 → 崩溃后文件可能"半新半旧"。</li>
+<li><strong>mmap 无锁</strong>：多进程并发写会互相破坏（除非 MAP_SHARED 且各自不重叠）。</li>
+<li><strong>缺页延迟</strong>：随机访问时每次缺页只读 4KB → 读放大。</li>
+<li><strong>正确用法</strong>：<strong>只读映射</strong>（资源包、字典、模型）；要写就"读-改-写整个文件 → 写临时文件 → 原子 rename"。</li>
+</ul>
+</li>
+<li><strong>WAL（自研）</strong>：<ul>
+<li><strong>优点</strong>：写路径是顺序追加（快），崩溃安全（靠日志先行 + CRC），空间可回收。</li>
+<li><strong>缺点</strong>：需要自己实现恢复、索引、事务边界；查询能力弱。</li>
+<li><strong>适合</strong>：日志、埋点缓存、消息缓冲、键值存储。</li>
+</ul>
+</li>
+<li><strong>SQLite</strong>：<ul>
+<li><strong>WAL 模式</strong>：写走 <code>-wal</code> 文件（顺序追加），读不阻塞写。</li>
+<li><code>synchronous=NORMAL</code>：WAL 模式下<strong>崩溃不丢已提交事务</strong>（只影响恢复时间）；<code>FULL</code> 更保险但更慢。</li>
+<li><code>PRAGMA wal_autocheckpoint</code>：WAL 超过多少页时自动 checkpoint 回主库（默认 1000 页 ≈ 4MB）。</li>
+<li><strong>适合</strong>：结构化数据 + 查询 + 事务。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li>
+<p><strong>决策树</strong>：<br>
+<code>需要事务/查询？ → 是 → SQLite
+                  → 否 → 只追加？ → 是 → WAL
+                                     → 否 → 只读？ → mmap
+                                                → 否 → WAL 或 SQLite（看查询需求）</code></p>
+</li>
+<li>
+<p><strong>多进程写的三种解法</strong>：</p>
+<ul>
+<li>SQLite：WAL 模式下靠 <code>-shm</code> 文件与文件锁协调。</li>
+<li>自研 WAL：<code>flock</code> / <code>fcntl</code> 锁 + 写者唯一。</li>
+<li>mmap：<strong>不支持</strong>，必须换方案。</li>
+</ul>
+</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>WAL 文件无限增长</strong>：长时间不 checkpoint → 磁盘占满 → 必须监控 WAL 大小。</li>
+<li><strong>SQLite 的锁竞争</strong>：多线程写会 SQLITE_BUSY → 要设 <code>busy_timeout</code>。</li>
+<li><strong>mmap 的 SIGBUS</strong>：映射的文件被截断后访问会收到 SIGBUS。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：写入吞吐、读延迟、崩溃恢复时间、WAL 大小、checkpoint 时长。</li>
+<li>验证：<strong>崩溃注入测试</strong>（kill -9 / 断电模拟）+ 校验数据一致性与"已确认写入不丢"。</li>
+</ul>
+<pre><code class="language-bash"># SQLite WAL 观察
+sqlite3 app.db &quot;PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=100;&quot;
+ls -la app.db*
+sqlite3 app.db &quot;PRAGMA wal_checkpoint(PASSIVE);&quot;
+# 崩溃测试
+sqlite3 app.db &quot;CREATE TABLE t(a); BEGIN; INSERT INTO t VALUES(1);&quot; &amp;
+kill -9 %1     # 事务未提交，重启后应看不到该行
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 SQLite 的 WAL 模式崩溃后不丢已提交事务（即使 synchronous=NORMAL）？—— 因为 NORMAL 只保证 WAL 写入 OS 缓存而非 fsync；崩溃（进程被杀）时 OS 缓存仍在，掉电才可能丢。② 为什么"用 mmap 做配置存储"容易出脏数据？—— 写是脏页异步回写，回写顺序无保证。</p>
+</blockquote>
+<h4 id="m-q24--无锁结构的可测试性设计">M-Q24 · 无锁结构的可测试性设计</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>竞态窗口有多大（纳秒级还是微秒级）？</li>
+<li>测试环境能提供多少核？能否<strong>控制调度</strong>（如用 <code>SCHED_FIFO</code> 或 CPU 亲和性）？</li>
+<li>是否能接受<strong>注入延迟</strong>带来的吞吐下降？</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>测试手段组合与各自能抓到什么</strong>：</li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>手段</th>
+<th>能抓</th>
+<th>局限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>普通压测</td>
+<td>高频 bug</td>
+<td>概率性，CI 不稳定</td>
+</tr>
+<tr>
+<td><strong>TSan</strong></td>
+<td>数据竞争（未同步的访问）</td>
+<td>报的是"竞争"，不报"逻辑错误"；有误报与漏报</td>
+</tr>
+<tr>
+<td><strong>随机延迟注入</strong></td>
+<td>扩大竞态窗口</td>
+<td>需在关键点插桩（读指针与 CAS 之间）</td>
+</tr>
+<tr>
+<td><strong>模型检查（CDSChecker/Relacy）</strong></td>
+<td>小规模下的所有交错</td>
+<td>状态空间爆炸（只能验 2~3 个线程、少量操作）</td>
+</tr>
+<tr>
+<td><strong>线性一致性检查器</strong></td>
+<td>违反线性化的历史</td>
+<td>需要记录操作历史</td>
+</tr>
+<tr>
+<td><strong>守恒校验</strong></td>
+<td>元素丢失/重复</td>
+<td>只能抓"数不对"，抓不到"顺序错"</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>随机延迟注入的具体做法</strong>：<ul>
+<li>在"读取共享指针"与"CAS"之间插入 <code>if (rand() % K == 0) sched_yield();</code> 或随机 <code>nanosleep</code>。</li>
+<li><strong>定向注入</strong>：让线程在特定状态（如"已读到指针但未 CAS"）时阻塞，用条件变量精确控制交错 → 把偶现变必现。</li>
+</ul>
+</li>
+<li>
+<p><strong>"守恒校验"是最实用的不变量</strong>：<br>
+<code>生产总数 == 消费总数 + 队列当前长度</code><br>
+   违反即说明有丢失或重复。</p>
+</li>
+<li>
+<p><strong>线性一致性检查</strong>：记录每个操作的 <code>(调用时刻, 返回时刻, 参数, 结果)</code>，离线检查是否存在一个<strong>串行顺序</strong>与所有观察一致。这是判断无锁队列是否"正确"的<strong>最强判据</strong>（Jepsen 的思路）。</p>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>测试投入必须比锁版本多一个数量级</strong>——这是纪律，不是选择。</li>
+<li><strong>能用锁就用锁</strong>：无锁只在"延迟/吞吐收益可测量"且"有成熟实现"时才值得。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>TSan 的漏报</strong>：TSan 靠 happens-before 检测竞争；若代码用了<strong>过强的同步</strong>（如全局锁），TSan 不会报错但性能差；反之某些"合法但危险"的模式 TSan 不报。</li>
+<li><strong>模型检查只能验小规模</strong>：2 线程 × 3 操作的交错空间有限。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：压测时长（小时级）、注入点覆盖率、发现的 bug 数。</li>
+<li>验证：把"注入延迟 + 守恒校验"接进 CI 的 nightly 任务。</li>
+</ul>
+<pre><code class="language-cpp">// 随机延迟注入
+static thread_local unsigned rng;
+void maybe_yield() {
+    if (rng() % 1000 == 0) {
+        struct timespec ts = {0, 1000 + rng() % 10000};   // 1~10 μs
+        nanosleep(&amp;ts, nullptr);
+    }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"普通压测"抓不到无锁 bug？—— 竞态窗口是纳秒级，调度器恰好把两个线程的访问错开的概率极低；压测跑 1 小时可能一次都没交错到。② Jepsen 的思路能用在单机上吗？—— 可以：多线程 + 随机延迟 + 操作历史记录 + 线性一致性检查器，思路是一样的。</p>
+</blockquote>
+<h4 id="m-q25--端侧内存水位监控与自保">M-Q25 · 端侧内存水位监控与自保</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>被杀的后果</strong>：是"丢后台任务"还是"丢用户数据"？</li>
+<li>能拿到哪些<strong>信号</strong>？（<code>onTrimMemory</code>、<code>os_proc_available_memory</code>、<code>phys_footprint</code>、系统内存压力通知）</li>
+<li>自保动作的<strong>副作用</strong>（降画质、停预加载会伤体验）。</li>
+<li>有多少时间做自保？（iOS 后台约 30 秒）</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>信号源</strong>：<ul>
+<li><strong>iOS</strong>：<code>os_proc_available_memory()</code>（进程可用内存）、<code>UIApplication.didReceiveMemoryWarning</code>、<code>phys_footprint</code>（进程真实占用，含压缩内存的原始大小）。</li>
+<li><strong>Android</strong>：<code>onTrimMemory(level)</code>（<code>TRIM_MEMORY_RUNNING_LOW</code> / <code>MODERATE</code> / <code>COMPLETE</code>）、<code>ActivityManager.MemoryInfo</code>（系统可用内存）、<code>dumpsys meminfo</code>。</li>
+<li><strong>通用</strong>：周期性采样自己的内存占用，<strong>算斜率</strong>。</li>
+</ul>
+</li>
+<li><strong>两级触发</strong>：<ul>
+<li><strong>阈值触发</strong>：占用超过 X → 降级。缺点：瞬时高峰会误降级。</li>
+<li><strong>斜率触发</strong>：占用在 T 秒内增长超过 Y（且不回落）→ 说明有泄漏/堆积 → <strong>提前 N 分钟预警</strong>。这是更有效的信号。</li>
+<li><strong>组合</strong>：阈值 + 斜率（斜率用于提前预警，阈值用于兜底）。</li>
+</ul>
+</li>
+<li><strong>分级动作</strong>：</li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>级别</th>
+<th>动作</th>
+<th>影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L1</td>
+<td>清图片缓存、解码池、临时文件</td>
+<td>用户几乎无感</td>
+</tr>
+<tr>
+<td>L2</td>
+<td>停预加载、降画质/码率、缩小缓存</td>
+<td>轻度体验降级</td>
+</tr>
+<tr>
+<td>L3</td>
+<td>释放非核心模块、落盘关键状态</td>
+<td>可能影响功能</td>
+</tr>
+<tr>
+<td>L4</td>
+<td>主动退出/重启进程</td>
+<td>需谨慎</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="4">
+<li><strong>防抖</strong>：<ul>
+<li>每次降级后设置<strong>冷却期</strong>（如 30 秒内不重复升级/降级）。</li>
+<li>用<strong>滞回（hysteresis）</strong>：降到 L2 后要低于更低阈值才升回 L1 → 避免在边界反复横跳。</li>
+</ul>
+</li>
+<li><strong>iOS 的特殊约束</strong>：进入后台只有约 30 秒（<code>beginBackgroundTask</code>），要在被挂起前把状态落盘；被杀是<strong>正常生命周期的一部分</strong>，不能依赖"被杀前一定会通知"。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>保存状态 vs 快速被杀</strong>：被杀后能否恢复？→ 需要"可恢复的状态机"（把 UI 状态序列化到磁盘，重启后恢复）。</li>
+<li><strong>自保动作本身可能触发更多问题</strong>：如"释放模块"引发空指针 → 要有防御性检查。</li>
+<li><strong>不要只依赖系统通知</strong>：系统通知可能延迟或不来 → 必须自己采样。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>斜率探测有滞后</strong>：从泄漏到被杀的窗口可能只有几十秒 → 采样间隔不能太长（1~5 秒）。</li>
+<li><strong>"内存高但稳定"不是问题</strong> → 绝对值阈值会误判 → 必须结合斜率与"是否在增长"。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：自保触发次数、各级别分布、<strong>误降级率</strong>（降级后用户无操作却被降级）、降级后的 OOM/被杀率变化、恢复时间。</li>
+<li>验证：模拟内存压力（Android 上用 <code>am send-trim-memory</code> 主动触发；iOS 上用 Xcode 的内存警告模拟器菜单）→ 观察分级动作是否正确触发。</li>
+</ul>
+<pre><code class="language-kotlin">// 斜率 + 滞回的内存看门狗
+class MemoryWatchdog(private val onTrim: (Level) -&gt; Unit) {
+    private var last = 0L; private var lastTime = 0L; private var level = Level.L0
+    fun tick() {
+        val now = SystemClock.uptimeMillis()
+        val used = Debug.getMemoryInfo().totalMem   // 或自测占用
+        val dt = (now - lastTime) / 1000.0
+        val slope = (used - last) / dt.coerceAtLeast(1.0)   // bytes/s
+        // 滞回：升级阈值高、恢复阈值低
+        if (used &gt; UP[level] || slope &gt; SLOPE_UP[level]) onTrim(level.next())
+        else if (used &lt; DOWN[level] &amp;&amp; now - lastChange &gt; COOLDOWN) level = level.prev()
+        last = used; lastTime = now
+    }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"斜率"比"绝对值"更能预示被杀？—— 绝对值高但稳定可能只是缓存水位（系统会回收）；持续正斜率才是泄漏/堆积特征，能提前几分钟预警。② Android 上能主动测试内存压力吗？—— <code>adb shell am send-trim-memory &lt;pkg&gt; &lt;level&gt;</code>；iOS 上用 Xcode 的 Debug → Simulate Memory Warnings。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="附录-b--补充机制题m-q31--m-q50"></a>附录 B · 补充机制题（M-Q31 ~ M-Q50）</h2>
+<div class="md"><blockquote>
+<p>L3 档的补充题全部是"<strong>给场景，出方案</strong>"。每题必须给出：<strong>约束 → 架构 → 取舍 → 度量 → 兜底</strong>五段，缺一段就不算答完。</p>
+</blockquote>
+<h4 id="m-q31--场景app-冷启动-3-秒如何定位瓶颈">M-Q31 · 场景：App 冷启动 3 秒，如何定位瓶颈</h4>
+<p><strong>约束落点</strong></p>
+<ul>
+<li>"冷启动 3 秒"要拆成：<strong>进程创建 → Application.attachBaseContext → ContentProvider → Application.onCreate → 首屏 Activity 创建 → 首屏渲染</strong>。</li>
+<li>必须先确定瓶颈在<strong>哪一段</strong>，而不是凭感觉优化。</li>
+</ul>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>分段计时</strong>：<ul>
+<li><code>Application.attachBaseContext</code> 里打点 → <code>Activity.onCreate</code> → <code>onResume</code> → <code>首帧渲染完成</code>（<code>ViewTreeObserver.OnDrawListener</code> 或 <code>Choreographer.postFrameCallback</code>）。</li>
+<li>Android 用 <code>reportFullyDrawn()</code> / <code>Trace.beginSection</code>；iOS 用 <code>os_signpost</code>。</li>
+</ul>
+</li>
+<li><strong>常见的真凶</strong>：<ul>
+<li><strong>类加载 + 验证</strong>：APK 里的 DEX 数量多 → 类加载耗时。需要 <strong>MultiDex 优化</strong>（基类放主 DEX、异步加载次 DEX）。</li>
+<li><strong>Application 里的初始化</strong>：第三方 SDK 的 <code>init</code> 在主线程做网络请求、读磁盘、初始化图片库。</li>
+<li><strong>ContentProvider 的 <code>onCreate</code></strong>（早于 Application.onCreate，且无法异步）。</li>
+<li><strong>首屏布局 inflation</strong>：布局层级深 → 递归创建 View。</li>
+<li><strong>主线程 IO / 首次网络请求</strong>。</li>
+<li><strong>GC</strong>：启动期分配大量对象 → 触发了几次 GC。</li>
+</ul>
+</li>
+<li><strong>工具</strong>：<ul>
+<li><code>atrace</code> / <code>Perfetto</code>（Android）、<code>os_signpost</code> / Instruments 的 Time Profiler（iOS）。</li>
+<li><code>simpleperf</code> 做 CPU 采样 + 符号化。</li>
+<li><strong>方法级 tracing</strong>：<code>Debug.startMethodTracing</code> / <code>AsyncProfiler</code>。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>异步化 vs 延后化</strong>：能异步的全部异步；不能异步的（如 SDK 必须在 attachBaseContext 初始化）就<strong>延后到首屏之后</strong>。</li>
+<li><strong>Hummer（Android 启动优化）</strong>：类重定向、资源重定向（把 <code>Resources</code> 换成一个精简实现，绕过 AssetManager 解析）—— 代价是兼容性风险高。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>过度优化启动会让<strong>首屏之后</strong>的操作变慢（工作被挪到了后面）→ 要看"整体完成时间"而不是"首屏时间"。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：分段耗时、TTI（可交互时间）、各机型分位数（P50/P90，不能只看旗舰机）。</li>
+<li>验证：<strong>低端机 + 冷启动 100 次</strong>取分位数；用 Perfetto 看主线程时间线。</li>
+</ul>
+<pre><code class="language-bash"># Android 启动追踪
+adb shell atrace gfx view sched -b 4096 -t 10 &gt; boot.trace
+# 打开 https://ui.perfetto.dev 拖入分析
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么冷启动要测"低端机"？—— 启动耗时与 CPU 性能线性相关，旗舰机 1 秒的问题在低端机上可能是 5 秒。② 首次安装与二次启动要分开测吗？—— 要。首次有安装 + 解压 + dex 优化（<code>dex2oat</code>）成本；二次启动走的是已优化的 dex。</p>
+</blockquote>
+<h4 id="m-q32--场景低端机图片加载卡顿如何设计图片库">M-Q32 · 场景：低端机图片加载卡顿，如何设计图片库</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>内存预算（低端机可能只有 200~400 MB 可用）。</li>
+<li>图片尺寸分布、是否需要<strong>离屏渲染</strong>（列表缩略图 vs 大图查看）。</li>
+<li>是否支持<strong>动图</strong>、<strong>超长图</strong>。</li>
+<li>磁盘缓存策略。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>解码降采样（最关键）</strong>：<ul>
+<li><code>BitmapFactory.Options.inSampleSize = 2^k</code>，让解码器<strong>直接按 1/2^k 尺寸解码</strong>，而不是解码全尺寸再缩放。</li>
+<li><strong>为什么重要</strong>：4000×3000 的 ARGB_8888 = 48 MB；解码后再缩到 200×150 峰值仍是 48 MB → 直接 OOM。</li>
+</ul>
+</li>
+<li><strong>内存缓存的预算计算</strong>：<ul>
+<li>按可用内存的 <strong>1/8~1/4</strong> 作为图片缓存上限（Android 的 <code>Bitmap</code> 建议按 <code>maxMemory / 8</code>）。</li>
+<li>LRU 淘汰（<code>LruCache</code>）。</li>
+<li>缓存的是<strong>降采样后</strong>的位图。</li>
+</ul>
+</li>
+<li><strong>磁盘缓存</strong>：<ul>
+<li>存<strong>降采样后的</strong>版本（按目标尺寸命名，如 <code>thumb_200x200_&lt;hash&gt;</code>）。</li>
+<li>或者存原图 + 缓存索引（更灵活但更复杂）。</li>
+</ul>
+</li>
+<li><strong>避免主线程解码</strong>：解码必须在线程池；<code>ImageView</code> 的 tag 机制防止<strong>RecyclerView 复用错图</strong>。</li>
+<li><strong>动图与超长图</strong>：动图（GIF/WebP）用 <code>Movie</code>/专用库，超长图用 <code>BitmapRegionDecoder</code> 分块。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>缓存原图 vs 缓存降采样图</strong>：缓存降采样图省内存但"看大图"要重新下载；大图查看器用<strong>独立</strong>的缓存（临时、看完即清）。</li>
+<li><strong>WebP vs JPEG</strong>：WebP 在同画质下小 25%~35%；Android 4.2+ 支持，但<strong>低端机解码开销更高</strong> → 需要按 SDK 分级。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>缓存预算估计过高 → 低端机被 jetsam 杀。</li>
+<li>并发解码任务过多 → 内存峰值叠加（每个解码任务持有一张大图）。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：图片请求的 P95 耗时、OOM 率、缓存命中率、内存占用峰值、解码并发数。</li>
+<li>验证：在低端机（或模拟低内存：<code>adb shell am set-debug-app</code> + <code>debug.hwui.renderer</code>）上压测列表快速滑动。</li>
+</ul>
+<pre><code class="language-kotlin">// 降采样解码
+fun decodeSampled(res: Resources, id: Int, reqW: Int, reqH: Int): Bitmap {
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeResource(res, id, opts)
+    var sample = 1
+    while (opts.outWidth / (sample * 2) &gt;= reqW &amp;&amp; opts.outHeight / (sample * 2) &gt;= reqH) {
+        sample *= 2
+    }
+    opts.inSampleSize = sample
+    opts.inPreferredConfig = Bitmap.Config.RGB_565   // 半内存（无透明通道时）
+    return BitmapFactory.decodeResource(res, id, opts)
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 <code>RGB_565</code> 能省一半内存？—— 每像素 2 字节而不是 4 字节；但没有 alpha 通道，且 16 位色深在渐变上会有色带。② 为什么 RecyclerView 上图片会"错位"？—— View 复用时异步解码还没回来就设置了旧图 → 用 tag 记录请求 URL，回调时校验 tag。</p>
+</blockquote>
+<h4 id="m-q33--场景如何设计一套崩溃crash采集与归因链路">M-Q33 · 场景：如何设计一套崩溃（Crash）采集与归因链路</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>符号表（符号名）</strong>的体积与获取成本（必须能还原堆栈）。</li>
+<li><strong>隐私合规</strong>：崩溃日志不能带用户数据。</li>
+<li><strong>端侧空间</strong>有限。</li>
+<li><strong>Native 崩溃</strong>与 <strong>Java/Kotlin 崩溃</strong>要分开处理。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>捕获机制</strong>：<ul>
+<li><strong>Java/Kotlin</strong>：未捕获异常处理器 <code>Thread.setDefaultUncaughtExceptionHandler</code> → 拿到 <code>Throwable</code> 与堆栈。</li>
+<li><strong>Native</strong>：信号处理器（SIGSEGV/SIGABRT/SIGBUS/SIGFPE）+ <code>sigaction</code> + <code>backtrace()</code>；Android 用 <code>libunwind</code>/<code>tombstone</code>。</li>
+<li><strong>ANR</strong>：不是崩溃，是"主线程无响应" → 需要 <code>ApplicationExitInfo</code>（Android 11+）或自己监控主线程心跳（<code>Looper</code> 里插消息 ping）。</li>
+</ul>
+</li>
+<li><strong>符号还原的关键：符号表</strong>：<ul>
+<li><strong>Java 堆栈</strong>：需要 <strong>mapping 文件</strong>（<code>ProGuard/R8</code> 的 <code>mapping.txt</code>），包含"混淆后的类名 → 原类名 + 行号"。</li>
+<li><strong>Native 堆栈</strong>：需要 <strong>so 文件的符号</strong>（未 strip 的版本）→ 上传 <code>.so</code> 或 build-id 对应的符号服务器。</li>
+<li><strong>体积问题</strong>：mapping 文件可能几十 MB → 不能随包上传 → 需要<strong>按版本上传到符号服务器</strong>，端上只报 build-id + 崩溃时的 PC 地址。</li>
+</ul>
+</li>
+<li><strong>归因</strong>：崩溃按"堆栈指纹（top frames 的哈希）"聚合 → 同类崩溃归为一组 → 看占比与新增趋势。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>符号上传时机</strong>：发版流水线里自动上传（带 build-id 与版本号），保证线上崩溃能还原。</li>
+<li><strong>崩溃时机</strong>：崩溃时<strong>只做最小工作</strong>（写文件），因为进程即将死亡，且此时其他线程可能已死锁 → 不能加锁、不能分配内存（用预分配的缓冲区）。</li>
+<li><strong>隐私脱敏</strong>：堆栈里可能有用户数据（如异常消息含参数）→ 上报前做正则脱敏 + 白名单字段。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>Native 崩溃时进程已被内核 kill</strong>，需要<strong>另一个进程</strong>来收集（Android 的 <code>ApplicationExitInfo</code>、崩溃监控 SDK 的独立进程）。</li>
+<li><strong>OOM 不一定有堆栈</strong>（<code>OutOfMemoryError</code> 的堆栈常常不指向真正泄漏的地方）。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：崩溃率（按千次启动）、崩溃类型分布、新增崩溃的发现时长（从发版到发现）。</li>
+<li>验证：<strong>故意崩溃测试</strong>（发一个带固定 tag 的崩溃）→ 验证采集、符号还原、归因全链路通。</li>
+</ul>
+<pre><code class="language-kotlin">// 最小化崩溃处理（不能做复杂操作）
+Thread.setDefaultUncaughtExceptionHandler { t, e -&gt;
+    val dir = File(cacheDir, &quot;crash&quot;)
+    dir.mkdirs()
+    val f = File(dir, &quot;crash-${System.currentTimeMillis()}.txt&quot;)
+    // 用预分配的缓冲区 + 尽量不抛异常
+    runCatching { f.writeText(buildStack(e)) }
+    Process.killProcess(Process.myPid())
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Java 崩溃要"写完再杀进程"而不是让系统杀？—— 系统的崩溃记录只有 tombstone（Native），Java 崩溃会被系统记录但信息不全（无业务上下文、无自定义日志缓冲）。② 怎么验证符号还原是对的？—— 保留一条"预埋崩溃"（固定 tag），CI 里检查它能被正确还原成原始类名与行号。</p>
+</blockquote>
+<h4 id="m-q34--场景设计一套端侧埋点上报系统">M-Q34 · 场景：设计一套端侧埋点上报系统</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>上报量</strong>（每天多少事件）、<strong>单事件大小</strong>。</li>
+<li><strong>网络可用性</strong>（是否常常离线）。</li>
+<li><strong>隐私合规</strong>（哪些字段不能上报）。</li>
+<li><strong>端侧存储上限</strong>。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>采集 → 缓冲 → 上报</strong> 三段：<ul>
+<li><strong>采集</strong>：业务调用 <code>track(event, params)</code> → <strong>异步</strong>入队（无锁队列）。</li>
+<li><strong>缓冲</strong>：队列满时按策略丢弃（低优先级事件先丢）。</li>
+<li><strong>上报</strong>：后台/前台切换时批量上传。</li>
+</ul>
+</li>
+<li><strong>批量与压缩</strong>：<ul>
+<li>攒够 N 条或 T 秒 → 打包成一批 → <strong>gzip 压缩</strong>（JSON 压缩率 5~10 倍）→ 一次 HTTPS 请求。</li>
+<li>端侧算力弱 → 压缩用轻量算法（或用 <code>zstd</code> 快速级别）。</li>
+</ul>
+</li>
+<li><strong>离线缓存</strong>：<ul>
+<li>落盘到文件（追加写），重启后继续上报。</li>
+<li>环形上限（最多 N MB / M 天），超限丢最老。</li>
+<li><strong>上报成功后删除</strong> → 需要"已上报游标"（文件偏移或批次 id）。</li>
+</ul>
+</li>
+<li><strong>采样与限流</strong>：<ul>
+<li>采样率由服务端下发（按用户/按事件类型）。</li>
+<li>端侧限流：每秒最多上报多少条。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>JSON vs Protobuf vs 二进制</strong>：JSON 可读、易调试但体积大（压缩后仍比 Protobuf 大 30%~50%）；Protobuf 体积小但需要 schema 管理。端侧常用 <strong>JSON + gzip</strong>（够简单）或 <strong>自定义二进制</strong>（极省）。</li>
+<li><strong>实时性 vs 耗电</strong>：实时上报（每条）费电；批量上报延迟大但省电。折中：<strong>关键事件立即上报、其余批量</strong>。</li>
+<li><strong>本地加密</strong>：上报内容在端上加密（用预置公钥）→ 服务端解密 → 防止中间人看到数据。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>队列满时的丢弃策略</strong>要有明确优先级 → 否则关键事件被丢。</li>
+<li><strong>上传失败的重试</strong>：指数退避 + 最大次数；离线时靠下次启动补报。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：端到端延迟（产生→服务端可见）、丢弃率、压缩率、单条成本（流量/条）、电量影响。</li>
+<li>验证：模拟弱网（<code>tc netem</code>）看重试与退避是否正确；杀掉进程重启看未上报数据是否补报。</li>
+</ul>
+<pre><code class="language-kotlin">// 批量 + 磁盘缓冲
+class Tracker(private val dir: File) {
+    private val queue = MpscQueue&lt;Event&gt;(1 shl 14)
+    fun track(e: Event) { if (!queue.offer(e)) dropped.increment() }
+
+    fun flushLoop() {
+        while (true) {
+            val batch = drain(200, TimeUnit.MILLISECONDS)   // 攒批
+            if (batch.isEmpty()) continue
+            val body = gzip(jsonCodec.encode(batch))
+            if (!upload(body)) writeToDisk(body)            // 失败落盘
+        }
+    }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么端上上报要用 gzip 而不是 Brotli？—— Brotli 压缩率更高但端上压缩慢（CPU 与电量）；gzip 是折中，且服务端解压开销小。② 怎么保证"不重复上报"？—— 每批带唯一 id（事件 id 集合的 hash），服务端按 id 去重。</p>
+</blockquote>
+<h4 id="m-q35--场景设计一套端侧多线程任务编排框架">M-Q35 · 场景：设计一套端侧多线程任务编排框架</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>任务<strong>依赖关系</strong>是否显式？2. 是否需要<strong>取消传播</strong>？3. 是否需要<strong>优先级抢占</strong>？4. 任务是否<strong>可重入</strong>？</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li>
+<p><strong>分层结构</strong>：<br>
+<code>Scheduler（调度器：决定谁跑）
+     ├── PriorityQueue × N（按优先级）
+     ├── DependencyGraph（DAG：入度、失败传播）
+     ├── ExecutorPool × M（分池：IO / CPU / 单线程）
+     └── CancellationScope（取消传播树）</code></p>
+</li>
+<li>
+<p><strong>状态机</strong>（每个任务）：<br>
+<code>PENDING → (依赖满足 &amp; 资源允许) → RUNNING → SUCCESS / FAILED / CANCELLED
+                     ↑                    ↓
+                     └── 依赖失败 → CANCELLED（级联）</code></p>
+</li>
+<li>
+<p><strong>取消传播</strong>：</p>
+<ul>
+<li>父任务取消 → 所有子任务取消 → 子任务的子任务取消（用<strong>取消作用域树</strong>）。</li>
+<li>任务内部要<strong>响应取消</strong>（在挂起点检查取消标记）。</li>
+<li>不可取消的区块要用 <code>NonCancellable</code> 标记（如必须完成的落盘）。</li>
+</ul>
+</li>
+<li><strong>失败短路</strong>：任一依赖失败 → 后继直接进入 CANCELLED，不执行。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>协程 vs 线程池</strong>：协程（Kotlin <code>coroutineScope</code>）自带结构化并发与取消传播 → Android 上首选；纯线程池需要自己实现取消树。</li>
+<li><strong>分池 vs 共享池</strong>：分池能隔离 IO 与 CPU，但会降低利用率；共享池 + 弹性（<code>Dispatchers.IO</code>）更省资源。</li>
+<li><strong>依赖图的表达</strong>：DAG（声明式，可静态检测环）vs 回调（命令式，易成回调地狱）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li>依赖链过深 → 取消传播耗时长。</li>
+<li>任务粒度不当 → 调度开销超过任务本身。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：各优先级任务的等待/完成时长、取消率、失败传播是否正确（级联取消是否触达所有后继）。</li>
+<li>验证：写一个"菱形依赖 + 中间失败"的用例，断言所有后继都进入 CANCELLED。</li>
+</ul>
+<pre><code class="language-kotlin">// 结构化并发 + 依赖
+coroutineScope {
+    val a = async { loadBase() }
+    val b = async { loadExtra() }
+    val merged = async { merge(a.await(), b.await()) }
+    // b 失败 → a、merged 会被取消（结构化并发）
+    merged.await()
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么协程的"结构化并发"优于手写线程池？—— 取消传播、失败短路、生命周期绑定都由语言保证，不容易漏。② 依赖图能不能动态改变？—— 能，但要在调度器线程安全地修改（加锁或用 actor），否则会有竞态。</p>
+</blockquote>
+<h4 id="m-q36--场景设计一个端侧磁盘配额--清理系统">M-Q36 · 场景：设计一个端侧"磁盘配额 + 清理"系统</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>总空间</strong>与<strong>应用可配额</strong>。2. <strong>数据分级</strong>（临时缓存 / 业务数据 / 关键数据）。3. <strong>用户可感知度</strong>（哪些能自动清、哪些要问用户）。4. 清理的<strong>时机</strong>（后台任务 vs 手动）。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>分级与不同策略</strong>：</li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>级别</th>
+<th>内容</th>
+<th>清理策略</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>临时</td>
+<td>解码缓存、临时下载</td>
+<td>LRU 自动清，达到配额即清</td>
+</tr>
+<tr>
+<td>业务缓存</td>
+<td>图片缓存、页面缓存</td>
+<td>LRU + 配额上限</td>
+</tr>
+<tr>
+<td>业务数据</td>
+<td>数据库、消息草稿</td>
+<td><strong>不自动清</strong>，由业务定义</td>
+</tr>
+<tr>
+<td>关键</td>
+<td>用户配置、凭据</td>
+<td>永不自动清</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>配额计算</strong>：<ul>
+<li>应用可用空间 = <code>getExternalFilesDir</code> 的可用空间（<strong>不要用内部存储</strong>，用户可感）。</li>
+<li>建议配额 = min(可用空间的 5%, 500 MB)。</li>
+<li>写入前检查：预计写入量 &gt; 剩余配额 → 先清理再写。</li>
+</ul>
+</li>
+<li><strong>清理算法</strong>：<ul>
+<li><strong>LRU</strong>：按最后访问时间（<code>File.lastModified</code>）。</li>
+<li><strong>按大小优先</strong>：先删最大的（快速释放空间）。</li>
+<li><strong>分轮询</strong>：<code>JobScheduler</code> 定期（如每天一次）+ 临界时同步触发。</li>
+</ul>
+</li>
+<li><strong>写入保护</strong>：关键数据写入用<strong>临时文件 + 原子 rename</strong>，避免清理任务与写入并发导致文件损坏（清理时可能正在写）。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>清理时机</strong>：后台定期 vs 临界触发。定期清理更均匀但耗电；临界触发更省电但可能来不及。</li>
+<li><strong>是否要用户可见的"存储占用"界面</strong>：Android 上 <code>StorageManager</code> + <code>ACTION_MANAGE_APP_STORAGE</code> 可以引导用户。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>清理与写入并发</strong> → 用文件锁或"临时文件 + rename"避免读到半文件。</li>
+<li><strong>配额计算不准</strong>（其他应用也在写） → 预留余量。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：占用峰值、超配额次数、清理耗时、清理对 IO 的影响（不能在主线程）。</li>
+<li>验证：把应用空间写满，看是否触发临界清理；验证清理不会删掉正在写的文件。</li>
+</ul>
+<pre><code class="language-kotlin">// 配额检查 + 临界清理
+suspend fun ensureQuota(file: File, needBytes: Long): Boolean {
+    val dir = file.parentFile!!
+    if (dir.usableSpace &gt; needBytes * 2) return true     // 留 2 倍余量
+    withContext(Dispatchers.IO) { lruClean(dir, needBytes) }
+    return dir.usableSpace &gt; needBytes
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么不用内部存储（<code>/data/data</code>）？—— 内部存储用户不可见也不可清理，系统可能在空间紧张时删掉（且用户无法管理），数据放外部应用专属目录更可控。② 清理任务怎么避免影响用户？—— 只清"可重建"的数据（缓存），不动业务数据；清理时避开正在使用的文件（用文件锁或标记文件）。</p>
+</blockquote>
+<h4 id="m-q37--场景如何设计一套灰度开关与配置下发系统">M-Q37 · 场景：如何设计一套灰度开关与配置下发系统</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>配置的<strong>规模</strong>（多少个开关）与<strong>读取频率</strong>。</li>
+<li>是否需要<strong>实时生效</strong>（秒级）还是<strong>启动时生效</strong>即可。</li>
+<li><strong>默认值</strong>的安全（配置服务不可用时怎么办）。</li>
+<li>开关之间的<strong>依赖</strong>（A 开启要求 B 也开启）。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>本地存储 + 内存缓存</strong>：<br>
+<code>启动 → 从本地读取上次配置（快，无网络）→ 内存生效
+   → 后台拉取新配置 → 校验 → 写入本地（原子）→ 通知订阅者</code><ul>
+<li><strong>启动不能依赖网络</strong>：网络请求会拖慢启动且可能失败。</li>
+</ul>
+</li>
+<li><strong>校验与默认值</strong>：<ul>
+<li>配置有<strong>版本号</strong>与<strong>校验和</strong>；拉到的配置必须能解析且版本不低于本地，才采纳。</li>
+<li>任何解析异常 → <strong>保持旧配置</strong>，不崩溃。</li>
+</ul>
+</li>
+<li><strong>依赖关系</strong>：开关用一个<strong>声明式表达式</strong>（如 <code>featureA &amp;&amp; !featureB</code>）或<strong>依赖图</strong>，在读取时统一求值 → 避免"A 开了但 B 没开"的中间态。</li>
+<li><strong>实时推送</strong>：长连接（自研 TCP / 第三方推送）。断线后靠<strong>轮询兜底</strong>（每 30 分钟）+ 下次启动拉取。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>本地缓存 vs 每次读网络</strong>：本地缓存快但有"陈旧窗口"；每次读网络永远最新但不可用。</li>
+<li><strong>配置下发 vs 代码开关</strong>：配置可动态改，但<strong>高风险功能应该用代码开关 + 发版</strong>（配置错了影响面太大）。原则：<strong>配置用于"可回滚的实验"，代码开关用于"功能的存在与否"</strong>。</li>
+<li><strong>紧急关闭</strong>：必须有"一键全关"的服务端开关（能立即止血）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>配置错误传播</strong>：一个错误的配置可能让全量用户崩溃 → 必须有<strong>灰度比例</strong>、<strong>异常自动回滚</strong>（监控崩溃率，超阈值自动关）。</li>
+<li><strong>设备时间不准</strong> → 配置里的"生效时间"不可靠 → 用<strong>版本号 + 服务端下发顺序</strong>而不是本地时间。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：配置拉取成功率、生效延迟（服务端下发 → 端上生效）、配置解析失败率、开关灰度分布。</li>
+<li>验证：故意下发一个非法配置，验证端上<strong>保持旧配置</strong>且不崩溃；验证断网时用本地缓存。</li>
+</ul>
+<pre><code class="language-kotlin">// 带依赖与默认值的开关求值
+class FeatureFlags(private val raw: Map&lt;String, Any?&gt;) {
+    private val cache = ConcurrentHashMap&lt;String, Boolean&gt;()
+    fun enabled(name: String): Boolean = cache.getOrPut(name) {
+        when (name) {
+            &quot;newPlayer&quot; -&gt; flag(&quot;newPlayer&quot;) &amp;&amp; flag(&quot;newDownload&quot;)
+            &quot;newDownload&quot; -&gt; flag(&quot;newDownload&quot;)
+            else -&gt; raw[name] as? Boolean ?: false
+        }
+    }
+    private fun flag(n: String) = raw[n] as? Boolean ?: false
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么配置要有"默认值"且默认是"关"？—— 保守默认：新功能默认关闭，出问题影响面最小。② 怎么做"配置导致的崩溃自动回滚"？—— 监控崩溃率指标，配置系统侧观察"开启该开关的设备"的崩溃率，超阈值自动下发关闭指令。</p>
+</blockquote>
+<h4 id="m-q38--场景如何设计一套端侧弱网优化策略">M-Q38 · 场景：如何设计一套端侧弱网优化策略</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>网络类型</strong>（Wi-Fi / 5G / 4G / 弱网 / 断网）如何判定？</li>
+<li>各网络类型的<strong>可用带宽与延迟</strong>估计。</li>
+<li>优化目标：吞吐、延迟、还是流量？</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>网络质量探测</strong>：<ul>
+<li><strong>被动</strong>：从业务请求的成功率、超时率、重传率<strong>推断</strong>（最省成本，但滞后）。</li>
+<li><strong>主动</strong>：定期 ping/HTTP 小探测（消耗流量与电量）。</li>
+<li><strong>系统 API</strong>：Android <code>ConnectivityManager</code>（能拿到网络类型与 <code>NET_CAPABILITY_VALIDATED</code>）；iOS <code>NWPathMonitor</code>。</li>
+</ul>
+</li>
+<li><strong>分级的优化策略</strong>：</li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>网络</th>
+<th>策略</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Wi-Fi</td>
+<td>全量、高清、预加载、大并发</td>
+</tr>
+<tr>
+<td>4G/5G</td>
+<td>标清、按需预加载、限并发</td>
+</tr>
+<tr>
+<td>弱网</td>
+<td>省流模式、关闭自动播放、缩小图片、降低码率</td>
+</tr>
+<tr>
+<td>断网</td>
+<td>离线缓存、只读模式、失败可重试</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="3">
+<li><strong>动态码率/画质</strong>（视频）：<ul>
+<li>起播用低码率 → 缓冲后按带宽爬升（<strong>ABR</strong>，自适应码率）。</li>
+<li>带宽估计用<strong>下载速度的滑动窗口 + 保守系数</strong>（不要用瞬时值）。</li>
+</ul>
+</li>
+<li><strong>请求合并与预取</strong>：<ul>
+<li>相同参数的请求短时间内合并（single-flight）。</li>
+<li>预取只做"高概率命中"的（如列表下一页），且在 Wi-Fi 下才做。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>省电 vs 实时性</strong>：主动探测很耗电 → 用被动 + 稀疏主动。</li>
+<li><strong>流量 vs 体验</strong>：运营商流量贵 → 提供"省流量模式"，并对大资源明确提示。</li>
+<li><strong>预取的风险</strong>：预取错的内容浪费流量与存储 → 只在明确的场景预取。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>网络类型判定不准</strong>（Wi-Fi 实际没网、地铁里信号假连接）→ 必须用<strong>实际请求成功率</strong>校正，而不是只看系统 API。</li>
+<li><strong>网络切换瞬间</strong>（Wi-Fi → 4G）→ 已有连接会断，需要重连与请求重放。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：不同网络下的成功率、超时率、平均吞吐、流量消耗、耗电。</li>
+<li>验证：弱网模拟（<code>tc netem</code> 限制带宽 + 丢包 + 延迟）；实网测试（电梯、地铁、郊区）。</li>
+</ul>
+<pre><code class="language-kotlin">// 保守的带宽估计（滑动窗口 + 保守系数）
+class BandwidthEstimator {
+    private val samples = ArrayDeque&lt;Double&gt;()
+    fun update(bytes: Long, nanos: Long) {
+        val mbps = bytes * 8.0 / nanos * 1e9 / 1e6
+        samples.addLast(mbps); if (samples.size &gt; 5) samples.removeFirst()
+    }
+    // 取偏低的分位数，避免乐观估计导致卡顿
+    fun estimate(): Double = samples.sorted().let { it[(it.size * 0.3).toInt()] } * 0.8
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么带宽估计要用"偏低分位数 × 保守系数"？—— 乐观估计会导致码率选得过高 → 缓冲不足 → 卡顿；保守一点更稳。② 怎么判断"Wi-Fi 有没有网"？—— <code>NET_CAPABILITY_VALIDATED</code>（Android 会主动验证过）；但仍要用业务请求的成功率二次确认。</p>
+</blockquote>
+<h4 id="m-q39--场景如何设计一套端侧数据库的加密方案">M-Q39 · 场景：如何设计一套端侧数据库的加密方案</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>数据<strong>敏感级别</strong>（哪些表要加密）。2. <strong>查询能力</strong>（是否需要按明文字段检索）。3. <strong>密钥来源</strong>（用户密码 / 设备密钥 / 服务端下发）。4. <strong>性能</strong>（加密对 IO 与查询的影响）。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>加密层次</strong>：<ul>
+<li><strong>整库加密</strong>（SQLCipher）：整个数据库文件加密 → 简单，但查询性能下降（每个页都要解密），且索引也加密。</li>
+<li><strong>列级加密</strong>（应用层）：只加密敏感列 → 灵活、可索引（存 hash 索引）、性能影响可控。</li>
+<li><strong>文件级</strong>：对导出的备份文件加密。</li>
+</ul>
+</li>
+<li><strong>密钥管理</strong>：<ul>
+<li><strong>派生密钥</strong>：<code>PBKDF2</code> / <code>scrypt</code> / <code>Argon2</code> 从用户密码派生（慢，故意让暴力破解昂贵）→ 密码错 → 整库解不开。</li>
+<li><strong>设备密钥</strong>：Android <code>Keystore</code>（硬件支持）、iOS <code>Keychain</code>（<code>kSecAttrAccessible</code> 控制何时可用）。</li>
+<li><strong>密钥轮换</strong>：用<strong>密钥版本号</strong>存进数据库；换密钥时逐行解密-加密（在线迁移），或用<strong>信封加密</strong>（每行数据密钥用主密钥加密）。</li>
+</ul>
+</li>
+<li><strong>查询与索引</strong>：<ul>
+<li>需要按明文字段查询 → 存<strong>盲索引</strong>：<code>HMAC(key, plaintext)</code> 作为索引值（等值查询可行；范围查询不可行）。</li>
+<li>范围查询/排序 → 无法对密文做 → 只能在小数据量下解密后过滤。</li>
+</ul>
+</li>
+<li><strong>性能</strong>：加密 4KB 页的开销在现代 CPU（AES-NI）上很小（~1 GB/s+），主要瓶颈在<strong>随机 IO 变多</strong>（密文无法压缩，且索引页也要解密）。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>整库 vs 列级</strong>：整库简单但性能与灵活性差；列级精细但要逐个字段处理。</li>
+<li><strong>盲索引泄露信息</strong>：相同明文产生相同索引 → 攻击者能知道"哪些行的该字段相同" → 用<strong>带盐的 HMAC</strong>（每行不同盐）但那样就不能等值查询了 → 权衡。</li>
+<li><strong>性能 vs 安全</strong>：加密所有列会让查询全变慢。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>密钥丢失 = 数据永久丢失</strong>（没有后门）→ 必须有密钥备份/恢复方案（用户可导出密钥，或多设备同步）。</li>
+<li><strong>屏幕锁定后密钥不可用</strong>（<code>kSecAttrAccessibleWhenUnlocked</code>）→ 后台任务无法访问数据库。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：加密前后查询/写入耗时对比、数据库文件大小、崩溃率（解密失败）。</li>
+<li>验证：迁移测试（用不同密钥版本打开旧库）；模拟密钥不可用（锁屏）验证降级。</li>
+</ul>
+<pre><code class="language-kotlin">// 列级加密 + 盲索引
+object FieldCrypto {
+    fun encrypt(key: SecretKey, plain: ByteArray): ByteArray =
+        Cipher.getInstance(&quot;AES/GCM/NoPadding&quot;).run {
+            init(Cipher.ENCRYPT_MODE, key)
+            doFinal(plain)
+        }
+    // 等值查询用的盲索引
+    fun blindIndex(key: SecretKey, plain: String): String =
+        Base64.encode(HmacSHA256(key).apply { update(plain.toByteArray()) }.digest())
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么整库加密会让"索引查询"也变慢？—— 索引 B+ 树也在加密文件里，每次读页都要解密；且密文的页无法做前缀压缩。② 密钥轮换怎么做才不停服？—— 信封加密：每条数据一个数据密钥（DEK），用主密钥（KEK）加密 DEK；轮换只需换 KEK 并重新加密 DEK（不重加密全量数据）。</p>
+</blockquote>
+<h4 id="m-q40--场景如何设计一套端侧崩溃前的最后状态快照">M-Q40 · 场景：如何设计一套端侧"崩溃前的最后状态快照"</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>快照的<strong>成本</strong>（写文件有 IO 成本）。</li>
+<li>快照的<strong>时机</strong>（周期性 / 关键节点 / 异常前）。</li>
+<li>快照的<strong>大小上限</strong>。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>时机选择</strong>：<ul>
+<li><strong>周期性</strong>：每 N 秒/每个关键页面切换时写一次 → 成本可控，但可能丢掉最近的变化。</li>
+<li><strong>关键节点</strong>：用户完成一次有意义的操作（下单、编辑）后写 → 数据最重要，但写得多。</li>
+<li><strong>异常前</strong>：检测到异常时写 → 但此时进程可能已经不健康。</li>
+<li><strong>组合</strong>：周期性写"检查点" + 关键节点写"增量"。</li>
+</ul>
+</li>
+<li><strong>快照格式</strong>：<ul>
+<li><strong>JSON</strong>：可读、易调试，但体积大、解析慢。</li>
+<li><strong>二进制/Protobuf</strong>：小、快，但不可读。</li>
+<li><strong>增量快照</strong>：只写变化的部分（diff），配合周期性全量。</li>
+</ul>
+</li>
+<li><strong>原子写</strong>：<br>
+<code>写 tmp 文件 → fsync → rename 覆盖旧文件 → （可选）fsync 父目录</code><ul>
+<li><strong>rename 是原子的</strong> → 崩溃时要么是旧的完整快照，要么是新的完整快照，不会有半截文件。</li>
+</ul>
+</li>
+<li><strong>并发保护</strong>：多个模块同时写快照 → 用<strong>单写者</strong>（一个专门的写线程 + 最新值覆盖语义）或<strong>加锁 + 版本号</strong>（写时检查版本号，旧版本直接放弃）。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>快照频率 vs IO 成本</strong>：每次写 100 KB 的快照，10 秒一次 → 每天 864 MB 写入量 → SSD 寿命与耗电都受影响。</li>
+<li><strong>全量 vs 增量</strong>：增量复杂但省 IO。</li>
+<li><strong>要不要加密</strong>：快照含用户数据 → 应当加密（用设备密钥）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>快照本身也可能损坏</strong> → 要有校验（CRC）+ 保留上一份（双文件交替）。</li>
+<li><strong>写入时进程被杀</strong> → 靠原子 rename 保证旧文件完好。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：快照写入耗时、每日写入量、快照大小、恢复成功率。</li>
+<li>验证：随机 kill 进程 N 次，检查快照文件始终可解析。</li>
+</ul>
+<pre><code class="language-kotlin">// 单写者 + 原子替换
+class SnapshotWriter(private val file: File) {
+    private val pending = AtomicReference&lt;ByteArray?&gt;()
+    private val thread = thread(start = true, isDaemon = true) {
+        while (true) {
+            val data = pending.getAndSet(null) ?: run { sleep(200); continue }
+            val tmp = File(file.parentFile, &quot;${file.name}.tmp&quot;)
+            tmp.writeBytes(data)
+            // rename 是原子的
+            if (!tmp.renameTo(file)) tmp.delete()
+        }
+    }
+    fun submit(bytes: ByteArray) { pending.set(bytes) }   // 只保留最新
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么用"只保留最新"的语义？—— 快照是"当前状态"的完整表示，旧快照没有价值；这样天然丢弃中间状态，IO 压力可控。② 双文件交替（<code>a</code>/<code>b</code> + 一个指针文件）为什么更安全？—— 避免 rename 本身的原子性依赖（某些文件系统上 rename 可能不是原子的）。</p>
+</blockquote>
+<h4 id="m-q41--场景如何设计一个端侧请求去重与幂等机制">M-Q41 · 场景：如何设计一个端侧"请求去重与幂等"机制</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>幂等的<strong>范围</strong>（单端 / 跨端 / 跨服务）。2. <strong>幂等键的生成</strong>（谁生成、是否唯一）。3. <strong>去重窗口</strong>（多久内的重复算重复）。4. 存储占用。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>幂等键（Idempotency Key）</strong>：<ul>
+<li><strong>客户端生成</strong>（UUID / ULID）→ 请求携带 → 服务端按 key 去重。</li>
+<li><strong>服务端按内容 hash</strong> → 天然去重，但"相同内容的两次合法请求"会被误判（少见的业务场景）。</li>
+<li><strong>客户端生成更常用</strong>（能表达"这一次用户操作"的语义）。</li>
+</ul>
+</li>
+<li><strong>去重存储</strong>：<ul>
+<li>端侧：本地 KV + TTL（用于<strong>网络重试</strong>场景）。</li>
+<li>服务端：Redis（key = 用户 id + 幂等键，value = 首次响应），TTL = 业务窗口。</li>
+</ul>
+</li>
+<li><strong>重试的正确性</strong>：<ul>
+<li>只有<strong>幂等请求</strong>才能自动重试 → 客户端要区分"可重试"（GET、幂等 POST）与"不可重试"（非幂等的支付）。</li>
+<li>重试要有<strong>指数退避 + 抖动</strong>（jitter），避免同时重试造成"惊群"。</li>
+</ul>
+</li>
+<li><strong>跨端幂等</strong>：多端同时提交同一操作 → 需要服务端按"业务唯一键"（如订单号）去重，而不是按请求 id。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>去重窗口的长度</strong>：太长 → 存储大、误判；太短 → 漏掉慢重试。</li>
+<li><strong>客户端去重 vs 服务端去重</strong>：客户端去重能减少请求数（省流量），但不可靠（换设备就失效）→ 服务端去重是必需的，客户端去重是优化。</li>
+<li><strong>409 冲突 vs 返回首次结果</strong>：服务端发现重复 → 返回首次的结果（幂等的标准做法）而不是报错。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>客户端换了设备/清了数据</strong> → 幂等键丢失 → 服务端仍要靠业务唯一键兜底。</li>
+<li><strong>幂等键被复用</strong>（生成逻辑有 bug）→ 正常的两次操作被当成重复 → 数据丢失。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：重复请求拦截率、幂等冲突误判率、重试成功率。</li>
+<li>验证：模拟"响应丢失但服务端已处理"→ 客户端重试 → 验证服务端不重复执行。</li>
+</ul>
+<pre><code class="language-java">// 服务端幂等处理（伪代码）
+String key = request.header(&quot;Idempotency-Key&quot;);
+if (key == null) return handleNormally(request);
+String redisKey = &quot;idem:&quot; + userId + &quot;:&quot; + key;
+String cached = redis.get(redisKey);
+if (cached != null) return Response.parse(cached);      // 返回首次结果
+Response resp = handleNormally(request);
+redis.setex(redisKey, TTL, resp.toJson());
+return resp;
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么幂等键要"客户端生成 + 服务端存储结果"？—— 客户端无法预知服务端是否已处理；服务端存首次结果才能在重复请求时返回相同响应。② 支付类接口怎么做？—— 用<strong>业务唯一键</strong>（订单号）+ 服务端事务内的唯一约束（数据库唯一索引），而不是仅靠幂等键。</p>
+</blockquote>
+<h4 id="m-q42--场景如何设计一个端侧弱网下不丢数据的同步引擎">M-Q42 · 场景：如何设计一个端侧"弱网下不丢数据"的同步引擎</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>数据是<strong>单向追加</strong>（埋点、待同步的操作）还是<strong>双向可冲突</strong>（笔记、文档）。</li>
+<li>端侧<strong>存储上限</strong>与离线时长。</li>
+<li>冲突的<strong>可接受程度</strong>。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>单向追加（最简单）</strong>：<ul>
+<li>本地<strong>操作日志（oplog）</strong>追加 → 同步器按顺序上传 → 服务端确认后标记已同步 → 清理。</li>
+<li><strong>每条操作带唯一 id</strong>（客户端生成）→ 服务端去重 → 重传安全。</li>
+<li>断网时 oplog 堆积 → 超过上限时按策略丢弃（最旧）或分片压缩。</li>
+</ul>
+</li>
+<li><strong>双向可冲突</strong>：<ul>
+<li><strong>CRDT</strong>：无冲突数据类型（计数器、集合、GROD、OR-Set）→ 天然可合并。</li>
+<li><strong>OT（操作转换）</strong>：转换并发操作使其可收敛 → 实现复杂。</li>
+<li><strong>LWW（最后写入胜）</strong>：按时间戳/版本号选一个 → 简单但会丢数据。</li>
+<li><strong>快照 + 增量</strong>：定期全量快照 + 之后增量 → 降低冲突窗口。</li>
+</ul>
+</li>
+<li><strong>合并与去重</strong>：<ul>
+<li>每条操作带 <strong>设备 id + 逻辑时钟（Lamport clock）+ 唯一 id</strong>。</li>
+<li>服务端/端侧合并时按 (逻辑时钟, 设备 id) 定序，保证<strong>所有副本收敛到同一结果</strong>。</li>
+</ul>
+</li>
+<li><strong>冲突提示</strong>：无法自动合并时保留两份 + 提示用户（"云端版本"与"本地版本"）。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>CRDT vs LWW</strong>：CRDT 实现复杂但无冲突；LWW 简单但会丢数据。移动端常用 <strong>CRDT（文本用 RGA/Fugue）</strong>。</li>
+<li><strong>本地存储的加密与压缩</strong>：oplog 应压缩（文本类可压 5 倍），并加密。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>离线太久</strong> → oplog 巨大 → 同步一次要很久、耗流量 → 需要"压缩合并"（把多条操作合并成一条快照操作）。</li>
+<li><strong>服务端版本比本地新</strong> → 需要"拉取 + 合并"路径，双向同步比单向复杂一个量级。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：同步延迟、冲突率、oplog 大小、断网恢复后的同步耗时、流量消耗。</li>
+<li>验证：模拟双端同时离线编辑同一文档 → 重连后检查是否收敛到同一结果。</li>
+</ul>
+<pre><code class="language-java">// 操作日志 + 逻辑时钟
+class Op {
+    String id;          // 全局唯一
+    String deviceId;
+    long lamport;       // 逻辑时钟
+    String type, payload;
+}
+class OpLog {
+    // 追加 + 去重（用 id 的布隆过滤器加速）
+    void append(Op op) { db.insert(op); }
+    // 同步时按 (lamport, deviceId) 定序上传
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么用逻辑时钟而不是物理时间？—— 物理时间会被改、会不同步；逻辑时钟通过"收到远端操作时取 max(本地, 远端)+1"保证因果关系。② CRDT 一定没有冲突吗？—— CRDT 保证<strong>收敛</strong>（所有副本最终一致），不保证"符合直觉"（如两个副本同时把同一计数器加 1，结果是 2 而不是"应该是 1 或 2 的某个值"）。</p>
+</blockquote>
+<h4 id="m-q43--场景如何做端侧数据库卡顿的定位">M-Q43 · 场景：如何做"端侧数据库卡顿"的定位</h4>
+<p><strong>约束落点</strong><br>
+先区分是<strong>查询慢</strong>、<strong>写入慢</strong>、还是<strong>锁等待</strong>。</p>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>定位手段</strong>：<ul>
+<li><strong>SQLite 慢查询</strong>：<code>sqlite3_trace</code>、Android 的 <code>StrictMode</code>（检测主线程 IO）、<code>SQLiteStatement</code> 的耗时埋点。</li>
+<li><strong>WAL checkpoint 阻塞</strong>：<code>PRAGMA wal_checkpoint</code> 的耗时；WAL 过大时 checkpoint 会在读写时同步进行 → 阻塞写入。</li>
+<li><strong>锁等待</strong>：<code>SQLITE_BUSY</code>；Android 用 <code>SQLiteDatabase.setWriteAheadLoggingEnabled</code> + <code>busy_timeout</code>。</li>
+<li><strong>主线程卡顿</strong>：Android 用 <code>Choreographer</code> 的掉帧统计 + <code>Looper</code> 的消息耗时；iOS 用 <code>hang detection</code>。</li>
+</ul>
+</li>
+<li><strong>常见根因</strong>：<ul>
+<li><strong>在主线程做 IO</strong>（最常见）。</li>
+<li><strong>WAL 过大</strong>：写多读少且不 checkpoint → WAL 累积 → checkpoint 时长暴增。</li>
+<li><strong>缺少索引</strong> → 全表扫描。</li>
+<li><strong>大事务</strong>：一个事务改 10 万行 → 持锁时间长 + WAL 大。</li>
+<li><strong>同步模式（<code>journal_mode=DELETE</code>）</strong>：每次写都要改主库文件 → 慢。</li>
+</ul>
+</li>
+<li><strong>预防措施</strong>：<ul>
+<li><code>journal_mode=WAL</code> + <code>synchronous=NORMAL</code>（读写不互斥）。</li>
+<li>事务粒度小。</li>
+<li>定期 <code>PRAGMA wal_checkpoint(TRUNCATE)</code>（在后台）。</li>
+<li>读操作走<strong>独立连接</strong>（WAL 模式下读写不互斥，但同连接不能同时读写）。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>WAL 模式的代价</strong>：多一个 <code>-wal</code> 文件；<code>NORMAL</code> 同步级别下掉电可能丢最后一批事务；不支持跨文件系统网络盘。</li>
+<li><strong>索引的代价</strong>：写入变慢、占空间。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：单条 SQL 的 P99、WAL 文件大小、checkpoint 耗时、主线程 IO 次数。</li>
+<li>验证：Android 用 <code>StrictMode</code> 的 <code>detectDiskReads/Writes</code> + <code>penaltyDeath</code> 在 debug 包里直接暴露。</li>
+</ul>
+<pre><code class="language-sql">PRAGMA journal_mode=WAL;
+PRAGMA synchronous=NORMAL;
+PRAGMA wal_autocheckpoint=1000;
+PRAGMA wal_checkpoint(TRUNCATE);   -- 后台定期执行
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 WAL 模式下读写能并发？—— 读不阻塞写、写不阻塞读（读的是快照），代价是 WAL 文件会累积旧版本。② 为什么大事务不好？—— 持有写锁时间长（阻塞其他写者）、WAL 大（checkpoint 慢）、回滚日志大。</p>
+</blockquote>
+<h4 id="m-q44--场景如何设计端侧的日志采样与分级上报">M-Q44 · 场景：如何设计端侧的"日志采样与分级上报"</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>各类日志的<strong>价值密度</strong>差异（错误日志几乎必看，调试日志可能没用）。</li>
+<li>采样是否会<strong>丢掉关键线索</strong>。</li>
+<li>采样决策在<strong>端侧还是服务端</strong>。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>分级</strong>：<ul>
+<li><strong>CRASH / ANR</strong>：必报（全量）。</li>
+<li><strong>ERROR</strong>：全量或高采样率。</li>
+<li><strong>WARNING / INFO</strong>：按配置采样（1%~10%）。</li>
+<li><strong>DEBUG / VERBOSE</strong>：默认关闭，远程开关可临时打开。</li>
+</ul>
+</li>
+<li><strong>采样策略</strong>：<ul>
+<li><strong>随机采样</strong>：简单，但可能丢掉"连续出现"的问题（一个只在特定条件下出现 1/1000 的错误，随机采样要很久才抓到一次）。</li>
+<li><strong>条件采样</strong>：按"错误码 + 设备型号 + 网络类型"分组，<strong>同组内采样</strong> → 保证问题组合不被稀释。</li>
+<li><strong>触发式采样</strong>：平时低频，一旦检测到异常（某个错误码出现）→ <strong>临时提高该错误码的采样率</strong> → 事后回溯。</li>
+</ul>
+</li>
+<li><strong>决策位置</strong>：<ul>
+<li><strong>端侧采样</strong>：省流量与电量，但端侧不知道"全局有多重要"。</li>
+<li><strong>服务端下发采样率</strong>：灵活，但需要下发通道。</li>
+<li><strong>组合</strong>：端侧按"错误码"分桶，服务端下发"哪些桶全量、哪些桶采样"。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>采样率下调的时机</strong>：问题被定位后要<strong>及时调回</strong>（否则问题再次发生时又抓不到）→ 服务端要能"临时提采样 → 定位 → 恢复"。</li>
+<li><strong>"连续 3 次同样的错误"是否上报</strong>？—— 应该上报（连续错误往往更严重）→ 需要一个<strong>去重窗口</strong>（相同错误在 N 秒内只报一次，但计数要累加）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>采样率配置本身错了</strong>（把关键错误采成 1%）→ 问题长期被埋没 → 需要"错误类型的最低采样率"兜底。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：上报量、采样后各错误类型的样本数、采样率调整的响应时长。</li>
+<li>验证：构造一个 1/1000 概率的错误，开启条件采样后观察是否能在合理样本量内抓到。</li>
+</ul>
+<pre><code class="language-java">// 按错误码分桶的采样 + 连续错误合并
+class Sampler {
+    private final Map&lt;String, Integer&gt; counters = new ConcurrentHashMap&lt;&gt;();
+    private final Map&lt;String, Long&gt; lastReport = new ConcurrentHashMap&lt;&gt;();
+
+    boolean shouldReport(String errorCode, long now) {
+        counters.merge(errorCode, 1, Integer::sum);
+        int count = counters.get(errorCode);
+        if (count &gt;= 3) {                       // 连续 3 次 → 必报
+            counters.put(errorCode, 0);
+            lastReport.put(errorCode, now);
+            return true;
+        }
+        long last = lastReport.getOrDefault(errorCode, 0L);
+        if (now - last &gt; 60_000) {              // 60s 去重窗口
+            lastReport.put(errorCode, now);
+            return random.nextDouble() &lt; sampleRate(errorCode);
+        }
+        return false;
+    }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么随机采样会"稀释"问题？—— 若某错误发生率 0.1%，采 1% 就要 1000 次真实发生才看到 1 次样本。② "触发式采样"怎么实现回溯？—— 提高采样率后需要等一段时间积累样本，所以<strong>问题发生时就要提高</strong>，而不是事后。</p>
+</blockquote>
+<h4 id="m-q45--场景如何设计端侧的原生崩溃符号还原链路">M-Q45 · 场景：如何设计端侧的"原生崩溃符号还原链路"</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>Native 代码</strong>（NDK/C++）的符号表体积。2. <strong>多 ABI</strong>（armeabi-v7a / arm64-v8a / x86_64）。3. <strong>strip 与符号服务器的配合</strong>。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li>
+<p><strong>符号还原流程</strong>：<br>
+<code>崩溃现场 → 栈回溯（PC 地址列表） → 查符号表 → 函数名 + 文件 + 行号</code></p>
+</li>
+<li>
+<p><strong>符号表的两种来源</strong>：</p>
+<ul>
+<li><strong>未 strip 的 so</strong>（含完整符号表）→ 直接用 <code>addr2line</code> / <code>atos</code>。</li>
+<li><strong>strip 后的 so</strong> + <strong>单独的符号文件</strong>（<code>breakpad</code> 的 <code>.sym</code> / <code>libunwind</code> 的模块）→ 通过 <strong>build-id</strong> 匹配。</li>
+<li><strong>build-id</strong> 是关键：编译时由链接器生成（<code>--build-id</code>），是二进制的唯一标识 → 上报时带 build-id，符号服务器按 build-id 索引。</li>
+</ul>
+</li>
+<li><strong>符号服务器</strong>：<ul>
+<li>CI 在打包时自动上传符号（带 build-id、版本号、commit id）。</li>
+<li>提供一个查询接口：<code>(build-id, 模块偏移, 地址) → 符号</code>。</li>
+<li><strong>必须保证符号与线上二进制严格对应</strong> → 用 build-id 而不是版本号做主键（版本号可能被覆盖/复用）。</li>
+</ul>
+</li>
+<li><strong>多 ABI</strong>：同一份代码编出多个 so → 每个 ABI 有独立的 build-id → 崩溃上报要带 ABI 信息。</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>符号体积</strong>：完整的符号文件可能有几百 MB（每个 ABI、每个版本）→ 存储成本高 → 可以只保留最近 N 个版本 + 长期版本归档。</li>
+<li><strong>行号信息</strong>：需要 <code>-g</code> 编译；release 包通常只留<strong>函数级</strong>符号（省体积）→ 定位精度下降。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>符号丢失</strong>（CI 没上传、被清理）→ 崩溃无法还原 → 只能看到地址 → 必须有"上传失败要告警"的机制。</li>
+<li><strong>混淆/加固</strong>（OLLVM、Virbox）→ 符号本身也被处理，还原困难。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：崩溃可还原率（能出函数名的比例）、符号覆盖率、符号存储成本。</li>
+<li>验证：CI 里发一个"预埋崩溃"，检查能否还原到正确的函数与行号。</li>
+</ul>
+<pre><code class="language-bash"># 取 build-id 与符号
+readelf -n libfoo.so | grep &quot;Build ID&quot;
+addr2line -f -C -e libfoo.so 0x12345
+# iOS
+atos -o MyApp.dSYM -arch arm64 0x0000000100001234
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么用 build-id 而不是"版本号 + 偏移"做索引？—— 同一版本可能有多个构建（不同渠道包、签名），偏移不一致；build-id 由内容哈希派生，唯一对应一个二进制。② 符号丢了怎么办？—— 只能靠"崩溃地址 + 崩溃时的少量上下文（线程名、寄存器、堆栈相邻帧）"推断；所以要在崩溃时<strong>尽量多保存现场</strong>（不只第一帧）。</p>
+</blockquote>
+<h4 id="m-q46--场景如何设计一套端侧性能采集的最小侵入方案">M-Q46 · 场景：如何设计一套"端侧性能采集"的最小侵入方案</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>采集本身的开销</strong>上限（总 CPU &lt; 1%）。2. <strong>数据量</strong>（不能把端上跑满）。3. <strong>何时触发</strong>（常态采样 vs 异常时才详细采集）。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>分级采集</strong>：<ul>
+<li><strong>常态（低频）</strong>：每秒 1 次采样，记录帧率、内存、CPU、关键接口耗时 → 几万用户的一天数据量可控。</li>
+<li><strong>异常触发（高频）</strong>：检测到卡顿/ANR/崩溃时，<strong>保留最近 N 秒的详细数据</strong>（环形缓冲区，内存里，不落盘）。</li>
+<li><strong>用户主动上报</strong>：设置页里"上报性能数据"，用户点了才发详细信息。</li>
+</ul>
+</li>
+<li><strong>环形缓冲区</strong>：<ul>
+<li>固定大小的内存环形缓冲，覆盖最近 N 秒。</li>
+<li>异常时把它序列化上传 → <strong>无需在正常路径落盘</strong>（省 IO 与电量）。</li>
+</ul>
+</li>
+<li><strong>采集方式</strong>：<ul>
+<li><strong>Android</strong>：<code>Choreographer</code>（帧回调）、<code>Debug.getMemoryInfo()</code>、<code>/proc/&lt;pid&gt;/stat</code>、<code>atrace</code>（需要 root 或 debuggable）、<code>Perfetto</code>（可配置为常驻但开销大）。</li>
+<li><strong>iOS</strong>：<code>os_signpost</code>、<code>metrickit</code>（MXMetricManager，<strong>系统级聚合</strong>，开销极低，每 24 小时上报一次）、Instruments（需连接 Mac）。</li>
+</ul>
+</li>
+<li><strong>开销控制</strong>：<ul>
+<li>采样频率可动态调（低端机降频）。</li>
+<li><strong>不要在高频路径上做字符串格式化</strong>（先记数值，需要时再格式化）。</li>
+<li>用 <strong>无锁队列</strong>传数据给采集线程。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>MetricKit vs 自建</strong>：iOS 上 MetricKit 几乎零成本但粒度粗（系统聚合指标）；要细粒度就得自建。</li>
+<li><strong>常态采样 vs 只在异常时采</strong>：后者省电但<strong>无法回答"整体 P95 是多少"</strong> → 两者都要（常态低频给分位数，异常高频给细节）。</li>
+<li><strong>上报的数据量与隐私</strong>：性能数据一般不含 PII，但路径、域名可能含 → 要过滤。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>采集本身引发卡顿</strong>：在高频路径上做 IO/加锁 → 观测者效应。必须"先写内存，再异步落盘"。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：采集的 CPU 占用（要 &lt; 1%）、端上存储占用、上报流量。</li>
+<li>验证：在压测中同时开启采集，看吞吐是否受影响（对照实验）。</li>
+</ul>
+<pre><code class="language-kotlin">// 环形缓冲 + 异常触发上报
+class PerfRing(capacity: Int = 512) {
+    private val buf = arrayOfNulls&lt;Sample&gt;(capacity)
+    private var idx = 0
+    @Synchronized fun record(s: Sample) { buf[idx % capacity] = s; idx++ }
+    @Synchronized fun dump(): List&lt;Sample&gt; = (0 until min(idx, capacity)).mapNotNull { buf[it] }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么用环形缓冲而不是落盘？—— 落盘有 IO 与电量成本，且异常前几秒的数据才最关键。② 怎么验证"采集不影响性能"？—— 同一压测，开/关采集各跑一次，比较吞吐与 P99，差异应 &lt; 1%。</p>
+</blockquote>
+<h4 id="m-q47--场景如何设计端侧的时间一致性方案">M-Q47 · 场景：如何设计端侧的"时间一致性"方案</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>客户端时间<strong>不可信</strong>（用户可改、时区可改、NTP 可能跳变）。2. 服务端时间才是权威。3. 证书校验、令牌过期、限时活动都依赖时间。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>三个时钟</strong>：<ul>
+<li><strong>墙钟（wall clock）</strong>：<code>System.currentTimeMillis()</code> → 可被用户修改、会 NTP 校正 → <strong>不能用于安全判断</strong>。</li>
+<li><strong>单调时钟（monotonic）</strong>：<code>System.nanoTime()</code> / <code>SystemClock.elapsedRealtimeNanos()</code> → 永不倒退，但<strong>没有绝对值</strong>、重启后归零。</li>
+<li><strong>粗略的 UTC 估计</strong>：<code>System.currentTimeMillis() + (服务器时间 - 本地单调时间)</code>。</li>
+</ul>
+</li>
+<li><strong>服务端时间同步</strong>：<ul>
+<li>客户端记录 <code>(serverTime, monotonicAtThatMoment)</code> → 之后用单调时钟推进估计 UTC。</li>
+<li><strong>估算 RTT</strong>：用<strong>往返时间的一半</strong>做时钟偏移补偿（与 NTP 同思路）→ 误差 = RTT/2 + 偏移变化。</li>
+<li>定期（启动时 + 每 30 分钟 + 网络切换时）重新校准。</li>
+</ul>
+</li>
+<li><strong>单调时钟在重启后的处理</strong>：<ul>
+<li>单调时钟归零 → 之前的估计全部失效 → 必须重新校准 → 用<strong>持久化的"上次校准时间"</strong>做连续性判断。</li>
+</ul>
+</li>
+<li><strong>时钟跳变的防护</strong>：<ul>
+<li>检测到墙钟<strong>倒退</strong>（<code>now &lt; lastNow</code>）→ 判定为用户改时间 → 忽略墙钟，用单调时钟。</li>
+<li>服务端下发的时间要带<strong>签名/令牌</strong>，防止中间人伪造。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>精度 vs 成本</strong>：精确时间（NTP 同步）要耗电与流量；粗略估计（±30 秒）够用吗？—— 看用途：证书校验通常允许分钟级偏差；限时活动需要秒级。</li>
+<li><strong>用服务端时间做权威</strong>：所有"过期"判断都应以服务端返回的时间为基准，而不是端上时间。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>设备时间被改到未来</strong> → 令牌提前过期、证书校验异常 → 必须用<strong>服务端时间</strong>。</li>
+<li><strong>网络切换导致 RTT 变化</strong> → 偏移估计误差变大 → 校准要更频繁。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：估计误差（与真实 UTC 的差）、校准频率、校准耗电。</li>
+<li>验证：手动改系统时间，观察所有基于时间的逻辑是否仍正确。</li>
+</ul>
+<pre><code class="language-kotlin">// 服务端时间校准 + 单调推进
+class TimeKeeper {
+    private var baseServerMs = 0L
+    private var baseMonoMs = 0L
+    fun calibrate(serverMs: Long, rttMs: Long) {
+        baseServerMs = serverMs + rttMs / 2      // 补偿一半 RTT
+        baseMonoMs = SystemClock.elapsedRealtime()
+    }
+    fun nowUtcMs(): Long = baseServerMs + (SystemClock.elapsedRealtime() - baseMonoMs)
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么不能直接用 <code>System.currentTimeMillis()</code>？—— 可被用户修改（改到未来 → 证书过期、令牌失效；改到过去 → 绕过过期检查）。② 校准误差的下界是多少？—— 约 RTT/2，加上两端时钟的处理延迟。</p>
+</blockquote>
+<h4 id="m-q48--场景如何设计端侧的长连接保活与心跳策略">M-Q48 · 场景：如何设计端侧的"长连接保活与心跳"策略</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li><strong>NAT/代理的空闲超时</strong>（常见 60~300 秒）。2. <strong>移动网络的抖动</strong>（切换基站、弱信号）。3. <strong>电量约束</strong>（心跳不能太频繁）。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>心跳的三种策略</strong>：<ul>
+<li><strong>应用层心跳</strong>（ping/pong）：能立即发现对端死亡，但增加流量与解析负担。</li>
+<li><strong>传输层保活</strong>（TCP keepalive）：内核发<strong>探测包</strong>（默认 2 小时才发第一个，太慢），且探测失败判定时间很长。</li>
+<li><strong>协议层 keepalive</strong>：QUIC 的 <code>PING</code> 帧（不消耗拥塞窗口，可靠）。</li>
+</ul>
+</li>
+<li><strong>心跳间隔的选择</strong>：<ul>
+<li>必须<strong>小于</strong> NAT 的空闲超时（否则连接被静默丢弃）。</li>
+<li>建议取 <strong>NAT 超时的 1/2 ~ 2/3</strong>。</li>
+<li>移动端要<strong>动态调整</strong>：从后台恢复后要立刻发一次（连接可能已被回收）；弱网下延长间隔（避免无效重试耗电）。</li>
+</ul>
+</li>
+<li><strong>重连策略</strong>：<ul>
+<li><strong>指数退避 + 抖动</strong>：<code>delay = min(maxDelay, base * 2^attempt)</code> + 随机抖动（防止大量设备同时重连打垮服务端 —— <strong>这是移动端最重要的细节</strong>）。</li>
+<li><strong>服务端过载时下发"退避时间"</strong>（Retry-After）→ 客户端遵循。</li>
+</ul>
+</li>
+<li><strong>状态机</strong>：<br>
+<code>CONNECTING → CONNECTED → (心跳超时) → RECONNECTING → CONNECTED
+                          → (收到服务端踢下线) → RECONNECTING（立即，不退避）</code></li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>心跳频率 vs 电量</strong>：每 30 秒一次心跳，一天 2880 次 × 几十字节 ≈ 100 KB/天 → 流量小但<strong>唤醒射频</strong>耗电明显 → 后台时延长到 5 分钟或用系统级的连接维持机制。</li>
+<li><strong>TCP keepalive vs 应用层心跳</strong>：keepalive 便宜但探测周期长（内核参数可调：<code>tcp_keepalive_time</code> / <code>tcp_keepalive_intvl</code> / <code>tcp_keepalive_probes</code>）；应用层心跳能立刻感知并携带业务信息。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>服务端主动踢（kick）</strong>后客户端要立即重连，不应退避（因为是服务端主动要求）→ 否则用户体验差。</li>
+<li><strong>网络切换</strong>（Wi-Fi → 4G）→ 连接的源 IP 变了 → 普通 TCP 连接已死 → 必须检测到心跳失败后重连。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：心跳成功率、连接存活时长分布、重连次数、每连接每小时流量与电量消耗。</li>
+<li>验证：抓包观察心跳间隔；用 <code>iptables</code> 模拟 NAT 超时（丢弃空闲连接）；弱网模拟验证重连退避。</li>
+</ul>
+<pre><code class="language-kotlin">// 动态心跳间隔 + 退避重连
+class KeepAlive(private val isForeground: () -&gt; Boolean) {
+    fun heartbeatIntervalMs(): Long = if (isForeground()) 30_000 else 300_000
+    fun nextReconnectDelay(attempt: Int): Long {
+        val base = min(60_000L, 1_000L shl min(attempt, 6))
+        return base + Random.nextLong(0, base / 2)     // 抖动，防惊群
+    }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么重连要加随机抖动？—— 没有抖动时，服务器重启后所有客户端会在同一时刻集中重连 → 把刚恢复的服务端再次打垮（惊群）。② 为什么后台要延长心跳间隔？—— 心跳本身流量小，但会让射频保持活跃状态，功耗远大于流量成本。</p>
+</blockquote>
+<h4 id="m-q49--场景如何设计端侧的文件资源热更新方案">M-Q49 · 场景：如何设计端侧的"文件/资源热更新"方案</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>更新内容的<strong>体积</strong>（几百 KB 还是几百 MB）。2. 是否需要<strong>原子性</strong>（更新中崩溃会不会坏）。3. 是否需要<strong>回滚</strong>。4. 更新包是否需要<strong>签名校验</strong>。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>更新流程</strong>：<br>
+<code>下载到临时目录 → 校验（签名 + 完整性）→ 解压到新的版本目录
+   → 写"当前版本指针"（原子）→ 删除旧版本</code><ul>
+<li><strong>原子性</strong>：用<strong>目录切换</strong>而不是"覆盖文件"。旧版目录保留直到新版完全就绪 → 出问题可回滚。</li>
+<li><strong>指针切换</strong>：写一个 <code>current.json</code>（原子替换：写 tmp + rename）或用 <code>SharedPreferences</code> 的 <code>commit()</code>。</li>
+</ul>
+</li>
+<li><strong>签名校验</strong>：<ul>
+<li>更新包用<strong>私钥签名</strong>，端上内置<strong>公钥</strong>验证 → 防止篡改。</li>
+<li>校验必须覆盖<strong>完整内容</strong>（不能只校验头部）。</li>
+<li><strong>公钥本身</strong>要防替换 → 公钥内置在 APK 里，或用"签名 APK 的证书"做锚。</li>
+</ul>
+</li>
+<li><strong>差量更新</strong>：<ul>
+<li>块级 diff（bsdiff / zstd 字典 + 块哈希）→ 增量包小。</li>
+<li><strong>端侧应用 diff 有风险</strong>（可能产生损坏文件）→ 必须校验 + 失败回退到全量。</li>
+</ul>
+</li>
+<li><strong>解压安全</strong>：<ul>
+<li><strong>Zip Slip</strong>：压缩包里的路径带 <code>../</code> → 解压时写到目录外 → 必须校验目标路径在目标目录内。</li>
+<li><strong>Zip Bomb</strong>：解压比极大 → 要限制解压后的总大小与文件数。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>全量 vs 差量</strong>：全量简单可靠；差量省流量但引入"应用失败"的风险 → 差量失败必须能回退全量。</li>
+<li><strong>是否需要版本共存</strong>：共存占双倍空间，但能"新版本有问题时回滚" → 端上一般保留<strong>上一版本</strong>用于回滚。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ul>
+<li><strong>磁盘空间不足</strong>：解压需要临时空间（原包 + 解压后 + 旧版本）→ 空间不足时先清旧版本。</li>
+<li><strong>解压耗电与发热</strong>：大批量解压在后台做，要控制速率。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：更新成功率、回滚率、解压耗时与峰值内存、下载流量。</li>
+<li>验证：<strong>故意构造损坏的更新包</strong> → 验证能检测并回退；用恶意 zip（Zip Slip 路径）验证被拦截。</li>
+</ul>
+<pre><code class="language-kotlin">// 安全解压 + 原子切换
+fun applyUpdate(pkg: File, target: File, pubKey: PublicKey) {
+    verifySignature(pkg, pubKey)                 // 签名校验
+    val staging = File(target.parentFile, &quot;new&quot;)
+    staging.deleteRecursively(); staging.mkdirs()
+    unzipSafely(pkg, staging) { path -&gt;          // 校验路径不越界
+        require(path.canonicalPath.startsWith(staging.canonicalPath))
+    }
+    // 原子切换：写指针
+    writeAtomically(File(target.parentFile, &quot;current.json&quot;), &quot;&quot;&quot;{&quot;v&quot;:&quot;$newVersion&quot;}&quot;&quot;&quot;)
+    // 保留旧版本用于回滚
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么要"目录切换"而不是"覆盖文件"？—— 覆盖是逐个文件进行的，中途崩溃会得到"半新半旧"的混合状态；目录切换是一次指针操作，天然原子。② 怎么防止更新包被中间人替换？—— 数字签名（用发布方私钥签，端上内置公钥验）；<strong>光有 HTTPS 不够</strong>（CA 被攻破或企业代理）。</p>
+</blockquote>
+<h4 id="m-q50--场景如何设计端侧的性能问题复现与定位工作流">M-Q50 · 场景：如何设计端侧的"性能问题复现与定位"工作流</h4>
+<p><strong>约束落点</strong></p>
+<ol>
+<li>能否在<strong>用户设备</strong>上复现？2. 是否有<strong>足够的信息</strong>（堆栈、trace、系统日志）？3. 复现的<strong>成本</strong>（用户要配合多少）。</li>
+</ol>
+<p><strong>机制推导</strong></p>
+<ol>
+<li><strong>分级采集（从轻到重）</strong>：</li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>级别</th>
+<th>手段</th>
+<th>用户负担</th>
+<th>能得到什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L1</td>
+<td>用户反馈 + 自动采集的性能摘要</td>
+<td>无</td>
+<td>卡顿率、机型分布</td>
+</tr>
+<tr>
+<td>L2</td>
+<td>上报环形缓冲的详细采样</td>
+<td>无</td>
+<td>掉帧时刻的 CPU/内存/IO 快照</td>
+</tr>
+<tr>
+<td>L3</td>
+<td>复现日志（用户触发时抓 trace）</td>
+<td>轻（点一下）</td>
+<td>方法级耗时、线程状态</td>
+</tr>
+<tr>
+<td>L4</td>
+<td>远程开启详细 trace / 插桩</td>
+<td>中</td>
+<td>系统级 trace、perf 数据</td>
+</tr>
+<tr>
+<td>L5</td>
+<td>定向复现（用户配合录屏 + 步骤）</td>
+<td>重</td>
+<td>完整上下文</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>"录制-回放"</strong>：<ul>
+<li>记录用户操作序列 + 关键系统状态 → 在本地回放。</li>
+<li>难点：网络、时间、随机性 → 需要<strong>依赖注入</strong>（把网络响应打桩、把时间固定、把随机数固定种子）。</li>
+</ul>
+</li>
+<li><strong>符号与可读性</strong>：<ul>
+<li>所有采集的数据在上传前<strong>本地符号化</strong>（有符号文件时）→ 服务端只看可读文本 → 省服务器存储与算力。</li>
+</ul>
+</li>
+<li><strong>经验沉淀</strong>：<ul>
+<li>每个定位到根因的问题，产出一条"<strong>排查手册条目</strong>"（症状 → 检查项 → 常见根因）→ 后续同类问题快速定位。</li>
+</ul>
+</li>
+</ol>
+<p><strong>关键取舍</strong></p>
+<ul>
+<li><strong>采集越详细越好 vs 成本</strong>：L2/L3 做成"无感"（用户不用做任何事），L4/L5 才需要用户配合 → 优先把自动化做高。</li>
+<li><strong>数据保留时长</strong>：原始 trace 体积大 → 短期（7 天）保留原始，长期只留聚合指标。</li>
+</ul>
+<p><strong>度量与验证</strong></p>
+<ul>
+<li>指标：问题定位的平均时长（从用户反馈到找到根因）、定位率（能定位根因的比例）、复现成功率。</li>
+<li>验证：拿历史上已解决的 10 个问题走一遍流程，测定位时长。</li>
+</ul>
+<pre><code class="language-kotlin">// 用户触发的诊断采集
+fun onUserReport(context: Context) {
+    val trace = Trace.beginSection(&quot;user-report&quot;)
+    // 采集 10 秒的详细采样
+    val dump = TraceManager.dump(Trace.DumpRequest(Clock.uptimeMillis(), 10_000))
+    // 本地符号化 + 脱敏后上传
+    uploader.upload(dump, buildEnvInfo())
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么要在端上做符号化？—— 上传原始 trace 体积大（几十 MB）且服务端符号化要维护多版本映射；端上符号化后只剩文本，体积小 10 倍以上。② 怎么提高"复现成功率"？—— 记录操作序列 + 系统状态快照 + 依赖打桩；把"复现步骤"做成可执行的脚本，让 QA 一键回放。</p>
+</blockquote></div>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-c--度量口径手册验证实验与二刷路径"></a>附录 C · 度量口径手册、验证实验与二刷路径</h2>
+<details class="q" id="c1-关键度量口径统一单位避免沟通扯皮"><summary><span class="qt">C.1 关键度量口径（统一单位，避免沟通扯皮）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>定义</th>
+<th>常见错误</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>冷启动时间</td>
+<td>进程创建 → 首帧渲染完成</td>
+<td>用"Application.onCreate 返回"当首屏（不准确）</td>
+</tr>
+<tr>
+<td>首次可交互时间</td>
+<td>首帧 → 用户可操作（UI 线程空闲且无待处理任务）</td>
+<td>与冷启动混用</td>
+</tr>
+<tr>
+<td>卡顿率</td>
+<td>掉帧（&gt; 16.7ms）帧数 / 总帧数</td>
+<td>只看平均帧率（60fps 下掉 1 帧看不出来）</td>
+</tr>
+<tr>
+<td>ANR 率</td>
+<td>ANR 次数 / 启动次数</td>
+<td>不分前台/后台</td>
+</tr>
+<tr>
+<td>崩溃率</td>
+<td>崩溃次数 / 启动次数（×1000 ‰）</td>
+<td>用"用户数"当分母</td>
+</tr>
+<tr>
+<td>内存占用</td>
+<td>iOS <code>phys_<wbr>footprint</code>；Android <code>dumpsys meminfo</code> 的 PSS</td>
+<td>用 RSS（含可回收的 page cache）</td>
+</tr>
+<tr>
+<td>启动耗电</td>
+<td>冷启动期间消耗的电量（µAh）</td>
+<td>用 CPU 时间代替（不反映射频唤醒）</td>
+</tr>
+<tr>
+<td>端到端延迟</td>
+<td>客户端发出 → 服务端处理完 → 客户端收到并解析完</td>
+<td>只到"服务端收到"</td>
+</tr>
+<tr>
+<td>成功率</td>
+<td>成功请求 / 总请求</td>
+<td>不区分"网络失败"与"业务失败"</td>
+</tr>
+<tr>
+<td>P99 延迟</td>
+<td>99 分位（不是 99% 平均）</td>
+<td>用 P99.9 冒充 P99</td>
+</tr>
+<tr>
+<td>IO 等待</td>
+<td>阻塞在 IO 的时间占比</td>
+<td>与 CPU 时间混淆</td>
+</tr>
+<tr>
+<td>流量</td>
+<td>上行 + 下行（应用层 payload）</td>
+<td>含 TLS 开销与重传</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-度量的三个陷阱"><summary><span class="qt">C.2 度量的三个陷阱</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li><strong>平均值掩盖长尾</strong>：平均延迟 50 ms 但 P99 是 3 s → 用户感知的是长尾。<strong>永远看分位数 + 直方图</strong>。</li>
+<li><strong>采样偏差</strong>：只在"用户主动反馈"时采集 → 样本偏向严重问题 → 得到的是"最差 0.1%"的画像，不代表整体。</li>
+<li><strong>观测者效应</strong>：采集本身消耗 CPU/IO → 测出来的性能包含了采集成本 → 采集开销要单独量化（目标 &lt; 1% CPU）。</li>
+</ol></div></details>
+<details class="q" id="c3-验证实验清单l3-档"><summary><span class="qt">C.3 验证实验清单（L3 档）</span><span class="chev"></span></summary><div class="qb md"><p><strong>内存与分配</strong></p>
+<ol>
+<li>写一个"分配-释放-释放"循环，用 <code>mallopt</code> 调 <code>M_ARENA_MAX</code>（1 vs 默认），对比多线程吞吐与 RSS。</li>
+<li><code>MALLOC_PERTURB_=165</code> 跑一个带 use-after-free 的程序，观察是否能被立即发现。</li>
+<li>用 <code>perf stat -e page-faults</code> 对比"预分配大数组"与"逐个分配"的缺页数差异。</li>
+</ol>
+<p><strong>网络路径</strong></p>
+<ol start="4">
+<li><code>tc qdisc add dev eth0 root netem delay 100ms loss 2% rate 10mbit</code> 造弱网，用 <code>ping -f</code> 观察 bufferbloat（RTT 暴涨）。</li>
+<li><code>ss -tin</code> 观察 cwnd 的变化；切 <code>bbr</code> 与 <code>cubic</code> 对比。</li>
+<li><code>fio</code> 对比 QD1 与 QD32 的 4K 随机 IOPS，量化"队列深度"。</li>
+<li><code>openssl s_client -tt</code> 分解握手耗时；<code>-early_data</code> 观察 0-RTT。</li>
+</ol>
+<p><strong>并发与内存序</strong></p>
+<ol start="8">
+<li>写 Dekker 的 relaxed 版本，在 8 核上压测复现 SB 违规；加 acquire/release 后不再复现。</li>
+<li><code>perf c2c</code> 定位伪共享；对比加 padding 前后的吞吐。</li>
+<li>实现 epoch-based 无锁队列，用 TSan + 随机延迟注入验证。</li>
+</ol>
+<p><strong>持久化</strong></p>
+<ol start="11">
+<li>SQLite 开 WAL，<code>kill -9</code> 后重启，验证事务边界（已提交的在、未提交的不在）。</li>
+<li>写一个 WAL + CRC 的小实现，用 <code>dm-flakey</code> 或虚拟机快照做掉电测试。</li>
+</ol>
+<p><strong>端侧专项</strong></p>
+<ol start="13">
+<li><code>adb shell am send-trim-memory &lt;pkg&gt; &lt;level&gt;</code> 触发内存压力，验证分级降级动作。</li>
+<li>模拟内存紧张（<code>dd</code> 造大文件占满空间），验证缓存清理与配额保护生效。</li>
+<li>构造 Zip Slip 更新包（路径含 <code>../</code>），验证解压被拦截。</li>
+</ol></div></details>
+<details class="q" id="c4-二刷路径l3-档"><summary><span class="qt">C.4 二刷路径（L3 档）</span><span class="chev"></span></summary><div class="qb md"><p><strong>档位一：2 小时</strong></p>
+<ul>
+<li>过 C.1 度量口径表 + C.2 三个陷阱，确保<strong>术语与单位</strong>统一。</li>
+<li>附录 A 每题只复述"机制推导"的第一段（内部怎么组织）。</li>
+</ul>
+<p><strong>档位二：6 小时</strong></p>
+<ul>
+<li>附录 A 全部 25 题，每题画出<strong>结构图 / 时序图 / 数据流图</strong>。</li>
+<li>附录 B 选 12 题（M-Q31 冷启动定位、M-Q32 图片库、M-Q33 崩溃链路、M-Q34 埋点、M-Q37 灰度开关、M-Q40 状态快照、M-Q48 长连接保活、M-Q49 热更新），按"约束 → 架构 → 取舍 → 度量 → 兜底"五段口述。</li>
+<li>完成 C.3 中 10 个实验。</li>
+</ul>
+<p><strong>档位三：1 天（冲刺）</strong></p>
+<ul>
+<li>25 题全部补"<strong>追问链</strong>"，并准备"这个方案在什么规模/什么条件下会失效"的答案。</li>
+<li>附录 B 全部 20 题，每题写一份"如果我是评审，我会追问什么"。</li>
+<li>完成 C.3 全部 15 个实验，产出实验记录表与"排查手册"初稿。</li>
+</ul>
+<p><strong>自检口径</strong>：每个方案都能回答"<strong>它什么时候会崩、怎么发现、怎么退</strong>"三连问，才算过。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q12</td>
+<td>设计与取舍</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q13~Q25</td>
+<td>路径与度量</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>M-Q31~M-Q50</td>
+<td>附录 B 场景设计题</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>附录进度：</strong> A 逐题机制拆解（Q01~Q25）✅ ｜ B 补充场景设计题（M-Q31~M-Q50）✅ ｜ C 度量口径手册 + 验证实验 + 二刷路径 ✅</p>
+<p><strong>配套：</strong> <a href="s2-d06-f01.html">L1 初级</a> ｜ <a href="s2-d06-f01-2.html">综合版</a> ｜ <a href="s1-d06-f03.html">基础题库 L3</a></p></div>
+</section>
+<nav class="pager"><a href="s2-d06-f02.html"><i>上一篇</i><b>计算机基础 中级</b></a><a class="home" href="../s2/index.html">目录</a><a href="s2-d07-f01.html" class="nx"><i>下一篇</i><b>场景设计 初级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

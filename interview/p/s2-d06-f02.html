@@ -1,0 +1,3009 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>计算机基础面试题库 · 机制 · L2 中级（2 ~ 5 年） · 机制题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s2/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">计算机基础 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s2-d06-f01.html">初级</a><a href="s2-d06-f01-2.html">综合</a><a href="s2-d06-f03.html">高级</a></div>
+<h1 class="pt">计算机基础面试题库 · 机制 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">机制题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 目标岗位：客户端中高级 / 基础架构<br>
+<strong>考察重点：</strong> 索引与流式结构的实现细节、分配器与 GC 的内部机制、内核 IO 路径、并发原语的硬件基础<br>
+<strong>配套：</strong> <a href="s2-d06-f01.html">L1 初级</a> ｜ <a href="s2-d06-f03.html">L3 高级</a> ｜ <a href="s1-d06-f02.html">基础题库 L2</a> ｜ <a href="s2-d06-f01-2.html">综合版</a><br>
+<strong>附录：</strong> A 逐题机制拆解（30 题） ｜ B 补充机制题（20 题） ｜ C 内核参数手册、验证命令与二刷路径</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 9 节 / 38 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、数据结构与索引</span><i>8</i></a><a href="#s3"><span>二、内存与分配器</span><i>7</i></a><a href="#s4"><span>三、IO 与内核</span><i>7</i></a><a href="#s5"><span>四、并发底层</span><i>8</i></a><a href="#s6"><span>附录 A · 逐题机制拆解（对应 Q01~Q30）</span><i>4</i></a><a href="#s7"><span>附录 B · 补充机制题（M-Q31 ~ M-Q50）</span></a><a href="#s8"><span>附录 C · 内核参数手册、验证命令与二刷路径</span><i>4</i></a><a href="#s9"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档判据：能讲"内部怎么组织、为什么这样组织、换了会怎样"，并指出实现级别的坑</li>
+<li>与基础题库 L2 的分工：基础题库讲"epoll 有 LT/ET、malloc 有 brk/mmap"，本档讲"红黑树怎么转、tcache 怎么挂、io_uring 怎么提交"</li>
+<li>通过线：30 题答对 21 题（70%），至少 5 题能画出结构图</li>
+<li>附录说明：附录 A 是 Q01~Q30 的逐题机制拆解（题号 <code>M-Qxx</code> 与正文一一对应）；附录 B 是 20 道补充机制题（<code>M-Q31</code>~<code>M-Q50</code>）；附录 C 是内核参数手册、观测命令、验证实验清单与二刷路径</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一数据结构与索引"></a>一、数据结构与索引</h2>
+<details class="q" id="红黑树靠哪五条性质自平衡为什么-hashmap-不用-avl"><summary><span class="qn">Q01</span><span class="qt">红黑树靠哪五条性质自平衡？为什么 HashMap 不用 AVL？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L1</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>五条性质：节点红或黑；根为黑；叶子（NIL）为黑；红节点的子必为黑；任一节点到叶子的黑高相同</li>
+<li>效果：最长路径 ≤ 2 × 最短路径，增删查 O(log n)</li>
+<li>插入修复：叔叔红 → 变色上浮；叔叔黑 → 旋转（LL/RR/LR/RL 四种，最多 3 次旋转）</li>
+<li>AVL 更严格（左右子树高差 ≤ 1）→ 查询略快，但插入删除旋转次数多</li>
+<li>HashMap 用红黑树：写多读多混合，红黑树"旋转少"的写入优势更重要；删除修复也更简单</li>
+</ol>
+<blockquote>
+<p>追问：为什么"树化阈值是 8、退化阈值是 6"？—— 链表达 8 是小概率事件（泊松分布下桶长 8 的概率约千万分之一），说明哈希退化；6 留缓冲防 7↔8 抖动。</p>
+</blockquote></div></details>
+<details class="q" id="b-树怎么估算树高节点分裂怎么发生"><summary><span class="qn">Q02</span><span class="qt">B+ 树怎么估算树高？节点分裂怎么发生？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>树高估算：非叶节点可容纳的 key 数 = 页大小 / (key 大小 + 指针大小)，如 16KB 页、16B 项 ≈ 1000+，3 层可索引 10 亿行</li>
+<li>分裂：叶子满 → 从中间分裂，把中间 key 上提到父节点；父满 → 继续上提（最多长一层）</li>
+<li>顺序插入优化：连续追加时做"右倾斜分裂"（ splits at max），减少碎片</li>
+<li>并发：螃蟹锁（lock crabbing）——自顶向下加锁，孩子安全后放父锁</li>
+<li>为什么非叶不存数据：一个页装更多 key → 树更矮 → IO 更少</li>
+</ol>
+<blockquote>
+<p>追问：为什么"删除不急着合并"？—— 合并（下溢处理）开销大且可能级联；多数实现允许节点半空，用重平衡延迟合并。</p>
+</blockquote></div></details>
+<details class="q" id="lsm-tree-的写放大读放大是什么compaction-怎么权衡"><summary><span class="qn">Q03</span><span class="qt">LSM-tree 的写放大/读放大是什么？compaction 怎么权衡？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>结构：写先入内存表（memtable，通常跳表）→ 满了刷成不可变的 SSTable（分层）→ 后台 compaction 合并</li>
+<li>写路径快（顺序追加）；读路径慢：要按新到旧查多层 + bloom filter 缓解</li>
+<li>写放大：同一数据被 compaction 反复重写（每层向下放大几倍到几十倍）</li>
+<li>读放大：层数越深读越慢；空间放大：同版本数据多份共存</li>
+<li>调参：层大小比例（10 倍常见）、compaction 触发阈值、分层 vs 平坦（tiered）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 SSTable 前面都要配布隆过滤器？—— 避免"key 不存在"的查询逐层读文件；一次布隆判断挡掉绝大多数无效查找。</p>
+</blockquote></div></details>
+<details class="q" id="时间轮是怎么组织定时任务的和堆式延迟队列怎么选"><summary><span class="qn">Q04</span><span class="qt">时间轮是怎么组织定时任务的？和堆式延迟队列怎么选？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>单层时间轮：环形数组槽位 + 指针按 tick 推进，任务按到期 tick 取模挂槽</li>
+<li>多层时间轮：精度不足时向高层轮升级（天 → 时 → 分），到期降级回插</li>
+<li>复杂度：插入 O(1)，到期触发 O(1)；堆是插入 O(log n)、取顶 O(log n)</li>
+<li>适用：海量短延迟任务（心跳、超时检测、连接管理）用时间轮；任务少且需精确排序用堆/红黑树</li>
+<li>变体：分级哈希时间轮（Kafka 的实现思路）</li>
+</ol>
+<blockquote>
+<p>追问：为什么连接超时检测普遍用时间轮？—— 数十万连接各挂一个超时任务，堆的 log(n) 维护成本高；时间轮 O(1) 且任务到期时间相对集中。</p>
+</blockquote></div></details>
+<details class="q" id="hyperloglog-为什么用几-kb-就能估算上亿基数"><summary><span class="qn">Q05</span><span class="qt">HyperLogLog 为什么用几 KB 就能估算上亿基数？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>核心：哈希值前缀决定分桶，桶内记录"最长前导零 +1"；前导零越长说明见过越"稀有"的元素</li>
+<li>每个桶给出基数下界估计，调和平均合并各桶，修正偏差后得估计值</li>
+<li>误差 ≈ 1.04/√m（m 为桶数）：16384 桶 ≈ 0.81%，仅需 m × ~6bit ≈ 12KB</li>
+<li>特性：估算值有 ±误差、支持并行合并（各桶取 max）、不支持"列出元素"</li>
+<li>应用：UV 统计、独立访客去重——要求"精确集合"时不可用</li>
+</ol>
+<blockquote>
+<p>追问：为什么用"调和平均"而不是算术平均？—— 少数桶的异常大值会拉高算术平均；调和平均对离群值更稳健。</p>
+</blockquote></div></details>
+<details class="q" id="roaring-bitmap-是怎么兼顾稀疏与稠密的"><summary><span class="qn">Q06</span><span class="qt">Roaring Bitmap 是怎么兼顾稀疏与稠密的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>高 16 位分块（container），每块按密度选容器：稀疏用<strong>数组容器</strong>（排序 short 数组）、稠密用<strong>位图容器</strong>（8KB 固定）、连续段用<strong>行程容器</strong>（RLE）</li>
+<li>转换阈值：元素数 &gt; 4096 时数组容器转位图（此时位图更省）</li>
+<li>集合运算按容器类型分派：位图 AND 最快、数组 OR 走归并</li>
+<li>相比纯位图：稀疏数据省 90%+ 内存；相比哈希集合：快且支持位运算</li>
+<li>应用：端上标签系统、消息已读集合、活跃用户画像</li>
+</ol>
+<blockquote>
+<p>追问：为什么阈值是 4096？—— 位图容器固定占 8KB = 4096 个 short 的空间，超过它位图才开始占优。</p>
+</blockquote></div></details>
+<details class="q" id="trie-与压缩前缀树分别适合什么"><summary><span class="qn">Q07</span><span class="qt">Trie 与压缩前缀树分别适合什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Trie：按字符逐层建树，查找 O(字长)，与元素总数无关；天然支持前缀匹配与字典序遍历</li>
+<li>代价：节点数 ≈ 总字符数，指针开销大、缓存不友好</li>
+<li>压缩（Radix/Patricia）：单链节点合并为一个边，节点数骤降；路由表、IP 最长前缀匹配的标配</li>
+<li>双数组 Trie：两个数组表达树，无指针、缓存友好，输入法词库常用</li>
+<li>取舍：需要前缀查询用 Trie；只要精确查找用哈希表</li>
+</ol>
+<blockquote>
+<p>追问：为什么输入法候选词要用 Trie 而不是哈希表？—— 输入前缀时要做"以该前缀开头的所有词"查询，哈希表只能精确匹配。</p>
+</blockquote></div></details>
+<details class="q" id="跳表的层数是怎么定的并发插入要注意什么"><summary><span class="qn">Q08</span><span class="qt">跳表的层数是怎么定的？并发插入要注意什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>每个新节点抛硬币决定层数（如每层 1/2 概率），期望层数 O(log n)，无需全局重平衡</li>
+<li>查找：从最高层向右走、走不动下降一层；插入：记录每层的前驱，逐层改指针</li>
+<li>并发要点：插入时先接新指针再断旧指针的顺序问题；删除需先逻辑标记再摘链</li>
+<li>相比平衡树：无旋转、实现简单、范围查询沿底层链表直接走</li>
+<li>实例：Redis zset、LevelDB/RocksDB 的 memtable</li>
+</ol>
+<blockquote>
+<p>追问：为什么跳表"不用重平衡"？—— 层数是随机决定的，统计上自动维持 O(log n)；代价是层数不保证严格平衡，极端链可能退化（概率极低）。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二内存与分配器"></a>二、内存与分配器</h2>
+<details class="q" id="tcmallocjemalloc-的线程缓存为什么能加速多线程分配"><summary><span class="qn">Q09</span><span class="qt">tcmalloc/jemalloc 的线程缓存为什么能加速多线程分配？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>三层结构：线程缓存（thread cache）→ 中心缓存（按 size class 分桶，有锁）→ 页堆（向内核要内存）</li>
+<li>小对象从线程缓存无锁取还，只有缓存空了才批量从中心缓存补充</li>
+<li>size class：按大小分 80~100 个档位，减少内部碎片（同档多余 ≤ 12.5%）</li>
+<li>回收：线程缓存超阈值时把空闲块"归还"中心缓存，避免内存被个别线程囤积</li>
+<li>对比 glibc ptmalloc：ptmalloc 用 arena + 锁，多线程争 arena 锁；tcmalloc 每线程无锁</li>
+</ol>
+<blockquote>
+<p>追问：为什么"释放后内存不给内核"是特性而不是 bug？—— 归还内核要系统调用与缺页成本；分配器缓存空闲块让下次分配瞬时完成，代价是 RSS 不回落。</p>
+</blockquote></div></details>
+<details class="q" id="设计一个内存池要考虑哪些碎片问题"><summary><span class="qn">Q10</span><span class="qt">设计一个内存池要考虑哪些碎片问题？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>内部碎片：按固定档位分配，请求 100B 给 128B，浪费在块内 → 靠 size class 细分缓解</li>
+<li>外部碎片：不同大小的空闲块交错，凑不出连续大块 → 按大小分级 + 空闲块合并</li>
+<li>策略：固定大小对象池（无碎片、O(1)）、分级空闲链表、slab 式对象缓存</li>
+<li>生命周期：对象池要防"归还后复用"（清零/校验魔数）、防双归还</li>
+<li>度量：分配耗时 P99、碎片率（请求/实际占用）、池水位</li>
+</ol>
+<blockquote>
+<p>追问：为什么"频繁分配释放同尺寸对象"最适合对象池？—— 命中率极高（释放的块直接复用），完全绕开通用分配器与内核路径。</p>
+</blockquote></div></details>
+<details class="q" id="标记-清除复制标记-整理三大-gc-算法各自的问题"><summary><span class="qn">Q11</span><span class="qt">标记-清除、复制、标记-整理三大 GC 算法各自的问题？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>标记-清除：标记存活、清除其余 → 产生内存碎片，分配变慢；实现简单</li>
+<li>复制：内存分两半，存活对象搬到另一半 → 无碎片、分配快（指针碰撞），但内存利用率 50%，适合"存活少"的新生代</li>
+<li>标记-整理：标记后向一端滑动压缩 → 无碎片、利用率高，但搬移成本高、需要更新所有引用</li>
+<li>停顿来源：标记阶段必须"视图一致"——要么 STW，要么并发标记 + 写屏障修正漏标</li>
+<li>组合：新生代复制 + 老年代标记整理（CMS/G1 的基本思路）</li>
+</ol>
+<blockquote>
+<p>追问：为什么并发标记需要"三色标记 + 写屏障"？—— 并发时应用还在改引用，会出现"黑色对象指向已回收白对象"的漏标；写屏障在引用赋值处记录变化，重新扫描修正。</p>
+</blockquote></div></details>
+<details class="q" id="分代假设是什么跨代引用为什么要记忆集"><summary><span class="qn">Q12</span><span class="qt">分代假设是什么？跨代引用为什么要记忆集？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>弱分代假设：大多数对象朝生夕死；强分代：熬过多次 GC 的对象倾向长寿 → 分代处理</li>
+<li>新生代频繁用"复制 GC"（存活少、搬移少）；老年代低频用标记整理/增量标记</li>
+<li>问题：老年代对象引用新生代对象时， Minor GC 也要扫老年代才能判断存活 → 成本爆炸</li>
+<li>记忆集（card table）：老年代按 512B 卡页划分，引用新生代就标记卡片，Minor GC 只扫脏卡</li>
+<li>写屏障：引用赋值处（编译器插入）更新卡表，是"运行时开销换 GC 停顿"的典型交易</li>
+</ol>
+<blockquote>
+<p>追问：为什么客户端语言（Swift/OC）选 RC 而不是分代 GC？—— RC 回收即时、停顿可控（无 STW 批量扫描），但需解决循环引用（弱引用）；对"延迟敏感、无后台 GC 线程余量"的端侧更合适。</p>
+</blockquote></div></details>
+<details class="q" id="引用计数怎么处理循环引用弱引用表的机制是什么"><summary><span class="qn">Q13</span><span class="qt">引用计数怎么处理循环引用？弱引用表的机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>RC：创建 +1、赋值转移、释放 -1，归零即释放；开销是每次赋值的原子操作与缓存行竞争</li>
+<li>循环引用：A↔B 互相持有，计数永不归零 → 泄漏</li>
+<li>弱引用：不增加计数，指向对象时通过<strong>弱引用表</strong>（对象地址 → 弱引用数组）间接寻址</li>
+<li>对象释放时遍历弱引用表把所有弱指针置 nil（iOS 的 <code>weak</code> 机制）；读弱引用要先"提升"为强引用防竞态</li>
+<li>破环手段：弱引用（delegate）、无主引用（确定生命周期更长者）、显式断开</li>
+</ol>
+<blockquote>
+<p>追问：为什么访问 weak 变量要经过运行时函数而不是直接读指针？—— 要保证"读的瞬间对象可能正在释放"的原子性：先注册提升再读，失败说明已释放返回 nil。</p>
+</blockquote></div></details>
+<details class="q" id="伙伴系统怎么分裂和合并slab-解决了什么"><summary><span class="qn">Q14</span><span class="qt">伙伴系统怎么分裂和合并？slab 解决了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>伙伴系统：内存按 2 的幂分块；要 128KB 就从大块<strong>对半分裂</strong>直到合适；释放时找"伙伴"（地址异或块大小的邻居）<strong>合并</strong>回大块</li>
+<li>优点：分裂合并 O(log n)、无外部碎片（只有内部碎片，最多浪费一半）</li>
+<li>缺点：对内核大块合适；对"大量小对象"（inode、task_struct）粒度太粗</li>
+<li>slab：按对象类型建缓存池，预先初始化好的对象挂空闲链，分配即取用（免构造）、释放即回挂</li>
+<li>着色（coloring）：让不同对象的起始地址错开，减少缓存行冲突</li>
+</ol>
+<blockquote>
+<p>追问：为什么"反复创建销毁同类型内核对象"用 slab 明显更快？—— 对象按类型预分配且保持初始化状态，分配退化为链表摘除，还享受缓存热点。</p>
+</blockquote></div></details>
+<details class="q" id="macosios-的压缩内存和-linux-的-swap-思路有什么不同"><summary><span class="qn">Q15</span><span class="qt">macOS/iOS 的&quot;压缩内存&quot;和 Linux 的 swap 思路有什么不同？</span><span class="chev"></span></summary><div class="qb md"><p><code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Linux：不活跃页换出到磁盘（swap/zswap 压缩后落盘），磁盘是兜底</li>
+<li>macOS/iOS：不活跃页<strong>压缩后仍留在内存</strong>（compressor 池），读回时解压；移动端基本没有 swap 文件</li>
+<li>动机：移动存储慢且磨损、解压比磁盘读快得多；压缩换出"还能用的物理内存"</li>
+<li>后果：内存告急时没有磁盘退路 → iOS 用 <strong>jetsam</strong> 按内存水位直接杀进程（优先杀后台大内存者）</li>
+<li>端侧含义：内存治理不能指望"换页续命"，必须控制 Dirty 内存与峰值</li>
+</ol>
+<blockquote>
+<p>追问：为什么 iOS 上"内存没满也可能被杀"？—— jetsam 按各进程水位限额与全局水位判断；后台进程限额远低于前台，超限即被杀，与是否"满了"无关。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三io-与内核"></a>三、IO 与内核</h2>
+<details class="q" id="io_uring-的提交队列完成队列是怎么配合的"><summary><span class="qn">Q16</span><span class="qt">io_uring 的提交队列/完成队列是怎么配合的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>内核与用户态共享三块内存：提交环（SQ）、完成环（CQ）、映射的缓冲</li>
+<li>应用把请求（sqe）写入 SQ、推进头指针 → 内核消费执行 → 结果写入 CQ → 应用读取</li>
+<li>全程<strong>零系统调用</strong>可完成批量提交与收割（配合 SQPOLL 内核线程）；系统调用只在必要时发生</li>
+<li>请求可乱序完成（ IOSQE_ASYNC）、可链接（IORING_OP_LINK），支持真正的异步读文件</li>
+<li>对比 epoll：epoll 只通知"就绪"，读写仍要自己做（同步）；io_uring 是"做完再通知"（异步）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 io_uring 能让"批量写日志"吞吐翻倍？—— 一次提交一批 sqe，摊薄系统调用与上下文切换，且内核可对批内 IO 做调度合并。</p>
+</blockquote></div></details>
+<details class="q" id="page-cache-的脏页是怎么回写的"><summary><span class="qn">Q17</span><span class="qt">page cache 的脏页是怎么回写的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>读：优先命中 page cache（内存），未命中才走块设备；写：先写 page cache 标记脏页，延迟落盘</li>
+<li>回写触发：时间（如 30s）+ 比例（脏页占比超限）+ 显式 fsync/sync</li>
+<li>写回风暴：批量写导致脏页超限 → 回写线程集中刷盘 → 应用写入被"节流"（卡顿来源）</li>
+<li>与 mmap 一致性：mmap 读写的就是 page cache 本身，改了也是脏页</li>
+<li>观测：<code>/proc/meminfo</code> 的 Dirty/Writeback、macOS 的 <code>pageins/pageouts</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么"写大文件后半程速度骤降"？—— 前半程写入的是内存缓存（快），脏页累积到阈值后被迫同步回写，速率被磁盘限死——是缓存效应不是磁盘慢。</p>
+</blockquote></div></details>
+<details class="q" id="fsync-在事务提交路径上扮演什么角色"><summary><span class="qn">Q18</span><span class="qt">fsync 在事务提交路径上扮演什么角色？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>write 只是进了 page cache；掉电即丢——fsync 把数据+元数据强制刷到持久介质</li>
+<li>提交路径（以 WAL 为例）：日志顺序写 → fsync 日志 → 确认提交 → 之后异步合并到主文件</li>
+<li>成本：一次 fsync 毫秒级（HDD 更久），是事务吞吐的主要瓶颈；group commit 把多个事务合成一次刷盘</li>
+<li>fdatasync 少刷元数据（文件大小不变时）更便宜</li>
+<li>参数权衡：<code>synchronous=NORMAL</code>（不每次 fsync，掉电可能丢最后事务）vs <code>FULL</code>（安全、慢）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"开了 WAL 还要设 synchronous=FULL 才算真安全"？—— NORMAL 下 WAL 写入靠 page cache，掉电窗口内的事务会丢；FULL 保证提交前日志已落持久介质。</p>
+</blockquote></div></details>
+<details class="q" id="quic-的-packetframestream-三层结构是怎么组织的"><summary><span class="qn">Q19</span><span class="qt">QUIC 的 packet/frame/stream 三层结构是怎么组织的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>三层：UDP 数据报（packet）→ 加密包（含包头）→ 帧（frame，最小语义单位）→ 属于某个 stream</li>
+<li>一个 UDP 包可装多个 frame；frame 重传以"帧"为单位，某 stream 丢不影响其他 stream（无队头阻塞）</li>
+<li>包头两类：Long Header（握手期）、Short Header（1-RTT 后，字段精简）；连接 ID 在头里，支持迁移</li>
+<li>ACK 是一种帧：带 ACK 区间（类似 SACK 的累计+区间），独立于流控</li>
+<li>加密：除少数头字段外全加密（含 ACK），中间设备不可读 → 防篡改但也妨碍排障</li>
+</ol>
+<blockquote>
+<p>追问：为什么 QUIC 重传"不等于"TCP 重传？—— QUIC 每个包有唯一包号（不复用），新包号即新数据；判断丢失靠包号间隔与时间，而非"重复 ACK"。</p>
+</blockquote></div></details>
+<details class="q" id="tls-记录协议怎么防重放与乱序"><summary><span class="qn">Q20</span><span class="qt">TLS 记录协议怎么防重放与乱序？</span><span class="chev"></span></summary><div class="qb md"><p><code>D10</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>记录结构：type(1B) + version(2B) + length(2B) + 密文（含内嵌 MAC/tag）</li>
+<li>每个方向的记录有单调递增的 <strong>sequence number</strong>（不在线传输，双方各自维护）参与 MAC/AEAD 计算</li>
+<li>收到序列号不符的记录 → 直接丢弃并报警（降级攻击征兆）；乱序由上层 TCP 保证有序（QUIC 层自行处理）</li>
+<li>AEAD（GCM/ChaCha20-Poly1305）：nonce 通常由静态 IV 异或序列号构成，同密钥下 nonce 必须唯一</li>
+<li>密钥更新：record 层支持 KeyUpdate，长连接中途换密钥</li>
+</ol>
+<blockquote>
+<p>追问：为什么序列号"不传但参与认证"？—— 双方各自从 0 递增，天然同步；它参与计算后，攻击者重放旧记录会因序列号对不上而校验失败。</p>
+</blockquote></div></details>
+<details class="q" id="拥塞控制的-ack-clock-与-pacing-是什么关系"><summary><span class="qn">Q21</span><span class="qt">拥塞控制的 ACK clock 与 pacing 是什么关系？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>ACK clock：每个 ACK 到达"驱动"发送窗口右移一档——发送节奏由接收方/网络反馈定，自计时</li>
+<li>burst 问题：一串 ACK 同时到（ACK 压缩）会触发一批数据突发，瞬时占满瓶颈 → 丢包</li>
+<li>pacing：把"窗口允许的量"按 RTT 均匀铺开发送（pacing rate = cwnd / RTT），消除突发</li>
+<li>现代内核 TCP 有内部 pacing；QUIC 拥塞控制普遍自带 pacing</li>
+<li>与 BBR 的关系：BBR 直接以测量带宽定 pacing rate，窗口只做兜底</li>
+</ol>
+<blockquote>
+<p>追问：为什么"关掉 Nagle"解决不了卡顿但 pacing 能改善弱网？—— Nagle 只管应用层小包合并；弱网的抖动来自突发与缓冲膨胀，pacing 让发送速率贴合瓶颈带宽。</p>
+</blockquote></div></details>
+<details class="q" id="信号驱动-io-与-sigio-是怎么工作的为什么用得少"><summary><span class="qn">Q22</span><span class="qt">信号驱动 IO 与 SIGIO 是怎么工作的？为什么用得少？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>fcntl(F_SETOWN)</code> 把 fd 的属主设为本进程，<code>FASYNC</code> 开启 → fd 就绪时内核投递 <code>SIGIO</code> 信号</li>
+<li>处理函数里再发起读写（就绪通知模型）；TCP 上只有部分事件可靠触发，UDP 更可用</li>
+<li>缺点：信号是异步打断，处理函数受限；多个 fd 的 SIGIO 无法区分来源（要靠 <code>si_fd</code>，可移植性差）</li>
+<li>对比 epoll：epoll 是批量同步收割、可移植、与线程模型配合好</li>
+<li>结论：现代服务端几乎不用，理解它有助于区分"就绪通知"与"完成通知"</li>
+</ol>
+<blockquote>
+<p>追问：为什么"信号处理函数里不能做 IO"还要在信号里处理就绪？—— handler 只应置标志/写管道，真正的 IO 交给主循环；否则重入与阻塞风险不可控。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四并发底层"></a>四、并发底层</h2>
+<details class="q" id="cas-在-x86-和-arm-上分别靠什么指令实现"><summary><span class="qn">Q23</span><span class="qt">CAS 在 x86 和 ARM 上分别靠什么指令实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>x86：<code>lock cmpxchg</code> —— lock 前缀锁缓存行（而非锁总线），保证读-改-写原子</li>
+<li>ARM：<strong>LL/SC</strong> 对（<code>ldxr</code> 独占读 / <code>stxr</code> 独占写），写时若期间有其他核动过该地址则失败重试</li>
+<li>差异：x86 失败重试少；ARM 的 ldxr-stxr 之间不能有太多指令（可能系统级失效）</li>
+<li>共同点：都只保证"单个变量的单次原子交换"；组合操作仍需循环 CAS 或锁</li>
+<li>实践：<code>AtomicBoolean/AtomicReference</code>、<code>os_atomic</code> 都是这些指令的封装</li>
+</ol>
+<blockquote>
+<p>追问：为什么"循环 CAS"在高竞争下会活锁？—— 每次都失败重试，谁也没成功；缓解：退避、退化为锁、或改用队列削峰。</p>
+</blockquote></div></details>
+<details class="q" id="自旋锁的-ttas-优化解决了什么"><summary><span class="qn">Q24</span><span class="qt">自旋锁的 TTAS 优化解决了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>朴素自旋（TAS）：不停 <code>xchg</code> 抢锁 → 每次都对缓存行写入，持有者的缓存行反复失效（乒乓）</li>
+<li>TTAS：先<strong>只读</strong>自旋等锁变闲，看到闲了才 CAS 争一次 → 大幅减少缓存行写冲突</li>
+<li>进一步：指数退避、MCS/CLH 队列锁（每个 CPU 自旋在自己的标志上，零乒乓）</li>
+<li>适用：临界区极短（纳秒级）且核数少；长临界区应睡眠（futex）</li>
+<li>客户端关联：<code>os_unfair_lock</code> 名字即含义——自旋失败就"不公平地"直接睡眠，避免传统 OSSpinLock 的优先级反转</li>
+</ol>
+<blockquote>
+<p>追问：为什么"自旋一百万次再失败"比"直接睡眠"更糟？—— 白烧 CPU 还阻止了持有者被调度（优先级反转）；睡眠让出 CPU 反而让临界区更快结束。</p>
+</blockquote></div></details>
+<details class="q" id="无锁栈treiber-栈的实现与-aba-的具体场景"><summary><span class="qn">Q25</span><span class="qt">无锁栈（Treiber 栈）的实现与 ABA 的具体场景？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>结构：单链表 + 栈顶指针；push：新节点 next 指旧顶 → CAS 头指针；pop：CAS 头指针到 next</li>
+<li>竞态：两线程同时 push/pop，CAS 让"后到者胜"，但整个操作序列可能交错 → 需要循环重试</li>
+<li>ABA 现场：线程 A 读到栈顶 X，被抢占；其他线程 pop X、push 回一个<strong>复用同一内存</strong>的节点（指针仍是 X）→ A 的 CAS 成功但栈已变</li>
+<li>解法：版本号（CAS (ptr, tag) 对）、hazptr/RCU 延迟回收、不复用节点内存</li>
+<li>工程结论：无锁栈的正确性很难测，优先用成熟库；确有必要才手写</li>
+</ol>
+<blockquote>
+<p>追问：为什么"内存回收"是无锁结构的隐藏难点？—— 你不能 free 一个别的线程正要读的节点；要么引用计数、要么延迟回收（hazptr/epoch），否则 ABA 与 use-after-free 都会出现。</p>
+</blockquote></div></details>
+<details class="q" id="读写锁的写者饥饿是怎么发生的怎么解"><summary><span class="qn">Q26</span><span class="qt">读写锁的写者饥饿是怎么发生的？怎么解？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>读多场景：读者络绎不绝，写者永远凑不到"零读者"时刻 → 写者饿死</li>
+<li>读者偏好实现（最先到先得）：写者饥饿；写者偏好：后来的读者排队等写者 → 读吞吐降</li>
+<li>解法：公平模式（FIFO 队列排队，读者也排队）、写者优先（新读者等已有写者）、<code>pthread_rwlock</code> 的 <code>PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP</code></li>
+<li>客户端取舍：读极多写极少的配置/快照 → RCU 思想或"不可变对象 + 引用替换"</li>
+<li>监控：写等待时长是关键指标，不是写执行时长</li>
+</ol>
+<blockquote>
+<p>追问：为什么"不可变快照 + 原子替换"能替代读写锁？—— 读者拿到的是不可变引用，无锁无等待；写者复制-修改-CAS 替换，代价是写时复制，适合读远多于写。</p>
+</blockquote></div></details>
+<details class="q" id="acquirerelease-内存序的配对同步是怎么工作的"><summary><span class="qn">Q27</span><span class="qt">acquire/release 内存序的&quot;配对同步&quot;是怎么工作的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>release 写：保证<strong>该写之前的所有读写</strong>不会下沉到它之后；acquire 读：保证之后的读写不会上移</li>
+<li>同步建立条件：acquire 读到 release 写入的值 → release 前的一切对 acquire 后可见（synchronizes-with）</li>
+<li>典型：锁的解锁是 release、加锁是 acquire——这就是"进临界区能看到上一个人的修改"的机制</li>
+<li>发布对象：构造完成后以 release 发布指针，消费者 acquire 读取即可看到完整构造</li>
+<li>relaxed：只有原子性没有顺序，适合纯计数器；seq_cst：全局单一顺序，最贵</li>
+</ol>
+<blockquote>
+<p>追问：为什么 DCLP（双检锁）必须用 acquire/release 而不能是 relaxed？—— 要保证"看到指针非空时，对象字段也全部可见"；relaxed 只保证指针本身可见，可能读到半初始化对象。</p>
+</blockquote></div></details>
+<details class="q" id="伪共享怎么定位和消除"><summary><span class="qn">Q28</span><span class="qt">伪共享怎么定位和消除？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>现象：多线程各写各的变量，性能却随线程数下降；本质是这些变量落在<strong>同一 64B 缓存行</strong>，写操作互相失效</li>
+<li>定位：<code>perf c2c</code>（x86）、对比实验（加 padding 前后吞吐差几倍即坐实）、火焰图中 <code>__semwait</code>/高 LLC miss</li>
+<li>消除：<code>alignas(64)</code> / <code>@Contended</code> / 手动填充到缓存行边界；计数器分片（每线程独立计数再汇总）</li>
+<li>高发场景：原子计数器数组、并发结构的相邻头部字段、统计埋点</li>
+<li>反面：过度 padding 增大内存与缓存占用，只在确认热点处做</li>
+</ol>
+<blockquote>
+<p>追问：为什么"每个线程一个计数器最后求和"比"一个原子计数器"快？—— 前者各写各的缓存行，后者所有核争同一缓存行（MESI 反复转移），写吞吐差一个数量级。</p>
+</blockquote></div></details>
+<details class="q" id="work-stealing-调度是怎么运转的"><summary><span class="qn">Q29</span><span class="qt">work-stealing 调度是怎么运转的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>每个worker 线程有自己的本地双端队列：自己从底部取任务（LIFO），其他线程从顶部<strong>偷</strong>（FIFO）</li>
+<li>好处：本地任务零争抢；偷的是"最老/最大"的任务（通常是分支根），一次偷取摊薄成本</li>
+<li>生成场景：fork-join（一个任务拆成子任务压入本地队列），偷取自然实现负载均衡</li>
+<li>实例：Java ForkJoinPool、Kotlin Dispatchers.Default、Tokio 的部分队列</li>
+<li>风险：偷取失败的自旋空转（要退避）；任务里做阻塞调用会占住 worker → 需要专门的 IO 池</li>
+</ol>
+<blockquote>
+<p>追问：为什么阻塞调用要隔离到独立调度器？—— 阻塞占住 worker，本地队列任务全被冻结，其他线程偷也偷不完实时任务；隔离防止"一个慢 IO 拖垮全局并行度"。</p>
+</blockquote></div></details>
+<details class="q" id="线程本地存储tls是怎么实现的"><summary><span class="qn">Q30</span><span class="qt">线程本地存储（TLS）是怎么实现的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>目标：每个线程看到变量自己的副本（errno、分配器缓存、用户上下文）</li>
+<li>实现：静态 TLS（可执行文件预留空间，fs 段寄存器/TPIDR 定位）与动态 TLS（dlopen 后 <code>pthread_setspecific</code> 槽位数组）</li>
+<li>代价：访问要一次间接寻址（寄存器 + 偏移），比全局变量略慢；动态槽位查找更慢</li>
+<li>使用纪律：线程池下 TLS 会"随线程存活"——复用线程读到上个任务的残留，必须在线程归还时清理</li>
+<li>客户端场景：Kotlin 的 <code>ThreadLocal</code>、iOS 的 <code>pthread_setspecific</code>、ART/JVM 的 <code>ThreadLocal</code> 缓存</li>
+</ol>
+<blockquote>
+<p>追问：为什么"线程池里用 ThreadLocal 缓存用户会话"是事故高发点？—— 线程不销毁，会话不清理就会串到下一个任务；要么用任务级上下文传参，要么严格在 finally 中 remove。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-a--逐题机制拆解对应-q01q30"></a>附录 A · 逐题机制拆解（对应 Q01~Q30）</h2>
+<div class="md"><blockquote>
+<p>每题拆成四段：<strong>展开/时序</strong>（把过程走一遍）→ <strong>机制要点</strong>（底层到底怎么做的）→ <strong>默认行为与易错</strong>（不查文档就会踩的）→ <strong>验证实验</strong>（自己跑出结论）。<br>
+题号 <code>M-Qxx</code> 与正文 <code>Qxx</code> 一一对应。</p>
+</blockquote></div>
+<details class="q" id="a1-数据结构与索引q01q08"><summary><span class="qt">A.1 数据结构与索引（Q01~Q08）</span><span class="chev"></span></summary><div class="qb md"><h4 id="m-q01--红黑树把一次插入的四种修复情形走完">M-Q01 · 红黑树：把一次插入的四种修复情形走完</h4>
+<p><strong>展开/时序</strong><br>
+插入一个新节点，先按 BST 规则挂到某个 NIL（叶子）位置，<strong>新节点初始为红色</strong>。然后修复。</p>
+<p>为什么要染红？因为红黑树的第 5 条性质要求"任一路径到 NIL 的黑高相同"。若新节点染黑，黑高 +1，上面的祖先就可能失衡。染红不改变黑高，只可能触发"红红相邻"（性质 4 被破坏）。</p>
+<p>修复分三步判断：</p>
+<ol>
+<li><strong>叔（叔节点 = 父节点的兄弟）为红</strong> → 只需<strong>变色</strong>：父变黑、叔变黑、祖父变红，然后<strong>祖父</strong>继续向上检查（祖父可能与它的叔冲突）。这是"情况 1"。</li>
+<li><strong>叔为黑</strong>，此时看父子方向：<ul>
+<li>父是左孩子、且新节点是父的左孩子 → <strong>LL</strong> → 对祖父做<strong>右旋</strong>，一次搞定。</li>
+<li>父是左孩子、新节点是父的右孩子 → <strong>LR</strong> → 先对父左旋，变成 LL，再对祖父右旋。</li>
+<li>父是右孩子对称：RR → 左旋；RL → 先右旋再左旋。</li>
+</ul>
+</li>
+<li>旋转后，局部结构恢复合法，<strong>修复终止</strong>（因为旋转后祖父变黑，黑高恢复）。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>五种性质</strong>：<ul>
+<li>① 每个节点是红或黑；② 根是黑；③ 所有叶子（NIL）是黑；④ 红节点的孩子是黑；⑤ 从任一节点到其所有后代 NIL 的路径上<strong>黑节点数相同</strong>。</li>
+</ul>
+</li>
+<li><strong>性质 5 推出的平衡界</strong>：任一路径的黑高为 bh，红节点不能连续（性质 4）→ 最长路径 ≤ 2·bh，最短路径 ≥ bh，所以最长 ≤ 2×最短。树高 ≤ 2·log₂(n+1)。</li>
+<li><strong>为什么 HashMap 选红黑树而不是 AVL</strong>：<ul>
+<li>AVL 更严格（左右子树高差 ≤ 1），查询路径更短（约 4~5% 优势）。</li>
+<li>但 AVL 的<strong>插入删除需要更多旋转</strong>（AVL 插入最多 2 次旋转但删除可能 O(log n) 次），红黑树插入最多 3 次旋转、删除最多 3 次。</li>
+<li>HashMap 是"读写混合"，且删除（<code>remove</code>）比查询频繁时，红黑树整体更划算。</li>
+</ul>
+</li>
+<li><strong>Java 8 的树化细节</strong>：链表长度 ≥ 8 <strong>且</strong>表长 ≥ 64 时才转红黑树；表长 &lt; 64 时会先扩容（因为小表扩容比树化便宜）。退树化阈值是 6（不是 7），留出缓冲避免在 7↔8 之间反复转换。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>"树化阈值 8"的概率论依据</strong>：HashMap 的哈希是均匀的，桶长达到 8 需要发生 2^56 量级的碰撞组合，现实中几乎不可能自然出现——所以它几乎总是<strong>恶意碰撞攻击</strong>的信号。这也是 HashMap 在 JDK 8 后被 Hash 扰动函数加强的原因。</li>
+<li><strong>红黑树节点比链表节点大</strong>：Node 有 4 个引用 + int + hash ≈ 48 字节，链表 Node 是 32 字节。树化后单节点内存涨约 50%，换来的是 O(log n) 而不是 O(n)。</li>
+<li><strong>树化不会让 HashMap 变快</strong>在正常场景；如果你发现线上大量红黑树节点，说明有人在构造碰撞攻击。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-java">Map&lt;Integer,Integer&gt; m = new HashMap&lt;&gt;(4);   // 容量小 → 扩容多
+for (int i = 0; i &lt; 64; i++) m.put(i, i);
+System.out.println(m.getClass().getName());     // java.util.HashMap
+// 反射查看桶内是否树化
+Field f = HashMap.class.getDeclaredField(&quot;table&quot;);
+f.setAccessible(true);
+Object[] table = (Object[]) f.get(m);
+System.out.println(table[0].getClass());         // java.util.HashMap$TreeNode
+</code></pre>
+<pre><code class="language-bash"># 统计树节点数量（jcmd）
+jcmd &lt;pid&gt; GC.class_histogram | grep TreeNode
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"红色"是新增节点而不是黑色？—— 新节点染黑会改变黑高，破坏性质 5 且难以局部修复；染红只可能造成"红红相邻"，而红红相邻总是可以通过旋转/变色局部解决（且不会导致树高变化）。② 为什么删除红黑树节点比插入复杂？—— 删除黑节点会破坏黑高，需要额外引入"双黑"概念并依赖兄弟节点的颜色做 4 种情况的调整。</p>
+</blockquote>
+<h4 id="m-q02--b-树从页大小算到树高再看分裂">M-Q02 · B+ 树：从页大小算到树高，再看分裂</h4>
+<p><strong>展开/时序</strong><br>
+一次点查 <code>WHERE id = ?</code> 的过程：</p>
+<ol>
+<li>从<strong>根页</strong>开始，在页内的有序数组中二分查找 key。</li>
+<li>找到就返回；没找到就沿页头存的"子页指针"下移到下一层。</li>
+<li>重复直到叶子页，叶子页里存着<strong>实际行数据</strong>（或行指针）。</li>
+<li>叶子节点之间用<strong>双向链表</strong>串联 → 范围查询 <code>WHERE id BETWEEN a AND b</code> 只需定位 a 所在叶子，然后沿链表顺序扫。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>树高估算（这是最常被追问的计算题）</strong>：<ul>
+<li>假设页大小 16KB，key 8 字节 + 页号指针 8 字节 = 16 字节/项 → 非叶节点约 1024 个指针。</li>
+<li>叶子页：key 8B + 行数据 100B ≈ 108B/行 → 每页约 150 行。</li>
+<li>3 层树容量 ≈ 1024 × 1024 × 150 ≈ <strong>1.57 亿行</strong>。</li>
+<li>4 层 ≈ 1600 亿行。</li>
+<li><strong>结论：3~4 层足够支撑亿级表</strong>，这是 B+ 树比红黑树（log₂(1亿)≈27 层）适合磁盘的根本原因。</li>
+</ul>
+</li>
+<li><strong>分裂</strong>：叶子页满了 → 插入触发 split。做法是从中间切开，<strong>一半留在原页、一半搬到新页</strong>，然后把<strong>中间 key 复制到父节点</strong>（注意：B+ 树的分裂是"复制"不是"上提删除"，因为中间 key 在叶子层仍然保留）。<ul>
+<li><strong>顺序插入优化</strong>：若新 key 大于页内最大 key（即追加在末尾），则不做对半分裂，而是<strong>只在左页保留 1/8 左右、把绝大部分搬到新页</strong>（right split），这样能保持页填充率高且不频繁分裂。</li>
+</ul>
+</li>
+<li><strong>页内查找</strong>：非叶节点用二分，叶子节点用二分（有序数组）——不是 B+ 树的页内是 B 树。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>聚簇索引 vs 二级索引</strong>：InnoDB 的主键索引是聚簇索引（叶子存整行），二级索引叶子存<strong>主键值</strong>，回表要再查一次 B+ 树。所以<strong>主键要短</strong>（自增 ID 优于 UUID）。</li>
+<li><strong>随机主键的代价</strong>：随机 UUID 作为主键 → 插入位置随机 → 页分裂频繁 + 缓冲池命中率下降。<strong>自增主键顺序写</strong>，几乎只追加。</li>
+<li><strong>为什么"删除不急着合并"</strong>：合并（下溢）需要挪动数据且可能级联到父层；允许页半空（fill factor 50%~100%）是空间与写放大之间的取舍。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-sql">-- 看索引的层次估算
+EXPLAIN FORMAT=JSON SELECT * FROM orders WHERE customer_id = 100 AND created_at &gt; '2026-01-01';
+-- MySQL 8 可以直接看
+SELECT * FROM information_schema.INNODB_SYS_TABLES WHERE name='orders'\G
+</code></pre>
+<pre><code class="language-sql">-- 观察主键长度对表空间的影响
+CREATE TABLE t_uuid (id CHAR(36) PRIMARY KEY, v INT);
+CREATE TABLE t_bigint (id BIGINT PRIMARY KEY, v INT);
+-- 插入相同行数，比较 .ibd 文件大小
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 InnoDB 的页默认是 16KB 而不是 4KB？—— 16KB 让非叶节点能装更多指针，树更矮（少一次 IO），且配合<strong>非聚簇索引</strong>让叶子页能存更多主键值。② 为什么二级索引要"回表"？—— 因为二级索引叶子只存主键，要拿其他列必须再查聚簇索引；覆盖索引（把需要的列都放进二级索引）可以省掉回表。</p>
+</blockquote>
+<h4 id="m-q03--lsm-tree把写放大算成一笔账">M-Q03 · LSM-tree：把写放大算成一笔账</h4>
+<p><strong>展开/时序</strong><br>
+一次 <code>UPDATE users SET name='x' WHERE id=1</code> 的完整路径：</p>
+<ol>
+<li>应用写入 <strong>WAL</strong>（预写日志，先落盘保证崩溃可恢复）。</li>
+<li>数据进内存表（memtable，通常是跳表/平衡树 + 跳表支持范围查询）。</li>
+<li>memtable 满了（默认 64MB 量级）→ 冻结成 <strong>immutable memtable</strong>，后台<strong>刷盘</strong>成 <strong>SSTable</strong>（Level 0）。</li>
+<li>后台 <strong>compaction</strong>：把 Level 0 的多个 SSTable 合并成 Level 1，Level 1 再合并成 Level 2……直到 Level K。</li>
+<li>每层有<strong>有序的 key 范围</strong>（Level 0 是多个交叠区间，Level 1 起基本不交叠）。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>三种放大的定量关系</strong>（这是面试的核心计算）：<ul>
+<li><strong>写放大（WA）</strong> = 实际写入磁盘总量 / 用户写入量 = 每层大小比 T 的几何级数。若每层放大 T=10，共 K=6 层，WA ≈ 10 + 10² + ... + 10⁶ ≈ <strong>1,111,110</strong>（这是极限值，实际因为每层只有部分数据被合并而小得多，通常 T=10 时 WA 在 10~30）。</li>
+<li><strong>读放大（RA）</strong> = 一次点查要访问的 SSTable 数 ≈ 层数 K + Level 0 的文件数。</li>
+<li><strong>空间放大（SA）</strong> = 磁盘占用 / 有效数据 ≈ 每层保留的旧版本比例。</li>
+<li>三者<strong>此消彼长</strong>：T 越大 → 层数越少（RA↓）但 WA↑；T 越小 → RA↑ 但 WA↓。</li>
+</ul>
+</li>
+<li><strong>布隆过滤器的作用</strong>：每个 SSTable 带一个布隆过滤器。点查时先查过滤器，若"一定不存在"就直接跳过这个文件 → <strong>读放大从 K 降到 1</strong>（过滤器命中才去读磁盘）。这是 LSM 能读快的原因。</li>
+<li><strong>Compaction 策略</strong>：<ul>
+<li><strong>分层（Leveled）</strong>：每层一个有序 run，写放大高，读放大低（LevelledCompaction）。</li>
+<li><strong>分段（Tiered）</strong>：每层多个文件，写放大低，读放大高（UniversalCompaction）。</li>
+<li>RocksDB 用 <strong>L0→L1 是 leveled，之后每 5~10 层做一次 leveled</strong> 的混合策略。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>LSM 的"读性能靠缓存兜底"</strong>：点查的路径依赖内存缓存（memtable + block cache），一旦要下盘读 SSTable 就是随机 IO，延迟会飙到毫秒级。</li>
+<li><strong>写放大直接换算成 SSD 寿命</strong>：WA=20、每天写 10GB → 实际写盘 200GB/天。这是 LSM 相对于 B+ 树最大的"隐性成本"。</li>
+<li><strong>compaction 会造成 IO 尖峰</strong>：大量数据重写会和前台请求抢 IO，是"平时很快、偶尔卡死"的元凶。</li>
+<li><strong>删除用墓碑（tombstone）</strong>：LSM 是追加写，删除写成一条墓碑记录，只有到 compaction 时才真正物理删除。所以删除多的表空间放大严重。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># 观察 RocksDB 的 compaction
+ls -la /path/to/db
+# L0 文件数是健康指标
+cat /path/to/db/CURRENT
+# 压缩统计
+python3 -c &quot;
+import rocksdb&quot; 2&gt;/dev/null || echo &quot;用 ldb --command=stats&quot;
+</code></pre>
+<pre><code class="language-bash"># SQLite WAL 模式是 LSM 的简化版
+sqlite3 test.db &quot;PRAGMA journal_mode=WAL;&quot;
+sqlite3 test.db &quot;PRAGMA wal_autocheckpoint;&quot;
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 MySQL 的 InnoDB 用 B+ 树而 RocksDB 用 LSM？—— 场景不同：InnoDB 面向 OLTP，事务与随机点查为主，需要低读延迟和事务语义；RocksDB 面向写密集的日志/时序，顺序写吞吐更重要。② 怎么降低写放大？—— 减小层大小比 T、提高 compaction 线程数、改用 Tiered、或用 <strong>WAL 绕行（blob WAL）</strong> 存大 value。</p>
+</blockquote>
+<h4 id="m-q04--时间轮中级视角分层精度与惊群">M-Q04 · 时间轮（中级视角）：分层精度与惊群</h4>
+<p><strong>展开/时序</strong><br>
+以 Netty 的 <code>HashedWheelTimer</code> 为例（tick = 100ms，轮长 512）：</p>
+<ol>
+<li>任务到期时间 <code>deadline</code> → 计算 <code>ticks = max(1, (deadline - now) / tick)</code>。</li>
+<li><code>index = (currentTick + ticks) % wheelLength</code> → 挂到该槽的链表。</li>
+<li>后台线程每 100ms 推进一格，处理该槽内所有到期任务。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>单级轮的三要素</strong>：tick 长度（精度）、轮长（最大覆盖时间 = tick × 轮长）、槽数（内存 = 轮长 × 指针大小）。<ul>
+<li>Netty 默认：tick 100ms，轮长 512 → 覆盖 51.2 秒。</li>
+<li>要覆盖 1 小时，轮长就要 36000 → 内存 36000 × 8B = 288KB，还行；要覆盖 1 天就不现实了。</li>
+</ul>
+</li>
+<li><strong>多层（分层）时间轮</strong>：高层轮 tick 大、覆盖远，低层轮 tick 小、精度高。<ul>
+<li>到期时：若 <code>ticks &gt; wheelLength</code>，<strong>挂到上一级轮</strong>（相当于"进位"）；每过一段时间把高层轮的任务<strong>降级回插</strong>到低层轮。</li>
+<li>这样 1 天级别的超时也能用 O(1) 插入，精度仍由最底层 tick 决定。</li>
+</ul>
+</li>
+<li><strong>Kafka 的分级哈希时间轮</strong>：按 <strong>时间粒度分多个 bucket 数组</strong>（如 ms 级、s 级、min 级分别一张表），定时任务按到期时间落到对应的表里，每张表有自己的扫描线程。避免了多级降级的复杂度。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>精度 = 一个 tick</strong>：最坏情况下任务会晚触发一个 tick。所以"超时时间"要按 tick 向上取整 + 留余量。</li>
+<li><strong>槽内任务堆积的毛刺</strong>：如果 10 万个任务都落在同一 tick 上，这一格处理时会有一次集中唤醒。需要做<strong>分片</strong>（多个轮 + 多个线程）或改用最小堆。</li>
+<li><strong>取消任务的成本</strong>：如果用链表，删除是 O(n)（需要扫槽内链表）；生产级实现会加"任务 id → 槽位"的索引，或用<strong>惰性删除</strong>（打标记，到期时跳过）。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-java">Timer t = new HashedWheelTimer(
+    new DefaultThreadFactory(&quot;wt&quot;), 100, TimeUnit.MILLISECONDS, 512);
+long t0 = System.nanoTime();
+t.newTimeout(task -&gt; {
+    System.out.printf(&quot;fired after %d ms%n&quot;, (System.nanoTime()-t0)/1_000_000);
+}, 520, TimeUnit.MILLISECONDS);
+Thread.sleep(2000);
+</code></pre>
+<pre><code class="language-bash"># Linux 定时器精度
+cat /proc/timer_list | head -30
+cat /sys/devices/system/clocksource/clocksource0/current_clocksource
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Netty 默认把 <code>tick</code> 设为 100ms？—— 精度与开销的折中：tick 越小，槽越多（内存↑）、扫描越频繁；100ms 对连接超时、心跳这类场景足够。② 定时任务里做耗时操作会怎样？—— 占用轮线程，后续所有到期任务都被拖延；必须把耗时逻辑派发到业务线程池。</p>
+</blockquote>
+<h4 id="m-q05--hyperloglog把调和平均的推导写出来">M-Q05 · HyperLogLog：把调和平均的推导写出来</h4>
+<p><strong>展开/时序</strong></p>
+<ol>
+<li>每个元素先做 <strong>64 位哈希</strong>（如 MurmurHash / xxHash）。</li>
+<li>取哈希值的<strong>前导零个数</strong>（leading zeros，<code>ρ</code>）作为该元素的"稀有度"。</li>
+<li>按哈希的<strong>前 <code>m</code> 位</strong>分桶（m = 2^p，如 16384），共 m 个寄存器，每寄存器存<strong>该桶内所有元素的最大前导零数</strong>。</li>
+<li>估算基数：</li>
+</ol>
+<p>[<br>
+\hat{n} = \alpha_m \cdot m^2 \cdot \left(\sum_{i=1}^{m} 2^{-M[i]}\right)^{-1}<br>
+]</p>
+<p>其中 (\alpha_m = 0.7213/(1 + 1.079/m))。</p>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>为什么是调和平均</strong>：每个寄存器独立地给出一个基数<strong>下界</strong>估计 (E_i = 2^{-M[i]})。由于哈希近似均匀，(E_i) 近似服从指数分布，期望是 (1/n)。我们要估计 (n = 1/E[E_i])，由<strong>调和平均</strong>的无偏性（对指数分布，调和平均的倒数无偏）得到。<strong>算术平均会被少数极大值拉偏</strong>。</li>
+<li><strong>误差公式</strong>：标准误差 ≈ (1.04/\sqrt{m})。m = 16384 → 1.04/128 ≈ <strong>0.81%</strong>。</li>
+<li><strong>内存</strong>：m 个寄存器，每个存"前导零 + 1"，最多 64 种取值 → 用 6 bit 存一个 → 16384 × 6 / 8 = <strong>12 KB</strong>。</li>
+<li><strong>小基数修正</strong>：当 n 远小于 m 且哈希分布良好时，线性计数（Linear Counting）更准：<br>
+   [<br>
+   \hat{n} = -m \ln(1 - V/m)<br>
+   ]<br>
+   其中 V 是空寄存器数。HLL 的标准实现（如 Redis）在 <code>n &lt; 2.5m</code> 且 V &gt; 0 时切到线性计数。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>HLL 只能合并，不能删除</strong>：它没有"减去某个元素"的能力（<code>PFCOUNT</code> 的差集是错的）。要做可减的基数统计得用 Count-Min Sketch + HLL 组合。</li>
+<li><strong>哈希必须均匀</strong>：用 <code>hash % 1024</code> 这种低位取模做分桶会导致分布不均，误差远超理论值。要用哈希的<strong>高位</strong>分桶、低位算前导零。</li>
+<li><strong>精度是统计意义上的</strong>，不是确定值；Redis 的 <code>PFCOUNT</code> 返回的是估计值。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-python">import hashlib, math
+def hll_estimate(items, m=16384):
+    regs = [0]*m
+    for it in items:
+        h = int.from_bytes(hashlib.sha256(str(it).encode()).digest()[:8], 'big')
+        bucket = h &gt;&gt; (64 - 14)          # 高 14 位分桶
+        rest = h &amp; ((1 &lt;&lt; 50) - 1)       # 剩余位
+        z = 0
+        for i in range(50):
+            if rest &amp; (1 &lt;&lt; i): break
+            z += 1
+        regs[bucket] = max(regs[bucket], z)
+    alpha = 0.7213/(1+1.079/m)
+    s = sum(2**-r for r in regs)
+    return alpha * m * m / s
+
+for n in (1000, 100000, 1000000):
+    est = hll_estimate(range(n))
+    print(n, round(est), f&quot;误差 {abs(est-n)/n:.2%}&quot;)
+</code></pre>
+<pre><code class="language-bash">redis-cli PFADD hll a b c d e
+redis-cli PFCOUNT hll
+redis-cli PFMERGE dest hll hll2
+redis-cli PFDEBUG hll      # 基数很小，Redis 会自动切到 dense 编码
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 HLL 的内存是 O(1) 而不是 O(n)？—— 它只保留 m 个寄存器，与元素总数无关；代价是精度只有固定误差率。② 能不能把 HLL 的误差做到任意小？—— 可以（增大 m），但内存线性增长；工程上要在"内存预算 → 允许误差"之间选点。</p>
+</blockquote>
+<h4 id="m-q06--roaring-bitmap容器切换的临界点怎么算">M-Q06 · Roaring Bitmap：容器切换的临界点怎么算</h4>
+<p><strong>展开/时序</strong><br>
+Roaring 把 32 位整数拆成 <strong>高 16 位（块号）+ 低 16 位（块内偏移）</strong>：</p>
+<ul>
+<li><strong>Array Container</strong>（稀疏）：一个 <code>uint16[]</code> 排序数组，存块内所有元素。空间 = 2 × 元素数。</li>
+<li><strong>Bitmap Container</strong>（稠密）：固定 8192 字节（65536 bit），任意位置可 O(1) 置位。空间固定 8KB。</li>
+<li><strong>Run Container</strong>（RLE）：连续段表示，适合"大段连续"数据，空间 = 每段 2 个 uint16。</li>
+</ul>
+<p><strong>切换阈值推导</strong>：</p>
+<ul>
+<li>数组容器占 2n 字节，位图容器占 8192 字节。</li>
+<li>两者相等时：2n = 8192 → <strong>n = 4096</strong>。</li>
+<li>所以 <strong>n &gt; 4096 时转 Bitmap Container</strong>，这正是 Roaring 的经典阈值。</li>
+</ul>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>集合运算按容器类型分派</strong>：<ul>
+<li>AND：Bitmap×Bitmap → 逐字 AND（64 个 uint64，最快）；Bitmap×Array → 遍历数组做点查（O(n)，n ≤ 4096）。</li>
+<li>OR：Array×Array → <strong>归并</strong>两个有序数组（O(n+m)）；Bitmap×Array → 逐位置置位。</li>
+<li>关键性质：<strong>容器是独立的</strong>，运算时可以按类型选择最优算法，混合类型也不影响复杂度上界。</li>
+</ul>
+</li>
+<li><strong>为什么比纯位图省内存</strong>：一个 32 位全集的位图 = 512MB；若只有 100 个元素，数组容器只需 200 字节。</li>
+<li><strong>为什么比 HashSet 快</strong>：位运算天然支持交并差，无需哈希计算与冲突处理；且数组容器是有序的，可以直接求交。</li>
+<li><strong>两级结构</strong>：RoaringBitmap 本身维护"高 16 位 → container 指针"的数组（有序），按块号二分查找。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>"Roaring 一定比 HashSet 省内存"是不成立的</strong>：稠密数据（接近全集）时 Roaring 是 512MB，HashSet 只存实际元素数（可能更小）。Roaring 的优势在<strong>中等密度 + 需要位运算</strong>。</li>
+<li><strong>Roaring64</strong>：超过 32 位范围时，RoaringBitmap 会拆成多个 32 位段（高 32 位分片），失去"单次位运算覆盖全集"的优势。</li>
+<li><strong>序列化开销</strong>：<code>roaringBitmap.getSizeInBytes()</code> 才是真实占用，Java 对象的 <code>Map</code> 索引另有开销。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-java">RoaringBitmap rb = new RoaringBitmap();
+for (int i = 0; i &lt; 5000; i++) rb.add(i);
+System.out.println(rb.getContainer(0).getContainerType());  // BITMAP_CONTAINER_TYPE
+System.out.println(rb.getSizeInBytes());
+// 阈值验证
+RoaringBitmap small = new RoaringBitmap();
+small.add(1); small.add(2);
+System.out.println(small.getContainer(0).getContainerType()); // ARRAY_CONTAINER_TYPE
+</code></pre>
+<pre><code class="language-bash"># 实际业务中：已读消息集合
+redis-cli PFADD ...   # 对比 HLL
+# 或用 roaring bitmap 的 Python 绑定
+python3 -c &quot;import pyroaring; print(pyroaring.Bitmap([1,2,3]).serialize().hex())&quot;
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Roaring 的容器切换要"延迟"到真正需要时？—— 稀疏时位图浪费，稠密时数组浪费；每个块独立决策，整体上取最优。② Roaring 能做交集运算的前提是什么？—— 两侧必须使用<strong>相同的元素 universe</strong>（同一套 ID 空间），否则交集没有意义。</p>
+</blockquote>
+<h4 id="m-q07--trie-与压缩前缀树从节点数到-ip-路由表">M-Q07 · Trie 与压缩前缀树：从节点数到 IP 路由表</h4>
+<p><strong>展开/时序</strong><br>
+<strong>普通 Trie</strong>：每个节点有若干孩子指针，节点数 ≈ 所有 key 的<strong>字符总数</strong>。存 10 万个 10 字符的单词 → 约 100 万个节点，每个节点哪怕只有 2 个指针也要占 16 字节（8 字节指针 + 标志）→ 16MB 内存，其中绝大部分是"只有一个孩子的节点"。</p>
+<p><strong>压缩（Radix / Patricia）</strong>：把<strong>只有一个孩子的链</strong>压成一条边（边上存多个字符）。</p>
+<ul>
+<li>节点数 = 分支点数 ≈ key 的数量（数量级从 100 万降到 10 万）。</li>
+<li>每条边存一个字符片段 + 长度。</li>
+<li>查找 O(key 长度)，但节点数少 → <strong>缓存友好、内存小</strong>。</li>
+</ul>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>Patricia Trie 的额外机制</strong>：需要存储"<strong>分叉位（bit index）</strong>"——每个节点记录在第几位上分叉，查找时按位跳过一段。这让查找变成"一次跳到分叉点 + 比较剩余字符"。</li>
+<li><strong>双数组 Trie（Double-Array Trie）</strong>：用两个整型数组 <code>base[]</code> 和 <code>check[]</code> 表示整棵树：<ul>
+<li><code>check[i]</code> = 节点 i 的父节点编号（用 check[i] &lt; 0 标记"本节点是键的结尾"）。</li>
+<li><code>base[i]</code> + 字符编码 = 孩子的编号。</li>
+<li><strong>无指针</strong>：完全消除指针追逐，缓存命中率大幅提升。代价是构建复杂（需要 BFS 分配 + 冲突消解）。</li>
+</ul>
+</li>
+<li><strong>IP 最长前缀匹配（LPM）</strong>：路由表里存的是"前缀"（如 <code>10.0.0.0/8</code>），查询要匹配<strong>最长</strong>的前缀：<ul>
+<li>普通 Trie 可以做，但节点数随前缀长度线性增长。</li>
+<li>实际实现用 <strong>Patricia Trie</strong>（如 Linux 的 <code>fib_trie</code>、FRR 的 <code>patricia</code>），节点数 = 路由条目数。</li>
+<li>加速手段：<strong>多级查找表（MTrie）</strong>、<strong>DIR-24-8</strong>（用 4 张 24 位直查表把查找降到一次访存）。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>Trie 的内存放大很严重</strong>：一个 100 万词的词库，Trie 可能占几百 MB；输入法/搜索场景常用<strong>双数组 Trie</strong>或<strong>压缩 DAG</strong>（如 FST，Rust 的 <code>fst</code> crate）。</li>
+<li><strong>Trie 不支持高效"删除"</strong>：删除可能让整条链上的节点都不再需要收缩，容易残留空节点导致内存泄漏。压缩 Trie 的删除更复杂。</li>
+<li><strong>自动补全要用 Trie + 频次/排序</strong>：Trie 只给前缀集合，排序和截断要额外处理。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-python"># 简单 Trie 的内存对比
+import sys
+class Node:
+    __slots__ = ('children','end')
+    def __init__(self):
+        self.children = {}
+        self.end = False
+
+words = [f&quot;word{i:06d}&quot; for i in range(100000)]
+root = Node()
+for w in words:
+    cur = root
+    for ch in w:
+        cur = cur.children.setdefault(ch, Node())
+    cur.end = True
+print(&quot;节点数:&quot;, count_nodes(root))
+print(&quot;内存:&quot;, sys.getsizeof(root))
+</code></pre>
+<pre><code class="language-bash"># Linux 的 fib_trie
+cat /proc/net/route
+ip route show
+# FRR
+vtysh -c &quot;show ip route vrf all&quot;
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Rust 的 <code>fst</code> 用 FST 而不是 Trie？—— FST 共享公共前缀和后缀（suffix compression），内存更小，且支持"前缀 → 输出"映射。② 为什么搜索引擎的词典用 Trie？—— 前缀查询本质需求，且需要"共同前缀"的快速定位。</p>
+</blockquote>
+<h4 id="m-q08--跳表并发插入的三种写序">M-Q08 · 跳表：并发插入的三种写序</h4>
+<p><strong>展开/时序</strong><br>
+<strong>单线程插入</strong>：</p>
+<ol>
+<li>找到各层的前驱 <code>update[i]</code>。</li>
+<li>从底层开始，新节点的 <code>next[i] = update[i]-&gt;next[i]</code>，<code>update[i]-&gt;next[i] = node</code>。</li>
+</ol>
+<p><strong>并发插入的困难</strong>：如果先接新指针再断旧指针，中间会有一条"旧节点仍然指向新节点"的短窗口；如果先断再接，中间会有一条"新节点不可达"的窗口。</p>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>经典 Harris 链表式插入（完全无锁）</strong>：<ul>
+<li><code>find</code> 过程中记录"期望的前驱"和"实际读到的前驱"（帮助其他线程完成中断的插入）。</li>
+<li>插入时用 <strong>CAS 改 next 指针</strong>，并把"新节点已插入但前驱未更新"的状态暴露给 <code>find</code> 的帮助逻辑。</li>
+<li><code>find</code> 承担了"帮别人完成插入"的义务 → 保证任何时刻链都是"可遍历的"。</li>
+</ul>
+</li>
+<li><strong>实用系统的做法</strong>：<ul>
+<li><strong>LevelDB</strong>：每个 key 一个独立的 memtable 节点，<strong>不共享 next 指针</strong>；读取时用 <strong>VersionSet + 并发 memtable 链表</strong>（新 memtable 整体挂在最前），写入路径用 <strong>Group Commit + WriteBatch 顺序分配 SequenceNumber</strong> 来保证同一 key 的顺序。→ <strong>用"不可变 + 整体替换"代替"就地修改"</strong>。</li>
+<li><strong>Redis ZSet（skiplist）</strong>：单线程命令执行，天然无并发写问题（所以性能好）。</li>
+</ul>
+</li>
+<li><strong>层数分配的随机性</strong>：用随机数决定节点层数（Redis 用 <code>random() % 32</code> 的方式，但实际用的是带偏置的算法让层数分布更均匀）。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>Redis 的跳表有 32 层上限</strong>（<code>ZSKIPLIST_MAXLEVEL</code>），<code>random()</code> 的结果是"小于 level 的概率"，实际用的是取模技巧避免除零。</li>
+<li><strong>跳表的范围查询是从最高层降到底层</strong>沿链表走，若层数分配不均，最坏会退化。</li>
+<li><strong>"用跳表因为实现简单"是表面的</strong>，真正的理由是<strong>并发友好</strong>：没有旋转、没有全局重平衡，局部操作容易做成原子。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-python">import random
+def random_level(max_lv=32, p=0.25):
+    lv = 1
+    while random.random() &lt; p and lv &lt; max_lv:
+        lv += 1
+    return lv
+levels = [random_level() for _ in range(100000)]
+from collections import Counter
+print(Counter(levels).most_common())
+# 期望：底层 ~75%，第 2 层 ~18.75% ...
+</code></pre>
+<pre><code class="language-bash">redis-cli ZADD z 1 a 2 b 3 c
+redis-cli ZRANGE z 0 -1 WITHSCORES
+redis-cli DEBUG SLEEP 0   # 观察
+# 查看 ziplist → skiplist 转换
+redis-cli CONFIG GET zset-max-ziplist-entries
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 LevelDB 的 memtable 是跳表而不是 B 树？—— memtable 需要<strong>按 key 顺序追加并支持范围扫描</strong>，跳表的插入是局部指针修改、无需重平衡，天然适合"不断追加新版本"的场景。② 为什么 Redis ZSet 小数据量不用跳表？—— 小数据量用 ziplist（紧凑内存，内存占用只有跳表的 1/10 左右），超过 128 个元素才转换。</p>
+</blockquote></div></details>
+<details class="q" id="a2-内存与分配器q09q15"><summary><span class="qt">A.2 内存与分配器（Q09~Q15）</span><span class="chev"></span></summary><div class="qb md"><h4 id="m-q09--tcmallocsize-class-与线程缓存的取还路径">M-Q09 · tcmalloc：size class 与线程缓存的取还路径</h4>
+<p><strong>展开/时序</strong><br>
+一次 <code>new</code> 一个 100 字节对象，在 tcmalloc 下的路径：</p>
+<ol>
+<li><strong>线程缓存（thread cache）</strong>：每线程有一个 <code>SizeMap</code> 把请求大小映射到 size class（tcmalloc 的 class 从 8 字节起，按 1.25 倍左右递增，共有约 86 个 class）。命中则从 per-thread freelist 弹出，<strong>全程无锁、无原子操作</strong>。</li>
+<li>未命中 → 从<strong>中心缓存（central cache）</strong>批量取一批（默认 32 个对象）填入线程缓存。中心缓存按 size class 分桶，每桶有锁；取的时候用 <strong>SpinLock</strong>（先自旋，再退化为 mutex）。</li>
+<li>中心缓存也没有 → 向<strong>页堆（page heap）</strong>申请新页（4KB/8KB/更大的 span），按需切分成对象。</li>
+</ol>
+<p>释放路径反向：线程缓存 → 归还中心缓存 → 归还页堆（归还时可能 <code>madvise</code> 给内核）。</p>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>size class 的代价</strong>：内部碎片最多 12.5%（tcmalloc 的相邻 class 比例约 1.125~1.25）。请求 100B 可能拿到 112B 的块。</li>
+<li><strong>为什么线程缓存能无锁</strong>：每个线程<strong>独占</strong>自己的 freelist，不需要跨线程同步；只有"批量搬运"时才碰中心缓存的锁，且批量摊薄了锁成本。</li>
+<li><strong>归还机制（关键设计）</strong>：线程缓存里的空闲对象超过阈值（<code>max_free</code>）时，把<strong>整批</strong>归还中心缓存。这样避免"某个线程申请了大量对象后不释放，导致其他线程饿死"。</li>
+<li><strong>与 glibc ptmalloc 的对比</strong>：<ul>
+<li>ptmalloc 用 <strong>arena</strong>（每个线程一个 arena，用 mmap 分配 heap），arena 内用锁管理 bins。</li>
+<li>tcmalloc 把"无锁部分"推到极致（线程缓存），大块才用页堆。</li>
+<li>jemalloc 则是"arena + 每 arena 的 tcache"，还有 <strong>extent</strong>（按尺寸类管理虚拟地址区间）的抽象。</li>
+</ul>
+</li>
+<li><strong>分配延迟的量级</strong>：tcmalloc 的线程缓存命中是<strong>纳秒级</strong>，glibc ptmalloc 是<strong>几十纳秒</strong>，系统调用（mmap/brk）是<strong>微秒级</strong>。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>RSS 不回落</strong>：释放的内存留在分配器缓存里，进程 RSS 不下降 → 容器里看到"内存没释放"但实际可用。</li>
+<li><strong>碎片率指标</strong>：tcmalloc 有 <code>MALLOC_STAT</code> / <code>heap-profiler</code>，可看 <code>tcmalloc.pageheap_free_bytes</code> 与 <code>thread_cache_free_bytes</code>。</li>
+<li><strong>大对象 (&gt; 32KB) 走另一条路径</strong>：直接由页堆管理，不进线程缓存。</li>
+<li><strong><code>MALLOC_ARENA_MAX</code></strong>：glibc 默认最多 8×CPU 核数的 arena，防止多线程内存爆炸。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># tcmalloc 统计
+LD_PRELOAD=/usr/lib/libtcmalloc.so.4 \
+  MALLOC_CONF=&quot;stats_print:true&quot; ./your_app 2&gt;&amp;1 | head -50
+
+# glibc 的 arena 与统计
+MALLOC_ARENA_MAX=2 ./your_app
+# /proc/&lt;pid&gt;/smaps 里看 heap 的 Rss 与匿名映射
+</code></pre>
+<pre><code class="language-bash"># 对比分配吞吐
+# https://github.com/memcached/jemalloc 的 bench
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Android 上 ART 用的是自己的分配器？—— 需要与 Java 堆、GC 协作，还要支持<strong>移动内存（zram）</strong>与<strong>大页</strong>；而且 ART 要在分配时做"对象头 + 引用计数"等额外工作。② 为什么"释放后 RSS 不降"在移动端是问题？—— iOS 会按内存水位杀进程，分配器缓存占着 RSS 会让 jetsam 更早杀你。</p>
+</blockquote>
+<h4 id="m-q10--内存池内部外部碎片的量化与治理">M-Q10 · 内存池：内部/外部碎片的量化与治理</h4>
+<p><strong>展开/时序</strong><br>
+设计一个固定大小对象池（比如 100B 对象）：</p>
+<ul>
+<li><strong>初始化</strong>：一次性 <code>malloc</code> 一大块内存，按 100B 切成 N 个槽。</li>
+<li><strong>分配</strong>：从 freelist 头摘一个（O(1)）。</li>
+<li><strong>释放</strong>：挂回 freelist（O(1)）。</li>
+<li><strong>归属问题</strong>：多个线程共享一个池 → 需要 per-thread 的池（thread-local cache），否则分配也要加锁。</li>
+</ul>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>两类碎片必须分清</strong>：<ul>
+<li><strong>内部碎片</strong>：块内未使用的空间。请求 100B 拿到 128B 的块 → 浪费 28B。<strong>量化：内部碎片率 = Σ(块大小 − 请求大小) / Σ块大小</strong>。</li>
+<li><strong>外部碎片</strong>：空闲但分散的块，凑不出连续大块。<strong>量化：最大连续空闲块 &lt; 最大请求块</strong> 即为外部碎片问题。</li>
+</ul>
+</li>
+<li><strong>分级 + 合并</strong>是通用解法：按 2 的幂分级（像伙伴系统），同级空闲块可合并，兼顾 O(1) 分配与低碎片。</li>
+<li><strong>对象池的生命周期陷阱</strong>：<ul>
+<li><strong>归还后复用</strong>：内存里的旧数据必须清零或由业务显式重置，否则会"看到上次的密码"。</li>
+<li><strong>双重释放</strong>：同一个对象 free 两次 → freelist 出现环或重复 → 分配出同一对象给两个使用者。防御：<strong>魔数（canary）+ 状态位校验</strong>。</li>
+<li><strong>池耗尽</strong>：分配失败时的策略要明确：阻塞等待 / 扩容 / 抛异常。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>池化不总是更快</strong>：池的收益来自"避免通用分配器路径"；如果池本身有锁或跨线程迁移，收益会被抵消。</li>
+<li><strong>池化会让 RSS 提前上涨</strong>：一次性预分配大块，内存立刻占用；容器里要配合"按需扩容"而不是"启动就分配满"。</li>
+<li><strong>对象池与 GC 语言</strong>：在 Java/Go 里手工池化对象往往得不偿失（GC 会因为池里的强引用而无法回收）；真正有效的是<strong>池化字节数组/缓冲区</strong>（Netty 的 <code>ByteBufAllocator</code>）。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-c">#include &lt;stdlib.h&gt;
+#include &lt;stdio.h&gt;
+#include &lt;string.h&gt;
+#define OBJ_SIZE 100
+typedef struct { char data[OBJ_SIZE]; unsigned magic; } obj_t;
+
+obj_t* pool_alloc(void** freelist) {
+    obj_t* o = (obj_t*)*freelist;
+    if (!o) return NULL;
+    *freelist = *(void**)o;          // 借用对象前 8 字节存 next
+    if (o-&gt;magic != 0xABCD1234) { fprintf(stderr, &quot;double free!\n&quot;); return NULL; }
+    o-&gt;magic = 0;
+    memset(o-&gt;data, 0, OBJ_SIZE);
+    return o;
+}
+void pool_free(obj_t* o, void** freelist) {
+    if (o-&gt;magic != 0) { fprintf(stderr, &quot;double free!\n&quot;); return; }
+    o-&gt;magic = 0xABCD1234;
+    *(void**)o = *freelist;
+    *freelist = o;
+}
+</code></pre>
+<pre><code class="language-bash"># 用 valgrind 检测 double free 与越界
+valgrind --tool=memcheck ./pool_test
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Netty 的 <code>ByteBufAllocator</code> 优于自己写对象池？—— 它把内存分"堆内/堆外/直接"三类，按大小分级（tiny/small/normal/huge），并做了泄漏检测（<code>ResourceLeakDetector</code>）。② 对象池怎么支持"扩容"？—— 保留一个 chunk 链表，池空时向 chunk 链表要新 chunk，chunk 用完再 malloc；释放的 chunk 不还给系统。</p>
+</blockquote>
+<h4 id="m-q11--三大-gc-算法把停顿成本算出来">M-Q11 · 三大 GC 算法：把停顿成本算出来</h4>
+<p><strong>展开/时序</strong><br>
+<strong>标记-清除（Mark-Sweep）</strong>：</p>
+<ol>
+<li>从 GC Roots（线程栈、静态变量、JNI 全局引用）出发，<strong>标记</strong>所有可达对象。</li>
+<li><strong>清除</strong>（Sweep）：遍历整个堆，把未标记的对象回收。<br>
+- 优点：实现简单，不需要额外一半空间。<br>
+- 缺点：<strong>产生内存碎片</strong>（像 C 的 free list malloc，内存被切成不连续的小块），后续大块分配可能失败；且 Sweep 要<strong>扫描整个堆</strong>。</li>
+</ol>
+<p><strong>复制（Copying / Semi-space）</strong>：</p>
+<ol>
+<li>把存活对象从 from-space <strong>复制</strong>到 to-space，同时更新引用。</li>
+<li>复制完成后，from-space 整体清空，下次交换角色。<br>
+- 优点：<strong>无碎片</strong>（to-space 顺序分配，天然无空洞），<strong>分配极快</strong>（移动指针即可）。<br>
+- 缺点：<strong>只用一半空间</strong>（存活率高时空间不够）。</li>
+</ol>
+<p><strong>标记-整理（Mark-Compact）</strong>：</p>
+<ol>
+<li>标记存活对象。</li>
+<li><strong>滑动压缩</strong>：把存活对象依次移动到堆的一端，更新所有引用（这步最贵）。<br>
+- 优点：无碎片 + 空间利用率高。<br>
+- 缺点：整理阶段 STW 时间长，且要处理<strong>指针更新</strong>（因此需要额外元数据记录指针位置）。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>停顿的来源不只是"标记"</strong>：<ul>
+<li>标记阶段需要<strong>视图一致</strong>（对象图在标记期间不能变），否则会漏标。</li>
+<li>方案一：<strong>STW</strong>（安全，停顿长）。</li>
+<li>方案二：<strong>增量更新（DJ Incr/Dijkstra 插入屏障）</strong>——把"指针被覆盖"记录到写屏障里，标记器重扫这些位置。</li>
+<li>方案三：<strong>并发标记</strong>（三色标记 + 写屏障，SATB 或增量更新屏障）。</li>
+</ul>
+</li>
+<li><strong>三色标记的漏标问题</strong>：<ul>
+<li>黑（已标记）→ 白（未标记）的引用如果在并发标记期间丢失，就会漏标。</li>
+<li><strong>SATB（Shenandoah/Go 的方案）</strong>：写屏障记录<strong>旧值</strong>（被覆盖的指针），标记器保证旧值引用的对象也被标记（"快照完整性"）。</li>
+<li><strong>增量更新（ZGC 的方案）</strong>：写屏障记录<strong>新值</strong>，重新扫描这些引用。</li>
+</ul>
+</li>
+<li><strong>分代组合的合理性</strong>：新生代存活率低（~95% 死亡）→ 用复制算法（搬移少）；老年代存活率高 → 用标记-整理。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>"GC 频繁"和"GC 停顿长"是两个问题</strong>：前者由 Eden 大小和分配速率决定，后者由<strong>存活对象量</strong>决定（标记成本 ∝ 存活集大小）。</li>
+<li><strong>大对象直接进老年代</strong>：超过阈值或大数组直接分配在老年代/大对象空间（Humongous，G1 中 &gt; 50% region），避免被反复复制。</li>
+<li><strong>GC 的"吞吐 vs 延迟 vs 内存"三选二</strong>：不可能三者兼得。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># Java GC 观察
+java -Xlog:gc*,safepoint -jar app.jar
+# G1 的混合 GC 与并发周期
+java -Xlog:g1gc* -jar app.jar
+# 打印 GC 详情
+jcmd &lt;pid&gt; GC.heap_info
+</code></pre>
+<pre><code class="language-bash"># Go 的 GC 调参
+GODEBUG=gctrace=1 ./app
+# 强制 GC 观察 STW
+GODEBUG=gctrace=1,schedtrace=1 ./app
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"STW 越少越好"却不能完全去掉 STW？—— 某些阶段（如根扫描、重新标记、引用处理）在多数 GC 里仍需短暂 STW；完全并发会带来更多屏障开销与更长的"浮动垃圾"周期。② 为什么 Android 从 Dalvik 切换到 ART 后内存占用反而变大？—— ART 的对象模型更接近 AOSP 上的 native 实现，对象头更大，且为了多核并行 GC 需要更多辅助空间。</p>
+</blockquote>
+<h4 id="m-q12--分代收集与记忆集跨代引用怎么定位">M-Q12 · 分代收集与记忆集：跨代引用怎么定位</h4>
+<p><strong>展开/时序</strong><br>
+Minor GC（新生代回收）只扫描新生代。要判断一个新生代对象是否存活，需要知道"有没有老年代对象引用它"。若要扫描整个老年代 → O(老年代大小)，不可接受。</p>
+<p><strong>记忆集（Remembered Set / Card Table）</strong>：</p>
+<ol>
+<li>把老年代堆按 <strong>512 字节</strong>划分为"卡片（card）"。</li>
+<li><strong>写屏障</strong>：任何对老年代对象引用的<strong>指针赋值</strong>，都要把"目标地址所在卡片"标记为脏。</li>
+<li>Minor GC 时只扫描<strong>脏卡片</strong>，读出卡片里的指针，指向新生代的才加入 GC 根。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>Card Table（卡表）</strong>：粒度 512B，每卡片 1 bit（bitmap）。扫描时先读 bitmap，跳过未标记的卡片。<strong>代价</strong>是可能<strong>误报</strong>（卡片里其他指针也被检查），但不会漏报。</li>
+<li><strong>写屏障的位置很关键</strong>：必须在<strong>引用赋值的瞬间</strong>标记，而不是在 GC 时回溯——因为老年代对象被移动/回收后无法回溯到"谁引用了我"。这就是"卡片标记是保守的"原因。</li>
+<li><strong>SATB（Shenandoah 风格）</strong>：记录<strong>被覆盖的旧引用</strong>，保证快照时刻的引用都被处理。</li>
+<li><strong>分代假说</strong>：<ul>
+<li><strong>弱分代假说</strong>：大多数对象朝生夕死。</li>
+<li><strong>强分代假说</strong>：熬过多次 GC 的对象更可能长寿。</li>
+<li><strong>跨代假说</strong>：存在老对象引用新对象的情况（很少但存在）。</li>
+<li><strong>假说推论</strong>：新生代用复制（存活少），老年代用标记-整理。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>写屏障是"运行时开销换 GC 停顿"的经典交易</strong>：每次指针赋值多几条指令。</li>
+<li><strong>GC 频率与"晋升过快"的关系</strong>：如果 Eden 太小，存活对象来不及死就被晋升到老年代 → 老年代快速膨胀 → Full GC 频繁。<strong>调大 Eden</strong> 是最常见的 GC 调优手段。</li>
+<li><strong>卡表粒度的取舍</strong>：粒度小（128B）→ 扫描精确但写屏障更频繁；粒度大（2KB）→ 误报多。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-java">// 观察晋升
+java -Xlog:gc*,gc+heap=debug -jar app.jar
+// G1 的 region 与脏卡
+java -Xlog:gc+humongous=debug -XX:+PrintGCCause -jar app.jar
+</code></pre>
+<pre><code class="language-bash"># Go 的分代假设已废弃（1.8 之前有）
+GODEBUG=gctrace=1 ./app 2&gt;&amp;1 | head -20
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"老年代引用新生代"是跨代假说里最麻烦的一种？—— 它让 Minor GC 必须回扫老年代，必须引入记忆集这种额外结构。② 写屏障为什么不放在"读"侧？—— 因为只有写侧才能在引用建立的那一刻记录；读侧无法知道"谁在引用我"。</p>
+</blockquote>
+<h4 id="m-q13--引用计数的原子性与-weak-表ios-的实现细节">M-Q13 · 引用计数的原子性与 weak 表：iOS 的实现细节</h4>
+<p><strong>展开/时序</strong><br>
+Objective-C 的 <code>retain</code>/<code>release</code>：</p>
+<pre><code class="language-objc">obj-&gt;retainCount;   // debug
+[obj retain];       // 原子 +1
+[obj release];      // 原子 -1，若为 0 则 dealloc
+</code></pre>
+<p>ARC 编译器把 <code>__weak</code> 变量赋值自动转成 <code>objc_storeWeak</code>（runtime 函数）。</p>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>为什么 retain/release 要原子</strong>：多线程下两个线程同时 release 可能都读到 count=1，都减到 0 → <strong>双重释放</strong>。所以计数器的增减必须是原子操作。</li>
+<li><strong>weak 引用表的机制</strong>：<ul>
+<li>全局（每个进程的 runtime）有一张 <strong>weak 表</strong>：<code>object → (weak references array)</code>。</li>
+<li>对象 <code>dealloc</code> 时，runtime 查 weak 表，把所有指向它的 weak 引用置为 <code>nil</code>。</li>
+<li>读 weak 变量要走 <code>objc_loadWeakRetained</code>：它保证"读取期间对象不会被释放"（内部用 side table 的 lock + 引用计数提升）。</li>
+</ul>
+</li>
+<li><strong>零ing weak</strong>：weak 引用指向的对象释放后，weak 变量自动变 <code>nil</code>（而不是野指针）。这让 <code>if (weakSelf) {...}</code> 成为标准写法。</li>
+<li><strong>引用计数的性能问题</strong>：<ul>
+<li>每次 <code>retain</code>/<code>release</code> 都要<strong>原子修改</strong>同一块内存 → <strong>缓存行争用</strong>，多线程下成为热点。</li>
+<li>大量临时对象（如 <code>NSString</code> 拼接）产生大量原子操作。</li>
+<li>Swift 的 <code>ARC</code> 优化：编译器能消除某些 retain/release 对，能保证对象存活期的不动点分析（"对象存活范围至少到最后一次使用"）。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>循环引用是 ARC 的头号泄漏源</strong>：<code>delegate</code> 必须 <code>weak</code>，闭包捕获 self 必须 <code>weak self</code>。</li>
+<li><strong><code>dealloc</code> 里不要调用可能失败的方法</strong>：对象处于"正在析构"状态，访问其成员可能已被释放。</li>
+<li><strong>weak 引用不是"性能更好的强引用"</strong>：它有额外的一次间接寻址（side table），且读 weak 比读 strong 慢。</li>
+<li><strong><code>unowned</code> vs <code>weak</code></strong>：<code>unowned</code> 不增加计数也不置 nil，读到已释放对象就是野指针（适合"生命周期明确长于自己"的对象）；<code>weak</code> 安全但更慢。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-objc">@interface Node : NSObject
+@property (nonatomic, weak) Node *peer;   // weak 打破环
+@property (nonatomic, strong) Node *owner;
+@end
+</code></pre>
+<pre><code class="language-bash"># 用 Xcode 的 Memory Graph 找循环引用
+# Debug → Debug Memory Graph
+# 或用 Instruments 的 Leaks
+</code></pre>
+<pre><code class="language-swift">// Swift: 闭包捕获
+final class VC {
+    private var task: Task&lt;Void, Never&gt;?
+    func start() {
+        task = Task { [weak self] in
+            guard let self else { return }
+            await self.load()
+        }
+    }
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Swift 的 <code>weak</code> 引用在对象释放后是 <code>nil</code> 而不是崩溃？—— runtime 的 zeroing weak，代价是每次释放都要维护 weak 表并置 nil。② 为什么多线程下引用计数会成为瓶颈？—— 原子 RMW 操作需要独占缓存行，缓存行在核间反复转移，吞吐随核数上升反而下降。</p>
+</blockquote>
+<h4 id="m-q14--伙伴系统分裂合并与最大浪费一半">M-Q14 · 伙伴系统：分裂、合并与"最大浪费一半"</h4>
+<p><strong>展开/时序</strong><br>
+请求 128KB，假设 buddy 从 1MB 块开始：</p>
+<ol>
+<li>1MB → 512KB → 256KB → 128KB，<strong>每次对半分裂</strong>，剩下一半挂到对应阶数的空闲链表。</li>
+<li>分配 128KB。</li>
+<li>释放时，找到"buddy"= 地址异或 128KB 的那块；若 buddy 也空闲且阶数相同 → <strong>合并</strong>成 256KB，继续尝试合并成 512KB、1MB。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>** buddy 的计算**：<code>buddy_addr = addr XOR (1 &lt;&lt; order)</code>。因为块的起始地址按大小对齐，异或就是"相邻的同阶块"。</li>
+<li><strong>阶数（order）</strong> = log2(块大小 / 页大小)。Linux 的 <code>MAX_ORDER</code> 通常是 11（2MB）或更高（视内核版本与配置）。</li>
+<li><strong>外部碎片为零的原因</strong>：任何空闲块都一定挂在某个阶数的链上，且合并是"链式"的，所以不会出现"两个半块拼不起来"的情况——因为它们会自动合并。</li>
+<li><strong>内部碎片的界</strong>：一个 129KB 的请求会拿到 256KB，<strong>浪费接近一半</strong>。这是伙伴系统的核心代价。</li>
+<li><strong>slab/slub 解决粒度问题</strong>：<ul>
+<li><strong>slab</strong>：为每个对象类型（inode、task_struct、dentry）建一个缓存（cache），每个 cache 下有若干 slab page，page 里的对象按固定大小切分。</li>
+<li><strong>slub</strong>（Linux 2.6.23+ 的默认）：把每 CPU 一个 struct 的思路引入 slab，<strong>减少全局锁竞争</strong>；对象用 freelist 链表（无锁），需要额外内存做 freelist（用对象自身空闲空间存 next 指针）。</li>
+<li><strong>着色（coloring）</strong>：把同一 slab 中对象的起始地址按缓存行错开，避免不同 CPU 访问同一 slab 时争用同一缓存行。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>slab 分配的"免构造"优势</strong>：内核对象创建涉及大量初始化（如 <code>task_struct</code> 有几百个字段），slab 复用已初始化的对象，只重置必要部分 → 显著提速。</li>
+<li><strong><code>kmalloc</code> 的 size 限制</strong>：最大 <code>KMALLOC_MAX_SIZE</code>（通常 4KB 或 8KB），更大的用 vmalloc。</li>
+<li><strong>大页（huge page）</strong>：Tlb miss 才是大内存的主要瓶颈；伙伴系统的 2MB 块正好可以满足 huge page。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># 查看 slab 统计
+cat /proc/slabinfo | head -20
+# 伙伴系统的阶数与块分布
+cat /proc/buddyinfo
+# /proc/slabinfo 的名字对应 /proc/slab 里的目录
+ls /proc/slab | head
+</code></pre>
+<pre><code class="language-bash"># vmstat 观察分配活动
+vmstat 1 5
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Linux 从 slab 换成 slub？—— slub 的每 CPU freelist 减少了跨 CPU 的锁竞争与缓存行迁移，且内存开销更低（freelist 存在对象自身空间里）。② 为什么 jemalloc 不直接用伙伴系统？—— 用户态分配器面对的是<strong>大量不同尺寸</strong>的小对象，伙伴系统的"2 的幂"粒度太粗；jemalloc 用 size class（更细）+ extent（连续区间合并）来兼顾。</p>
+</blockquote>
+<h4 id="m-q15--macos-压缩内存与-linux-swap两种换出的哲学">M-Q15 · macOS 压缩内存与 Linux swap：两种"换出"的哲学</h4>
+<p><strong>展开/时序</strong><br>
+<strong>Linux swap 路径</strong>：</p>
+<ol>
+<li>内存紧张 → 选一个冷页（干净页可直接丢弃，脏页先回写）。</li>
+<li>写入 swap 设备（或 zram 压缩后写入内存，或 zswap 存入内存并异步落盘）。</li>
+<li>访问被换出的页 → <strong>major fault</strong> → 从 swap 读回。</li>
+</ol>
+<p><strong>macOS 压缩路径</strong>：</p>
+<ol>
+<li>内存紧张 → 把不活跃页<strong>压缩后放进压缩器池（compressor memory）</strong>，<strong>仍在 RAM 里</strong>，不落盘。</li>
+<li>访问时解压回原页。</li>
+<li>内存压力再大 → iOS 上直接 <strong>jetsam 杀进程</strong>（Linux 上则继续 swap）。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>压缩 vs 换出的成本对比</strong>：<ul>
+<li>解压速度：LZFSE ~ 1~2 GB/s（现代 CPU），比 SSD 读（~3 GB/s NVMe，~500 MB/s HDD）快，且没有 IO 队列延迟抖动。</li>
+<li>压缩比：通常 2~3 倍（内存数据有大量冗余）。</li>
+<li>所以"压缩留内存"在移动端是理性选择：<strong>移动存储慢且磨损，且没有大 swap 空间</strong>。</li>
+</ul>
+</li>
+<li><strong>macOS 的 <code>vm_compressor</code></strong>：每个进程有自己的压缩段（<code>/proc/&lt;pid&gt;/task/*/...</code>在 Linux 没有对应物；macOS 用 <code>vmmap</code> / <code>footprint</code> 查看）。</li>
+<li><strong>jetsam 的策略</strong>：按优先级杀（<code>JetsamPriority</code>），后台应用优先级低，先被杀。iOS 上"后台被杀"是<strong>正常行为</strong>，不是 bug。</li>
+<li><strong>Android 的对应物</strong>：没有 swap（<code>/proc/swaps</code> 为空），用 <strong>LMK (Low Memory Killer)</strong> 按 <code>oom_score_adj</code> 杀进程；Android 12+ 引入 <strong>zram</strong>（内存压缩换出）与 <strong>LMKD</strong> 守护进程。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>"内存没满也被杀"</strong>：iOS 的 jetsam 看的是<strong>每个进程的内存水位（footprint）与优先级</strong>，不是全局物理内存是否用满。</li>
+<li><strong><code>footprint</code> 与 <code>phys footprint</code> 的区别</strong>：footprint 包含压缩内存占用的"原始大小"，phys footprint 是实际物理占用。<strong>优化内存要看 footprint</strong>。</li>
+<li><strong>端侧内存治理的正确姿势</strong>：控制<strong>峰值</strong>与<strong>常驻</strong>，减少大 buffer 与解码后的位图（图 4000×3000 ARGB = 48MB！），用 <code>inSampleSize</code> 降采样而不是解码后缩放。</li>
+<li><strong>Dirty 内存是罪魁</strong>：频繁写大 buffer 会让压缩器池暴涨。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># iOS/macOS
+vmmap &lt;pid&gt;                 # 详细的内存映射
+footprint &lt;pid&gt;             # footprint 报告
+memory_pressure             # 系统的内存压力状态
+# Android
+cat /proc/&lt;pid&gt;/status | grep VmRSS
+dumpsys meminfo &lt;pkg&gt;        # 各进程内存分类
+cat /proc/swaps             # Android 上通常为空
+</code></pre>
+<pre><code class="language-bash"># Android zram
+cat /proc/meminfo | grep -i zram
+# 设置压缩内存大小（adb shell）
+adb shell settings put global zram_compression_level 5
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 iOS 不给 App 提供 swap？—— swap 意味着 App 的内存可以无限增长而不触发"内存不足"信号，App 就不会主动释放资源；同时 swap 会造成不可预期的长时间卡顿（用户能接受"被杀"，不能接受"卡 30 秒"）。② 怎么在端侧定位内存尖峰？—— Instruments 的 Allocations（按时间线看分配）、Memory Graph（查引用泄漏）、<code>footprint</code> 看真实占用。</p>
+</blockquote></div></details>
+<details class="q" id="a3-io-与内核q16q22"><summary><span class="qt">A.3 IO 与内核（Q16~Q22）</span><span class="chev"></span></summary><div class="qb md"><h4 id="m-q16--io_uring把一次批量-io-的系统调用次数算出来">M-Q16 · io_uring：把一次批量 IO 的系统调用次数算出来</h4>
+<p><strong>展开/时序</strong><br>
+<strong>传统 epoll 路径</strong>（读 1000 个文件，各 4KB）：</p>
+<pre><code>epoll_wait → read(fd1) → read(fd2) → ... → read(fd1000)
+</code></pre>
+<p>→ <strong>1000+ 次系统调用</strong>，每次都有用户态/内核态切换（~1~2 μs）+ 每次独立的调度。</p>
+<p><strong>io_uring 路径</strong>：</p>
+<pre><code>写 1000 个 SQE 到 SQ（纯用户态内存写）
+io_uring_enter()   ← 1 次系统调用
+  → 内核取走全部 SQE，批量执行
+  → 写 1000 个 CQE 到 CQ
+用户读 CQ（纯用户态内存读）
+</code></pre>
+<p>→ <strong>1 次系统调用</strong>。</p>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>三块共享内存</strong>：<code>SQ</code>（提交环）、<code>CQ</code>（完成环）、以及映射的 <code>sqes[]</code>/<code>cqes[]</code> 数组。都是 mmap 到用户态的，<strong>避免每次都要 copy</strong>。</li>
+<li><strong>head/tail 的内存序</strong>：<ul>
+<li>用户写 SQE 后需要 <strong>release store</strong> 更新 <code>sq_tail</code>；内核需要 <strong>acquire load</strong> 读 <code>sq_tail</code>。</li>
+<li>内核写 CQE 后 release store 更新 <code>cq_head</code>；用户 acquire load 读 <code>cq_head</code>。</li>
+<li>若不这样做，会出现"内核看到 tail 更新了但 SQE 内容还没可见"的乱序。</li>
+</ul>
+</li>
+<li><strong>SQPOLL 模式</strong>：内核起一个线程<strong>轮询</strong> SQ 头部，用户态写完 SQE 只需 <code>atomic_store_release(tail)</code> → <strong>完全无系统调用</strong>。代价：占用一个 CPU 核。</li>
+<li><strong>链接与多提交（IOSQE_IO_LINK / IOSQE_CQE_SKIP_SUCCESS）</strong>：一批 SQE 组成流水线，前一个失败则取消后面的。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>epoll 对常规文件 fd 无效</strong>（file descriptor 永远"就绪"），所以 epoll 只能做网络 IO；io_uring 能做<strong>真正的异步文件 IO</strong>。</li>
+<li><strong>CQE 的顺序不保证与 SQE 顺序一致</strong>（除非用了 link 或 fixed），必须自己用 <code>user_data</code> 关联。</li>
+<li><strong>老内核不支持</strong>（需 5.1+，功能完整需 5.6+），Android 各 ROM 补丁差异大。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># liburing 自测
+liburing-test
+# 观察系统调用
+strace -c -e io_uring_enter,read,pread64 ./uring_bench
+# 内核能力
+cat /proc/sys/kernel/io_uring_disabled     # 2 = 完全禁用
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 io_uring 在容器/云环境里可能被禁？—— 历史上 io_uring 有过本地提权漏洞（CVE-2022-29968 等），多云厂商默认禁用。② io_uring 能替代 <code>epoll</code> 吗？—— 网络场景常用 <code>IORING_OP_POLL_ADD</code> 做等待，但传统 <code>epoll</code> 依然是主流，因为生态成熟、调试工具完善。</p>
+</blockquote>
+<h4 id="m-q17--page-cache读路径与写路径的完整分叉">M-Q17 · page cache：读路径与写路径的完整分叉</h4>
+<p><strong>展开/时序</strong><br>
+<strong>读路径</strong>：</p>
+<ol>
+<li><code>read()</code> → VFS 查 dentry/inode → 进 page cache 查找 <code>(文件, 页号)</code>。</li>
+<li><strong>命中</strong> → 直接 copy 到用户缓冲区（可能有 memcpy）。</li>
+<li><strong>未命中</strong> → 发出块设备 IO 请求（bio）→ 设备完成 → 数据进 page cache → 再 copy 给用户。<ul>
+<li>若页被标记了 <code>readahead</code>，内核会<strong>顺便预读后续多页</strong>。</li>
+</ul>
+</li>
+</ol>
+<p><strong>写路径</strong>：</p>
+<ol>
+<li><code>write()</code> → 把数据 <strong>copy 进 page cache</strong>（不是直接写盘），标记页为 <strong>dirty</strong>。</li>
+<li>返回成功（数据在内存里）。</li>
+<li>后台回写线程（<code>flush</code> worker 或 <code>writeback</code> 线程）扫描脏页 → 提交 bio → 设备写入 → 清 dirty 标记。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>两种缺页</strong>：minor fault（页在 page cache，只需建 PTE 映射，微秒级）vs major fault（真去磁盘，毫秒级）。</li>
+<li><strong>回写的三个触发源</strong>：<ul>
+<li><strong>时间</strong>：<code>dirty_expire_centisecs</code>（默认 30s）到期。</li>
+<li><strong>比例</strong>：<code>dirty_background_ratio</code>（10%）触发后台回写；<code>dirty_ratio</code>（20%）触发写者节流。</li>
+<li><strong>显式</strong>：<code>fsync</code> / <code>sync</code> / <code>syncfs</code>。</li>
+</ul>
+</li>
+<li><strong>回写是"聚合写"</strong>：内核把多个脏页合并成更大的连续 IO（<code>/proc/sys/vm/dirty_writeback_centisecs</code> 控制扫描间隔，默认 5s），并按<strong>设备的最大 IO 尺寸与对齐</strong>切分。</li>
+<li><strong>mmap 与 write 的一致性</strong>：mmap 改的就是 page cache 里的同一页 → 也是脏页 → 也由同一套机制回写。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>"write 成功"≠"数据落盘"</strong>：这是数据库 fsync 存在的原因。</li>
+<li><strong>readahead 让顺序读变快</strong>：随机读时 readahead 是浪费（读了不用，还占缓存）。</li>
+<li><strong>page cache 是"隐形内存"</strong>：<code>free -h</code> 的 buff/cache 大部分是它，<strong>是可回收的</strong>，不是泄漏。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># 观察 page cache 命中
+vmtouch -v /path/to/file          # 需安装
+mincore data.bin                   # C 工具
+# 回写曲线
+watch -n1 &quot;grep -E 'Dirty|Writeback' /proc/meminfo&quot;
+# 缺页统计
+pidstat -r -p &lt;pid&gt; 1             # 观察 minflt/s majorflt/s
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"顺序写大文件"后半程掉速？—— 脏页到阈值触发同步回写，速率被设备带宽限死。② 为什么 <code>O_DIRECT</code> 能绕过这些？—— 它要求用户缓冲区与文件偏移按块对齐，数据直接提交给设备，绕过 page cache；但对齐限制让使用复杂。</p>
+</blockquote>
+<h4 id="m-q18--fsyncwal-提交路径上的那一行">M-Q18 · fsync：WAL 提交路径上的那一行</h4>
+<p><strong>展开/时序</strong><br>
+以 SQLite 为例（<code>journal_mode=WAL</code>，<code>synchronous=NORMAL</code>）：</p>
+<ol>
+<li>事务开始 → 数据写入 <strong>WAL 文件</strong>（追加写，顺序）。</li>
+<li>事务提交 → 把 WAL 中该事务的页写回数据库文件（<strong>checkpoint</strong>）。</li>
+<li>WAL 帧上的 <strong>salt + checksum</strong> 保证完整性与顺序。</li>
+</ol>
+<p>以 MySQL InnoDB 为例：</p>
+<ol>
+<li>事务修改在 <strong>buffer pool</strong> 里的内存页。</li>
+<li>提交时按 <strong>WAL 规则</strong>（Write-Ahead Logging）先把 redo log 写入 <strong>innodb_log_buffer</strong>，然后 <strong>fsync</strong>。</li>
+<li>后台线程再根据 redo log 把脏页刷到数据文件（<strong>checkpoint</strong>）。</li>
+<li><code>innodb_flush_log_at_trx_commit</code>：<ul>
+<li><strong>1</strong>（默认，最安全）：每次提交都 fsync。</li>
+<li><strong>2</strong>：每次提交写到 OS 缓存，每秒 fsync 一次 → 崩溃丢 1 秒。</li>
+<li><strong>0</strong>：每秒写并 fsync → 崩溃丢 1 秒 + 崩溃可能损坏（不推荐）。</li>
+</ul>
+</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>WAL 的核心规则</strong>：<strong>"先写日志，后写数据"</strong>。只要日志落盘，即使数据页还没写，崩溃后也能靠日志重放恢复。</li>
+<li><strong>fsync 的成本</strong>：一次 fsync 要等<strong>该文件的所有脏页</strong>回写完 → 耗时与"累积脏页量"成正比，而不仅是本次写入量。这解释了"平时 fsync 1ms，偶尔 500ms"。</li>
+<li><strong>Group Commit（组提交）</strong>：多个事务的日志写完后<strong>合并成一次 fsync</strong>，等 fsync 回来的所有事务一起确认 → 显著提升 TPS。</li>
+<li><strong>fdatasync vs fsync</strong>：<code>fdatasync</code> 只保证<strong>数据</strong>落盘，不保证元数据（文件大小、权限）；如果文件大小没变，两者成本接近。<code>fsync</code> 会触发一次 inode 的元数据回写。</li>
+<li><strong>持久化 ≠ 原子性</strong>：还需要<strong>顺序写（WAL）+ 校验和 + 幂等的重放</strong>才能保证崩溃后状态一致。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>SSD 的 fsync 比 HDD 快</strong>，但仍有 100 μs~1 ms 量级（受限于设备内部缓存与 FUA 支持）。</li>
+<li><strong>文件系统层面的 <code>barrier</code>/<code>flush</code> 语义</strong>：<code>/proc/sys/vm/</code> 与块设备的 <code>FUA</code>/<code>flush</code> 特性共同决定"写返回"到底保证了什么。</li>
+<li><strong><code>synchronous=NORMAL</code> 在 WAL 模式下</strong>：MySQL 8 明确说明 NORMAL 在 WAL 下<strong>不会丢已提交事务</strong>（只是崩溃恢复时间变长）——这是常见误解。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># 测量 fsync 延迟
+fio --name=fsynctest --rw=write --bs=4k --fdatasync=1 --size=1G
+# 观察 iostat 的 await
+iostat -x 1
+# SQLite 压测不同 synchronous
+sqlite3 test.db &quot;PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;&quot;
+</code></pre>
+<pre><code class="language-sql">-- MySQL
+SHOW VARIABLES LIKE 'innodb_flush_log_at_trx_commit';
+SHOW VARIABLES LIKE 'sync_binlog';
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"binlog + redo log"要做 <strong>XA / 两阶段提交</strong>？—— 两个日志的一致性必须保证，否则主库与备库/从库会分叉；两阶段提交让协调者决定是否提交。② 端上数据库（如 WCDB/SQLCipher）怎么做？—— 通常用 WAL + <code>synchronous=NORMAL</code>，因为移动端更看重吞吐，且崩溃后 App 重启可以容忍少量丢失。</p>
+</blockquote>
+<h4 id="m-q19--quic三层结构与流的状态机">M-Q19 · QUIC：三层结构与流的状态机</h4>
+<p><strong>展开/时序</strong><br>
+<strong>包（Packet）层</strong>：一个 UDP 数据报。<br>
+<strong>加密包（Protected Packet）</strong>：包头（Long/Short）+ 加密的载荷。<br>
+<strong>帧（Frame）层</strong>：加密包里的内容是若干帧，每帧有类型 + 长度。帧类型举例：</p>
+<ul>
+<li><code>0x00 CRYPTO</code>（握手密钥材料）、<code>0x01 ACK</code>、<code>0x02 RESET_STREAM</code>、<code>0x06 CRYPTO</code>、</li>
+<li><code>0x08 STREAM</code>、<code>0x0c PADDING</code>、<code>0x1c CONNECTION_CLOSE</code>、<code>0x1d HANDSHAKE_DONE</code>、</li>
+<li><code>0x1e DATAGRAM</code>（不可靠数据）、<code>0x30 PATH_CHALLENGE</code>。</li>
+</ul>
+<p><strong>流（Stream）</strong>：帧的容器。有：</p>
+<ul>
+<li><strong>单向流</strong>（只发送方向）、<strong>双向流</strong>（两个方向独立）。</li>
+<li>每个流有<strong>发送/接收</strong>两个独立的空间，<strong>流之间不互相阻塞</strong>（这是 QUIC 消除队头阻塞的关键）。</li>
+</ul>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>QUIC 消除队头阻塞的原理</strong>：<ul>
+<li>TCP：一个丢失的字节会导致<strong>该连接上所有后续数据</strong>等待重传。</li>
+<li>QUIC：丢失的帧只影响<strong>它所属的流</strong>；其他流的帧照常交付。</li>
+<li>即使同一 UDP 包里丢了 1 帧，其他帧仍可交付（QUIC 有 frame 级重传）。</li>
+</ul>
+</li>
+<li><strong>包号（Packet Number）</strong>：<ul>
+<li>每个包有唯一包号，<strong>永不复用</strong>。</li>
+<li>用<strong>变长编码</strong>（1~4 字节）节省空间。</li>
+<li>丢包判定：<strong>包号缺口 + 时间阈值</strong>（类似 TCP 的 dup ACK + RTO），不依赖"重复 ACK"这个副作用。</li>
+</ul>
+</li>
+<li><strong>ACK 帧的独立流控</strong>：ACK 有自己的拥塞控制与流控（ACK 可被单独限速），因为 ACK 丢失不影响数据可靠性。</li>
+<li><strong>包头加密</strong>：Short Header 的包号与关键标志位是<strong>明文</strong>（为了路由与解包），其余全加密；Long Header 在握手期部分明文。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>QUIC 的拥塞控制在用户态</strong>：每个实现自己选（BBR/CUBIC/BBRv2），这是它灵活的地方，但也导致<strong>不同客户端行为不同</strong>。</li>
+<li><strong>UDP 之上做拥塞控制必须自己做</strong>：QUIC 规范要求实现拥塞控制，否则会造成"UDP 洪水"。</li>
+<li><strong>0-RTT 数据有重放风险</strong>。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># 用 qlog 分析
+# Chrome: chrome://net-export → 导出 netlog.json
+# 服务端: quiche / msquic 的 qlog 输出
+curl --http3 https://example.com -v
+# 观察包结构
+tcpdump -i lo0 -n 'udp port 443' -X | head -40
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 QUIC 用 UDP 而不是新建传输层协议？—— UDP 允许在用户态实现完整的传输语义（加密、拥塞控制、可靠传输），且 UDP 报文能穿越现有 NAT/firewall（大部分设备默认放行 UDP 443）。② 为什么"队头阻塞"这么重要？—— 在有丢包的移动网络上，TCP 的一个丢包会阻塞整条连接的所有请求，尾延迟被放大一个数量级。</p>
+</blockquote>
+<h4 id="m-q20--tls-记录层序号防重放与密钥更新">M-Q20 · TLS 记录层：序号、防重放与密钥更新</h4>
+<p><strong>展开/时序</strong><br>
+TLS 记录结构：</p>
+<pre><code>类型(1) | 版本(2) | 长度(2) | 载荷(密文 + 认证标签)
+</code></pre>
+<ul>
+<li>载荷最大 16384 字节明文（AES-GCM 会占掉 8 字节 tag）。</li>
+</ul>
+<p><strong>握手后的密钥状态</strong>：</p>
+<ul>
+<li><code>client_write_key</code> / <code>server_write_key</code> 分离 → 每个方向独立加密。</li>
+<li>每个方向维护一个 <strong>64 位 sequence number</strong>，初始为 0，<strong>每次发送记录 +1</strong>（不在线传输）。</li>
+<li><strong>AEAD nonce</strong> 的构造（TLS 1.3）：<code>nonce = static_iv XOR seq</code>（4 字节 IV XOR 8 字节序号）。</li>
+</ul>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>序号参与加密但不传输</strong>：<ul>
+<li>双方各自维护一个从 0 递增的计数器，天然同步。</li>
+<li>攻击者重放旧记录 → 序号与当前期望不符 → AEAD 校验失败 → 丢弃并告警。</li>
+<li><strong>前提</strong>：序号不能回绕（64 位，2^64 条记录，实际不可能到）。</li>
+</ul>
+</li>
+<li><strong>防重放的边界</strong>：TLS 记录层只保证"<strong>同一条连接内</strong>"不重放。若连接本身被中间人复制（没有前向安全），重放仍可能。<strong>TLS 1.3 的临时密钥（ECDHE）提供前向安全</strong>。</li>
+<li><strong>密钥更新（KeyUpdate）</strong>：<ul>
+<li>触发条件：发送方认为密钥老化（如 <code>MaxLifetime</code> 到期，或已发送超过 <code>MaxEarlyData</code> 限制的记录数）。</li>
+<li>流程：发送 <code>KeyUpdate</code> 帧 → 更新发送密钥 → 接收方收到后更新接收密钥。</li>
+<li><strong>必须小心顺序</strong>：更新后的第一个 KeyUpdate 消息要用<strong>旧密钥</strong>加密。</li>
+</ul>
+</li>
+<li><strong>0-RTT 的重放风险</strong>：early data 的序号空间是独立的，重放会导致<strong>应用层</strong>看到重复请求 → 所以 0-RTT 只能用于幂等请求。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>TLS 记录层的最大长度是 16KB</strong>：应用层的大数据会被自动切分，<strong>加解密是按记录进行的</strong>，不是整条消息。</li>
+<li><strong>TLS 的"握手消息"也在记录层里</strong>，且握手消息本身也分记录 → 解析器必须支持"一个握手消息跨多个记录"和"一个记录含多个握手消息"。</li>
+<li><strong>会话票据（ticket）会被客户端缓存</strong> → 断线重连可以 1-RTT。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># 观察记录层
+openssl s_client -connect example.com:443 -msg -state &lt;/dev/null 2&gt;&amp;1 | head -60
+# TLS 1.3 的 key update 抓包
+tcpdump -i lo0 -n 'tcp port 443' -X | grep -i key_update
+</code></pre>
+<pre><code class="language-java">// Android 强制 TLS 1.3
+ConnectionSpec spec = new ConnectionSpec.Builder()
+        .tlsVersions(ConnectionSpec.TLS_1_3)
+        .build();
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 nonce 由 IV XOR 序号构成，而不是直接用序号？—— AEAD 要求同一密钥下 nonce 唯一；XOR 构造保证了单调递增即唯一，同时只需 4 字节 IV 就能容纳 64 位序号空间（只用了低 32 位 XOR，需注意上限）。② 为什么"记录层防重放"还需要"应用层幂等"？—— 因为 0-RTT 与会话票据恢复都不在记录层防重放的保护范围内。</p>
+</blockquote>
+<h4 id="m-q21--拥塞控制ack-clock-与-pacing-的因果链">M-Q21 · 拥塞控制：ACK clock 与 pacing 的因果链</h4>
+<p><strong>展开/时序</strong><br>
+<strong>问题设定</strong>：瓶颈链路带宽 100 Mbps，RTT 100 ms → <strong>BDP = 10 Mbit = 1.25 MB</strong>。发送方如果瞬间把 1.25 MB 全部灌进链路，网络缓冲区会被填满 → 排队时延暴涨（bufferbloat）→ 丢包。</p>
+<p><strong>ACK clock（自计时）</strong>：</p>
+<ol>
+<li>发送方发出一个窗口（cwnd）大小的数据。</li>
+<li>每收到一个 ACK，发送方<strong>再发一个 MSS</strong>（<code>cwnd += MSS</code>），形成"ACK 驱动发送"的节奏。</li>
+<li>因此发送速率 ≈ <code>cwnd / RTT</code>。</li>
+</ol>
+<p><strong>突发问题</strong>：</p>
+<ul>
+<li>若 10 个 ACK 同时到达（<strong>ACK 压缩</strong>，常见于接收端延迟 ACK 或路径上的 ACK 聚合），发送方会在瞬间多发 10 个 MSS → 形成<strong>突发</strong>。</li>
+<li>突发可能超过瓶颈链路的排队能力 → 丢包 → 触发拥塞窗口减半（Reno/CUBIC）。</li>
+</ul>
+<p><strong>Pacing（匀速发送）</strong>：</p>
+<ul>
+<li>把"允许发送的量"按 <code>pacing_rate = cwnd / RTT</code> <strong>均匀铺开</strong>到时间轴上。</li>
+<li>每个包不是"能发就发"，而是"按时刻表发"。</li>
+<li><strong>TCP pacing</strong> 在 Linux 内核里默认启用（<code>tcp_pacing_ss_ratio</code> 等参数）；QUIC 普遍自带 pacing。</li>
+</ul>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>为什么 pacing 比 Nagle 有效</strong>：<ul>
+<li>Nagle 解决的是"<strong>应用层小包</strong>"的合并（多个小 write 合成一个段）。</li>
+<li>pacing 解决的是"<strong>发送速率</strong>"与瓶颈带宽的匹配（避免瞬时突发）。</li>
+<li>弱网卡顿的根因是<strong>缓冲膨胀 + 突发</strong>，不是小包。</li>
+</ul>
+</li>
+<li><strong>BBR 的做法</strong>：不看丢包，而是<strong>测量</strong>瓶颈带宽 <code>BtlBw</code> 与最小 RTT <code>RTprop</code>：<ul>
+<li>目标发送速率 = <code>BtlBw × gain</code>（gain 常用 2）。</li>
+<li>目标在途数据 = <code>BtlBw × RTprop</code>（即 BDP）。</li>
+<li>BBR 天然需要 pacing 来实现平滑发送。</li>
+</ul>
+</li>
+<li><strong>CUBIC</strong>：用<strong>三次函数</strong>在"上次拥塞点"与"新的探测点"之间找 Wmax，目标是让 Reno 指数退避的"恒定增长"变成"与 RTT 无关的公平增长"。三次函数在 Wmax 附近曲率小 → 恢复快、且不同 RTT 的连接公平。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>bufferbloat 的解法不是"关掉缓冲"</strong>（那是网络侧的事），而是<strong>客户端 pacing + 更合理的拥塞控制</strong>。</li>
+<li><strong>BBR 在有随机丢包的网络（Wi-Fi、4G）表现更好</strong>，因为它不看丢包信号；CUBIC 在数据中心/低丢包网络更优。</li>
+<li><strong><code>net.ipv4.tcp_congestion_control</code> 可切换</strong>：<code>bbr</code> / <code>cubic</code> / <code>reno</code>。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># 观察拥塞窗口与 pacing
+ss -ti | head -20
+# 切换 BBR
+sysctl net.ipv4.tcp_congestion_control
+sudo sysctl -w net.ipv4.tcp_congestion_control=bbr
+# 用 tc 制造瓶颈
+tc qdisc add dev eth0 root netem delay 50ms rate 10mbit
+tc -s qdisc show dev eth0
+# 观察 qdisc 排队（bufferbloat）
+ping -f 8.8.8.8
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"关掉 Nagle"对弱网卡顿帮助有限？—— Nagle 只在小 write 且有未确认数据时生效；真正的卡顿来自丢包重传与缓冲膨胀。② BBR 为什么需要"启动/爬坡/排空"三个阶段？—— 因为 BBR 一开始不知道瓶颈带宽与 RTT，必须先探测（startup 指数增长）再稳定。</p>
+</blockquote>
+<h4 id="m-q22--信号驱动-io为什么它被时代淘汰">M-Q22 · 信号驱动 IO：为什么它被时代淘汰</h4>
+<p><strong>展开/时序</strong></p>
+<pre><code>fcntl(fd, F_SETOWN, getpid());     // 属主 = 本进程
+fcntl(fd, F_SETFL, flags | O_ASYNC); // 开启异步通知
+</code></pre>
+<p>当 fd 就绪时，内核向属主进程投递 <code>SIGIO</code>（<code>SIGPOLL</code>）。</p>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>为什么现在很少用</strong>：<ul>
+<li><strong>信号处理函数受限</strong>：只能调用<strong>异步信号安全</strong>的函数（<code>write</code>、<code>_exit</code> 等），不能 <code>malloc</code>、不能加锁。</li>
+<li><strong>无法区分来源</strong>：多个 fd 都触发 SIGIO 时，要靠 <code>siginfo.si_fd</code> 判断，可移植性差。</li>
+<li><strong>与多线程冲突</strong>：进程级信号会投递给<strong>任意</strong>一个线程，可能被错误的线程处理。</li>
+<li><strong>平台差异大</strong>：Linux 支持较好，macOS/Windows 语义不同。</li>
+</ul>
+</li>
+<li><strong>对比模型</strong>：<ul>
+<li><strong>就绪通知</strong>（epoll / select / poll / SIGIO）：告诉你"可以读了"，读动作仍由你做（<strong>同步</strong>）。</li>
+<li><strong>完成通知</strong>（io_uring / IOCP）：告诉你"已经读完了，数据在这里"（<strong>异步</strong>）。</li>
+<li>SIGIO 是"最原始的就绪通知"，是 epoll 的前辈。</li>
+</ul>
+</li>
+<li><strong>仍然可用的场景</strong>：<ul>
+<li>少数嵌入式/遗留系统。</li>
+<li>作为<strong>理解机制</strong>的教学价值：它揭示了"通知"与"完成"的区别。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>handler 里只置标志或写 self-pipe</strong>，真正的 IO 放主循环 → 这是所有事件循环的标准模式（libev/Netty 早期都这么干）。</li>
+<li><strong><code>SIGIO</code> 的默认动作是终止进程</strong>！不装 handler 直接用会崩。</li>
+<li><strong>必须设置 <code>O_ASYNC</code> + <code>F_SETOWN</code> + <code>F_SETSIG</code>（指定信号）</strong>，三者缺一不可。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-c">#include &lt;signal.h&gt;
+#include &lt;fcntl.h&gt;
+#include &lt;unistd.h&gt;
+#include &lt;stdio.h&gt;
+static volatile int got = 0;
+void on_sigio(int s) { got = 1; }   // 只置标志，安全
+int main(void) {
+    signal(SIGIO, on_sigio);
+    int fd = open(&quot;/dev/zero&quot;, O_RDONLY);
+    fcntl(fd, F_SETOWN, getpid());
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_ASYNC);
+    // 等待通知
+    while (!got) sleep(1);
+    printf(&quot;got SIGIO\n&quot;);
+    return 0;
+}
+</code></pre>
+<pre><code class="language-bash"># 观察信号投递
+strace -e trace=rt_sigaction,rt_sigprocmask,fcntl ./sigio_test
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 epoll 一定要用"事件循环"而不能像 SIGIO 那样在 handler 里直接处理？—— handler 里不能做阻塞 IO、不能加锁、不能分配内存；事件循环把处理放到正常上下文。② SIGIO 与 epoll 的 fd 语义差异？—— SIGIO 只对<strong>少数 fd 类型</strong>可靠（TCP 只能部分事件，UDP 的可读/可写比较可靠），epoll 对绝大多数 fd 都有明确语义。</p>
+</blockquote></div></details>
+<details class="q" id="a4-并发底层q23q30"><summary><span class="qt">A.4 并发底层（Q23~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="m-q23--cas-的硬件实现与-aba-的根源">M-Q23 · CAS 的硬件实现与 ABA 的根源</h4>
+<p><strong>展开/时序</strong><br>
+<strong>x86 的 <code>lock cmpxchg</code></strong>：</p>
+<ol>
+<li><code>lock</code> 前缀的作用是：<strong>在执行后面的指令时，锁住总线/缓存行的所有权</strong>，使该指令<strong>原子不可分割</strong>。</li>
+<li>现代 x86 用<strong>缓存一致性协议</strong>（MESI）实现"锁缓存行"而非锁总线 → 多核可同时操作不同缓存行。</li>
+<li><code>cmpxchg</code> 语义：比较 <code>EAX</code> 与内存值，相等则写入新值并置 ZF=1，否则 <code>EAX</code> ← 内存值、ZF=0。</li>
+</ol>
+<p><strong>ARM 的 LL/SC</strong>：</p>
+<ol>
+<li><code>ldxr</code>（Load-Exclusive）：读取值并<strong>标记该地址为"本核独占"</strong>。</li>
+<li><code>stxr</code>（Store-Exclusive）：若独占标记仍有效 → 写入并置标志；否则<strong>失败</strong>。</li>
+<li>任何其他核写该地址（或中断打断）都会<strong>清除独占标记</strong> → <code>stxr</code> 失败 → 重新 <code>ldxr</code>。</li>
+<li><strong>LL/SC 之间不能有太多指令</strong>（ARMv7 限制约 20 条，ARMv8 更宽松），否则可能因流水线/缓存行为误失效。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>x86 是强序、ARM 是弱序</strong>：<ul>
+<li>x86 只有 StoreLoad 需要显式屏障（<code>mfence</code> 或 <code>lock</code> 前缀），其余（StoreStore、LoadLoad、LoadStore）天然有序。</li>
+<li>ARM 每种屏障都可能需要（<code>dmb ish</code> / <code>dmb ishld</code> / <code>dmb ishst</code>）。</li>
+<li>这导致同一份 C++ 代码在 x86 上"能跑"、在 ARM（手机）上出 bug。</li>
+</ul>
+</li>
+<li><strong>CAS 只保证"单变量的单次原子交换"</strong>：<ul>
+<li><code>i++</code> 需要循环 CAS（compare-and-swap loop）。</li>
+<li>多变量的一致性无法靠单个 CAS 保证 → 需要锁或事务内存。</li>
+</ul>
+</li>
+<li><strong>CAS 失败率与"高竞争"</strong>：<ul>
+<li>同一缓存行被多核频繁写 → CAS 失败率高 → 大量重试浪费 CPU，甚至出现<strong>活锁</strong>（所有线程都在重试、谁也成功不了）。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>CAS 重试要加退避</strong>：随机退避（<code>Thread.onSpinWait()</code> + 随机延迟）能显著降低惊群。</li>
+<li><strong><code>compareAndSet</code> 在 Java 里对应 <code>Unsafe.compareAndSwapInt</code></strong>。</li>
+<li><strong>乐观锁（版本号/CAS）与悲观锁（synchronized）的选择</strong>：读多写少、冲突低 → 乐观锁；冲突高 → 悲观锁。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-java">AtomicInteger ai = new AtomicInteger();
+IntStream.range(0, 8).parallel().forEach(i -&gt; {
+    int prev, next;
+    do { prev = ai.get(); next = prev + 1; }
+    while (!ai.compareAndSet(prev, next));
+});
+</code></pre>
+<pre><code class="language-bash"># 看 CAS 指令
+objdump -d target | grep -E &quot;cmpxchg|ldxr|stxr&quot;
+# 高竞争下的表现
+perf stat -e 'cache-misses,LLC-load-misses,cycles' ./cas_bench
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 ARMv8.1 引入了 LSE（<code>CAS</code> 单指令）？—— LL/SC 序列在多核竞争下容易失败，LSE 用一条 <code>CAS</code> 指令在硬件层面保证原子性，失败也更明确。② 为什么 CAS 不适合"多个变量一起改"？—— 因为无法用一条原子指令覆盖多个地址；需要用锁（如 <code>synchronized</code>）或引入"版本号打包成一个原子对象"。</p>
+</blockquote>
+<h4 id="m-q24--自旋锁的-ttas-与-mcs-队列锁">M-Q24 · 自旋锁的 TTAS 与 MCS 队列锁</h4>
+<p><strong>展开/时序</strong><br>
+<strong>TAS（Test-And-Set）</strong>：</p>
+<pre><code>while (xchg(&amp;lock, 1) == 1) { }   // 每次循环都写缓存行
+</code></pre>
+<p>问题：<strong>每次自旋都在写</strong>缓存行 → 持有者的缓存行被反复失效 → 持有者执行下一条指令时发现自己的缓存行被抢走（cache line ping-pong）→ 持有者变慢 → 释放更慢 → 恶性循环。</p>
+<p><strong>TTAS（Test-And-Test-And-Set）</strong>：</p>
+<pre><code>while (atomic_load(&amp;lock)) { }          // 只读自旋，不写
+// 看到空闲后
+if (!atomic_exchange(&amp;lock, 1)) break;  // 才尝试获取
+</code></pre>
+<p>改进：<strong>只读自旋不触发缓存行失效</strong>，只有真正尝试获取时才写一次 → 大幅降低 ping-pong。</p>
+<p><strong>MCS 锁（队列锁）</strong>：</p>
+<ul>
+<li>每个线程有自己的一个节点（<code>qnode</code>），含 <code>next</code> 指针和 <code>locked</code> 标志。</li>
+<li>获取：把自己的节点挂到<strong>队尾</strong>（原子交换 tail），然后<strong>只自旋自己节点的 <code>locked</code> 标志</strong>。</li>
+<li>释放：把 <code>next</code> 的 <code>locked</code> 置为 false → 直接唤醒后继者（<strong>直接交接</strong>，不用广播）。</li>
+</ul>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>MCS 的三个优势</strong>：<ul>
+<li><strong>零 cache line ping-pong</strong>：每个线程只写自己的节点。</li>
+<li><strong>直接交接唤醒</strong>：释放者只唤醒确定的下一个（不像 TAS/TTAS 要广播"我释放了"）。</li>
+<li><strong>公平（FIFO）</strong>：按到达顺序。</li>
+</ul>
+</li>
+<li><strong>代价</strong>：每个等待者需要一个节点 → 内存开销；且解锁路径要访问后继节点的内存 → <strong>缓存未命中</strong>。</li>
+<li><strong>自适应自旋（adaptive spin）</strong>：记录历史自旋次数，若最近频繁失败则直接睡眠（futex）。Linux 内核的 <code>spin_lock</code> 是自旋 + <code>sched</code> 混合。</li>
+<li><strong>futex（Fast User-space Mutex）</strong>：用户态先用原子操作自旋，失败则 <code>futex_wait</code>（陷入内核睡眠）；解锁时若发现有等待者，<code>futex_wake</code>。<strong>"只在真正需要时进内核"</strong> 是它的核心思想。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>自旋锁必须配抢占关闭（<code>preempt_disable</code>）</strong>：否则持锁者被抢占，其他核自旋等一个无法推进的持锁者 → 优先级反转。</li>
+<li><strong>临界区里不能有阻塞调用</strong>（如 <code>printf</code> 到终端、<code>read</code> 未就绪 fd）。</li>
+<li><strong>iOS 的 <code>os_unfair_lock</code> 名字里的 "unfair"</strong>：它不保证 FIFO，倾向于把锁给刚到的线程（对 GUI 更友好，避免先来者饿死）。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-c">// TTAS 自旋锁
+typedef struct { atomic_int locked; } ttas_lock_t;
+void lock(ttas_lock_t* l) {
+    for (;;) {
+        while (atomic_load_explicit(&amp;l-&gt;locked, memory_order_relaxed)) {
+            __builtin_ia32_pause();   // x86 的 PAUSE，降低功耗与流水线压力
+        }
+        if (!atomic_exchange_explicit(&amp;l-&gt;locked, 1, memory_order_acquire)) return;
+    }
+}
+</code></pre>
+<pre><code class="language-bash"># futex 的系统调用次数
+strace -c -e futex ./contended_bench
+# 自旋 vs 睡眠的对比（临界区长短决定）
+perf stat -e 'context-switches,cpu-migrations' ./spin_bench
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 futex 的"先自旋再睡"很重要？—— 大多数锁竞争是短临界区，自旋几步就能拿到，避免昂贵的系统调用与上下文切换。② 为什么"直接交接"（MCS）比"广播"更好？—— 广播会让所有等待者的缓存行失效并都被唤醒（惊群），直接交接只唤醒一个。</p>
+</blockquote>
+<h4 id="m-q25--treiber-栈aba-的完整时间线与三种解法">M-Q25 · Treiber 栈：ABA 的完整时间线与三种解法</h4>
+<p><strong>展开/时序</strong><br>
+无锁栈的两个操作：</p>
+<pre><code>push(node):
+    do {
+        node-&gt;next = head;              // 读 head
+    } while (!CAS(&amp;head, node-&gt;next, node));
+
+pop():
+    do {
+        old = head;
+        if (old == NULL) return NULL;
+        new = old-&gt;next;
+    } while (!CAS(&amp;head, old, new));
+    return old;
+</code></pre>
+<p><strong>ABA 时间线</strong>：</p>
+<ol>
+<li>线程 A 读 <code>head = X</code>（X 是节点 X 的地址），准备 CAS。</li>
+<li>A 被抢占。</li>
+<li>线程 B <code>pop()</code> → 取出 X，<strong>free(X)</strong>。</li>
+<li>线程 C <code>push(X')</code> → <strong>复用了同一块内存</strong>（malloc 返回同一地址），此时 <code>head</code> 又是 X 的地址。</li>
+<li>线程 A 恢复，CAS(<code>head</code>, X, X-&gt;next) <strong>成功</strong>（因为 head 的值还是 X）。</li>
+<li>但此时栈顶 X' 的 <code>next</code> 字段<strong>已被 C 改写</strong>（C 设置 X'-&gt;next = 旧的 head）→ A 读到的 <code>new</code> 是<strong>过期的</strong>，栈结构被破坏。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>三种解法</strong>：<ul>
+<li><strong>版本号（Tagged pointer）</strong>：把指针和计数器打包成 128 位（<code>AtomicStampedReference</code> / <code>std::atomic&lt;struct{ptr,tag}&gt;</code>），CAS 时同时比较两者。<strong>代价</strong>：需要 128 位原子操作（用 <code>cmpxchg16b</code> / <code>LDXP/STXP</code> 实现），性能下降。</li>
+<li><strong>危险指针（HazPtr）</strong>：读者把自己的意图发布到 hazard slot 并<strong>重新验证</strong>指针仍有效才解引用；写者 free 前扫描 hazard slot。<strong>读者不用等</strong>，但读侧开销大。</li>
+<li><strong>延迟回收（Epoch/RCU）</strong>：节点不立即 free，等过了一个 grace period 再回收。<strong>最常用</strong>。</li>
+</ul>
+</li>
+<li><strong>还有第三个问题：use-after-free</strong>。即使解决了 ABA，"读指针后节点被 free"依然会读到已释放内存（读到垃圾数据，甚至崩溃）。<strong>内存回收是比 ABA 更根本的问题</strong>。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>无锁结构的"线性一致"不等于"无 bug"</strong>：它只保证单个操作的原子性与可线性化，不保证复合操作（"pop 后再 push"的序列）的正确性。</li>
+<li><strong>ABA 在"内存不复用"时不会发生</strong> → 简单解法：节点池永不复用（但会无限增长）。</li>
+<li><strong>测试无锁代码极其困难</strong>：需要模型检查（CDSChecker、Relacy、TSan）而不是普通单测。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-c">// 故意制造 ABA（仅用于演示，不要用于生产）
+#include &lt;stdatomic.h&gt;
+atomic_int head;
+void push(int* n) { int* old = atomic_load(&amp;head);
+                    n-&gt;next = old; atomic_store(&amp;head, (int)n); }
+</code></pre>
+<pre><code class="language-bash"># 用 TSan 检查（TSan 能发现 ABA 之外的竞争）
+clang -fsanitize=thread -O1 -g aba.c -o aba &amp;&amp; ./aba
+# 用 rr / CDSChecker 做穷举
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Java 的 <code>ConcurrentLinkedQueue</code> 里也用 CAS 但很少听说 ABA？—— 它依赖<strong>节点永不复用</strong>（节点一旦出队就不再被 push 回去），所以不会 ABA；代价是内存不能被 GC 回收之外地复用。② 为什么 <code>AtomicStampedReference</code> 很少被用？—— 128 位 CAS 在部分平台上有性能问题，且包装成本高。</p>
+</blockquote>
+<h4 id="m-q26--读写锁的公平性与写者饥饿">M-Q26 · 读写锁的公平性与"写者饥饿"</h4>
+<p><strong>展开/时序</strong><br>
+<strong>读者优先（Reader-preferring）</strong>：</p>
+<ol>
+<li>读锁获取：只要 <code>readerCount</code> 或 <code>writerCount</code> 允许就立刻加。</li>
+<li>写锁获取：必须等 <code>readerCount == 0</code> <strong>且</strong> <code>writerCount == 0</code>。</li>
+<li><strong>问题</strong>：读者源源不断 → <code>readerCount</code> 永远不为 0 → 写者永远等不到 → <strong>写者饿死</strong>。</li>
+</ol>
+<p><strong>写者优先（Writer-preferring）</strong>：</p>
+<ol>
+<li>新读者要等"有写者等待"时排队。</li>
+<li><strong>问题</strong>：写者后面排队的读者要等 → 读吞吐骤降；且连续写会"挡住"一批读。</li>
+</ol>
+<p><strong>公平（FIFO / phase-fair）</strong>：</p>
+<ol>
+<li>所有请求进同一个队列，先到先得。</li>
+<li>读写交替时不会出现饥饿，但吞吐低于偏向模式。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>写者饥饿的观察指标是"写等待时长"</strong>，不是"写执行时长"。后者通常很短（临界区小），前者可能无限长。</li>
+<li><strong>不可重入性</strong>：读锁在某些实现下不可重入（同一线程重复读锁可能死锁，因为等待读者数为 0 才放写者）。</li>
+<li><strong>现代替代方案：不可变快照 + 原子替换（RCU 思想）</strong>：<ul>
+<li>读者：读一个 <code>volatile</code> 指针，拿到<strong>不可变</strong>对象 → 无锁无等待。</li>
+<li>写者：复制 → 修改 → CAS 替换指针 → 旧对象等读者退出后回收。</li>
+<li>适合"读极多写极少"（配置、路由表、快照）。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>读写锁只在"读远多于写"时优于互斥锁</strong>：读多时互斥锁会串行化所有读者，读写锁可并发读。</li>
+<li><strong>读写锁的写开销更大</strong>：需要维护读者计数 + 条件变量 + 可能的优先级继承机制。</li>
+<li><strong>读写锁不能用来保护"读-改-写"复合操作</strong>——需要升级为写锁，而<strong>锁升级（upgrade）几乎必然死锁</strong>。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-java">ReentrantReadWriteLock lock = new ReentrantReadWriteLock(true);  // 公平模式
+lock.readLock().lock();
+lock.writeLock().tryLock(100, TimeUnit.MILLISECONDS);   // 观察等待
+</code></pre>
+<pre><code class="language-bash"># 观察线程状态
+jstack &lt;pid&gt; | grep -A5 &quot;pool-1&quot;
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"锁升级"会死锁？—— 线程持有读锁时申请写锁，而写锁要等所有读者（包括自己）退出 → 自己等自己。② 为什么 <code>CopyOnWriteArrayList</code> 不算读写锁？—— 它是"写时复制"：每次写都复制整个数组，读无锁。适合读极多写极少且数据量不大的场景（如监听器列表）。</p>
+</blockquote>
+<h4 id="m-q27--acquirerelease-的配对同步到底同步了什么">M-Q27 · acquire/release 的"配对同步"到底同步了什么</h4>
+<p><strong>展开/时序</strong></p>
+<pre><code>线程 A:                              线程 B:
+data = 42;                          r = atomic_load_explicit(&amp;flag, acquire);
+atomic_store_explicit(&amp;flag, 1, release);   use(data);   // 安全！
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>release store 的语义</strong>：<ul>
+<li>该原子写之前的<strong>所有内存操作</strong>（包括对其他普通变量的读写）都不能被重排到它<strong>之后</strong>。</li>
+<li>效果：写 <code>flag=1</code> 之前，<code>data=42</code> 一定已经对其他核可见（至少不会被重排到 flag 之后）。</li>
+</ul>
+</li>
+<li><strong>acquire load 的语义</strong>：<ul>
+<li>该原子读之后的<strong>所有内存操作</strong>都不能被重排到它<strong>之前</strong>。</li>
+<li>效果：读到 <code>flag==1</code> 之后，对 <code>data</code> 的读不会被提前。</li>
+</ul>
+</li>
+<li><strong>synchronizes-with</strong>：release 写 W 与读到 W 值的 acquire 读 R 之间建立 happens-before 边 → W 之前的所有写对 R 之后的所有读可见。</li>
+<li>
+<p><strong>经典用途：安全发布不可变对象</strong>：<br>
+<code>// 生产者
+   obj = new Foo();                  // 普通写
+   atomic_store(&amp;ptr, obj, release); // 发布
+   // 消费者
+   o = atomic_load(&amp;ptr, acquire);   // 读到非空
+   o-&gt;field;                          // 安全：看到完整构造</code></p>
+</li>
+<li>
+<p><strong>锁的实现</strong>：</p>
+<ul>
+<li><code>unlock</code> 是 <strong>release</strong> 语义（临界区内的所有写不会被重排到解锁之后）。</li>
+<li><code>lock</code> 是 <strong>acquire</strong> 语义（后续操作不会被重排到加锁之前）。</li>
+<li>这就是"进临界区能看到上一个人修改"的<strong>硬件级保证</strong>。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>memory_order_relaxed 的危害</strong>：它只保证"这个原子变量本身的修改顺序"，<strong>不建立与其他变量的 happens-before</strong>。用它做发布 → 消费者可能看到 <code>ptr != null</code> 但 <code>field == 0</code>。</li>
+<li><strong>acquire/release 只对"读到同一个值"生效</strong>：如果消费者读到的是另一个线程写的值，同步关系就不成立。</li>
+<li><strong>一条 release 写可以同步多个 acquire 读</strong>（读侧无需互斥）。</li>
+<li><strong>不能用 release 写 + acquire 读来同步"两个普通变量之间的中间状态"</strong>——除非所有写入都在 release 之前、所有读取都在 acquire 之后。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-cpp">#include &lt;atomic&gt;
+int data = 0;
+std::atomic&lt;int&gt; flag{0};
+// T1: data = 42; flag.store(1, release);
+// T2: while (!flag.load(acquire)); printf(&quot;%d&quot;, data);  // 永远看到 42
+</code></pre>
+<pre><code class="language-bash"># 用 ThreadSanitizer 验证（TSan 会识别 relaxed 发布为竞争）
+g++ -fsanitize=thread -O1 -g pub.cpp -o pub &amp;&amp; ./pub
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 C++20 的 <code>std::atomic</code> 的默认内存序是 <code>seq_cst</code>？—— 为了正确性优先，防止用户误用；代价是编译器不能自由重排。② <code>memory_order_consume</code> 为什么被废弃？—— 它的语义（"依赖该值的操作不能重排"）在硬件上几乎无法高效实现，绝大多数编译器把它当成 acquire。</p>
+</blockquote>
+<h4 id="m-q28--伪共享从两个变量到一条缓存行">M-Q28 · 伪共享：从"两个变量"到"一条缓存行"</h4>
+<p><strong>展开/时序</strong></p>
+<pre><code class="language-java">class Counter {
+    long count;      // 线程 A 写
+    long count2;     // 线程 B 写 —— 相邻！
+}
+</code></pre>
+<p>两个 <code>long</code> 相邻 → 落在<strong>同一条 64 字节缓存行</strong> → 每次写都让整行在两个核之间转移（MESI 的 M→S→M 状态切换）→ 吞吐可能下降 5~10 倍。</p>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>缓存一致性协议（MESI）</strong>：<ul>
+<li>M（Modified）：本核持有修改后的独占副本。</li>
+<li>E（Exclusive）：本核独占，其他核没有。</li>
+<li>S（Shared）：多个核都有只读副本。</li>
+<li>I（Invalid）：无效，需要重新从内存/其他核获取。</li>
+<li><strong>写操作必须先获得 M 态</strong>（需要 RFO：Read For Ownership）→ 若其他核持有 S 态副本，必须发失效消息（cache line ping-pong）。</li>
+</ul>
+</li>
+<li><strong>伪共享的本质</strong>：不是数据竞争（两个变量互不相关），而是<strong>缓存行级别的竞争</strong>。</li>
+<li><strong>定位手段</strong>：<ul>
+<li><strong><code>perf c2c</code></strong>（Cache-to-Cache）：专门分析 HITM（Hit Modified）事件，能指出是哪个缓存行在两个核间弹。</li>
+<li><strong><code>perf stat -e LLC-load-misses</code></strong>：间接证据。</li>
+<li><strong>对照实验</strong>：加 padding 前后吞吐对比 —— <strong>这是最可靠的判据</strong>（一般会差 3~10 倍）。</li>
+</ul>
+</li>
+<li><strong>消除手段</strong>：<ul>
+<li><strong>填充（padding）</strong>：在变量之间插入 <code>long p0..p7</code>（64 字节），或 <code>@Contended</code>（需 <code>-XX:-RestrictContended</code>），或 C++ 的 <code>alignas(64)</code>。</li>
+<li><strong>分片计数器</strong>：每线程一个 <code>LongAdder</code> 的 Cell / 每核一个 slot，最后汇总。</li>
+<li><strong>数据布局分离</strong>：把频繁写的字段单独放在一个"热"结构里。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong><code>AtomicLong</code> 也会伪共享</strong>：多个 AtomicLong 挤在一行 → <code>incrementAndGet</code> 的 CAS 让行在核间转移。</li>
+<li><strong>数组元素的伪共享</strong>：<code>arr[i]</code> 与 <code>arr[i+1]</code>（8 字节元素）→ 8 个元素共享一行 → 多线程写相邻元素同样伪共享。</li>
+<li><strong>过度 padding 的代价</strong>：内存占用上升、缓存命中率下降。只在<strong>确认热点</strong>处做。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-java">// JMH 对照
+@BenchmarkMode(Mode.Throughput) @Threads(8)
+public void benchPadded() { padded.count++; }
+public void benchPlain()  { plain.count++; }
+</code></pre>
+<pre><code class="language-bash"># perf c2c
+perf c2c record -g --all-user ./bench &amp;&amp; perf c2c report
+# 对照实验
+java -jar bench.jar -p 1 -t 8 -rf json
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 <code>LongAdder</code> 能解决高竞争？—— 它把单个 Cell 拆成 <code>NCPU</code> 个"分片"，每个分片独占缓存行；加法分散到各分片，最后 <code>sum()</code> 汇总。② JDK 里哪些地方用 <code>@Contended</code>？—— <code>StampedLock</code>、<code>ForkJoinPool</code> 的任务计数、<code>LongAdder</code> 的 Cell 数组等。</p>
+</blockquote>
+<h4 id="m-q29--work-stealing本地-lifo-与远端-fifo-的组合">M-Q29 · work-stealing：本地 LIFO 与远端 FIFO 的组合</h4>
+<p><strong>展开/时序</strong><br>
+<strong>本地操作（worker 自己）</strong>：</p>
+<ul>
+<li><strong>push</strong>：放到双端队列的<strong>底部</strong>（LIFO 端）。</li>
+<li><strong>pop</strong>：从<strong>底部</strong>取（LIFO）。</li>
+</ul>
+<p><strong>偷取（其他 worker）</strong>：</p>
+<ul>
+<li><strong>steal</strong>：从<strong>顶部</strong>取（FIFO）。</li>
+</ul>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>为什么本地 LIFO</strong>：刚 spawn 出来的子任务最"热"（数据已在 cache），LIFO 能最大化缓存命中；同时保持栈的深度，让 spawn 的任务尽快被执行，减少栈空间。</li>
+<li><strong>为什么偷取 FIFO（从顶部）</strong>：顶部是<strong>最老</strong>的任务 → 通常是 spawn 树的根 → 一次偷取能把整个子树都带走（work depth），负载均衡效率高；且偷取方是"外来者"，拿老任务不会影响被偷方的局部性。</li>
+<li><strong>偷取失败的自旋</strong>：偷不到说明对方队列空 → 短暂自旋（带随机退避）→ 再检查自己的队列 → 都没有才 park（睡眠）。</li>
+<li><strong>内存序的挑战</strong>：双端队列的"底部"只有 owner 写，"顶部"其他线程也能写 → 需要 <strong>CAS 保护 top</strong>。经典实现（Cilk）用一个 64 位字打包 <code>(top, bottom)</code>，用位段 CAS 保证一致性。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>任务粒度太细</strong>：偷取开销（CAS + 缓存行争用）超过任务本身 → 性能反而下降。</li>
+<li><strong>任务粒度太粗</strong>：一个任务跑很久 → 其他线程闲等 → 并行度低。</li>
+<li><strong>阻塞调用必须隔离</strong>：任务里做阻塞 IO 会占住 worker（本地队列的任务无法被高效消费），需要专门的 IO 调度器或"补偿窃取（compensation）"机制。</li>
+<li><strong>嵌套并行</strong>（任务里再 fork）会放大队列压力。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-java">ForkJoinPool pool = new ForkJoinPool(8);
+pool.submit(() -&gt; {
+    long s = 0;
+    for (int i = 0; i &lt; 10_000_000; i++) s += fib(i % 30);
+    return s;
+});
+</code></pre>
+<pre><code class="language-bash"># Go 的调度器 trace
+GODEBUG=schedtrace=1000,scheddetail=1 ./app 2&gt;&amp;1 | head -40
+# 观察 runq 长度
+curl localhost:6060/debug/sched?debug=1
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Go 的 goroutine 调度器不用 work-stealing？—— Go 用<strong>全局 run queue + 本地 run queue + 窃取</strong>的混合：本地队列也是 LIFO/FIFO 混合，且有"work stealing"（从别人的 P 偷 goroutine）。② 为什么协程比线程更适合大量 IO 等待？—— 因为协程切换不需要内核调度，一个线程可以挂上万个协程在 IO 上。</p>
+</blockquote>
+<h4 id="m-q30--tls-的两种实现与线程池的残留陷阱">M-Q30 · TLS 的两种实现与线程池的残留陷阱</h4>
+<p><strong>展开/时序</strong><br>
+<strong>静态 TLS（initial-exec / local-exec 模型）</strong>：</p>
+<ol>
+<li>链接时给可执行文件<strong>预留一段空间</strong>（<code>.tbss</code> / <code>.tdata</code>），作为 TLS 块。</li>
+<li>运行时由加载器为每个线程分配一块<strong>线程控制块（TCB）</strong>，包含指向 TLS 块的指针。</li>
+<li>访问方式：x86-64 用 <strong>FS 段寄存器</strong>（<code>%fs:offset</code>）定位 TCB → 拿到 TLS 基址 → 加偏移。<strong>一条指令，无内存访存</strong>（比普通全局变量多一次寄存器读）。</li>
+<li><code>__thread</code> / <code>thread_local</code> 声明的变量，每个线程一份。</li>
+</ol>
+<p><strong>动态 TLS（global-dynamic 模型）</strong>：</p>
+<ol>
+<li>变量在 <code>dlopen</code> 后才确定（模块在运行时加载）。</li>
+<li>每个模块有一个唯一的 <strong>module ID</strong>；每个线程有一个 <strong>TLS 块数组</strong>（按 module ID 索引）。</li>
+<li>访问：先取模块 ID → 查数组 → 找到该线程的块 → 加偏移。<strong>多次间接寻址，更慢</strong>。</li>
+<li><code>pthread_getspecific</code> / <code>pthread_setspecific</code> 走的就是这条路径（key 就是一个 module ID）。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>为什么静态 TLS 快</strong>：编译器能用"线程指针 + 编译期常量偏移"生成代码 → 一次寄存器读 + 一次加法。</li>
+<li><strong>TLS 的性能代价</strong>：<ul>
+<li>静态 TLS：几乎为零（一次寄存器读）。</li>
+<li>动态 TLS：2~3 次内存访问，且<strong>跨模块调用会阻止内联</strong>。</li>
+<li><strong>"TLS 访问阻碍常量传播"</strong>：因为值随线程变化，编译器不能把它当常量优化。</li>
+</ul>
+</li>
+<li><strong>线程池的残留问题</strong>：<ul>
+<li>线程不销毁 → TLS 变量<strong>一直存在</strong>。</li>
+<li>用 <code>ThreadLocal</code> 缓存"当前用户 ID"，任务 A 设置后，线程归还到池里，任务 B 复用该线程时<strong>读到的是 A 的残留值</strong>。</li>
+<li>解法：① 任务级上下文对象显式传参；② <code>try/finally</code> 中 <code>remove()</code>；③ 用 <code>InheritableThreadLocal</code> 要小心线程池不继承。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>Java 的 <code>ThreadLocal</code> 在线程池中泄漏</strong>：弱引用的 key + 强引用的 value → 只要线程活着，value 一直被引用 → 内存泄漏。必须 <code>remove()</code>。</li>
+<li><strong>iOS 没有真正的 TLS 机制</strong>：用 <code>pthread_specific</code>（即动态 TLS）。</li>
+<li><strong>TLS 与信号的交互</strong>：信号处理函数中访问 TLS 可能死锁（TLS 初始化需要加锁）。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-java">private static final ThreadLocal&lt;String&gt; CTX = new ThreadLocal&lt;&gt;();
+executor.submit(() -&gt; {
+    CTX.set(&quot;userA&quot;);
+    // 忘记 remove
+});
+executor.submit(() -&gt; {
+    System.out.println(CTX.get());   // 打印出 &quot;userA&quot;！
+});
+</code></pre>
+<pre><code class="language-bash"># 查看线程的 TLS 区域
+cat /proc/&lt;pid&gt;/task/&lt;tid&gt;/status | grep -i tls
+# 静态 TLS 段
+readelf -l app | grep TLS
+readelf -s app | grep TLS
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Go 用 <code>goroutine-local</code> 而不是线程局部存储？—— Go 的 goroutine 会迁移到不同线程上，TLS 无法跟随；Go 用<strong>在栈上传递 context</strong>的方式解决（显式参数传递）。② Rust 的 <code>thread_local!</code> 是怎么实现的？—— 惰性初始化 + <code>__thread</code> 静态 TLS，访问带一次"是否已初始化"的检查。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-b--补充机制题m-q31--m-q50"></a>附录 B · 补充机制题（M-Q31 ~ M-Q50）</h2>
+<div class="md"><blockquote>
+<p>中级档的补充题聚焦"<strong>架构级取舍</strong>"：每题都要求给出<strong>约束 → 方案 → 取舍 → 度量</strong>四段。</p>
+</blockquote>
+<h4 id="m-q31--lsm-的-compaction-风暴与写放大怎么量化">M-Q31 · LSM 的 compaction 风暴与写放大怎么量化</h4>
+<p><strong>展开/时序</strong><br>
+Compaction 是 LSM 的"后台税"。量化三个指标：</p>
+<ul>
+<li><strong>写放大 WA</strong> = (所有 SSTable 累计写入字节) / (用户写入字节)</li>
+<li><strong>读放大 RA</strong> = 每次点查平均访问的 SSTable 数</li>
+<li><strong>空间放大 SA</strong> = (磁盘占用) / (有效数据量)</li>
+</ul>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>WA 的层级公式</strong>：若每层大小比 T，每层数据被重写约 T 次，共 K 层 → WA ≈ T + T² + ... + T^K。T=10、K=6 → 上限 111 万，实际因分层策略只有部分数据下沉，典型值 10~30。</li>
+<li><strong>风暴成因</strong>：Level 0 文件数超过阈值 → 触发 compaction → 产出巨大的 Level 1 文件 → 引发连锁。表现为<strong>磁盘写带宽突然打满 + 读延迟飙升</strong>。</li>
+<li><strong>缓解手段</strong>：<ul>
+<li><strong>分层 vs 分段</strong>：Tiered 写放大低（WA≈T）， leveled 读放大低（RA≈K）。</li>
+<li><strong>限速</strong>：<code>rate_limiter</code> 给 compaction 限带宽，避免抢占前台 IO。</li>
+<li><strong>分离 IO 线程</strong>：后台 compaction 用独立线程/独立磁盘。</li>
+<li><strong>分级压缩（RocksDB 的 <code>level_compaction_dynamic_level_bytes</code>）</strong>：让大层数据少压缩一次。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>SSD 寿命与 WA 直接相关</strong>：每天 10GB 写入、WA=20 → 200GB/天的实际写量，一年 ≈ 73TB，对 500GB 的 SSD 是 146 次全盘写入。</li>
+<li><strong>"compaction 期间延迟毛刺"是正常现象</strong>，需要用 P99 而不是平均值看延迟。</li>
+<li><strong>删除会产生墓碑堆积</strong>：大量 DELETE 后空间不降，直到 compaction 才回收。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># RocksDB 统计
+ldb --db=/path/to/db --command=stats
+# 观察 compaction 触发
+LOG_LEVEL=INFO ./app 2&gt;&amp;1 | grep -i compaction
+# iostat 看真实写放大
+iostat -x 1
+</code></pre>
+<blockquote>
+<p>追问链：① 怎么在线上发现写放大异常？—— 对比"用户写入量"（业务埋点）与"设备写入量"（<code>/proc/diskstats</code>）的差值。② compaction 应该放在什么时候做？—— 空闲时段；但 LSM 场景下延迟写会累积 memtable 压力，实时库要在线限速 compaction。</p>
+</blockquote>
+<h4 id="m-q32--b-树的页分裂为什么比想象中贵">M-Q32 · B+ 树的"页分裂"为什么比想象中贵</h4>
+<p><strong>展开/时序</strong><br>
+一次 16KB 页的分裂：</p>
+<ol>
+<li>分配新页（可能触发文件扩展 → 一次 IO 或元数据更新）。</li>
+<li><strong>拷贝</strong>约一半数据（8KB）到新页。</li>
+<li>更新父节点，插入新的页号（父节点可能也要分裂 → 级联）。</li>
+<li>更新新页的校验和（如果开启）。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>分裂成本 = 一次页拷贝 + 一次元数据更新 + 可能的级联分裂</strong>。随机插入的负载下，分裂的频率约为"每插入 N 个记录触发一次"，N = 每页能装的记录数的一半。</li>
+<li><strong>页分裂 vs 页合并</strong>：删除通常不立即合并（避免频繁抖动），所以<strong>空间利用率可能低到 50%</strong>。</li>
+<li><strong>顺序插入优化</strong>：InnoDB 的 <code>split at max</code>——若新记录大于页内最大 key，只保留 1/16 在原页，其余搬到新页。这样顺序插入几乎不分裂。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>随机 UUID 主键 → 分裂频繁 → 缓冲池命中率下降 → 全表扫描式 IO</strong>。这是"随机主键比自增主键慢 10 倍"的真实原因。</li>
+<li><strong>删除不合并 → 空间膨胀</strong>：大量 DELETE 后 <code>data_free</code> 很高，文件不缩小；需要 <code>OPTIMIZE TABLE</code> 或在线重建。</li>
+<li><strong>页分裂会破坏预读</strong>：分裂后数据不再连续，磁盘预读失效。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-sql">-- InnoDB 索引页统计
+SELECT * FROM information_schema.INNODB_SYS_TABLESPACES;
+-- 页统计
+SELECT * FROM information_schema.INNODB_SYS_TABLES WHERE name='orders'\G
+-- 碎片
+SHOW TABLE STATUS LIKE 'orders';
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"半满页"的空间浪费可以接受？—— 合并成本 &gt; 空间收益；只要空间没到危险线，延迟合并是更优的工程选择。② 怎么减少分裂？—— 自增主键、<strong>覆盖索引</strong>（减小索引体积）、合适的 <code>innodb_page_size</code>（8KB vs 16KB）。</p>
+</blockquote>
+<h4 id="m-q33--hyperloglog-的分桶位宽与哈希选择">M-Q33 · HyperLogLog 的"分桶位宽"与哈希选择</h4>
+<p><strong>展开/时序</strong><br>
+HLL 需要两件事：一个均匀的 64 位哈希；一个固定的"分桶 + 前导零"的划分。</p>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>分桶位数 p</strong>：<code>m = 2^p</code>。p=14 → 16384 桶 → 误差 0.81%；p=12 → 4096 桶 → 误差 1.63%；p=16 → 65536 桶 → 0.406%。</li>
+<li><strong>剩余位用于算前导零</strong>：总 64 位，前 p 位分桶，剩 64−p 位算前导零。</li>
+<li><strong>哈希质量决定一切</strong>：如果哈希分布不均（例如直接用 <code>hash % m</code> 分桶），某个桶会聚集大量元素，误差远超理论值。</li>
+<li><strong>"小基数修正"与"大基数修正"</strong>：n 很小用线性计数；n 很大（接近 2^64）时哈希碰撞开始显现，HLL 会低估，需要特殊处理。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>Redis 的 <code>PFADD</code> 在元素很少时用 dense 编码（2048 字节），达到阈值（<code>hll_sparse_max_bytes</code>）后才转 dense</strong>，这会让内存占用有一个阶跃。</li>
+<li><strong>HLL 的 <code>PFCOUNT</code> 结果在数据删除后不会变小</strong>。</li>
+<li><strong>不要用 HLL 做"精确去重后再判断是否见过"</strong>：它只有基数估计，不能回答"这个用户见过吗"。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash">redis-cli PFADD hll a b c
+redis-cli PFDEBUG hll            # 看编码
+redis-cli OBJECT ENCODING hll
+redis-cli PFCOUNT hll
+# 观察 dense 转换
+redis-cli PFADD hll $(seq 1 2000 | tr '\n' ' ')
+redis-cli OBJECT ENCODING hll
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 HLL 用"前导零"而不是"后导零"？—— 前导零的数量直接反映哈希值落在 2^k 的倍数上的概率，前导零越多表示越罕见；这是标准的"随机性检验"思路。② 能不能把 HLL 的桶数动态调整？—— Redis 的 <code>PFDEBUG</code> 支持，但业务上不推荐（不同编码的估计值会有微小差异）。</p>
+</blockquote>
+<h4 id="m-q34--索引失效的常见形态">M-Q34 · 索引失效的常见形态</h4>
+<p><strong>展开/时序</strong><br>
+MySQL 的 <code>EXPLAIN</code> 会给出 <code>key</code>（实际用的索引）与 <code>type</code>（访问类型）。</p>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>典型失效原因</strong>：<ul>
+<li><strong>对索引列做函数/运算</strong>：<code>WHERE YEAR(created_at) = 2026</code> → 索引列被包裹 → 无法直接比较。</li>
+<li><strong>隐式类型转换</strong>：列是 <code>varchar</code> 而参数是数字 → MySQL 会把列转成数字 → 索引失效。<strong>这是最隐蔽的一个</strong>。</li>
+<li><strong>前导模糊</strong>：<code>LIKE '%abc'</code>。</li>
+<li><strong>违反最左前缀</strong>：联合索引 <code>(a,b,c)</code>，查询只用 <code>b</code>。</li>
+<li><strong>OR 连接非索引列</strong>：部分场景退化为全表扫描。</li>
+<li><strong>优化器判断全表扫描更快</strong>：小表或返回行数占比大时，即使有索引也不走。</li>
+</ul>
+</li>
+<li><strong>覆盖索引</strong>：查询涉及的列都在索引中 → 直接从索引返回，<strong>不回表</strong>，Extra 显示 <code>Using index</code>。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong><code>type</code> 的性能排序</strong>：<code>const</code> &gt; <code>ref</code> &gt; <code>range</code> &gt; <code>index</code> &gt; <code>ALL</code>。看到 <code>ALL</code> 就该警惕。</li>
+<li><strong><code>Using filesort</code> 不一定慢</strong>：小结果集排序在内存；<code>Using temporary</code> 才是真的用临时表。</li>
+<li><strong>索引不是越多越好</strong>：每个索引都会拖慢写入（要维护 B+ 树），并占空间。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-sql">EXPLAIN SELECT * FROM orders WHERE customer_id = 100;
+EXPLAIN SELECT * FROM orders WHERE YEAR(created_at) = 2026;
+EXPLAIN SELECT * FROM orders WHERE created_at = '2026-01-01 00:00:00';
+-- 隐式转换演示
+EXPLAIN SELECT * FROM t WHERE varchar_col = 123;   -- type=ALL
+EXPLAIN SELECT * FROM t WHERE varchar_col = '123'; -- type=ref
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 MySQL 有时会"故意"不用索引？—— 优化器基于成本估算，全表扫描 + 回表可能比走索引更少 IO（尤其返回大部分行时）。② 什么是"索引下推（ICP）"？—— 把条件下推到存储引擎层，在回表前过滤，减少回表次数。</p>
+</blockquote>
+<h4 id="m-q35--内存分配器的tcache与-tcmalloc-的thread-cache是同一个东西吗">M-Q35 · 内存分配器的"tcache"与 tcmalloc 的"thread cache"是同一个东西吗</h4>
+<p><strong>展开/时序</strong><br>
+glibc 的 malloc 路径（2.26+）：</p>
+<ol>
+<li><strong>tcache</strong>（thread-local cache）：每线程最多缓存 7 个 chunk/大小类，命中直接返回（<strong>完全无锁</strong>）。</li>
+<li><strong>fastbin / smallbin / largebin</strong>：arena 内的空闲链表（需要锁）。</li>
+<li><strong>unsorted bin</strong>：刚释放的 chunk 先放这里，用于合并。</li>
+<li><strong>top chunk</strong>：堆顶剩余空间。</li>
+<li><strong>系统调用</strong>：<code>brk</code> / <code>mmap</code>。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>tcache 引入的动机</strong>：glibc 2.26 之前，小对象分配要拿 arena 锁；tcache 把最热路径变成无锁。</li>
+<li><strong>tcache 的坑</strong>：<ul>
+<li><strong>不检查 double free</strong>：同一指针 free 两次会从 tcache 取出两次 → 后续分配出同一指针两次 → 严重破坏。glibc 用 <code>tcache_double_free</code> 检测缓解。</li>
+<li><strong>缓存固定数量（7 个/类）</strong>：释放多了会溢出到 fastbin。</li>
+</ul>
+</li>
+<li><strong>jemalloc 的对应结构</strong>：每 arena 一个 <strong>tcache</strong>，缓存对象带"小"标记；用 <code>je_malloc_usable_size</code> 看实际占用。</li>
+<li><strong>tcmalloc 的对应</strong>：thread cache 每 size class 缓存最多 32 个对象。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong><code>MALLOC_CHECK_</code> / <code>MALLOC_PERTURB_</code> 环境变量</strong>能帮你抓内存错误：<code>MALLOC_CHECK_=3</code> 会在检测到损坏时 abort；<code>MALLOC_PERTURB_=165</code> 会用随机字节填充已释放内存（让 use-after-free 更容易暴露）。</li>
+<li><strong><code>mallopt</code> 可以调参</strong>：<code>M_MMAP_THRESHOLD</code>、<code>M_TRIM_THRESHOLD</code>、<code>M_ARENA_MAX</code>、<code>M_TCACHE_COUNT</code>。</li>
+<li><strong>分配器行为会影响你的程序语义</strong>：<code>realloc</code> 失败时旧指针仍有效；<code>free(NULL)</code> 是合法的。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># glibc 调试图
+MALLOC_CHECK_=3 ./app
+MALLOC_ARENA_MAX=1 ./app        # 强制单 arena，压测锁竞争
+# jemalloc 统计
+MALLOC_CONF=&quot;stats_print:true&quot; LD_PRELOAD=/usr/lib/libjemalloc.so.2 ./app
+</code></pre>
+<pre><code class="language-c">#include &lt;malloc.h&gt;
+#include &lt;stdio.h&gt;
+int main(void) {
+    size_t sz = 100;
+    void* p = malloc(sz);
+    printf(&quot;requested=%zu usable=%zu\n&quot;, sz, malloc_usable_size(p));
+    return 0;
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 tcache 会让"多线程分配"变快但不改变"单线程"的绝对性能？—— 单线程时 arena 锁本来就不竞争，tcache 省下的只是一点点 bookkeeping。② 为什么 Android 上某些机型分配性能异常？—— 不同 SoC 的内存控制器、cache 大小、NUMA 拓扑不同。</p>
+</blockquote>
+<h4 id="m-q36--为什么池化在-c-里是性能利器在-jvm-里却常常适得其反">M-Q36 · 为什么"池化"在 C++ 里是性能利器，在 JVM 里却常常适得其反</h4>
+<p><strong>展开/时序</strong><br>
+<strong>C++ 场景</strong>：<code>std::pmr::monotonic_buffer_resource</code> / 对象池 / arena allocator。</p>
+<ul>
+<li>分配 = 指针自增（<strong>O(1)，无系统调用，无锁</strong>）。</li>
+<li>释放 = 什么都不做（批量销毁时一次性释放整块 arena）。</li>
+<li>代价：需要明确生命周期（arena 内对象不能超过 arena 寿命）。</li>
+</ul>
+<p><strong>JVM 场景</strong>：手工池化 <code>Object</code>。</p>
+<ul>
+<li>对象池里的对象有<strong>强引用</strong> → GC 永远不回收 → 内存只增不减。</li>
+<li>现代 JVM 的 TLAB 分配已经<strong>极快</strong>（指针碰撞 + 偏向指针自增），与池化差距很小。</li>
+<li>池化还会阻碍逃逸分析、阻碍分代回收。</li>
+</ul>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>JVM 的 TLAB（Thread-Local Allocation Buffer）</strong>：每个线程在 Eden 里有一块私有区域，分配只是移动指针；TLAB 用完再申请新的（要加"慢路径"分配，触发 CAS 竞争）。</li>
+<li><strong>TLAB 的 refill 浪费</strong>：TLAB 剩余空间不足时，剩余部分被浪费（"TLAB waste"），典型浪费率 1%~10%。</li>
+<li><strong>TLAB 调整</strong>：<code>-XX:TLABSize=...</code>、<code>-XX:-UseTLAB</code>。</li>
+<li><strong>真正值得池化的是"堆外/直接内存"</strong>：<code>ByteBuffer.allocateDirect</code>、Netty 的 <code>ByteBuf</code>、堆外元数据（如 off-heap hash table）——因为这些不受 GC 管理，池化收益明显。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>池化 <code>byte[]</code> 在 JVM 里是有意义的</strong>（避免大数组的复制与 GC 压力），但要小心引用泄漏。</li>
+<li><strong>池化对象会破坏 <code>finalize</code>/ Cleaner 的语义</strong>。</li>
+<li><strong>C++ arena 的正确用法</strong>：把生命周期一致的对象分到同一个 arena（如一帧的所有渲染对象）。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-java">// 对比：TLAB 与对象池
+java -Xlog:gc+heap=debug -XX:+PrintTLAB -jar app.jar
+// 分配速率压测
+java -XX:+UseParallelGC -Xmx1g -jar alloc_bench.jar
+</code></pre>
+<pre><code class="language-bash"># 观察堆外内存
+java -XX:NativeMemoryTracking=summary -XX:+UnlockDiagnosticVMOptions \
+     -XX:+PrintNMTStatistics -jar app.jar
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 JVM 的分配比 C++ 的 malloc 还快？—— 因为 JVM 用<strong>指针碰撞 + 线程本地</strong>，连系统调用和 free list 都不需要。② 什么时候 JVM 里必须池化？—— 大 buffer、堆外内存、需要固定地址的资源（如 DirectByteBuffer 的复用）。</p>
+</blockquote>
+<h4 id="m-q37--为什么-io_uring-能零系统调用它到底省在哪">M-Q37 · 为什么 io_uring 能"零系统调用"，它到底省在哪</h4>
+<p><strong>展开/时序</strong><br>
+io_uring 的三块共享内存：</p>
+<ol>
+<li><strong>Submission Queue (SQ)</strong>：用户态写 SQE（提交队列项），推进 <code>sq_tail</code>。</li>
+<li><strong>Completion Queue (CQ)</strong>：内核写 CQE（完成队列项），推进 <code>cq_head</code>。</li>
+<li><strong>SQEs / CQEs 数组</strong>：由内核映射到用户态的环形缓冲区。</li>
+</ol>
+<p>流程：</p>
+<ul>
+<li>用户：写 SQE → <code>io_uring_enter()</code>（或用 <code>IORING_SETUP_SQPOLL</code> 干脆不调）→ 内核取 SQE 执行 → 写 CQE → 用户读 CQE。</li>
+<li><strong>两次系统调用是"极端情况"</strong>：正常情况下 <code>io_uring_enter</code> 一次可以同时提交并收割。</li>
+</ul>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>SQPOLL 模式</strong>：内核起一个线程轮询 SQ（<strong>占用一个 CPU 核心</strong>），用户态写完 SQE 只需写内存 + 更新一个原子 tail → <strong>完全不需要系统调用</strong>。代价是内核线程要 poll。</li>
+<li><strong>省在哪</strong>：<ul>
+<li>省掉<strong>系统调用本身</strong>（每次 ~1~2 μs，含用户态/内核态切换与特权级切换）。</li>
+<li>省掉<strong>每次 IO 的独立调度</strong>：一个 1000 次读的批量请求，一次 enter 内核就能全部提交，摊薄调度开销。</li>
+<li>省掉<strong>信号/中断返回路径</strong>。</li>
+</ul>
+</li>
+<li><strong>与 epoll 的本质差异</strong>：<ul>
+<li>epoll：<strong>就绪通知</strong>——你还得自己去 <code>read</code>/<code>write</code>，每次都是一次系统调用。</li>
+<li>io_uring：<strong>完成通知</strong>——内核把数据都搬完了才告诉你，你可以直接用用户态缓冲区。</li>
+<li>所以 io_uring 能做<strong>真正的异步文件 IO</strong>（pread 也能异步，而 epoll 对常规文件 fd 无效）。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>SQPOLL 占一个核</strong>，在高核数机器上要评估是否划算；也可以用 <code>IORING_SETUP_COOP_TASKRUN</code> 等新特性减少软中断开销。</li>
+<li><strong>老内核不支持</strong>：io_uring 需要 Linux 5.1+（5.6+ 才有较完整功能），Android 上从 5.10 才有，但各厂商内核补丁差异大。</li>
+<li><strong>内存序要求</strong>：用户态更新 <code>sq_tail</code> 与内核读取之间需要正确的内存屏障（<code>io_uring_smp_load_acquire</code> / <code>store_release</code>）。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># 内核版本与 io_uring 支持
+uname -r
+# 用 liburing 的示例
+liburing-test
+# 观察系统调用次数
+strace -c -e io_uring_enter ./uring_bench
+# 性能对比
+fio --ioengine=io_uring --name=seq --rw=read --bs=128k --size=1G
+fio --ioengine=libaio   --name=seq --rw=read --bs=128k --size=1G
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 io_uring 在 Android 上迟迟没普及？—— 内核版本碎片化 + 厂商驱动/内核安全策略（部分 ROM 禁用了 io_uring syscall）。② io_uring 能替代 epoll 吗？—— 不能完全替代：网络 IO 仍常用 epoll 或 io_uring 的 poll add；实践中常混用。</p>
+</blockquote>
+<h4 id="m-q38--page-cache-的回写节流是怎么伤到应用的">M-Q38 · page cache 的"回写节流"是怎么伤到应用的</h4>
+<p><strong>展开/时序</strong><br>
+应用写 1GB 文件：</p>
+<ol>
+<li>前半程：<code>write</code> 只是写进 page cache → <strong>速度极快</strong>（GB/s 级）。</li>
+<li>脏页累积到 <code>dirty_ratio</code>（默认 20%，或 <code>dirty_background_ratio</code> 10%）→ <strong>内核开始回写</strong>。</li>
+<li>脏页超过 <code>dirty_ratio</code> → 写者被<strong>节流（throttle）</strong>：<code>balance_dirty_pages()</code> 让写调用变慢。</li>
+<li>最终速度被磁盘的顺序写带宽限死（NVMe ~2 GB/s，HDD ~150 MB/s）。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>两个阈值</strong>：<ul>
+<li><code>dirty_background_ratio</code>（默认 10%）：超过就开始后台回写。</li>
+<li><code>dirty_ratio</code>（默认 20%）：超过就节流写者。</li>
+<li><code>dirty_expire_centisecs</code>（默认 30s）：脏页最长存活 30 秒。</li>
+</ul>
+</li>
+<li><strong>节流机制</strong>：<code>balance_dirty_pages</code> 让写者进入<strong>不可中断睡眠（D state）</strong>，等待回写追上。这在应用层表现为"某个 <code>write</code> 调用卡住了 500ms"。</li>
+<li><strong>回写的单位是"脏页"而非"文件系统块"</strong>，且回写是<strong>随机合并写</strong>：内核会把多个脏页聚合成更大的连续 IO 提交（<code>/proc/sys/vm/dirty_writeback_centisecs</code> 控制扫描周期）。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>"写大文件后半程掉速"是缓存效应，不是磁盘变慢</strong>。要测真实磁盘性能，要绕过缓存（<code>dd oflag=direct</code>）。</li>
+<li><strong><code>O_DIRECT</code> 绕过 page cache</strong>：数据直接进设备，但要求对齐（内存、偏移、长度都必须是块大小的倍数，通常 512/4096）。</li>
+<li><strong><code>fsync</code> 在脏页多时会触发"同步回写"</strong>，把该文件之前所有的脏页一起刷掉 → 一次 fsync 的耗时与"累积脏页量"成正比，而不只是本次写入量。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># 观察脏页
+watch -n1 &quot;grep -E 'Dirty|Writeback' /proc/meminfo&quot;
+# 直接写 vs 缓冲写
+dd if=/dev/zero of=test bs=1M count=1024 conv=fsync   # 真实速度
+dd if=/dev/zero of=test2 bs=1M count=1024             # 缓存速度
+dd if=/dev/zero of=test3 bs=1M count=1024 oflag=direct # 绕过缓存
+# 调整阈值
+sysctl vm.dirty_ratio vm.dirty_background_ratio vm.dirty_expire_centisecs
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么数据库的 WAL 要 <code>fsync</code> 而不能只靠 page cache？—— 因为数据库的一致性要求"提交返回 = 已持久化"，page cache 掉电即丢。② 为什么 <code>fsync</code> 的耗时会"突然变长"？—— 它要等该文件的所有脏页回写完，脏页越多越慢；这解释了"平时很快，偶尔 fsync 卡 1 秒"的现象。</p>
+</blockquote>
+<h4 id="m-q39--tls-握手的两次往返与-session-resumption">M-Q39 · TLS 握手的"两次往返"与 session resumption</h4>
+<p><strong>展开/时序</strong><br>
+<strong>完整握手（TLS 1.3）</strong>：</p>
+<ol>
+<li>ClientHello（含支持的版本、密码套件、key_share 扩展）→ <strong>1 RTT</strong></li>
+<li>ServerHello（含 key_share）+ EncryptedExtensions + Certificate + CertificateVerify + Finished → <strong>1 RTT</strong></li>
+<li>Client Finished → 之后可发应用数据（<strong>1-RTT 握手</strong>）</li>
+<li>加上 TCP 握手 → 总共 <strong>2 RTT</strong> 才能传数据。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>TLS 1.3 的改进</strong>：<ul>
+<li>删除了 RSA 密钥传输、静态 DH 等有前向安全问题的套件。</li>
+<li>握手消息用 AEAD 加密（除 ServerHello/ChangeCipherSpec 兼容性需要）。</li>
+<li><strong>0-RTT（early data）</strong>：客户端在第一次连接时就发送应用数据，<strong>但有重放风险</strong>（early data 不保证幂等）。</li>
+</ul>
+</li>
+<li><strong>Session resumption（会话恢复）</strong>：<ul>
+<li><strong>Session Ticket</strong>：服务端在握手中下发一个加密的 ticket（包含会话密钥 + 身份），客户端存起来。</li>
+<li>再次连接时客户端带上 ticket → <strong>1-RTT</strong> 握手（甚至 0-RTT）。</li>
+<li><strong>TLS 1.3 的 PSK</strong>：resumption 用的是 PSK 而非完整证书验证 → 更快但服务端不验证客户端证书。</li>
+</ul>
+</li>
+<li><strong>0-RTT 的风险</strong>：数据可能被重放 → <strong>只用于幂等请求</strong>（如 GET），POST 必须拒绝 0-RTT。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>"TLS 握手慢"常常是 DNS 或 TCP 慢</strong>，不是加密慢。用 <code>openssl s_client -tt</code> 可以看到各阶段耗时。</li>
+<li><strong>TLS 记录层的最大明文 16KB</strong>：大于此要分多个记录。</li>
+<li><strong>证书链校验</strong>要检查<strong>中间证书</strong>：很多服务器只发叶子证书，客户端必须能通过 AIA 拉取中间证书，否则某些客户端失败（移动端比浏览器更严格）。</li>
+<li><strong>SNI</strong>：客户端在 ClientHello 里带服务器名 → 同一 IP 托管多域名必须支持 SNI。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># 握手耗时分解
+openssl s_client -connect example.com:443 -tt &lt;/dev/null 2&gt;&amp;1 | grep -E &quot;depth|time&quot;
+# 0-RTT
+openssl s_client -connect example.com:443 -early_data &lt;/dev/null
+# 证书链
+openssl s_client -connect example.com:443 -showcerts &lt;/dev/null
+</code></pre>
+<pre><code class="language-bash"># Android 的证书 pinning 与网络安全配置
+# res/xml/network_security_config.xml
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 TLS 1.3 只支持 AEAD 套件？—— AEAD 同时提供机密性与完整性，且避免了"加密 + 独立 MAC"的组合攻击（也是 GCM 那类"单 nonce 复用即失效"风险的来源）。② QUIC 为什么能"1 RTT"？—— QUIC 用 TLS 1.3 但把握手消息融进自己的加密包，且用 0-RTT 优化；更重要的是 QUIC 的连接 ID 让恢复连接不用重新做地址验证。</p>
+</blockquote>
+<h4 id="m-q40--quic-的连接迁移与四元组变化">M-Q40 · QUIC 的连接迁移与"四元组变化"</h4>
+<p><strong>展开/时序</strong><br>
+手机从 Wi-Fi 切到 4G：</p>
+<ul>
+<li><strong>TCP</strong>：连接断开，因为四元组（源 IP、源端口、目的 IP、目的端口）变了，NAT 映射也变了 → 必须重新握手（1 RTT + TLS）。</li>
+<li><strong>QUIC</strong>：连接 ID（CID）标识连接，源 IP 变化不影响 → <strong>同一个 CID 可以换 IP</strong>，实现"连接迁移"。</li>
+</ul>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>QUIC 的连接标识</strong>：<ul>
+<li><strong>Destination CID</strong>：接收方用它把包路由到连接（相当于 TCP 的四元组）。</li>
+<li><strong>Source CID</strong>：对端回复时用它（相当于 TCP 的四元组）。</li>
+<li>服务器生成一串随机 CID → 客户端换 IP 时，服务器通过 CID 找到连接，并更新路径。</li>
+</ul>
+</li>
+<li><strong>路径验证（Path Validation）</strong>：迁移后，新路径要发 PATH_CHALLENGE / PATH_RESPONSE 验证可达，同时要验证地址未被劫持（收到正确 token 才算通过）。</li>
+<li><strong>NAT rebinding</strong>：即使 IP 不变，NAT 端口可能变了 → QUIC 通过 CID 保持连接，并主动做路径验证。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>连接迁移会改变 RTT 估计</strong>：BBR 等基于 RTT 的拥塞控制需要重新测量，切换初期可能超发。</li>
+<li><strong>QUIC 不保证"连接一定不断"</strong>：中间的 NAT/防火墙策略、IP 变化超过某些运营商策略仍会断。</li>
+<li><strong>0-RTT 数据在迁移后仍可能重放</strong>。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># 观察 QUIC 连接
+# Chrome: chrome://net-export
+# qlog 分析器
+# 服务器侧
+openssl s_client -quic -connect cloudflare.com:443
+</code></pre>
+<pre><code class="language-bash"># 模拟 IP 变化
+sudo ifconfig en0 down &amp;&amp; sudo ifconfig en0 up
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 TCP 不做连接迁移？—— 4 元组是内核 socket 的唯一标识，中间的 NAT 也依赖映射表；做迁移需要 TCP 层的 "connection ID"（如 MPTCP 的机制），复杂度与中间设备兼容性是主要障碍。② 迁移后连接会"变慢"吗？—— 会，因为新路径的 RTT/带宽需要重新测量，拥塞窗口也要重新爬升。</p>
+</blockquote>
+<h4 id="m-q41--无锁队列的内存回收三板斧">M-Q41 · 无锁队列的"内存回收"三板斧</h4>
+<p><strong>展开/时序</strong><br>
+无锁队列的经典问题：线程 A 读取节点指针后被抢占，线程 B 把该节点 free 并复用了这块内存 → A 读到的是<strong>被篡改的数据</strong>。</p>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>RCU（Read-Copy-Update）</strong>：<ul>
+<li>读者：进入 <strong>RCU 读侧临界区</strong>（<code>rcu_read_lock()</code>，通常是 <code>preempt_disable()</code> 或 per-CPU 计数）→ 读指针 → 退出。</li>
+<li>写者：<strong>修改副本</strong> → 发布新指针 → <strong>等待一个完整的 grace period</strong>（所有正在读的读者都退出）→ 才 free 旧对象。</li>
+<li>优点：读侧<strong>几乎零开销</strong>（无原子 RMW，只是一次内存屏障）；写侧有延迟。</li>
+<li>代价：<strong>写侧的延迟不确定</strong>（要等最慢的读者）。</li>
+</ul>
+</li>
+<li><strong>HazPtr（危险指针）</strong>：<ul>
+<li>读者：把当前指针写进自己线程的 <strong>hazard slot</strong>（发布意图）→ <strong>重新验证</strong>指针仍有效 → 才敢解引用。</li>
+<li>写者：free 前扫描所有 hazard slot，把出现在里面的指针加入 <strong>retired list</strong>（延迟回收）。</li>
+<li>优点：读者不用等 grace period。</li>
+</ul>
+</li>
+<li><strong>Epoch（纪元）</strong>：<ul>
+<li>全局 epoch 计数 + per-thread epoch。读者进入时记录当前 epoch。</li>
+<li>写者只有在"所有线程的 epoch 都超过当前 epoch + 2"时才回收。</li>
+<li>工程上（如 Crossbeam、 folly）常用，介于 RCU 与 RCU 变体之间。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>读侧开销排序</strong>：Epoch（一次原子/无原子）&lt; RCU（屏障）&lt; HazPtr（两次原子写 + 扫描）。</li>
+<li><strong>写侧延迟排序</strong>：HazPtr（可立即回收）&lt; Epoch（等一轮）&lt; RCU（等 grace period）。</li>
+<li><strong>关键陷阱</strong>：读侧的"发布指针 → 解引用"之间不能有<strong>可能被抢占并长时间阻塞</strong>的操作，否则会拖住写者的回收。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-c">// Linux RCU
+rcu_read_lock();
+p = rcu_dereference(gp);
+use(p);
+rcu_read_unlock();
+// 写侧
+struct foo *new = malloc(sizeof(*new));
+*new = *old;
+rcu_assign_pointer(gp, new);
+synchronize_rcu();      // 等待 grace period
+free(old);
+</code></pre>
+<pre><code class="language-bash"># Java 里对应的是 ConcurrentHashMap + 弱一致迭代器
+# 弱一致迭代器：可能看到修改后的值，也可能不看到，但不会抛 ConcurrentModificationException
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Linux 早期 RCU 的读侧要先 <code>preempt_disable()</code>？—— 因为要防止读者被抢占后长期不退出临界区，导致写者无限等待；后来改用 per-CPU 计数器 + <code>srcu</code>，把抢占成本降到可忽略。② 为什么 Java 的 <code>ConcurrentHashMap</code> 用弱一致迭代器而不是 RCU？—— JVM 里不能直接控制抢占，RCU 的"等待所有读者"难以实现；JUC 用 volatile 读 + CAS，配合"桶级链表拆分为 volatile 节点"来保证不崩。</p>
+</blockquote>
+<h4 id="m-q42--内存屏障的四种语义与常见误用">M-Q42 · 内存屏障的四种语义与常见误用</h4>
+<p><strong>展开/时序</strong><br>
+四种屏障（C++11 memory_order）：</p>
+<ol>
+<li><strong>relaxed</strong>：只保证该原子变量本身的原子性与修改顺序，<strong>不保证其他内存操作的顺序</strong>。</li>
+<li><strong>acquire/release</strong>：一对"同步变量"。</li>
+<li><strong>acq_rel</strong>：读-改-写操作同时具备两者语义。</li>
+<li><strong>seq_cst</strong>：在 acquire/release 之上再加一个<strong>全局单一总顺序</strong>（所有 seq_cst 操作有一个一致的全序）。</li>
+</ol>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>release 的含义</strong>：release 写入之前的<strong>所有</strong>内存操作（包括非原子的）都不能被重排到它之后。</li>
+<li><strong>acquire 的含义</strong>：acquire 读取之后的<strong>所有</strong>内存操作都不能被重排到它之前。</li>
+<li><strong>synchronizes-with</strong>：一个 release 写与一个读到该值的 acquire 读配对 → 建立 happens-before 关系 → release 前的所有写对 acquire 后的所有读可见。</li>
+<li><strong>硬件对应</strong>：<ul>
+<li>x86 是<strong>强序</strong>架构 → acquire/release 通常编译成普通 mov（编译器屏障就够了）。</li>
+<li>ARM 是<strong>弱序</strong> → 需要 <code>dmb ish</code>（acquire/release）、<code>dmb ishld</code>（acquire）、<code>dmb ishst</code>（release）、<code>dmb sy</code>（seq_cst）。</li>
+</ul>
+</li>
+<li><strong>危险模式：SB（Store Buffering）</strong>：<br>
+<code>T1: store(x, 1); load(y);
+   T2: store(y, 1); load(x);</code><br>
+   允许两个 load 都读到 0。这在 Dekker 算法里会导致两个线程都进入临界区。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>最常见的误用</strong>：用 <code>relaxed</code> 做"发布-订阅"。结果：消费者可能看到指针非空，但对象字段还是旧值 → <strong>半初始化对象</strong>。</li>
+<li><strong><code>atomic_thread_fence</code> 与 acquire/release 的区别</strong>：fence 是"全局屏障"，代价更高；能用 acquire/release 就不用 fence。</li>
+<li><strong>x86 上 relaxed 看起来"能用"，但换 ARM 就崩</strong>——这是跨平台 bug 的经典来源。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-cpp">#include &lt;atomic&gt;
+#include &lt;thread&gt;
+int x = 0, y = 0;
+std::atomic&lt;int&gt; go{0};
+// Dekker with relaxed -&gt; 可能双双进入
+void t1() { x = 1; std::atomic_thread_fence(std::memory_order_relaxed); go.store(1, std::memory_order_relaxed); }
+</code></pre>
+<pre><code class="language-bash"># ThreadSanitizer 抓数据竞争
+g++ -fsanitize=thread -O1 -g a.cpp -o a &amp;&amp; ./a
+# ARM 上跑 litmus test
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 seq_cst 这么贵？—— 在 x86 上需要 <code>mfence</code> 或 <code>lock</code> 前缀指令（全局内存序），阻止所有 CPU 重排；ARM 上是 <code>dmb ish</code>。② Java 的 <code>volatile</code> 是什么语义？—— 对 volatile 变量的读写有<strong>全序（happens-before）</strong>，且禁止重排；这比 C++ 的 acquire/release 更接近 seq_cst（但 Java 的 volatile 只作用于该变量本身）。</p>
+</blockquote>
+<h4 id="m-q43--线程池的队列无界为什么是事故源">M-Q43 · 线程池的"队列无界"为什么是事故源</h4>
+<p><strong>展开/时序</strong><br>
+经典 <code>ThreadPoolExecutor</code> 参数：<code>corePoolSize</code>、<code>maximumPoolSize</code>、<code>workQueue</code>、<code>keepAliveTime</code>、<code>handler</code>。</p>
+<ul>
+<li>核心线程满 → 任务进队列 → 队列满 → 创建非核心线程 → 线程数达上限 → 触发<strong>拒绝策略</strong>。</li>
+</ul>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>无界队列（如 <code>LinkedBlockingQueue</code> 不设容量）</strong>：<ul>
+<li>永远不会触发"创建非核心线程"和"拒绝策略" → <strong>最大线程数形同虚设</strong>。</li>
+<li>任务无限堆积 → 内存持续增长 → <strong>OOM</strong>。</li>
+<li>延迟无上限（任务在队列里等，排队时间可能几小时）。</li>
+</ul>
+</li>
+<li><strong>有界队列 + 拒绝策略</strong>：<ul>
+<li>队列满 → 拒绝（抛异常 / 丢弃 / CallerRuns / 丢弃最旧）。</li>
+<li><strong>CallerRuns</strong> 有个反直觉效果：让提交任务的线程自己执行任务 → <strong>天然限流</strong>（提交速度被消费速度反压）。</li>
+</ul>
+</li>
+<li><strong>线程数公式</strong>：<code>N_threads = N_cpu × U_cpu × (1 + W/C)</code>（其中 W/C 是等待时间与计算时间之比）。<ul>
+<li><strong>IO 密集型</strong>：W/C 大 → 线程数远大于核数（如 2N 或更多）。</li>
+<li><strong>CPU 密集型</strong>：W/C ≈ 0 → 线程数 ≈ 核数 + 1。</li>
+</ul>
+</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>线程数不是越多越好</strong>：上下文切换、缓存失效、内存占用都随线程数上升。</li>
+<li><strong>队列的"排队时间"要单独度量</strong>：吞吐正常但 P99 延迟爆炸，往往是队列积压。</li>
+<li><strong>线程池要监控</strong>：活跃线程数、队列长度、任务耗时分布、拒绝次数。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-java">ThreadPoolExecutor ex = new ThreadPoolExecutor(
+    4, 8, 60, TimeUnit.SECONDS,
+    new ArrayBlockingQueue&lt;&gt;(1000),          // 有界！
+    new ThreadPoolExecutor.CallerRunsPolicy());
+ex.allowCoreThreadTimeOut(true);
+</code></pre>
+<pre><code class="language-bash"># 观察线程
+jstack &lt;pid&gt; | grep -A5 &quot;pool-&quot;
+# 队列长度监控
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 <code>Executors.newFixedThreadPool</code> 在生产上是反模式？—— 它用<strong>无界队列</strong>（<code>LinkedBlockingQueue</code>），导致最大线程数失效 + OOM 风险；<code>newCachedThreadPool</code> 则是<strong>无界线程数</strong>，同样危险。② 为什么 "CallerRuns" 在 Web 服务里可能有害？—— 它让 Tomcat 的 IO 线程去跑业务任务，占用处理连接的能力，可能拖垮整个服务器。</p>
+</blockquote>
+<h4 id="m-q44--协程的有栈无栈之争">M-Q44 · 协程的"有栈/无栈"之争</h4>
+<p><strong>展开/时序</strong></p>
+<ul>
+<li><strong>有栈协程（Kotlin coroutine with <code>Continuation</code>、Go goroutine）</strong>：每个协程有自己的<strong>栈</strong>，切换时保存/恢复寄存器与栈内容。</li>
+<li><strong>无栈协程（Python generator、C# async/await 的编译器状态机、Java virtual thread 的早期讨论）</strong>：协程只是<strong>状态机</strong>，切换开销 ≈ 函数调用。</li>
+</ul>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>Go goroutine 的栈</strong>：<ul>
+<li>初始栈只有 <strong>2KB</strong>（不是 1MB！）。</li>
+<li>栈可以<strong>自动增长</strong>：每次扩容翻倍（2→4→8KB…），最大 1GB。</li>
+<li>栈复制用 <code>copystack</code>，会调整所有指向栈的指针（所以 Go 的指针不能指向栈外，逃逸分析会把它分配到堆上）。</li>
+<li><strong>栈收缩</strong>：GC 时若栈使用率 &lt; 1/4 则缩容。</li>
+</ul>
+</li>
+<li><strong>Kotlin 协程</strong>：编译成<strong>状态机</strong>（CPS 变换），每个 <code>suspend</code> 点是一个状态；无栈，因此协程变量会分配到堆上（有 GC 压力）。</li>
+<li><strong>Java 21 Virtual Thread</strong>：基于 <strong>Continuation</strong>（jdk.internal.vm.Continuation），每个虚拟线程挂在一个平台线程上（carrier），阻塞时<strong>卸载（unmount）</strong> carrier → 载体线程可以跑别的虚拟线程。栈在堆上（分段栈），支持深递归。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>"协程比线程轻"是相对的</strong>：Go 的 goroutine 轻（2KB 栈 + 调度器级联），但<strong>每个 goroutine 的栈仍会增长到实际需要</strong>，深递归的 goroutine 可能占用几 MB。</li>
+<li><strong>协程不能做 CPU 密集任务</strong>：协程是协作式调度，一个协程不主动让出就会占住线程（Go 靠异步抢占 + sysmon）。</li>
+<li><strong>协程的"取消"必须显式处理</strong>：结构化并发（Kotlin 的 <code>coroutineScope</code>）保证父协程取消时子协程也取消；否则会泄漏。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-go">func main() {
+    // 观察 goroutine 栈增长
+    runtime.SetMaxStack(...)
+    debug.SetGCPercent(...)
+}
+</code></pre>
+<pre><code class="language-bash"># Go: goroutine 栈大小
+GODEBUG=gctrace=1 ./app
+curl localhost:6060/debug/goroutine?debug=2
+</code></pre>
+<pre><code class="language-java">// Java 21 虚拟线程
+Thread.ofVirtual().start(() -&gt; { /* ... */ });
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Go 不需要虚拟线程这样的机制？—— Go 的 goroutine 从设计上就是"轻量级用户态线程"，栈可增长且调度器直接调度 goroutine，不需要载体线程。② 虚拟线程为什么能提高吞吐但不一定提高延迟？—— 吞吐受限于 CPU 与数据库等后端资源；虚拟线程降低了"等待阻塞"时的线程占用，但 CPU 密集部分的墙钟时间不变。</p>
+</blockquote>
+<h4 id="m-q45--分布式场景下的内存一致性为什么进程内锁不够用">M-Q45 · 分布式场景下的"内存一致性"：为什么进程内锁不够用</h4>
+<p><strong>展开/时序</strong><br>
+多机共享一份配置：机器 A 更新配置，机器 B 需要感知。</p>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>进程内锁（mutex/spinlock）只保证单机内的内存可见性</strong>。跨机器需要<strong>分布式协调</strong>。</li>
+<li><strong>常见方案</strong>：<ul>
+<li><strong>配置中心推送</strong>（Nacos/Apollo/etcd watch）：长连接推送 + 版本号 + 兜底轮询。</li>
+<li><strong>版本号 + CAS</strong>：读到的版本落后于期望 → 触发 reload。</li>
+<li><strong>分布式锁</strong>（Redis SETNX / ZooKeeper 临时节点）：保证同一时刻只有一个实例执行更新。</li>
+</ul>
+</li>
+<li><strong>最终一致性的代价</strong>：从"发布"到"所有实例生效"存在<strong>传播延迟</strong>（几十 ms 到几秒）。在此期间，不同实例的行为不一致。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>"配置热更新"最怕"部分实例生效"</strong>：比如改了限流阈值，一半实例用旧值 → 限流不准。</li>
+<li><strong>ZooKeeper 的 watch 是一次性的</strong>：收到事件后要重新注册 watch，否则会漏掉后续变更。</li>
+<li><strong>etcd 的 watch 带 revision</strong>：可以从指定 revision 恢复，避免"连接断开期间丢事件"。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># etcd watch 带 revision
+etcdctl watch --rev=3 mykey
+etcdctl get mykey --print-value-only
+</code></pre>
+<pre><code class="language-bash"># Nacos: 观察配置推送延迟
+# Apollo: 看 &quot;配置发布时间&quot; 与客户端生效时间差
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么配置中心普遍用"版本号 + 推送 + 兜底轮询"三件套？—— 推送可能丢失（网络、连接），兜底轮询保证最终收敛；版本号保证幂等。② 强一致与最终一致怎么选？—— 强一致要引入共识（Raft/Paxos），每次读都要 quorum 往返，延迟与可用性都受损；配置类场景通常接受最终一致。</p>
+</blockquote>
+<h4 id="m-q46--内存屏障与-volatile-的关系为什么-volatile-不能保证复合操作原子">M-Q46 · 内存屏障与 volatile 的关系：为什么 volatile 不能保证复合操作原子</h4>
+<p><strong>展开/时序</strong></p>
+<pre><code class="language-java">volatile int count;
+count++;   // 读 → 加 → 写，三步
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong><code>volatile</code> 的三条保证</strong>：<ul>
+<li><strong>可见性</strong>：写立即对其他线程可见（通过内存屏障 + 缓存一致性协议，不是"立刻刷主存"）。</li>
+<li><strong>禁止重排</strong>：volatile 写之前的操作不能重排到它之后（release）；volatile 读之后的操作不能重排到它之前（acquire）。</li>
+<li><strong>单次读/写的原子性</strong>：对 volatile 的单次读或单次写是原子的。</li>
+</ul>
+</li>
+<li><strong>不保证复合操作原子</strong>：<code>count++</code> 是 read-modify-write，多线程下会丢失更新。必须用 <code>AtomicInteger</code>（CAS）或 <code>synchronized</code>。</li>
+<li><strong><code>i++</code> 在 32 位 JVM 上的问题</strong>：即使不加 volatile，<code>i++</code> 也可能因"读-改-写"被拆成两次 32 位操作导致值错乱（历史 bug）。volatile 或原子类可避免。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>volatile 不能保证"两个 volatile 变量的一致快照"</strong>：<code>if (a == 1 &amp;&amp; b == 2)</code> 中 a、b 可能在两次读之间被改 → 需要用不可变对象打包（<code>AtomicReference</code> 指向一个包含 a、b 的 final 字段对象）。</li>
+<li><strong>DCLP 的正确写法</strong>：字段用 <code>volatile</code>，读时 <code>if (instance == null) { synchronized { ... } }</code>。</li>
+<li><strong>volatile 变量的读写成本高于普通变量</strong>：会插入内存屏障，禁止编译器/CPU 重排。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-java">// 丢失更新的演示
+static volatile int counter = 0;
+// 8 个线程各加 10000 次，结果可能远小于 80000
+</code></pre>
+<pre><code class="language-bash"># 用 JMM 的 happens-before 规则对照
+# https://www.cs.umd.edu/~pugh/java/memoryModel/
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 <code>synchronized</code> 既保证原子性又保证可见性？—— 进入同步块会获取 monitor 锁，锁的获取/释放带有全序语义（release/acquire）。② <code>final</code> 字段的安全发布为什么不需要 volatile？—— JMM 规定构造完成后的 final 字段对其他线程可见（freeze 语义），这正是"不可变对象可以安全发布"的基础。</p>
+</blockquote>
+<h4 id="m-q47--协程的取消与结构化并发">M-Q47 · 协程的"取消"与结构化并发</h4>
+<p><strong>展开/时序</strong><br>
+Kotlin 协程的取消：调用 <code>job.cancel()</code> → 设置取消标志 → 协程在下一个<strong>挂起点</strong>（suspend 函数）抛出 <code>CancellationException</code>。</p>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>取消是"协作式"的</strong>：如果协程里在做纯 CPU 计算（没有挂起点），取消不会立刻生效。这与线程的 <code>interrupt</code> 类似，但协程无法被强制终止（不能从外部杀线程）。</li>
+<li><strong>结构化并发</strong>：<code>coroutineScope { ... }</code> 内的所有子协程：<ul>
+<li>父协程取消 → 所有子协程取消。</li>
+<li>某个子协程失败 → 父协程与所有兄弟协程取消。</li>
+<li>父协程结束 → 等待所有子协程结束（<strong>结构化</strong>）。</li>
+</ul>
+</li>
+<li><strong>"协程泄漏"</strong>：在 <code>GlobalScope</code> 里启动的协程不受父作用域管理 → 泄漏（持有引用、继续跑）。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong><code>CancellationException</code> 不该被 catch 掉再吞掉</strong>：<code>catch (e: Exception)</code> 会把取消异常一起吞掉，导致取消失效。应该单独 catch <code>CancellationException</code> 并 rethrow。</li>
+<li><strong><code>withContext(Dispatchers.IO)</code> 会取消原协程吗？</strong>—— 不会，只是切换上下文；<code>withContext</code> 有自己的结构化语义。</li>
+<li><strong>Android 的 <code>lifecycleScope</code> 与 <code>viewModelScope</code></strong>：前者在 Activity 销毁时取消，后者在 ViewModel 清除时取消 → 避免"回调持有已销毁界面"。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-kotlin">// 取消的协作性演示
+val job = scope.launch {
+    while (true) { /* 纯 CPU，没有挂起点 */ }
+}
+job.cancel()   // 不会立刻停
+// 需要 yield() 或 delay() 才能响应
+</code></pre>
+<pre><code class="language-kotlin">// 结构化并发
+coroutineScope {
+    launch { delay(100); println(&quot;a&quot;) }
+    launch { throw RuntimeException(&quot;boom&quot;) }   // 会取消 a
+}
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 <code>GlobalScope</code> 被废弃？—— 它破坏了结构化并发的保证，导致协程泄漏与无法取消。② 协程的取消和线程的 interrupt 有什么本质区别？—— 线程 interrupt 是"设置标志 + 阻塞点抛异常"，非阻塞的 CPU 代码不会响应；协程取消类似，但协程的"线程"是可挂起的，恢复后从挂起点继续。</p>
+</blockquote>
+<h4 id="m-q48--堆外内存与堆内内存的取舍">M-Q48 · 堆外内存与堆内内存的取舍</h4>
+<p><strong>展开/时序</strong><br>
+Android 上把一张 4000×3000 的 ARGB_8888 Bitmap 放进堆内：4000×3000×4 = <strong>48MB</strong>，直接触发 OOM。</p>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>堆内 vs 堆外</strong>：<ul>
+<li><strong>堆内</strong>：GC 管理，回收自动；但受堆上限限制，<strong>大对象容易 OOM</strong>，且 GC 需要扫描/移动。</li>
+<li><strong>堆外（direct memory / mmap）</strong>：<strong>不受堆上限约束</strong>，GC 不感知（需要手动释放或用 Cleaner/PhantomReference），访问需要跨 JNI 或 <code>Unsafe</code>。</li>
+</ul>
+</li>
+<li><strong>Android 的 native heap</strong>：由 <code>malloc</code> 管理，与 Dalvik/ART 堆完全独立。Bitmap 的像素数据在 <strong>native heap</strong>（API 26+），Bitmap 对象本身在 Java 堆。</li>
+<li><strong><code>-XX:MaxDirectMemorySize</code></strong>：JVM 的直接内存上限（默认约等于 <code>-Xmx</code>）。超限抛 <code>OutOfMemoryError: Direct buffer memory</code>。</li>
+<li><strong>回收时机</strong>：<code>DirectByteBuffer</code> 通过 <code>Cleaner</code> 在 GC 后释放，<strong>回收时机不确定</strong> → 常见"堆外泄漏"。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>堆外内存泄漏排查</strong>：<code>NMT</code>（Native Memory Tracking）或 MAT 的 Leak Suspects。</li>
+<li><strong><code>Bitmap</code> 的 <code>recycle()</code></strong>：现代 Android 不需要手动调用（GC 会回收），且过早 recycle 会导致绘制崩溃。</li>
+<li><strong>图片解码策略</strong>：用 <code>BitmapFactory.Options.inSampleSize</code> <strong>在解码时降采样</strong>，而不是解码后缩放（后者会先占满内存）。</li>
+<li><strong>大图用 <code>BitmapRegionDecoder</code> 分块解码</strong>。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash"># Android 内存分类
+adb shell dumpsys meminfo &lt;pkg&gt;
+# NMT
+adb shell am dumpheap -n &lt;pid&gt; /data/local/tmp/heap.hprof
+</code></pre>
+<pre><code class="language-java">// 直接内存泄漏检测
+System.setProperty(&quot;io.netty.leakDetection.level&quot;, &quot;paranoid&quot;);
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Android 把 Bitmap 像素放到 native heap？—— 让 GC 不需要扫描大量像素数据，也避免 Bitmap 移动时复制像素；代价是无法用 GC 的方式回收（靠 <code>Bitmap</code> 的 finalizer 或 native 侧管理）。② 怎么发现堆外泄漏？—— 看 <code>dumpsys meminfo</code> 的 "Graphics"/"Native heap" 分类是否持续增长。</p>
+</blockquote>
+<h4 id="m-q49--磁盘-io-的四种随机顺序模式对-ssd-的影响">M-Q49 · 磁盘 IO 的四种随机/顺序模式对 SSD 的影响</h4>
+<p><strong>展开/时序</strong><br>
+同一块 NVMe SSD，不同访问模式吞吐差 10 倍以上：</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>模式</th>
+<th>队列深度</th>
+<th>4K 随机读</th>
+<th>顺序读</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单线程同步</td>
+<td>1</td>
+<td>~15K IOPS</td>
+<td>~1.5 GB/s</td>
+</tr>
+<tr>
+<td>多线程异步 (QD=32)</td>
+<td>32</td>
+<td>~500K+ IOPS</td>
+<td>~3 GB/s</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>队列深度（QD）</strong>：SSD 是多通道并行设备，一次发多个请求才能填满流水线。同步 IO（QD=1）无法发挥并行性 → <strong>IOPS 只有异步的 1/30</strong>。</li>
+<li><strong>4K QD1 vs 4K QD32 的差距</strong>：这就是"为什么异步 IO 库（libaio/io_uring）比同步快"的物理原因。</li>
+<li><strong>写入放大（Write Amplification）</strong>：SSD 的物理写入量 = 逻辑写入量 × 写放大（厂商标称 3~5）。TRIM、FTL 的垃圾回收、过度写入都会放大。</li>
+<li><strong>SLC 缓存</strong>：写入先进 SLC 缓存（快），缓存满了要回落到 TLC（慢）→ <strong>持续写会突然掉速</strong>。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>测磁盘性能必须用 <code>fio</code> 且关掉缓存</strong>：<code>--direct=1</code>；否则测的是 page cache 的速度。</li>
+<li><strong>随机小写最伤 SSD</strong>：4K 随机写 IOPS 远低于顺序写。</li>
+<li><strong>数据库的 <code>random_page_cost</code></strong>：PG 里默认 4.0（假设随机 IO 比顺序贵 4 倍）；现代 NVMe 上这个值应该调到 1.1~2.0，否则优化器会过度避免索引。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash">fio --name=rand4k --ioengine=libaio --direct=1 --rw=randread --bs=4k --iodepth=32 \
+    --numjobs=8 --runtime=30 --group_reporting
+# 对比单线程
+fio --name=sync4k --ioengine=sync --direct=1 --rw=randread --bs=4k --iodepth=1
+# 顺序写与 SLC 掉速
+fio --name=seqwrite --direct=1 --rw=write --bs=1M --size=8G --group_reporting
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么手机上的闪存性能波动这么大？—— SLC 缓存耗尽、温度降频、GC 抖动、写放大。② 数据库为什么建议"预写日志 + 顺序写"？—— 顺序写能跑满带宽且写放大低得多，随机写会打满 IOPS 并加剧 GC。</p>
+</blockquote>
+<h4 id="m-q50--一次内存抖动的完整诊断路径">M-Q50 · 一次"内存抖动"的完整诊断路径</h4>
+<p><strong>展开/时序</strong><br>
+现象：App 在低端机频繁 ANR / OOM，但 <code>dumpsys meminfo</code> 看 RSS 并不高。</p>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>可能的根因谱</strong>：<ul>
+<li><strong>Java 堆被频繁 GC</strong>：分配速率 &gt; 回收速率 → 但 RSS 不高说明是"抖动"而非"泄漏"。</li>
+<li><strong>Direct Memory / native heap 泄漏</strong>：RSS 里体现，但 Java 堆正常。</li>
+<li><strong>Bitmap 大量小图</strong>：单个不大，但数量多 → native heap 膨胀。</li>
+<li><strong>线程栈</strong>：1000 个线程 × 1MB 栈 = 1GB（虚拟），RSS 只按实际使用算，但<strong>栈溢出</strong>风险高。</li>
+<li><strong>mmap 大文件</strong>（模型/资源）：算 RSS 但可被回收。</li>
+<li><strong>内存抖动（thrashing）</strong>：频繁缺页 + 频繁回收 → CPU 打满。</li>
+</ul>
+</li>
+</ol>
+<p><strong>诊断步骤</strong>：</p>
+<ol>
+<li><strong>分类</strong>：<code>dumpsys meminfo &lt;pkg&gt;</code> → 看 Java Heap / Native Heap / Graphics / Code / Stack 各占多少。</li>
+<li><strong>看趋势</strong>：连续采样 3 次，看哪一类在涨。</li>
+<li><strong>定位增长源</strong>：<ul>
+<li>Java Heap 涨 → MAT / <code>jcmd GC.class_histogram</code> / LeakCanary。</li>
+<li>Native 涨 → <code>libunwind</code> / Native Heap Profiler / <code>heapsnapshot</code>。</li>
+<li>Graphics 涨 → 图片缓存、图片尺寸。</li>
+</ul>
+</li>
+<li><strong>看 GC 日志</strong>：<code>-Xlog:gc</code>（或 <code>Debug.getAllocSize</code>）。</li>
+<li><strong>看线程数</strong>：<code>/proc/&lt;pid&gt;/status</code> 的 Threads。</li>
+<li><strong>看 IO</strong>：<code>/proc/&lt;pid&gt;/io</code> 的 <code>read_bytes</code>（真实磁盘 IO）。</li>
+</ol>
+<p><strong>默认行为与易错</strong></p>
+<ul>
+<li><strong>"RSS 高但可用内存高"</strong>：可能是 page cache 映射（可回收）。</li>
+<li><strong>"内存不高但 ANR"</strong>：ANR 往往不是内存问题，而是<strong>主线程阻塞</strong>（锁、IO、GC 停顿）→ 要看 ANR trace 里的主线程栈。</li>
+<li><strong>iOS 的对应工具</strong>：<code>footprint</code>（含压缩内存的原始大小）+ Instruments 的 Allocations + Memory Graph。</li>
+</ul>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-bash">adb shell dumpsys meminfo com.example.app
+# 连续观察
+for i in $(seq 1 5); do adb shell dumpsys meminfo com.example.app | head -12; sleep 5; done
+# 线程数
+adb shell &quot;cat /proc/$(adb shell pidof com.example.app)/status | grep Threads&quot;
+# GC 日志
+adb logcat -s art | grep -i gc
+</code></pre>
+<pre><code class="language-bash"># iOS
+footprint &lt;pid&gt;
+vmmap -summary &lt;pid&gt;
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"GC 频繁但内存看起来不高"仍然危险？—— 频繁 GC 消耗 CPU、造成停顿、拖慢主线程 → 表现为卡顿与 ANR；这是<strong>吞吐问题</strong>而非容量问题。② 怎么区分"泄漏"和"抖动"？—— 泄漏 = 多次 GC 后内存基线不断抬升（<code>GC 后基线</code> 单调上升）；抖动 = GC 后基线稳定，但 GC 频率高。</p>
+</blockquote></div>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-c--内核参数手册验证命令与二刷路径"></a>附录 C · 内核参数手册、验证命令与二刷路径</h2>
+<details class="q" id="c1-关键内核参数速查linux"><summary><span class="qt">C.1 关键内核参数速查（Linux）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>默认值</th>
+<th>含义</th>
+<th>调优建议</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>vm.<wbr>dirty_<wbr>ratio</code></td>
+<td>20</td>
+<td>脏页占比上限，超过节流写者</td>
+<td>批量写场景可降到 10</td>
+</tr>
+<tr>
+<td><code>vm.<wbr>dirty_<wbr>background_<wbr>ratio</code></td>
+<td>10</td>
+<td>后台回写触发线</td>
+<td>与 dirty_ratio 保持 1:2</td>
+</tr>
+<tr>
+<td><code>vm.<wbr>dirty_<wbr>expire_<wbr>centisecs</code></td>
+<td>3000</td>
+<td>脏页最长存活（30s）</td>
+<td>延迟敏感可降到 1000</td>
+</tr>
+<tr>
+<td><code>vm.<wbr>min_<wbr>free_<wbr>kbytes</code></td>
+<td>~45MB</td>
+<td>保留内存水位</td>
+<td>避免突发分配失败</td>
+</tr>
+<tr>
+<td><code>vm.<wbr>swappiness</code></td>
+<td>60</td>
+<td>换页倾向</td>
+<td>数据库建议 1~10</td>
+</tr>
+<tr>
+<td><code>vm.<wbr>overcommit_<wbr>memory</code></td>
+<td>0</td>
+<td>内存超卖策略</td>
+<td>Redis 等可设 1（总是超卖）</td>
+</tr>
+<tr>
+<td><code>vm.<wbr>nr_<wbr>hugepages</code></td>
+<td>0</td>
+<td>预分配大页数</td>
+<td>大内存服务可预留</td>
+</tr>
+<tr>
+<td><code>net.<wbr>core.<wbr>somaxconn</code></td>
+<td>4096</td>
+<td>accept 队列上限</td>
+<td>高并发服务调大到 65535</td>
+</tr>
+<tr>
+<td><code>net.<wbr>ipv4.<wbr>tcp_<wbr>max_<wbr>syn_<wbr>backlog</code></td>
+<td>4096</td>
+<td>SYN 队列长度</td>
+<td>同上</td>
+</tr>
+<tr>
+<td><code>net.<wbr>ipv4.<wbr>ip_<wbr>local_<wbr>port_<wbr>range</code></td>
+<td>32768-60999</td>
+<td>临时端口范围</td>
+<td>高连接数调大</td>
+</tr>
+<tr>
+<td><code>net.<wbr>ipv4.<wbr>tcp_<wbr>tw_<wbr>reuse</code></td>
+<td>2（较新内核）</td>
+<td>TIME_WAIT 复用</td>
+<td>高短连接服务开启</td>
+</tr>
+<tr>
+<td><code>net.<wbr>ipv4.<wbr>tcp_<wbr>fin_<wbr>timeout</code></td>
+<td>60</td>
+<td>FIN_WAIT2 超时</td>
+<td>一般不动</td>
+</tr>
+<tr>
+<td><code>net.<wbr>ipv4.<wbr>tcp_<wbr>slow_<wbr>start_<wbr>after_<wbr>idle</code></td>
+<td>1</td>
+<td>空闲后回到慢启动</td>
+<td>长连接保活场景考虑关</td>
+</tr>
+<tr>
+<td><code>net.<wbr>core.<wbr>default_<wbr>qdisc</code></td>
+<td>fq_codel</td>
+<td>默认队列</td>
+<td>高 BDP 链路可试 fq</td>
+</tr>
+<tr>
+<td><code>fs.<wbr>file-<wbr>max</code></td>
+<td>很大</td>
+<td>系统级 fd 上限</td>
+<td>检查 <code>/<wbr>proc/<wbr>sys/<wbr>fs/<wbr>file-<wbr>max</code></td>
+</tr>
+<tr>
+<td><code>kernel.<wbr>pid_<wbr>max</code></td>
+<td>32768</td>
+<td>PID 上限</td>
+<td>容器里常见不够</td>
+</tr>
+<tr>
+<td><code>kernel.<wbr>sched_<wbr>*</code></td>
+<td>-</td>
+<td>调度器参数</td>
+<td>延迟敏感可调 <code>sched_<wbr>min_<wbr>granularity_<wbr>ns</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-常用观测命令速查"><summary><span class="qt">C.2 常用观测命令速查</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># 内存
+free -h
+grep -E 'MemTotal|MemAvailable|Dirty|Writeback|AnonPages|Slab' /proc/meminfo
+cat /proc/meminfo | grep -E 'Slab|SReclaimable'
+pmap -x &lt;pid&gt; | tail -20          # 各映射的 RSS
+cat /proc/&lt;pid&gt;/smaps_rollup
+
+# 进程与线程
+cat /proc/&lt;pid&gt;/status | grep -E 'Threads|VmRSS|VmSwap'
+top -H -p &lt;pid&gt;                  # 按线程看
+ps -eLf | wc -l
+
+# IO
+cat /proc/&lt;pid&gt;/io
+iostat -x 1
+vmstat 1 5
+
+# 网络
+ss -s
+ss -tan | awk '{print $1}' | sort | uniq -c
+ss -ltnp
+cat /proc/net/sockstat
+nstat -az | grep -i retrans
+
+# 调度
+perf top
+ps -eLo pid,tid,cls,rtprio,pri,ni,psr,stat,comm | grep -E '\[|RT'
+
+# 页面与缺页
+cat /proc/&lt;pid&gt;/stat | awk '{print &quot;min_flt&quot;,$10,&quot;maj_flt&quot;,$12}'
+</code></pre></div></details>
+<details class="q" id="c3-验证实验清单中级档"><summary><span class="qt">C.3 验证实验清单（中级档）</span><span class="chev"></span></summary><div class="qb md"><p><strong>数据结构与索引</strong></p>
+<ol>
+<li>手写 B+ 树（非叶节点只存 key + 页号），插入 1000 个有序 key，观察分裂次数与树高变化。</li>
+<li>用 <code>EXPLAIN</code> 验证：索引列被函数包裹 → 索引失效；隐式类型转换 → 索引失效。</li>
+<li>实现一个 LSM 的简化版（memtable + 2 层 SSTable + compaction），统计写放大比值。</li>
+<li>用 <code>Redis</code> 的 <code>PFADD</code>/<code>PFCOUNT</code> 观察小基数下的线性计数修正效果。</li>
+</ol>
+<p><strong>内存与分配器</strong></p>
+<ol start="5">
+<li><code>MALLOC_ARENA_MAX=1</code> vs 默认，压测多线程分配，看吞吐差异（模拟 arena 锁竞争）。</li>
+<li><code>MALLOC_PERTURB_=165</code> 跑一个程序，观察 use-after-free 是否被立即暴露。</li>
+<li><code>cat /proc/slabinfo</code> 观察 slab 缓存随内核对象的增长。</li>
+<li><code>dd</code> 写大文件，观察前半段与后半段速度差；用 <code>/proc/meminfo</code> 的 Dirty 曲线解释。</li>
+</ol>
+<p><strong>IO 与内核</strong></p>
+<ol start="9">
+<li>用 <code>strace -c</code> 统计系统调用次数，对比 <code>read()</code> 一次读 4096 vs 循环读 512 的次数差异。</li>
+<li><code>fio</code> 对比 QD1 与 QD32 的 4K 随机读 IOPS，量化"队列深度"的价值。</li>
+<li>用 <code>openssl s_client -tt</code> 分解 TLS 握手耗时（DNS/TCP/TLS 三段）。</li>
+<li>用 <code>tc</code>（traffic control）加限速，观察 BBR vs CUBIC 在高 BDP 链路下的差异。</li>
+</ol>
+<p><strong>并发底层</strong></p>
+<ol start="13">
+<li>写一个 Dekker 的 relaxed 版本，用 TSan/多核压测复现 SB 违规（两个 load 都读到 0）。</li>
+<li>实现 Treiber 栈，故意制造 ABA（复用同一地址），观察错误。</li>
+<li>用 <code>perf c2c</code> 定位一个伪共享热点，并对比加 padding 前后的吞吐。</li>
+<li>实现一个基于 epoch 的无锁队列，对比 mutex 版本的吞吐。</li>
+</ol></div></details>
+<details class="q" id="c4-二刷路径中级档"><summary><span class="qt">C.4 二刷路径（中级档）</span><span class="chev"></span></summary><div class="qb md"><p><strong>档位一：1 小时</strong></p>
+<ul>
+<li>过一遍 C.1 参数表和 C.2 命令表，确保每个参数<strong>知道调什么、往哪个方向调</strong>。</li>
+<li>附录 A 每题只复述"机制要点"的第 1~2 条。</li>
+</ul>
+<p><strong>档位二：4 小时</strong></p>
+<ul>
+<li>附录 A 全部 30 题，每题要求画出<strong>结构图或时序图</strong>。</li>
+<li>附录 B 选 10 题（M-Q31 写放大、M-Q35 分配器路径、M-Q37 io_uring、M-Q38 回写节流、M-Q42 内存屏障、M-Q49 IO 模式），按"约束 → 方案 → 取舍 → 度量"口述。</li>
+<li>完成 C.3 中 8 个实验。</li>
+</ul>
+<p><strong>档位三：1 天（冲刺深挖）</strong></p>
+<ul>
+<li>30 题全部写"<strong>追问链</strong>"，并准备"如果我被问到实现细节"的答案。</li>
+<li>附录 B 全部 20 题，准备"这个方案在什么规模下会失效"。</li>
+<li>做 C.3 全部 16 个实验，产出实验记录表。</li>
+</ul>
+<p><strong>自检口径</strong>：能对每个机制回答"<strong>它的瓶颈在哪、怎么量、怎么改</strong>"三连问，才算过。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q08</td>
+<td>数据结构与索引</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q09~Q15</td>
+<td>内存与分配器</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q16~Q22</td>
+<td>IO 与内核</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q23~Q30</td>
+<td>并发底层</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>M-Q31~M-Q50</td>
+<td>附录 B 补充机制题</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>附录进度：</strong> A 逐题机制拆解（Q01~Q30）✅ ｜ B 补充机制题（M-Q31~M-Q50）✅ ｜ C 内核参数手册 + 观测命令 + 验证实验 + 二刷路径 ✅</p>
+<p><strong>配套：</strong> <a href="s2-d06-f01.html">L1 初级</a> ｜ <a href="s2-d06-f01-2.html">综合版</a> ｜ <a href="s1-d06-f02.html">基础题库 L2</a></p></div>
+</section>
+<nav class="pager"><a href="s2-d06-f01-2.html"><i>上一篇</i><b>计算机基础 综合</b></a><a class="home" href="../s2/index.html">目录</a><a href="s2-d06-f03.html" class="nx"><i>下一篇</i><b>计算机基础 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1991 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>机制题库 · 鸿蒙 · L3 高级（5 年以上 / 架构） · 机制题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s2/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">鸿蒙 高级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s2-d03-f01.html">初级</a><a href="s2-d03-f02.html">中级</a></div>
+<h1 class="pt">机制题库 · 鸿蒙 · L3 高级（5 年以上 / 架构）</h1>
+<div class="meta">机制题库 · 25 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 25 题</strong>（Q01~Q06 核心题 + Q07~Q25 扩展题） ｜ 目标岗位：鸿蒙高级 / 架构<br>
+<strong>考察重点：</strong> ArkUI 渲染管线与合成、状态管理底层实现、软总线、NAPI 线程安全、方舟编译与 GC<br>
+<strong>附录：</strong> 逐题底层深潜（A-Q01~A-Q06）、底层机制专题 12 讲、补充机制题 20 道、边界判断与失效条件速查<br>
+<strong>配套：</strong> <a href="s2-d03-f01.html">L1 初级</a> ｜ <a href="s2-d03-f02.html">L2 中级</a> ｜ <a href="s4-d03-f03.html">源码题库 · 鸿蒙</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 7 节 / 65 题</summary><nav><a href="#s1"><span>使用说明</span><i>6</i></a><a href="#s2"><span>扩展机制题（Q07~Q25）</span><i>19</i></a><a href="#s3"><span>附录 A · 逐题底层深潜（对应 Q01~Q06）</span><i>2</i></a><a href="#s4"><span>附录 B · 底层机制专题 12 讲</span><i>12</i></a><a href="#s5"><span>附录 C · 补充机制题 20 道（L3 底层专项）</span><i>20</i></a><a href="#s6"><span>附录 D · 边界判断、失效条件与答题模板</span><i>6</i></a><a href="#s7"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档判据：能从运行时/渲染/系统架构层面讲清机制，并推导工程决策</li>
+<li>通过线：25 题答对 17 题（70%）</li>
+</ul></div>
+<details class="q" id="arkui-的一帧是怎么画出来的渲染管线"><summary><span class="qn">Q01</span><span class="qt">ArkUI 的一帧是怎么画出来的（渲染管线）？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>VSync 到来 → 按序执行：输入处理 → 动画推进 → <strong>build/diff</strong>（脏组件重执行 build，属性级 patch 到 FrameNode）→ measure/layout → draw（RenderNode 生成绘制指令）→ 提交 <strong>RenderService</strong> 合成 → 上屏</li>
+<li>状态变更只标记脏节点，diff 后最小化更新；布局变化才触发 measure，纯重绘走 draw</li>
+<li>RenderService 合成层独立于应用侧：支持 RenderNode 脏区、DisplaySync 按内容分帧率</li>
+<li>掉帧归因：任一阶段超 16.6ms（或高刷的 8.3ms）即丢帧；主线程 JS 任务与 UI 任务同队列竞争</li>
+</ol>
+<blockquote>
+<p>追问：为什么把 UI 更新调度到 VSync 而不是立即刷新？—— 合批 + 与屏幕刷新对齐，避免撕裂与重复渲染。</p>
+</blockquote></div></details>
+<details class="q" id="v2-状态管理的依赖追踪底层思路"><summary><span class="qn">Q02</span><span class="qt">V2 状态管理的依赖追踪底层思路？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>编译期：@Trace 属性访问器被改写为"读时记录、写时通知"</li>
+<li>运行时：重渲染期间框架处于"观察窗口"，读 @Trace 属性时把（属性对象 → 当前渲染节点）登记到依赖图；set 时沿依赖图通知</li>
+<li>对比 V1：V1 在组件创建时静态绑定订阅（组件级），V2 在每次渲染中动态收集（属性级），粒度更细但依赖图管理更复杂</li>
+<li>边界：非渲染期读取不建立依赖；数组/Map 走并发集合的方法级拦截</li>
+</ol>
+<blockquote>
+<p>追问：@Monitor 拿到的 before/after 是怎么实现的？—— set 时在通知前捕获旧值快照，与 new value 打包投递给监听回调。</p>
+</blockquote></div></details>
+<details class="q" id="分布式软总线的分层与建链过程"><summary><span class="qn">Q03</span><span class="qt">分布式软总线的分层与建链过程？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>三层：<strong>发现</strong>（BLE/CoAP 广播发现设备）→ <strong>组网认证</strong>（华为账号互信、密钥协商，构建可信 P2P 网）→ <strong>会话传输</strong>（Session 管理，自动选路 Wi-Fi P2P/蓝牙，消息/字节流/文件模式）</li>
+<li>建链流程：应用发起跨设备调用 → 系统查组网拓扑 → 认证会话建立 → 数据经软总线透传 → 对端系统服务分发给目标应用/Ability</li>
+<li>上层（分布式数据、接续、硬件协同）全部构建在软总线会话上</li>
+<li>工程要点：设备上下线事件、断链重连、传输失败的业务兜底</li>
+<li>安全：端到端加密 + 设备级认证是组网前置条件</li>
+</ol>
+<blockquote>
+<p>追问：为什么应用不感知传输介质？—— 软总线抽象"虚拟总线"，选路与切换由系统完成，应用只见稳定的 Session API。</p>
+</blockquote></div></details>
+<details class="q" id="napi-的线程约束与-threadsafe_function-原理"><summary><span class="qn">Q04</span><span class="qt">NAPI 的线程约束与 threadsafe_function 原理？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>napi_env 与 JS 线程绑定：<strong>非 JS 线程禁止直接调用 env 相关 API</strong></li>
+<li>threadsafe_function：创建一个"跨线程回调队列"，任意 Native 线程调用 napi_call_threadsafe_function 投递，由 JS 线程在事件循环中串行执行真正回调</li>
+<li>资源管理：napi_ref 引用 JS 对象跨异步边界持有，用完 delete；threadsafe_function 关闭前要 release</li>
+<li>大数据：ArrayBuffer/External 共享/转移所有权，避免序列化</li>
+<li>典型错误：Native 工作线程直接 napi_call_function → 崩溃或未定义行为</li>
+</ol>
+<blockquote>
+<p>追问：高频率 Native 回调 JS 会怎样？—— 全部排入 JS 线程队列，回压造成事件循环拥塞；应 Native 侧聚合/节流后再投递。</p>
+</blockquote></div></details>
+<details class="q" id="方舟-aot-与-pgo-如何影响启动性能"><summary><span class="qn">Q05</span><span class="qt">方舟 AOT 与 PGO 如何影响启动性能？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>链路：ArkTS → abc 字节码（包内形态）→ 运行时解释/JIT 热点 → <strong>AOT</strong> 编译机器码</li>
+<li>PGO（Profile Guided Optimization）：真机采集运行热点 profile → 发布携带 → AOT 优先编译热点函数，冷启动直接执行高质量机器码</li>
+<li>收益场景：冷启动、首屏渲染、高频业务路径；对一次性长尾代码收益小</li>
+<li>保障条件：代码静态化（无 any/动态结构）使优化假设成立；反射式写法会阻断内联/去虚化</li>
+<li>工程动作：release 开启 PGO 采集与编译、避免破坏优化的写法、对比开关前后的启动 P90</li>
+</ol>
+<blockquote>
+<p>追问：为什么动态特性是 AOT 天敌？—— 类型与调用目标不确定，无法静态绑定与内联，只能走慢路径解释执行。</p>
+</blockquote></div></details>
+<details class="q" id="arkruntime-gc-与-ui-流畅性的关系"><summary><span class="qn">Q06</span><span class="qt">ArkRuntime GC 与 UI 流畅性的关系？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>方舟 GC：分代 + 并发标记/整理思路；年轻代高频回收短命对象，老年代并发化减少停顿</li>
+<li>UI 关联：滑动/动画路径高频分配（item、字符串、临时数组）→ 触发 GC → STW 段表现为掉帧</li>
+<li>优化：减少每帧大对象分配（复用缓冲）、大 buffer 走 Native/复用 ArrayBuffer、控制全局缓存规模</li>
+<li>排查：GC 日志时间点与掉帧帧序列对齐，确认因果</li>
+<li>表达框架：讲"分代假设、并发化、UI 停顿敏感"三要素，对比 JVM/ART 同理</li>
+</ol>
+<blockquote>
+<p>追问：怎么证明掉帧是 GC 引起的？—— HiTrace 帧数据中取"主线程暂停段"与 GC 日志时间戳对齐，且分配速率在该时段激增。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="扩展机制题q07q25"></a>扩展机制题（Q07~Q25）</h2>
+<div class="md"><blockquote>
+<p>判据：能从运行时/渲染/系统架构层面讲清机制，并据此推导工程决策、瓶颈与代价。</p>
+</blockquote></div>
+<details class="q" id="v2-依赖追踪如何处理同帧多次写"><summary><span class="qn">Q07</span><span class="qt">V2 依赖追踪如何处理&quot;同帧多次写&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>写操作只把依赖消费者放进脏集合（去重），不立即刷新</li>
+<li>帧调度点统一遍历脏集合执行重算/重绘，保证每帧最多一次</li>
+<li>重算过程中新读到的依赖会更新订阅表，旧依赖解除</li>
+<li>刷新中再次写状态通常延到下一帧，框架有循环防护</li>
+<li>这解释了"值改了三次、UI 只更新一次，但最终值正确"</li>
+</ol>
+<blockquote>
+<p>追问：怎么区分"合批"与"漏通知"？—— 对比赋值次数、build 次数与最终值；合批值对次数少，漏通知值也不对。</p>
+</blockquote></div></details>
+<details class="q" id="从脏节点到屏幕上屏的完整渲染链路"><summary><span class="qn">Q08</span><span class="qt">从脏节点到屏幕上屏的完整渲染链路？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>状态变更标脏 → VSync 回调 → 受影响组件重 build → 更新节点树</li>
+<li>测量/布局生成几何信息，绘制阶段产出 DisplayList 绘制指令</li>
+<li>RenderService 进程收集各窗口产物，做层级合成与脏区计算</li>
+<li>HWC/GPU 合成后按 VSync 节奏送显示</li>
+<li>任一阶段超出帧预算（60Hz 约 16.7ms）都会丢帧</li>
+</ol>
+<blockquote>
+<p>追问：CPU 侧帧耗时正常为什么还掉帧？—— 瓶颈可能在 RenderService 合成或 GPU，需看分阶段 trace。</p>
+</blockquote></div></details>
+<details class="q" id="vsync-分帧与三缓冲如何避免撕裂与丢帧"><summary><span class="qn">Q09</span><span class="qt">VSync 分帧与三缓冲如何避免撕裂与丢帧？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>显示按固定周期发 VSync，应用在信号到达后开始一帧工作</li>
+<li>双缓冲下前一帧未上屏时新缓冲不可写，容易等待</li>
+<li>三缓冲让 CPU/GPU/显示各持一块，减少互等但增加一帧延迟</li>
+<li>高刷（90/120Hz）缩短帧预算，动画/采样必须按时间而非帧数</li>
+<li>掉帧时动画按时间戳推进，表现为跳值而非重复绘制</li>
+</ol>
+<blockquote>
+<p>追问：高刷机上滑动反而更容易掉帧？—— 预算从 16.7ms 缩到 11.1/8.3ms，同样的构建耗时直接超预算。</p>
+</blockquote></div></details>
+<details class="q" id="方舟-aot-的-pgo-profile-如何影响启动与稳态"><summary><span class="qn">Q10</span><span class="qt">方舟 AOT 的 PGO profile 如何影响启动与稳态？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>采集阶段记录热点方法、类型分布与分支概率</li>
+<li>编译阶段按热点做内联、代码布局重排与机器码生成，冷代码留解释执行</li>
+<li>启动路径上的热点被提前编译，减少解释与类型检查开销</li>
+<li>profile 与版本/设备强相关，失配会退化甚至负优化</li>
+<li>去优化守卫在假设失效时回退解释器，保证语义正确</li>
+</ol>
+<blockquote>
+<p>追问：PGO 为什么可能让冷启动变差？—— 编译产物变大增加加载/校验成本，或 profile 偏向稳态而非启动路径。</p>
+</blockquote></div></details>
+<details class="q" id="内联缓存从单态到多态的迁移与去优化"><summary><span class="qn">Q11</span><span class="qt">内联缓存从单态到多态的迁移与去优化？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>属性访问点缓存"上次隐藏类 + 偏移"，命中直接读</li>
+<li>单态 → 多态 → 超多态，超阈值退化为哈希查找</li>
+<li>类型假设改变触发去优化，回解释器重新收集信息</li>
+<li>同一函数混传多种对象形状会显著降低热点性能</li>
+<li>保持对象形状稳定（构造时一次性定义字段）是低成本优化</li>
+</ol>
+<blockquote>
+<p>追问：换个数据源后同一渲染函数变慢？—— 对象形状变化导致内联缓存失配与去优化。</p>
+</blockquote></div></details>
+<details class="q" id="gc-的分代并发标记与停顿预算"><summary><span class="qn">Q12</span><span class="qt">GC 的分代、并发标记与停顿预算？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>年轻代高频短停顿；老年代低频、并发标记减少 STW</li>
+<li>写屏障记录跨代引用，避免每次全堆扫描</li>
+<li>并发阶段与应用线程并行，仅少量根处理/整理段需暂停</li>
+<li>大对象、共享堆（Sendable）走不同分配与回收路径，成本更高</li>
+<li>UI 线程对停顿敏感，优化方向是降低分配速率，而非调 GC 参数</li>
+</ol>
+<blockquote>
+<p>追问：加了缓存后反而更卡？—— 老年代对象增多触发并发标记/整理，GC 线程还与 UI 争 CPU。</p>
+</blockquote></div></details>
+<details class="q" id="sendable-共享堆与线程本地堆的隔离边界"><summary><span class="qn">Q13</span><span class="qt">Sendable 共享堆与线程本地堆的隔离边界？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>普通对象在本地堆，GC 可独立回收；共享堆对象可被多线程引用</li>
+<li>共享堆需要跨线程可达性分析与同步回收，约束更严（布局固定、类型受限）</li>
+<li>本地对象不能直接挂到共享对象上形成跨堆引用，需转换或拷贝</li>
+<li>并发写共享字段需原子/锁语义，框架只保证内存安全不保证业务一致</li>
+<li>因此 Sendable 快在"零拷贝"，代价在"表达力受限"</li>
+</ol>
+<blockquote>
+<p>追问：Sendable 类里为什么不能放普通数组？—— 跨堆引用会破坏共享堆的回收与并发假设，必须换 Sendable 容器。</p>
+</blockquote></div></details>
+<details class="q" id="taskpool-线程池扩容与负载均衡策略"><summary><span class="qn">Q14</span><span class="qt">TaskPool 线程池扩容与负载均衡策略？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>池大小按 CPU 核数、队列长度与系统负载动态调整</li>
+<li>长任务占线程会触发扩容，但有上限防止线程爆炸</li>
+<li>优先级队列影响出队顺序；SeqRunner / TaskGroup 提供顺序与聚合约束</li>
+<li>参数序列化成本计入调度开销，不能捕获闭包</li>
+<li>过载后队列等待成为主要耗时，业务侧要做并发上限与背压</li>
+</ol>
+<blockquote>
+<p>追问：并发开到 64 个任务为什么没更快？—— 超过核数只在排队 + 序列化，还可能挤占 UI 线程 CPU。</p>
+</blockquote></div></details>
+<details class="q" id="napi-threadsafe_function-怎么解决跨线程回调-js"><summary><span class="qn">Q15</span><span class="qt">NAPI threadsafe_function 怎么解决跨线程回调 JS？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>native 工作线程不能直接调 JS（运行时与线程绑定）</li>
+<li>创建 TSFN 并绑定 JS 回调，native 线程把数据投递到队列</li>
+<li>运行时在 JS 线程事件循环里取出并执行回调</li>
+<li>需管理 napi_ref 与 finalize 生命周期，避免泄漏或提前释放</li>
+<li>队列满/关闭时处理丢弃与背压，否则 native 线程阻塞</li>
+</ol>
+<blockquote>
+<p>追问：native 回调偶发丢失？—— TSFN 已关闭或非阻塞模式下投递被丢弃，检查返回状态与生命周期。</p>
+</blockquote></div></details>
+<details class="q" id="软总线协议栈的分层与跨设备传输路径"><summary><span class="qn">Q16</span><span class="qt">软总线协议栈的分层与跨设备传输路径？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>发现层负责设备发现与能力通告，适配多种介质</li>
+<li>认证层建立信任与会话密钥；网络层做组网与链路选择</li>
+<li>传输层按 session 提供消息/字节/文件通道，处理分片、重传、QoS</li>
+<li>上层（分布式数据/流转/设备虚拟化）不直接碰链路细节</li>
+<li>分层带来介质可替换，也带来"每层都有失败码"的排查复杂度</li>
+</ol>
+<blockquote>
+<p>追问：怎么快速定位是发现、认证还是传输问题？—— 按层看：设备列表 → 认证结果 → sessionId → 传输错误码。</p>
+</blockquote></div></details>
+<details class="q" id="分布式数据对象的版本与冲突合并"><summary><span class="qn">Q17</span><span class="qt">分布式数据对象的版本与冲突合并？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>每个属性维护版本/时间戳，变更以增量广播给 session 内设备</li>
+<li>收到对端变更时比较版本，决定应用或丢弃</li>
+<li>并发写同属性按裁决策略，常见最后写入胜，业务可加自定义规则</li>
+<li>离线变更在重连后回放，回放顺序影响最终结果</li>
+<li>最终一致 ≠ 实时一致，UI 要能表达"同步中/冲突待处理"</li>
+</ol>
+<blockquote>
+<p>追问：两台设备先后改同一字段，结果取决于什么？—— 版本/时间戳与到达顺序，需业务层定义确定性规则。</p>
+</blockquote></div></details>
+<details class="q" id="流转接续在系统侧的状态保存与恢复"><summary><span class="qn">Q18</span><span class="qt">流转（接续）在系统侧的状态保存与恢复？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>源端发起流转，DMS 协调目标端拉起对应 Ability</li>
+<li>应用通过 onContinue / onSaveState 类回调把必要状态序列化进会话数据</li>
+<li>目标端在 onCreate / onNewWant 读取并恢复页面栈与业务状态</li>
+<li>本地文件路径与大对象不可直接跨设备使用，需可迁移数据或云侧引用</li>
+<li>失败要能回滚到源端继续，不能提前清空源端状态</li>
+</ol>
+<blockquote>
+<p>追问：接续后列表回到顶部？—— 滚动位置/分页游标未纳入保存状态，只恢复了页面名。</p>
+</blockquote></div></details>
+<details class="q" id="图形栈里-skia纹理与硬件合成各负责什么"><summary><span class="qn">Q19</span><span class="qt">图形栈里 Skia、纹理与硬件合成各负责什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>应用绘制指令经 2D 引擎（Skia 或等价实现）生成像素/纹理</li>
+<li>复杂效果走 GPU 离屏渲染，产出纹理交给合成层</li>
+<li>RenderService 按窗口 Z 序与脏区合成多层纹理</li>
+<li>HWC 能直接合成的层跳过 GPU，降低功耗与延迟</li>
+<li>层过多或透明度/模糊特效会让 HWC 退回 GPU 合成，成本陡增</li>
+</ol>
+<blockquote>
+<p>追问：加了几层毛玻璃就掉帧？—— 离屏渲染 + 层合成超出 HWC 能力，回退 GPU 合成。</p>
+</blockquote></div></details>
+<details class="q" id="abc-模块加载与符号解析发生在什么时候"><summary><span class="qn">Q20</span><span class="qt">abc 模块加载与符号解析发生在什么时候？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>编译产出 abc 字节码与模块索引，HAP 内按模块组织</li>
+<li>首次 import 按需加载模块，解析导出表建立符号绑定</li>
+<li>循环依赖通过未初始化绑定处理，取值时机决定能否拿到值</li>
+<li>动态 import 推迟加载，优化首屏但引入首次进入延迟</li>
+<li>模块级初始化代码在首次加载时执行一次</li>
+</ol>
+<blockquote>
+<p>追问：改成动态 import 后首屏快了、点进去变慢？—— 成本从启动期转移到首次进入路径，需配合预取。</p>
+</blockquote></div></details>
+<details class="q" id="签名验签链与-profile-的校验顺序"><summary><span class="qn">Q21</span><span class="qt">签名验签链与 Profile 的校验顺序？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>先校验签名块与证书链合法性，再解析包内 profile</li>
+<li>profile 给出 bundleName、证书指纹、可用能力与调试设备白名单</li>
+<li>逐文件哈希校验确保包未被篡改</li>
+<li>安装/升级时校验签名一致性与版本兼容</li>
+<li>运行期敏感能力再按 AccessToken 做一次权限校验</li>
+</ol>
+<blockquote>
+<p>追问：调试包在同事设备上装不上？—— 调试 profile 绑定设备白名单，需加设备或重新签名。</p>
+</blockquote></div></details>
+<details class="q" id="sa-框架的-ipc-序列化与死亡通知"><summary><span class="qn">Q22</span><span class="qt">SA 框架的 IPC 序列化与死亡通知？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>系统能力以 SA 注册到 samgr，客户端按 id 取 Proxy</li>
+<li>调用经 IPC 驱动序列化参数，服务端 Stub 反序列化执行</li>
+<li>大数据走共享内存/句柄，避开 IPC 缓冲区上限</li>
+<li>服务进程死亡由 DeathRecipient 通知客户端重连/降级</li>
+<li>同步调用阻塞调用线程，服务端慢会传导为客户端卡死</li>
+</ol>
+<blockquote>
+<p>追问：偶发 ANR 但堆栈停在 Binder？—— 同步等系统服务超时，需异步化 + 超时 + 缓存兜底。</p>
+</blockquote></div></details>
+<details class="q" id="hap-内-so-的加载符号解析与体积取舍"><summary><span class="qn">Q23</span><span class="qt">HAP 内 so 的加载、符号解析与体积取舍？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>首次调用 native 接口时 dlopen 加载 so，解析依赖符号并重定位</li>
+<li>延迟绑定让符号在首次调用时解析，加载期与运行期成本分布不同</li>
+<li>多架构 so 成倍放大 HAP 体积，需按设备分发/裁剪</li>
+<li>so 加载与初始化放启动关键路径会拖慢冷启动</li>
+<li>崩溃符号化需要保留带符号表的文件或单独归档符号</li>
+</ol>
+<blockquote>
+<p>追问：首帧前有一段无日志的空白耗时？—— so 加载 + 重定位 + native 初始化，移到后台或空闲预加载。</p>
+</blockquote></div></details>
+<details class="q" id="hiperf--hitrace-的采样原理与归因边界"><summary><span class="qn">Q24</span><span class="qt">HiPerf / HiTrace 的采样原理与归因边界？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>基于定时采样/事件打点记录调用栈与时间片，聚合出热点</li>
+<li>用户态与内核态、ArkTS 与 native 需分别看，单一视角会漏</li>
+<li>采样有统计误差，短函数/低频路径容易被低估</li>
+<li>trace 适合看时序与跨线程等待，profiler 适合看 CPU 热点</li>
+<li>结论要与指标（帧耗时、启动耗时）对齐，避免优化了非瓶颈</li>
+</ol>
+<blockquote>
+<p>追问：火焰图里最宽的函数一定该优化吗？—— 不一定，要看是否在关键路径上、优化后指标是否真变好。</p>
+</blockquote></div></details>
+<details class="q" id="系统温控功耗策略如何反向影响应用帧率"><summary><span class="qn">Q25</span><span class="qt">系统温控/功耗策略如何反向影响应用帧率？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>系统按温度与电量调整 CPU/GPU 频率上限，帧预算随之变紧</li>
+<li>后台/降频状态下 VSync 与调度优先级可能变化</li>
+<li>持续高负载（视频解码、端侧推理）触发温控，形成"越跑越慢"</li>
+<li>需按设备档位降级分辨率/帧率/并发数，并观测实际帧率</li>
+<li>实验室数据要在热态、低电量下复测，否则与线上表现不符</li>
+</ol>
+<blockquote>
+<p>追问：前 5 分钟流畅、之后持续掉帧？—— 温控降频，降低持续负载或按实时帧率动态降级。</p>
+</blockquote>
+<h1 id="附录--底层数据结构系统调度与边界推导">附录 · 底层数据结构、系统调度与边界推导</h1>
+<blockquote>
+<p><strong>本附录的定位</strong>：正文 6 题给的是"机制层面的结论"，附录给出"帧内阶段、依赖图、建链状态机、线程约束、编译链路上真正发生的事"。<br>
+高级机制题的判据：能从<strong>数据结构与调度时序</strong>推导工程决策，并说清"这个保证在什么条件下失效"。<br>
+建议用法：<code>A-Qxx</code> 按链路图推导边界；附录 B 是 12 个底层专题；附录 C 为二刷新题；附录 D 是边界判断题与失效条件速查。<br>
+链路图与标注"示意"的代码是工程抽象，具体节点名、系统服务划分与实现以 OpenHarmony 源码仓及当前 SDK 为准。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="附录-a--逐题底层深潜对应-q01q06"></a>附录 A · 逐题底层深潜（对应 Q01~Q06）</h2>
+<details class="q" id="a1-渲染依赖与组网q01q03"><summary><span class="qt">A.1 渲染、依赖与组网（Q01~Q03）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--一帧是怎么画出来的vsync-内的阶段与帧预算">A-Q01 · 一帧是怎么画出来的：VSync 内的阶段与帧预算</h4>
+<p><strong>场景</strong>：同样是"改一个 Text"，有时 2ms 完成，有时掉帧。差别在帧内哪个阶段被拖长。</p>
+<p><strong>帧内时序链路</strong></p>
+<pre><code class="language-text">VSync 信号到来（帧周期开始）
+  │
+  ├─ ① 输入处理：投递触摸/按键事件到组件树，可能触发状态写入
+  ├─ ② 动画推进：属性动画在渲染侧按时间戳插值（不重跑 build）
+  ├─ ③ 处理脏节点集合：
+  │     状态写入只标脏 → 此处统一调度重执行 build 片段
+  │     → 生成新 UI 描述 → 按 elmtId 与上次 diff → 属性级 patch 到 FrameNode
+  ├─ ④ measure / layout：
+  │     仅当尺寸/结构/布局属性变化才执行；树深、嵌套 Flex 会放大成本
+  ├─ ⑤ draw / paint：RenderNode 生成绘制指令，标记脏区
+  ├─ ⑥ 提交 RenderService（RS 树）：分层、合成、按显示同步提交
+  ▼
+上屏（下一个 VSync 显示）；任一阶段超预算 → 掉帧
+</code></pre>
+<p><strong>帧预算表</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>刷新率</th>
+<th>帧周期</th>
+<th>主线程可用预算（近似）</th>
+<th>后果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>60Hz</td>
+<td>16.6ms</td>
+<td>&lt; 16.6ms</td>
+<td>超时丢 1 帧</td>
+</tr>
+<tr>
+<td>90Hz</td>
+<td>11.1ms</td>
+<td>&lt; 11.1ms</td>
+<td>同样工作更容易超时</td>
+</tr>
+<tr>
+<td>120Hz</td>
+<td>8.3ms</td>
+<td>&lt; 8.3ms</td>
+<td>低端机/高温降频尤其敏感</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键数据结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>职责</th>
+<th>变化时的代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>UI 描述（build 产物）</td>
+<td>不可变配置</td>
+<td>JS 执行成本，diff 省不掉</td>
+</tr>
+<tr>
+<td>elmtId</td>
+<td>节点身份，diff 对齐键</td>
+<td>稳定 → patch；变化 → 增删节点</td>
+</tr>
+<tr>
+<td>FrameNode</td>
+<td>组件实例 + 布局属性</td>
+<td>属性 patch 最便宜</td>
+</tr>
+<tr>
+<td>RenderNode</td>
+<td>measure/layout/paint</td>
+<td>布局变化触发重算</td>
+</tr>
+<tr>
+<td>脏区（dirty region）</td>
+<td>需要重绘的区域</td>
+<td>区域越小，paint/合成越省</td>
+</tr>
+<tr>
+<td>RS 树 / RenderService</td>
+<td>分层与合成（相对独立于应用侧）</td>
+<td>层多、重效果则贵</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为与边界</strong></p>
+<ol>
+<li>状态写入<strong>只标脏</strong>，真正的 build/diff 发生在帧调度点；同帧多次写入合批。</li>
+<li>属性变化不影响布局时跳过 measure/layout；结构变化（if 分支、增删节点）必然触发。</li>
+<li>属性动画在渲染侧插值，绕开"状态 → build → diff"全链路，因此高频变化更省。</li>
+<li>主线程里 JS 任务与 UI 任务<strong>共享同一事件队列</strong>：日志、埋点、JSON 解析、图片解码都会挤占帧预算。</li>
+<li>DisplaySync 让自绘内容声明期望帧率，系统按内容调度，避免 30fps 视频跑满 120Hz。</li>
+<li>RS 合成层相对独立，但重效果（阴影/模糊/大面积透明）会显著增加合成与栅格化成本。</li>
+</ol>
+<p><strong>掉帧归因矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>超时阶段</th>
+<th>典型根因</th>
+<th>定位手段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>③ build/diff</td>
+<td>build 内重计算、脏节点过多</td>
+<td>Profiler Rebuild 计数、Inspector 高亮</td>
+</tr>
+<tr>
+<td>④ measure/layout</td>
+<td>组件树深、嵌套 Flex、高度不定</td>
+<td>Profiler layout 段、HiTrace 分段</td>
+</tr>
+<tr>
+<td>⑤ paint</td>
+<td>重效果、大脏区</td>
+<td>Frame 工具、设备档位对比</td>
+</tr>
+<tr>
+<td>⑥ 合成</td>
+<td>层过多、大面积透明/模糊</td>
+<td>关效果前后对比</td>
+</tr>
+<tr>
+<td>全程</td>
+<td>主线程被同步 IO / GC / 日志挤占</td>
+<td>Profiler Time、GC 日志对齐</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-ts">// 用 HiTrace 把可疑链路切成可度量的子区间（示意）
+hiTraceMeter.startTrace('BUILD_SEG', 2001);
+// ... 状态变更与 build 相关
+hiTraceMeter.finishTrace('BUILD_SEG', 2001);
+hiTraceMeter.startTrace('LAYOUT_SEG', 2002);
+// ... 布局相关
+hiTraceMeter.finishTrace('LAYOUT_SEG', 2002);
+</code></pre>
+<ul>
+<li>实验 1：ArkUI Inspector 打开刷新高亮，改一个只影响 Text 的状态 → 只应看到对应节点闪。</li>
+<li>实验 2：定时器每 16ms 改 @State 做位移 vs 属性动画，对比 Profiler 主线程曲线。</li>
+<li>实验 3：在 build 里放 1 万条排序，观察 ③ 阶段长任务与掉帧。</li>
+<li>实验 4：60/90/120Hz 设备上用时间戳插值跑同一动画，验证时长一致、功耗不同。</li>
+<li>实验 5：给 item 叠加 <code>.shadow() + .blur()</code>，对比合成阶段耗时与低端机帧率。</li>
+</ul>
+<p><strong>易错</strong></p>
+<ul>
+<li>以为 diff 能省掉 build 的 JS 执行：它省的是真实节点重建，不是 build 本身。</li>
+<li>用帧数（而非时间戳）计时，高刷设备上动画整体加速。</li>
+<li>只测旗舰机、只看平均帧率，漏掉低端机与偶发长跳帧。</li>
+<li>把"掉帧"一律归因于 JS 层，忽略 layout/paint/合成阶段。</li>
+</ul>
+<blockquote>
+<p>追问：为什么把 UI 更新调度到 VSync 而不是立即刷新？—— 合批 + 与屏幕刷新对齐，避免撕裂与重复渲染；代价是状态写入到可见之间有一帧延迟，这决定了"改完立刻读 UI"的写法不成立。</p>
+</blockquote>
+<h4 id="a-q02--v2-依赖追踪观察窗口依赖图与通知协议">A-Q02 · V2 依赖追踪：观察窗口、依赖图与通知协议</h4>
+<p><strong>场景</strong>：一个 20 字段对象，改 <code>avatar</code> 时只刷头像；面试要求讲清"框架怎么知道只刷头像"。</p>
+<p><strong>机制链路</strong></p>
+<pre><code class="language-text">编译期
+  @ObservedV2 类 → @Trace 属性访问器改写
+  get：若处于观察窗口 → dependencyGraph.record(属性对象, 当前使用点)
+  set：捕获 before → 写新值 → Monitor 快照 → Computed 标脏 → 通知使用点
+
+运行时（一次渲染 + 一次写入）
+  t0 进入观察窗口：设置 currentConsumer = 正在渲染的使用点
+  t1 build 片段读取 user.avatar → 登记 (avatar → 头像节点)
+  t2 读取 user.name → 登记 (name → 名称节点)
+  t3 退出窗口：清理本次未再出现的旧依赖
+  t4 外部写 user.avatar = 'b.png'
+       → 查依赖图 → 只把&quot;头像节点&quot;加入脏使用点集合
+  t5 帧调度点：合批 → 只重跑头像对应的 build 片段 → 属性 patch
+  t6 下次渲染重新收集依赖（动态依赖图）
+</code></pre>
+<p><strong>关键数据结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>内容</th>
+<th>成本 / 边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>观察窗口上下文</td>
+<td>当前正在收集的使用点</td>
+<td>非渲染期为空</td>
+</tr>
+<tr>
+<td>依赖图</td>
+<td>属性对象 → 使用点集合</td>
+<td>动态重建，属性越多维护越贵</td>
+</tr>
+<tr>
+<td>脏使用点集合</td>
+<td>本帧待更新片段</td>
+<td>合批去重</td>
+</tr>
+<tr>
+<td><code>@Computed</code> 缓存</td>
+<td>派生值 + 依赖脏标记</td>
+<td>惰性重算</td>
+</tr>
+<tr>
+<td><code>@Monitor</code> 快照</td>
+<td>before / after</td>
+<td>set 时同步构造</td>
+</tr>
+<tr>
+<td>集合观测</td>
+<td><code>collections.<wbr>*</code> 方法级拦截</td>
+<td>版本相关，别套 V1 经验</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>与 V1 的本质差异</strong></p>
+<pre><code class="language-text">V1：组件创建时静态订阅（实例/组件级）
+      → 更新单元 = 组件，深层要 @Observed 代理 + 子组件拆分
+V2：每次渲染窗口动态收集（属性使用点级）
+      → 更新单元 = 使用点，深层标注即生效
+共性：编译期改写 + 运行时订阅通知
+差异：依赖建立时机、追踪粒度、依赖图维护成本
+</code></pre>
+<p><strong>默认行为与边界</strong></p>
+<ol>
+<li>依赖只在<strong>渲染观察窗口内</strong>收集；定时器/回调读取不建立依赖。</li>
+<li>条件分支改变依赖集合：本次没读到的属性，写入时不通知那个节点。</li>
+<li><code>@Trace</code> 是显式 opt-in，未标注属性不进依赖图。</li>
+<li>整体替换对象引用会刷新所有依赖该对象的节点，抵消属性级优势。</li>
+<li><code>@Monitor</code> 回调里改被监听属性会形成循环通知；<code>@Computed</code> 里不应有副作用。</li>
+<li>数组/Map 的细粒度观测依赖集合的方法级拦截，语义与版本相关。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>实验 1：两个子组件分别读 <code>a</code>/<code>b</code>，改 <code>a</code> 时只打印 ViewA 的 build 日志。</li>
+<li>实验 2：在 <code>if</code> 两分支分别读属性，切分支后写入，观察依赖集合变化。</li>
+<li>实验 3：在 <code>setTimeout</code> 里读属性，验证不产生额外刷新。</li>
+<li>实验 4：<code>@Computed</code> 在 build 里读三次，日志只算一次；改依赖后重算一次。</li>
+<li>实验 5：在 <code>@Monitor</code> 里无条件改同一属性，观察循环，再加收敛条件。</li>
+</ul>
+<p><strong>易错</strong></p>
+<ul>
+<li>把依赖图说成"编译期静态生成"：它是运行时按渲染窗口动态收集的。</li>
+<li>以为 @Trace 自动覆盖集合内部元素的所有变更。</li>
+<li>忽略动态依赖图的维护成本，宣称 V2 "零代价"。</li>
+<li>把"属性级更新"理解成"不需要 diff"：diff 仍在，只是重跑的片段更小。</li>
+</ul>
+<blockquote>
+<p>追问：为什么 V2 要每次渲染重新收集依赖？—— 条件分支、循环与数据变化会让"谁依赖谁"随渲染变化；静态订阅无法表达这种动态关系，只能放宽到组件级。</p>
+</blockquote>
+<h4 id="a-q03--分布式软总线分层建链状态机与失败边界">A-Q03 · 分布式软总线：分层、建链状态机与失败边界</h4>
+<p><strong>场景</strong>：手机与平板协同编辑，应用只调了系统 API，中间发生了什么？</p>
+<p><strong>分层链路</strong></p>
+<pre><code class="language-text">[应用/能力层] 跨设备 startAbility、分布式数据对象、分布式文件、接续、硬件协同
+      │ 应用只见稳定的 Session / 数据对象 API
+[会话层]      Session 建立与销毁、消息/字节流/文件三种传输模式、会话 id、超时重连
+[组网层]      设备发现、可信认证、密钥协商、设备组管理、上下线事件
+[传输层]      Wi-Fi / Wi-Fi P2P / 蓝牙 / 星闪；按链路质量自动选路与切换
+[安全层]      设备级认证 + 端到端加密（可信组网的前置条件）
+</code></pre>
+<p><strong>建链状态机（示意）</strong></p>
+<pre><code class="language-text">IDLE
+  → DISCOVERING   （近场广播 / 同账号设备列表，发现候选设备）
+  → AUTHENTICATING（账号互信、密钥协商、用户授权）
+       ├─ 拒绝/失败 → FAILED（应用要降级）
+       └─ 成功
+  → SESSION_OPEN  （按业务建立会话，分配会话 id）
+  → TRANSFERRING  （自动选路：高速链路优先，弱链路兜底；链路变化可无缝切换）
+       ├─ 设备下线 / 链路断 → RECONNECTING（会话幂等、断点续传）
+       └─ 完成 → SESSION_CLOSED
+</code></pre>
+<p><strong>关键数据结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>系统侧作用</th>
+<th>应用侧要处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>可信设备列表</td>
+<td>认证过的可协同设备</td>
+<td>空列表时引导登录/开启近场</td>
+</tr>
+<tr>
+<td>会话表</td>
+<td>会话 id、对端、状态、超时</td>
+<td>会话幂等与恢复</td>
+</tr>
+<tr>
+<td>选路表</td>
+<td>可用链路与质量</td>
+<td>不感知介质，但要处理中断</td>
+</tr>
+<tr>
+<td>设备上下线事件</td>
+<td>拓扑变化通知</td>
+<td>暂停协同、重连、状态一致</td>
+</tr>
+<tr>
+<td>加密上下文</td>
+<td>端到端加密</td>
+<td>不自定义传输加密</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为与边界</strong></p>
+<ol>
+<li>应用<strong>不实现传输层</strong>：发现、认证、选路、加密由系统承担，应用只调上层能力 API。</li>
+<li>消息通道适合控制与增量，大文件走文件通道；把大文件塞进消息体失败率高。</li>
+<li>设备未认证/未登录同账号时默认不可见，别假设任意设备能连。</li>
+<li>会话中断后业务要幂等：变更带 id/version，重连后从断点或版本号继续。</li>
+<li>目标设备未安装/版本不一致时接续失败，要有兜底（引导安装或回首页）。</li>
+<li>上层能力（数据对象、接续、硬件协同）全部构建在会话之上，传输层差异对它们透明。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>实验 1：两台同账号设备拉起跨设备 startAbility，观察设备列表与会话建立日志。</li>
+<li>实验 2：协同中关闭一端 Wi-Fi，观察选路切换与业务是否保持状态一致。</li>
+<li>实验 3：协同中让一端下线再上线，观察重连后是否出现重复写入（幂等验证）。</li>
+<li>实验 4：目标端未安装应用时发起接续，验证兜底路径。</li>
+<li>实验 5：把大文件放进消息通道 vs 文件通道，对比失败率与耗时。</li>
+</ul>
+<p><strong>易错</strong></p>
+<ul>
+<li>把软总线当"高速 socket"自己写协议，丢掉系统级认证与选路能力。</li>
+<li>忽略设备上下线事件，会话中断后状态错乱。</li>
+<li>依赖默认后写覆盖处理重要数据，没有版本号与幂等键。</li>
+<li>认为"应用被杀也能继续传输" —— 会话由系统管理，但业务状态要可恢复。</li>
+</ul>
+<blockquote>
+<p>追问：为什么应用不感知传输介质？—— 软总线把异构链路抽象成"虚拟总线"，选路、切换、加密在会话层之下完成，上层只见稳定的 Session API；代价是应用无法针对特定链路做精细调优。</p>
+</blockquote></div></details>
+<details class="q" id="a2-跨语言编译与内存q04q06"><summary><span class="qt">A.2 跨语言、编译与内存（Q04~Q06）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q04--napinapi_env-线程绑定与-threadsafe_function-的投递队列">A-Q04 · NAPI：<code>napi_env</code> 线程绑定与 threadsafe_function 的投递队列</h4>
+<p><strong>场景</strong>：C++ 解码线程想直接回调 ArkTS 更新进度，一调就崩。</p>
+<p><strong>机制链路</strong></p>
+<pre><code class="language-text">[JS 线程] 唯一的 napi_env 归属线程，JS 对象、napi_value 只在这里有效
+   ▲
+   │ ① napi_create_threadsafe_function：创建&quot;跨线程回调队列 + JS 侧函数引用&quot;
+   │ ② 任意 Native 线程 napi_call_threadsafe_function 投递数据（入队）
+   │ ③ JS 线程事件循环空闲时出队 → FrameCallJs 回调
+   │    在 JS 线程内把 Native 数据转成 napi_value → napi_call_function
+   ▼
+[Native 工作线程] 解码/算法/IO，绝不直接碰 env / JS 对象
+</code></pre>
+<p><strong>关键数据结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>作用</th>
+<th>生命周期</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>napi_<wbr>env</code></td>
+<td>JS 运行时上下文，绑定线程</td>
+<td>随 JS 线程</td>
+</tr>
+<tr>
+<td><code>napi_<wbr>threadsafe_<wbr>function</code></td>
+<td>跨线程投递队列 + JS 回调引用</td>
+<td>create → release</td>
+</tr>
+<tr>
+<td><code>napi_<wbr>ref</code></td>
+<td>跨异步边界保活 JS 对象</td>
+<td>create → delete</td>
+</tr>
+<tr>
+<td>队列元素</td>
+<td>待投递的 Native 数据指针</td>
+<td>出队后释放</td>
+</tr>
+<tr>
+<td>ArrayBuffer / External</td>
+<td>大块二进制零拷贝/共享</td>
+<td>所有权要明确</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="language-cpp">// 示意：tsfn 的创建、投递与 JS 侧执行（省略错误检查）
+static napi_threadsafe_function g_tsfn = nullptr;
+
+static void FrameCallJs(napi_env env, napi_value js_cb, void* /*ctx*/, void* data) {
+  int32_t id = *static_cast&lt;int32_t*&gt;(data);          // ① 已在 JS 线程，可安全用 env
+  napi_value arg = nullptr;
+  napi_create_int32(env, id, &amp;arg);
+  napi_value undefined = nullptr;
+  napi_get_undefined(env, &amp;undefined);
+  napi_call_function(env, undefined, js_cb, 1, &amp;arg, nullptr);
+  delete static_cast&lt;int32_t*&gt;(data);                  // ② 释放队列元素
+}
+
+void OnNativeFrame(int32_t id) {
+  // ③ Native 线程只投递，不碰 env
+  napi_call_threadsafe_function(g_tsfn, new int32_t(id), napi_tsfn_nonblocking);
+}
+</code></pre>
+<p><strong>默认行为与边界</strong></p>
+<ol>
+<li><code>napi_env</code> 与 JS 线程绑定：<strong>非 JS 线程调用 env 相关 API 即非法访问</strong>（崩溃或未定义行为）。</li>
+<li>tsfn 队列由 JS 线程串行消费，因此回调天然串行，但高频投递会造成事件循环拥塞。</li>
+<li>跨异步边界持有 JS 对象必须用 <code>napi_create_reference</code>，用完 <code>delete_reference</code>；裸 <code>napi_value</code> 会被 GC 回收或悬空。</li>
+<li>大 buffer 用 ArrayBuffer/External，明确所有权（转移后原侧不可用）与释放时机。</li>
+<li>组件销毁/停止解码时要 <code>napi_release_threadsafe_function</code>，否则回调继续投到已释放的 JS 回调。</li>
+</ol>
+<p><strong>背压与失效条件</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>机制原因</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>队列无限增长</td>
+<td>生产者快于消费者</td>
+<td>合帧、限量队列、丢弃旧帧</td>
+</tr>
+<tr>
+<td>回调滞后</td>
+<td>JS 线程被其他任务占满</td>
+<td>降低投递频率、批量合并</td>
+</tr>
+<tr>
+<td>页面销毁后回调</td>
+<td>tsfn 未 release</td>
+<td>成对清理</td>
+</tr>
+<tr>
+<td>悬空引用</td>
+<td>未用 napi_ref 保活</td>
+<td>引用计数配对</td>
+</tr>
+<tr>
+<td>Native 崩溃栈看不懂</td>
+<td>未归档带符号 so</td>
+<td>buildId 绑定的符号表</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>实验 1：在 Native 线程直接 <code>napi_call_function</code> → 崩溃/未定义行为，验证 env 绑定。</li>
+<li>实验 2：每秒投递 1000 次，观察 JS 线程事件循环延迟；改成合帧后对比。</li>
+<li>实验 3：异步任务持有 JS 对象但不 create_reference → GC 后复现悬空。</li>
+<li>实验 4：发布包 strip so 后，用匹配 buildId 的 unstripped so 还原一次 Native 崩溃栈。</li>
+</ul>
+<p><strong>易错</strong></p>
+<ul>
+<li>把 <code>napi_value</code> 当跨线程可传递的普通指针。</li>
+<li>以为 tsfn 自带流量控制：它只保证线程安全，不保证不堆积。</li>
+<li>只测"功能能回调"，不测高频与退出路径。</li>
+</ul>
+<blockquote>
+<p>追问：高频 Native 回调为什么不能靠"JS 层节流"解决？—— 数据已经进入 JS 线程队列并占用了出队与转换成本；节流要放在 Native 侧（合帧/批量/丢弃旧帧）才有效。</p>
+</blockquote>
+<h4 id="a-q05--方舟编译链路aot-与-pgo-到底优化了哪一段">A-Q05 · 方舟编译链路：AOT 与 PGO 到底优化了哪一段</h4>
+<p><strong>场景</strong>：release 包冷启动明显快于 debug；专项想进一步压 P90，需要知道优化作用点。</p>
+<p><strong>机制链路</strong></p>
+<pre><code class="language-text">ArkTS 源码
+  → ① 前端检查：静态类型、禁 any/动态结构（确定类型与对象布局）
+  → ② 生成 abc 字节码（应用包内形态，含元信息与符号）
+  → ③ 运行期：
+       解释执行（冷代码，启动快但单次慢）
+       JIT（运行期按热点编译，稳态变快）
+       AOT（安装期/系统空闲时把热点编译成机器码）
+  → ④ PGO：真机采集热点 profile → 随包携带 → AOT 优先编译启动/首屏热点
+</code></pre>
+<p><strong>关键数据结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>作用</th>
+<th>失效条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>abc 字节码</td>
+<td>跨平台中间形态</td>
+<td>版本错配影响符号化</td>
+</tr>
+<tr>
+<td>类型/布局信息</td>
+<td>内联、去虚化、类型特化的前提</td>
+<td>动态写法破坏假设</td>
+</tr>
+<tr>
+<td>热点计数器</td>
+<td>JIT/AOT 选择编译对象</td>
+<td>采集场景与真实用户不符</td>
+</tr>
+<tr>
+<td>PGO profile</td>
+<td>引导 AOT 优先编译的函数清单</td>
+<td>代码重构、profile 版本错配</td>
+</tr>
+<tr>
+<td>机器码缓存</td>
+<td>已编译热点</td>
+<td>更新/清理后需重建</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>优化假设与破坏条件</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>优化</th>
+<th>依赖的假设</th>
+<th>被什么破坏</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>内联</td>
+<td>调用目标静态可确定</td>
+<td>动态分发、反射式调用</td>
+</tr>
+<tr>
+<td>去虚化</td>
+<td>类型/布局固定</td>
+<td><code>any</code>、运行时加属性</td>
+</tr>
+<tr>
+<td>类型特化</td>
+<td>属性偏移可推导</td>
+<td>动态索引、对象布局变化</td>
+</tr>
+<tr>
+<td>逃逸分析</td>
+<td>对象生命周期可分析</td>
+<td>跨线程共享、全局持有</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为与边界</strong></p>
+<ol>
+<li>PGO 的主要收益在<strong>冷启动、首屏首刷、高频业务路径</strong>；一次性长尾代码收益很小。</li>
+<li>稳态性能更多依赖 JIT 与代码质量；PGO 不是"全局加速开关"。</li>
+<li>代码静态化是优化假设成立的前提；反射式/动态写法会让优化回退到慢路径。</li>
+<li>debug 包与 release 包性能结论必须分开测，看板只收 release 真机数据。</li>
+<li>profile 与代码版本、机型分布不匹配时收益消失，甚至出现负面效果。</li>
+<li>符号表（abc 符号 + unstripped so）要按 buildId 归档，否则线上崩溃无法还原。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<pre><code class="language-text">① 同一代码 debug / release 各跑 20 次冷启动，对比 P50/P90
+② 开 / 关 PGO 各出一包，对比 S0→首帧 与首刷长任务次数
+③ 重构启动热点函数后复用旧 profile，观察收益是否消失（版本错配）
+④ 在热点路径引入动态索引/反射式写法，对比内联是否失效（看 Profiler 热点）
+⑤ 用匹配 buildId 的符号表符号化一次 JS_ERROR 与一次 CPP_CRASH
+</code></pre>
+<p><strong>工程动作清单</strong></p>
+<pre><code class="language-text">□ release 开启 AOT/PGO 采集与编译链路
+□ 启动热点函数清单维护，重构后复核 profile 覆盖
+□ ArkTS 严格模式 lint 阻断动态写法
+□ 冷启动 P90 与首刷长任务次数作为验收指标
+□ 符号表随版本归档，buildId 强绑定
+</code></pre>
+<p><strong>易错</strong></p>
+<ul>
+<li>把 debug 包的性能问题当线上问题优化。</li>
+<li>以为 PGO 一开就万事大吉，不检查 profile 与代码版本。</li>
+<li>只讲"禁 any 是为了规范"，讲不出"静态化 → 内联/去虚化"的因果链。</li>
+<li>用模拟器数据做编译优化结论。</li>
+</ul>
+<blockquote>
+<p>追问：为什么动态特性是 AOT 的天敌？—— 类型与调用目标在运行期才可确定，编译器无法静态绑定、内联或推导属性偏移，只能保留慢路径的解释/查表逻辑。</p>
+</blockquote>
+<h4 id="a-q06--arkruntime-gc分配速率如何变成掉帧">A-Q06 · ArkRuntime GC：分配速率如何变成掉帧</h4>
+<p><strong>场景</strong>：列表滑动时周期性跳帧，CPU 没跑满，Profiler 显示规律的内存锯齿。</p>
+<p><strong>机制链路</strong></p>
+<pre><code class="language-text">滑动路径高频分配（item 描述、字符串拼接、临时数组、图片解码 buffer）
+  → 短命对象进入年轻代，堆快速填满
+  → 触发年轻代回收（可能含短暂 STW）
+  → 老年代对象增多时触发并发标记/整理（并发为主，仍有停顿点）
+  → 停顿落在 VSync 周期内 → 该帧超预算 → 掉帧
+  → 内存曲线呈&quot;锯齿&quot;，掉帧帧序列与 GC 时间点对齐
+</code></pre>
+<p><strong>关键数据结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>作用</th>
+<th>UI 关联</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>年轻代</td>
+<td>短命对象，高频回收</td>
+<td>滑动路径最主要的停顿来源</td>
+</tr>
+<tr>
+<td>老年代</td>
+<td>长命对象，并发化减少停顿</td>
+<td>全局缓存膨胀会推高成本</td>
+</tr>
+<tr>
+<td>大对象/堆外 buffer</td>
+<td>图片、音视频</td>
+<td>解码尺寸直接决定峰值</td>
+</tr>
+<tr>
+<td>分配缓冲</td>
+<td>线程本地分配</td>
+<td>分配速率决定回收频率</td>
+</tr>
+<tr>
+<td>GC 日志时间戳</td>
+<td>归因证据</td>
+<td>与帧序列对齐才能证因果</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为与边界</strong></p>
+<ol>
+<li>分代假设：多数对象短命；优化方向是<strong>降低分配速率</strong>，而不是调 GC 参数。</li>
+<li>并发化减少但不消除停顿；高刷屏帧预算更短，同样停顿更容易丢帧。</li>
+<li>大对象（图片）通常走专门管理，需显式复用与释放；小控件塞原图会放大峰值。</li>
+<li>全局缓存只增不减会让老年代膨胀，回收成本随时间上升。</li>
+<li>下沉线程能解决"CPU 计算卡主线程"，但<strong>不能解决 GC</strong>（分配仍在发生）。</li>
+</ol>
+<p><strong>归因流程</strong></p>
+<pre><code class="language-text">① Profiler Memory 看锯齿密度与峰值
+② GC 日志取回收时间戳，与 Frame 掉帧序列对齐
+③ 抓滑动段的对象分配热点（类型 + 调用栈聚合）
+④ 定点改：build 预计算、复用缓冲、图片尺寸约束、缓存上限
+⑤ 同场景复测：锯齿密度、掉帧率、内存峰值三项一起看
+</code></pre>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>实验 1：在 item 的 <code>build()</code> 里每次 <code>map/join</code> 生成临时数组，观察 GC 锯齿与跳帧；改成预计算后对比。</li>
+<li>实验 2：列表用 2000×2000 原图塞 96vp 控件，观察内存峰值；换缩略图后对比。</li>
+<li>实验 3：把排序下沉 TaskPool 但仍在主线程生成大临时数组，观察 GC 停顿是否依旧（证明分配侧才是根因）。</li>
+<li>实验 4：全局图片缓存设/不设上限，连续浏览 10 分钟对比内存水位与帧率。</li>
+<li>实验 5：60Hz 与 120Hz 设备上跑同一分配密集场景，对比掉帧率差异。</li>
+</ul>
+<p><strong>落地清单</strong></p>
+<pre><code class="language-text">□ item build 内禁 map/filter/join/大字符串拼接
+□ 图片按控件尺寸解码 + 缓存上限 + 离屏释放
+□ 全局 Map 带容量与过期策略
+□ 大 buffer 复用（ArrayBuffer / Native 侧）
+□ 内存基线分场景：冷启稳态 / 滑动峰值 / 大图峰值 / 回落
+</code></pre>
+<p><strong>易错</strong></p>
+<ul>
+<li>把 GC 停顿当"CPU 不够"，盲目下沉线程。</li>
+<li>认为"有缓存就不算泄漏"，忽略缓存上限。</li>
+<li>只对齐一次日志就下结论：要用同一场景多次复现 + 改后复测。</li>
+<li>用模拟器内存曲线写进线上基线。</li>
+</ul>
+<blockquote>
+<p>追问：怎么证明掉帧是 GC 引起的，而不是偶发长任务？—— 三证合一：GC 日志时间戳与掉帧帧序列对齐、该时段分配速率激增、降低分配后两者同时改善；缺一都只是相关而非因果。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="附录-b--底层机制专题-12-讲"></a>附录 B · 底层机制专题 12 讲</h2>
+<div class="md"><blockquote>
+<p>每讲回答一个"数据结构 / 调度协议 / 失效条件"问题：给出链路、关键结构、默认行为、验证实验与追问。</p>
+</blockquote></div>
+<details class="q" id="b1-帧调度器脏节点集合与合批协议"><summary><span class="qt">B.1 帧调度器：脏节点集合与合批协议</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">状态写入 / 属性动画 / 数据通知
+  → 只把&quot;节点 id&quot;加入本帧脏节点集合（Set 去重）
+  → 同一帧内多次写入只留一个条目
+  → VSync 到来：取出脏节点集合 → 按依赖顺序重跑 build 片段
+  → diff → 属性 patch → 生成渲染侧的脏区
+  → 集合清空，等待下一帧的写入
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>内容</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>脏节点集合</td>
+<td>本帧待刷新的 elmtId / 使用点</td>
+<td>合批去重</td>
+</tr>
+<tr>
+<td>依赖顺序</td>
+<td>父子/嵌套关系决定重跑次序</td>
+<td>乱序会重复计算</td>
+</tr>
+<tr>
+<td>帧调度点</td>
+<td>VSync 对齐的处理窗口</td>
+<td>超时即掉帧</td>
+</tr>
+<tr>
+<td>脏区</td>
+<td>渲染侧需重绘的区域</td>
+<td>越小越省</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>状态写入到可见至少隔一个帧调度点，"改完立刻读 UI"不成立。</li>
+<li>同帧多次写入合批，中间态不会被绘制。</li>
+<li>不同帧（如 setTimeout 分开）的写入各自触发一次调度。</li>
+<li>脏节点集合过大（大组件收拢状态）会拉长 ③ 阶段。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>同帧改三次状态，build 日志一次；用 setTimeout 拆到三帧，日志三次。</li>
+<li>Inspector 刷新高亮看脏节点范围是否符合"谁读了这个状态"。</li>
+<li>用 HiTrace 量 ③ 阶段耗时随脏节点数量增长的曲线。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"合批"既省计算又保证正确性？—— 避免把同一帧的中间状态绘制出来（闪烁/撕裂），同时把多次重跑合并成一次。</p>
+</blockquote></div></details>
+<details class="q" id="b2-framenode--rendernode--rs-树职责边界与脏区传播"><summary><span class="qt">B.2 FrameNode / RenderNode / RS 树：职责边界与脏区传播</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">build 描述 → FrameNode（组件实例 + 布局属性 + elmtId）
+  → 属性 patch：只写变化的字段
+  → 影响布局？ → RenderNode.measure/layout（重算尺寸位置）
+  → 生成绘制指令 + 脏区 → 提交 RenderService（RS 树）
+  → 分层合成 → 按 VSync 提交上屏
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>职责</th>
+<th>变化代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FrameNode</td>
+<td>组件身份与属性</td>
+<td>属性 patch 最便宜</td>
+</tr>
+<tr>
+<td>RenderNode</td>
+<td>measure/layout/paint</td>
+<td>布局变化触发重算</td>
+</tr>
+<tr>
+<td>脏区</td>
+<td>需重绘区域</td>
+<td>区域越大越贵</td>
+</tr>
+<tr>
+<td>RS 树</td>
+<td>分层、合成、显示同步</td>
+<td>层多/重效果则贵</td>
+</tr>
+<tr>
+<td>Flutter 对照</td>
+<td>Widget/Element/RenderObject + compositor</td>
+<td>职责划分不完全对齐</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>属性变化不影响布局时跳过 measure/layout，直接进入 paint 或合成。</li>
+<li>结构变化（增删节点）会同时牵动 FrameNode 与 RenderNode。</li>
+<li>重效果（阴影/模糊/大面积透明）主要增加 paint 与合成成本。</li>
+<li>RS 合成层相对独立于应用侧，因此属性动画能在渲染侧插值。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>改颜色 vs 改宽高，用 Profiler 分段看是否出现 layout 段。</li>
+<li>给 item 叠加阴影/模糊，对比合成耗时与低端机帧率。</li>
+<li>用 Inspector 看组件树深度，对比扁平化前后的 layout 耗时。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"结构稳定、只变值"最快？—— 节点身份不变，只走属性 patch 与局部脏区；结构变化要走节点增删、子树重建与布局重算。</p>
+</blockquote></div></details>
+<details class="q" id="b3-elmtid-与属性级-patch-的生成协议"><summary><span class="qt">B.3 elmtId 与属性级 patch 的生成协议</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">编译期：build 里每个组件/属性调用转成带 elmtId 的节点创建/更新调用
+  → 首次渲染：创建节点并分配稳定 id
+  → 后续渲染：按 id 对齐新旧描述
+      ├─ 属性不同 → 生成 patch（setAttr）
+      ├─ 节点类型相同 → 保留实例
+      └─ id 不存在/失效 → 创建或销毁节点
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>作用</th>
+<th>破坏条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>elmtId</td>
+<td>节点身份</td>
+<td>if 分支切换、key 变化</td>
+</tr>
+<tr>
+<td>描述快照</td>
+<td>上一次 UI 描述</td>
+<td>动态生成结构</td>
+</tr>
+<tr>
+<td>patch 列表</td>
+<td>本帧要写的属性</td>
+<td>脏节点过多</td>
+</tr>
+<tr>
+<td>keyGenerator</td>
+<td>列表项身份</td>
+<td>index / 可变字段</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>稳定 id 让框架只 patch 变化的属性；id 失效就退化成子树重建。</li>
+<li><code>if</code> 分支切换会让分支内所有 id 失效。</li>
+<li>列表 key 变化被当作"新节点"，即便数据内容相同。</li>
+<li>build 里临时生成结构会让每次描述都不同，diff 收益消失。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>把 ForEach 的 key 从 id 改成 index，插入一条后观察整屏节点重建日志。</li>
+<li>高频切 <code>if</code> 分支，观察节点创建/销毁与掉帧。</li>
+<li>对比"同一结构改文本"与"换结构"的 Profiler Rebuild 计数。</li>
+</ul>
+<blockquote>
+<p>追问：V2 的属性级更新还需要 diff 吗？—— 需要；它缩小的是"重跑哪段 build"，diff 与属性 patch 仍然存在。</p>
+</blockquote></div></details>
+<details class="q" id="b4-displaysync期望帧率协商与时间戳插值"><summary><span class="qt">B.4 DisplaySync：期望帧率协商与时间戳插值</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">应用声明期望帧率区间（min / max / expected）
+  → 系统结合显示能力、内容类型、功耗策略决定实际调度节奏
+  → 每帧回调携带时间戳
+  → 应用用 (now - startAt) / duration 计算进度（不依赖帧数）
+  → 页面不可见 / 退后台 → 停止订阅，避免空跑耗电
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>作用</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>期望帧率区间</td>
+<td>向系统表达诉求</td>
+<td>非强制保证</td>
+</tr>
+<tr>
+<td>帧回调时间戳</td>
+<td>插值基准</td>
+<td>不用帧数计时</td>
+</tr>
+<tr>
+<td>设备能力档位</td>
+<td>决定降级策略</td>
+<td>高温降频会变化</td>
+</tr>
+<tr>
+<td>能力开关矩阵</td>
+<td>动效/图片/预取按档位</td>
+<td>可远端覆盖</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>视频类内容按内容帧率（24/30fps）即可，跑满 120Hz 只增功耗。</li>
+<li>跟手动画/拖拽优先最高帧率。</li>
+<li>时间戳插值让 60/90/120Hz 上动画时长一致。</li>
+<li>低端机与高温降频场景要能按档位降级。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>用帧数计时 vs 时间戳插值，在 60Hz 与 120Hz 设备上对比动画时长。</li>
+<li>给 30fps 视频注册 120Hz 回调，对比功耗与温度。</li>
+<li>页面退后台不停止订阅，观察日志空跑与耗电。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"期望帧率"不是硬保证？—— 系统要兼顾功耗、温度、前台优先级与显示能力；应用侧要按时间戳写逻辑，才能在任何实际帧率下表现一致。</p>
+</blockquote></div></details>
+<details class="q" id="b5-依赖图的内存成本循环通知与收敛"><summary><span class="qt">B.5 依赖图的内存成本、循环通知与收敛</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">每个 @Trace 属性维护&quot;使用点集合&quot;
+  → 属性越多、被读位置越多，依赖图越大
+  → 每次渲染要清理失效依赖、登记新依赖
+  → set 时沿图通知 → 若回调里再 set 同一属性 → 再次沿图通知（循环）
+  → 收敛条件（值相等、状态机标记）是唯一的终止手段
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>成本来源</th>
+<th>治理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>依赖图</td>
+<td>属性 × 使用点</td>
+<td>只标真正驱动 UI 的属性</td>
+</tr>
+<tr>
+<td>动态重建</td>
+<td>每渲染清理/登记</td>
+<td>结构稳定、少切分支</td>
+</tr>
+<tr>
+<td>Monitor 回调</td>
+<td>每次 set 都触发</td>
+<td>加收敛条件</td>
+</tr>
+<tr>
+<td>Computed 缓存</td>
+<td>依赖版本维护</td>
+<td>纯函数、无副作用</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>V2 的精度不是免费的：依赖收集、重建、通知都有运行时成本。</li>
+<li><code>@Monitor</code> 里改被监听属性必然循环，除非有值相等短路或状态标记。</li>
+<li><code>@Computed</code> 标脏惰性重算，但依赖版本维护仍随依赖数增长。</li>
+<li>整体替换对象引用会刷新所有依赖节点，等于把精度优势浪费掉。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>给 100 个属性全标 @Trace 与只标 5 个，对比刷新耗时与内存。</li>
+<li>在 Monitor 里无条件改同一属性 → 观察循环/卡顿；加 <code>if (v === this.x) return</code> 后对比。</li>
+<li>高频切分支，观察依赖图反复变动带来的额外开销。</li>
+</ul>
+<blockquote>
+<p>追问：V2 一定比 V1 快吗？—— 不一定；小组件、状态链路短时，依赖图的维护成本可能抵消粒度收益，迁移要按痛点模块并量指标。</p>
+</blockquote></div></details>
+<details class="q" id="b6-v1-静态订阅-vs-v2-动态依赖成本模型"><summary><span class="qt">B.6 V1 静态订阅 vs V2 动态依赖：成本模型</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路对比</strong></p>
+<pre><code class="language-text">V1：组件创建时静态绑定订阅（实例/组件 → 组件）
+     成本：创建期一次性；更新时整组件 build
+     深层：需要 @Observed 代理 + 每层组件拆分（样板码随深度增长）
+
+V2：每次渲染窗口动态收集（属性 → 使用点）
+     成本：渲染期收集 + 清理；更新时局部片段 build
+     深层：标注即生效，无需层层拆分
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>V1</th>
+<th>V2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>依赖建立</td>
+<td>创建期静态</td>
+<td>渲染期动态</td>
+</tr>
+<tr>
+<td>依赖存储</td>
+<td>实例/组件订阅表</td>
+<td>属性依赖图</td>
+</tr>
+<tr>
+<td>更新单元</td>
+<td>组件</td>
+<td>使用点</td>
+</tr>
+<tr>
+<td>深层成本</td>
+<td>随嵌套深度增长</td>
+<td>相对平坦</td>
+</tr>
+<tr>
+<td>固定开销</td>
+<td>低</td>
+<td>较高（收集/清理）</td>
+</tr>
+<tr>
+<td>大组件收益</td>
+<td>低（整组件刷）</td>
+<td>高（局部刷）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>迁移收益主要来自"大组件局部刷新"与"深层对象频繁改动"。</li>
+<li>纯展示型小组件迁移收益有限，风险（回归、三方库）反而更突出。</li>
+<li>同一组件内不能混用；按模块整体切并写迁移清单。</li>
+<li>验收指标：重建范围（脏节点/Rebuild 计数）、帧率、内存三项对比基线。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>选一个大组件，分别用 V1/V2 实现，改一个局部字段对比 build 日志与 Rebuild 计数。</li>
+<li>统计项目里 @Link 使用点数与 @Observed 链深度，估算迁移工作量。</li>
+<li>迁移后不改数据流（@Event 上报但父没回写），观察"点了没反应"。</li>
+</ul>
+<blockquote>
+<p>追问：怎么判断一个模块该不该迁？—— 先量痛点（重建范围、帧率），再估成本（组件数、@Link 数、三方库依赖、API 版本），收益不足以覆盖回归风险就先不迁。</p>
+</blockquote></div></details>
+<details class="q" id="b7-设备上下线断链重连与会话幂等"><summary><span class="qt">B.7 设备上下线、断链重连与会话幂等</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">会话建立（sessionId + 对端 + 状态 + 版本号）
+  → 传输中链路质量变化 → 系统自动选路/切换（应用不感知介质）
+  → 设备下线 / 链路断 → 系统发上下线事件，会话进入 RECONNECTING
+  → 重连后从&quot;最后确认的版本号/断点&quot;继续
+  → 应用侧用变更 id + 版本号保证幂等，避免重发造成重复写入
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>作用</th>
+<th>失效条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>sessionId</td>
+<td>会话身份</td>
+<td>重建会话后变化</td>
+</tr>
+<tr>
+<td>版本号 / seq</td>
+<td>增量同步基准</td>
+<td>未维护则无法断点</td>
+</tr>
+<tr>
+<td>变更 id</td>
+<td>幂等键</td>
+<td>缺失会重复插入</td>
+</tr>
+<tr>
+<td>上下线事件</td>
+<td>拓扑变化通知</td>
+<td>应用未订阅 → 状态错乱</td>
+</tr>
+<tr>
+<td>选路表</td>
+<td>系统侧链路质量</td>
+<td>应用无法精细干预</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>传输层切换由系统完成，应用<strong>只处理"中断后状态一致性"</strong>。</li>
+<li>网络抖动导致重发是常态，没有幂等键必然重复。</li>
+<li>设备未认证/未登录同账号时默认不可见，协同前要先拿到可信设备列表。</li>
+<li>大文件走文件通道，消息只传控制与增量。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>协同中关闭一端 Wi-Fi，观察选路切换与业务状态是否一致。</li>
+<li>制造一次重发（断网重连），对比有无变更 id 时的重复写入数。</li>
+<li>一端下线再上线，观察是否从正确版本号继续。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"重连"是业务问题而不是纯网络问题？—— 系统只保证链路恢复，不保证业务操作没被执行过一半；幂等与版本号必须由应用协议提供。</p>
+</blockquote></div></details>
+<details class="q" id="b8-分布式数据对象同步协议与冲突合并"><summary><span class="qt">B.8 分布式数据对象：同步协议与冲突合并</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">对象属性变更 → 组网内广播增量（按会话/对象粒度）
+  → 各端收到后按同步策略合并（常见 last-write-win）
+  → 版本/时间戳相近时按框架规则定序
+  → 业务层若需要&quot;删除优先/字段级合并&quot;，要自带操作日志与版本号
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>作用</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>对象会话</td>
+<td>会话级实时状态</td>
+<td>短生命周期，不做持久化</td>
+</tr>
+<tr>
+<td>变更事件</td>
+<td>增量广播</td>
+<td>重发需幂等</td>
+</tr>
+<tr>
+<td>版本号 / deviceId / at</td>
+<td>冲突定序</td>
+<td>缺失则后写覆盖</td>
+</tr>
+<tr>
+<td>操作日志</td>
+<td>业务合并依据</td>
+<td>需要落本地库</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>分布式数据对象适合"会话级小状态"，不是业务库。</li>
+<li>默认合并多为后写覆盖，重要数据必须业务自定义。</li>
+<li>大对象塞进数据对象会放大同步延迟与失败率。</li>
+<li>本地变更队列要"发送成功才出队"，并带变更 id。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>两端同时改同一字段，观察默认结果；加版本号后对比。</li>
+<li>模拟重发，验证幂等键是否阻止重复插入。</li>
+<li>塞入 10MB 对象，观察同步延迟与失败率。</li>
+</ul>
+<blockquote>
+<p>追问：为什么重要数据不能依赖默认后写覆盖？—— 用户"删了又被同步回来"是典型后果；删除优先、字段级合并、操作日志回放都要业务定义。</p>
+</blockquote></div></details>
+<details class="q" id="b9-接续快照冻结点版本化与恢复竞态"><summary><span class="qt">B.9 接续快照：冻结点、版本化与恢复竞态</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">源端触发接续
+  → 定义冻结点（暂停编辑 / 记录 seq），生成一致性快照
+  → 快照带 version、最小必要状态、大内容引用
+  → 系统经软总线传输 → 目标端 onRestoreData
+  → 校验版本 → 恢复路由 → 等数据 ready → 按 key+offset 恢复滚动 → 恢复草稿
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>作用</th>
+<th>失效条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>协议 version</td>
+<td>跨版本兼容</td>
+<td>未知版本要拒绝并降级</td>
+</tr>
+<tr>
+<td>key + offset</td>
+<td>跨尺寸还原滚动</td>
+<td>用绝对像素会错位</td>
+</tr>
+<tr>
+<td>冻结点 seq</td>
+<td>避免半截状态</td>
+<td>源端仍在写入</td>
+</tr>
+<tr>
+<td>大内容引用</td>
+<td>文件/云端承载</td>
+<td>把大对象塞快照会失败</td>
+</tr>
+<tr>
+<td>埋点链路</td>
+<td>发起/传输/恢复/失败</td>
+<td>缺失则无法定位</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>快照只放最小必要状态，不序列化页面对象或 UI 引用。</li>
+<li>未知更高版本协议要拒绝接续并回首页，不能崩。</li>
+<li>恢复动作要等数据就绪，否则 <code>scrollTo</code> 无效。</li>
+<li>目标端未安装/未登录要有兜底；接续是增强能力，不能成为主链路单点。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>构造 v3 快照投给只支持 v2 的端，观察是否降级而非崩溃。</li>
+<li>在列表数据未就绪时立刻 scrollTo，观察位置丢失；延迟到 ready 后对比。</li>
+<li>接续瞬间源端继续编辑，观察是否出现半截草稿（验证冻结点）。</li>
+</ul>
+<blockquote>
+<p>追问：为什么滚动位置用"数据 key + 相对偏移"？—— 接续目标可能是平板/折叠屏，布局与 item 高度不同，绝对像素无法对应同一条数据。</p>
+</blockquote></div></details>
+<details class="q" id="b10-native-内存所有权napi_ref--arraybuffer--external"><summary><span class="qt">B.10 Native 内存所有权：napi_ref / ArrayBuffer / External</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">JS 对象跨异步边界 → napi_create_reference（引用计数 +1）
+  → 异步完成 → napi_delete_reference（-1）→ 可被 GC 回收
+大块二进制：
+  ArrayBuffer 共享 → 两端同一份内存，生命周期要显式管理
+  ArrayBuffer 转移 → 所有权换人，原侧置为不可用
+  External → Native 侧自管内存，需提供 finalize 回调释放
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>所有权</th>
+<th>常见错误</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>napi_<wbr>ref</code></td>
+<td>引用计数</td>
+<td>忘记 delete → 泄漏；不用 → 悬空</td>
+</tr>
+<tr>
+<td>ArrayBuffer（共享）</td>
+<td>两端共享</td>
+<td>一端释放另一端仍在读</td>
+</tr>
+<tr>
+<td>ArrayBuffer（转移）</td>
+<td>单侧</td>
+<td>原侧继续读写</td>
+</tr>
+<tr>
+<td>External</td>
+<td>Native 自管</td>
+<td>缺 finalize → 内存不释放</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>裸 <code>napi_value</code> 不能跨异步边界保存，GC 后可能悬空。</li>
+<li>tsfn 队列元素要在出队回调里释放，队列无限增长会内存暴涨。</li>
+<li>高频回调要 Native 侧合帧/丢弃旧帧，JS 层节流已太晚。</li>
+<li>发布 so strip 后必须保留 unstripped so 与 buildId 绑定。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>异步任务持 JS 对象但不 create_reference，触发 GC 后复现悬空。</li>
+<li>转移 ArrayBuffer 后原侧读取，观察行为。</li>
+<li>每秒投递 1000 次不释放队列元素，观察内存曲线。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"JS 层节流"救不了高频 Native 回调？—— 数据已进入 JS 线程队列并付出出队与转换成本；必须在生产侧（Native）限流或合帧。</p>
+</blockquote></div></details>
+<details class="q" id="b11-热点计数器与解释--jit--aot-三态切换"><summary><span class="qt">B.11 热点计数器与解释 → JIT → AOT 三态切换</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">函数首次执行 → 解释器（启动快、单次慢）
+  → 热点计数器累加（调用次数 / 循环回边）
+  → 超阈值 → JIT 编译成本地代码，后续调用走编译版本
+  → 安装期/空闲期 AOT：按 PGO profile 预先编译热点函数
+  → 冷启动直接执行机器码；长尾代码仍解释执行
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>作用</th>
+<th>失效条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>热点计数器</td>
+<td>选择编译目标</td>
+<td>采集场景不代表性</td>
+</tr>
+<tr>
+<td>PGO profile</td>
+<td>引导 AOT 优先编译</td>
+<td>版本错配、代码重构</td>
+</tr>
+<tr>
+<td>机器码缓存</td>
+<td>已编译结果</td>
+<td>更新/清理后重建</td>
+</tr>
+<tr>
+<td>类型/布局信息</td>
+<td>内联去虚化前提</td>
+<td>动态写法</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>解释与编译并存：不追求"全量 AOT"，而是把有限编译预算投给热点。</li>
+<li>稳态性能靠 JIT + 代码质量，冷启动靠 AOT/PGO。</li>
+<li>动态写法会让优化假设失效，回退到慢路径。</li>
+<li>采集机型分布与真实用户差异大时，profile 收益打折。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>对比开关 PGO 的冷启动 P90 与首刷长任务次数。</li>
+<li>重构热点函数后复用旧 profile，观察收益消失。</li>
+<li>在热点路径引入动态索引，对比 Profiler 热点是否变化。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"解释执行"没被完全取代？—— 全量 AOT 会增加安装时间、包体与存储占用，且长尾代码编译收益极低；混合策略是成本与收益的平衡。</p>
+</blockquote></div></details>
+<details class="q" id="b12-分配速率量化晋升与缓存淘汰"><summary><span class="qt">B.12 分配速率量化、晋升与缓存淘汰</span><span class="chev"></span></summary><div class="qb md"><p><strong>机制链路</strong></p>
+<pre><code class="language-text">对象分配 → 线程本地分配缓冲（TLAB 类思路）
+  → 年轻代填满 → 回收；存活对象晋升
+  → 多次存活 → 老年代 → 并发标记/整理
+  → 全局缓存只增不减 → 老年代膨胀 → 回收成本随时间上升
+  → 分配速率（MB/s）是比&quot;内存总量&quot;更直接的掉帧预测指标
+</code></pre>
+<p><strong>关键结构</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>结构</th>
+<th>量化指标</th>
+<th>治理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>年轻代</td>
+<td>分配速率、回收频率</td>
+<td>预计算、复用缓冲</td>
+</tr>
+<tr>
+<td>老年代</td>
+<td>常驻水位、晋升速率</td>
+<td>缓存上限 + 淘汰</td>
+</tr>
+<tr>
+<td>大对象</td>
+<td>峰值、复用次数</td>
+<td>尺寸约束、显式释放</td>
+</tr>
+<tr>
+<td>全局缓存</td>
+<td>条目数、命中率</td>
+<td>LRU/过期/容量上限</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>默认行为</strong></p>
+<ol>
+<li>降分配速率比"调 GC 参数"有效得多，且是应用侧可控的。</li>
+<li>有缓存不等于没泄漏：判据是内存是否回落到基线附近。</li>
+<li>图片缓存上限要按设备档位配置，旗舰机与低端机不能一套参数。</li>
+<li>线上采集要按场景聚合（冷启稳态/滑动峰值/大图峰值/回落）。</li>
+</ol>
+<p><strong>验证实验</strong></p>
+<ul>
+<li>在 build 里生成临时数组 vs 预计算，对比 GC 锯齿密度。</li>
+<li>全局 Map 设/不设上限，连续浏览 10 分钟对比内存水位。</li>
+<li>进出页面 10 次做快照 diff，看是否回落。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"分配速率"比"内存峰值"更能预测掉帧？—— 峰值反映存量，速率决定年轻代多久被填满一次，也就决定 GC 停顿出现的频率与帧序列对齐关系。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="附录-c--补充机制题-20-道l3-底层专项"></a>附录 C · 补充机制题 20 道（L3 底层专项）</h2>
+<details class="q" id="c-q01-状态写入后为什么不能立刻读到新-ui"><summary><span class="qt">C-Q01. 状态写入后为什么不能立刻读到新 UI？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 写入只标脏，build/diff 在帧调度点执行；② 合批 + VSync 对齐避免撕裂；③ 中间态不会被绘制；④ 需要"值"就读状态变量本身，不要读 UI。</p>
+<blockquote>
+<p>追问：怎么验证这一帧延迟？—— 在写入后打日志、build 里打日志，用时间戳对比。</p>
+</blockquote></div></details>
+<details class="q" id="c-q02-diff-省的是什么不省什么"><summary><span class="qt">C-Q02. diff 省的是什么、不省什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 省真实节点重建与重绘；② 不省 build 的 JS 执行与依赖计算；③ 不省脏节点过多时的遍历成本；④ 因此 build 内禁重计算。</p>
+<blockquote>
+<p>追问：为什么 V2 也需要 diff？—— 它缩小重跑的 build 片段，但属性 patch 与节点对齐仍然存在。</p>
+</blockquote></div></details>
+<details class="q" id="c-q03-帧预算在高刷设备上怎么变"><summary><span class="qt">C-Q03. 帧预算在高刷设备上怎么变？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 60Hz≈16.6ms、90Hz≈11.1ms、120Hz≈8.3ms；② 同样工作更容易超时；③ 动画要用时间戳插值；④ 低端机/高温降频要按档位降级。</p>
+<blockquote>
+<p>追问：为什么平均帧率达标仍可能"感觉卡"？—— 偶发长跳帧对感知影响最大，要看最大跳帧与长任务次数。</p>
+</blockquote></div></details>
+<details class="q" id="c-q04-renderservice-相对独立带来什么优化空间"><summary><span class="qt">C-Q04. RenderService 相对独立带来什么优化空间？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 属性动画在渲染侧插值，绕开 build 链路；② DisplaySync 可按内容设定帧率；③ 脏区越小合成越省；④ 但重效果会显著增加 paint/合成成本。</p>
+<blockquote>
+<p>追问：为什么定时器改状态做动画贵？—— 每帧走"状态→build→diff"完整链路并制造分配。</p>
+</blockquote></div></details>
+<details class="q" id="c-q05-v2-依赖图是编译期静态的还是运行时动态的"><summary><span class="qt">C-Q05. V2 依赖图是编译期静态的还是运行时动态的？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 运行时按渲染观察窗口动态收集；② 每次渲染清理失效依赖、登记新依赖；③ 条件分支会改变集合；④ 编译期只负责改写访问器。</p>
+<blockquote>
+<p>追问：动态收集的成本在哪？—— 依赖图维护、渲染期登记与清理；小组件可能得不偿失。</p>
+</blockquote></div></details>
+<details class="q" id="c-q06-非渲染期读取-trace-会怎样"><summary><span class="qt">C-Q06. 非渲染期读取 @Trace 会怎样？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 不登记依赖；② 观察窗口上下文为空；③ 因此回调/定时器里的读取不驱动 UI；④ 可能导致"以为它可观测"的误判。</p>
+<blockquote>
+<p>追问：怎么自测？—— setTimeout 里读属性并改它，观察该处日志与 UI 都不因这次读取刷新。</p>
+</blockquote></div></details>
+<details class="q" id="c-q07-monitor-的循环通知怎么收敛"><summary><span class="qt">C-Q07. @Monitor 的循环通知怎么收敛？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 回调里改同一属性会再次进 setter；② 用值相等短路或状态标记收敛；③ 复杂联动放 ViewModel 层；④ 无限循环表现为页面卡死/CPU 高。</p>
+<blockquote>
+<p>追问：为什么不能靠框架自动去重？—— 框架无法判断业务意图，改同一属性可能是合法联动。</p>
+</blockquote></div></details>
+<details class="q" id="c-q08-软总线的应用不感知介质靠什么实现"><summary><span class="qt">C-Q08. 软总线的&quot;应用不感知介质&quot;靠什么实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 会话层之下抽象虚拟总线；② 系统按链路质量自动选路与切换；③ 上层只见 Session / 数据对象 API；④ 代价是应用无法精细调优链路。</p>
+<blockquote>
+<p>追问：应用仍需处理什么？—— 设备上下线、会话中断后的业务幂等、目标端未安装/版本不一致的兜底。</p>
+</blockquote></div></details>
+<details class="q" id="c-q09-分布式重要数据为什么不能依赖默认合并"><summary><span class="qt">C-Q09. 分布式重要数据为什么不能依赖默认合并？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 常见默认后写覆盖；② 删除可能被旧写入"复活"；③ 业务需版本号 + 操作日志 + 变更 id；④ 重要操作用"变更事件 + 端侧合并"。</p>
+<blockquote>
+<p>追问：怎么定序？—— version 优先，同版本按时间戳 + deviceId，或按业务规则（删除优先）。</p>
+</blockquote></div></details>
+<details class="q" id="c-q10-接续快照为什么要定义冻结点"><summary><span class="qt">C-Q10. 接续快照为什么要定义冻结点？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 源端在接续瞬间可能仍在写；② 无冻结点会传半截状态；③ 做法：暂停编辑或记录 seq；④ 恢复端按 seq 校验完整性。</p>
+<blockquote>
+<p>追问：恢复竞态怎么避免？—— 等数据 ready 后再 scrollTo，并用 key+offset 而非绝对像素。</p>
+</blockquote></div></details>
+<details class="q" id="c-q11-napi_env-为什么不能跨线程"><summary><span class="qt">C-Q11. napi_env 为什么不能跨线程？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 与 JS 线程绑定的运行时上下文；② 非 JS 线程调用 env API 即非法；③ tsfn 提供跨线程队列，由 JS 线程串行出队；④ 大 buffer 用 ArrayBuffer/External 并明确所有权。</p>
+<blockquote>
+<p>追问：tsfn 队列堆积怎么办？—— Native 侧合帧/限量/丢弃旧帧，JS 层节流已太晚。</p>
+</blockquote></div></details>
+<details class="q" id="c-q12-pgo-的收益集中在哪一段"><summary><span class="qt">C-Q12. PGO 的收益集中在哪一段？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 冷启动、首屏首刷、高频业务路径；② 一次性长尾代码收益小；③ 稳态更多靠 JIT 与代码质量；④ profile 与版本/机型错配时收益消失。</p>
+<blockquote>
+<p>追问：怎么验收？—— 开关 PGO 各出一包，对比冷启动 P90 与首刷长任务次数，用 release 真机数据。</p>
+</blockquote></div></details>
+<details class="q" id="c-q13-为什么代码静态化是-aot-的前提"><summary><span class="qt">C-Q13. 为什么&quot;代码静态化&quot;是 AOT 的前提？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 内联需要调用目标静态可确定；② 去虚化与类型特化需要固定布局；③ 动态写法回退到解释/查表慢路径；④ ArkTS 限制清单由此而来。</p>
+<blockquote>
+<p>追问：为什么 Kotlin 不需要这么激进？—— 语言本身静态，需约束的是互操作边界；ArkTS 来自动态生态，必须编译期彻底收敛。</p>
+</blockquote></div></details>
+<details class="q" id="c-q14-gc-停顿为什么在滑动路径最明显"><summary><span class="qt">C-Q14. GC 停顿为什么在滑动路径最明显？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 滑动分配最密集（item、字符串、临时数组）；② 年轻代频繁回收；③ 停顿落在 VSync 周期内即丢帧；④ 高刷屏预算更短更敏感。</p>
+<blockquote>
+<p>追问：下沉线程能解决吗？—— 不能根本解决，分配速率没降，GC 照旧发生。</p>
+</blockquote></div></details>
+<details class="q" id="c-q15-怎么证明掉帧由-gc-引起"><summary><span class="qt">C-Q15. 怎么证明掉帧由 GC 引起？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① GC 日志时间戳与掉帧帧序列对齐；② 该时段分配速率激增；③ 降低分配后两者同时改善；④ 三证合一才成立因果。</p>
+<blockquote>
+<p>追问：只对齐一次够吗？—— 不够，要多次同场景复现 + 改后复测。</p>
+</blockquote></div></details>
+<details class="q" id="c-q16-为什么有缓存也可能不算安全"><summary><span class="qt">C-Q16. 为什么&quot;有缓存&quot;也可能不算安全？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 判据是内存是否回落到基线附近；② 全局缓存只增不减推高老年代成本；③ 缓存要有容量与过期策略；④ 图片缓存按设备档位配。</p>
+<blockquote>
+<p>追问：快照 diff 看什么？—— 连续进出页面 10 次的增量类型与引用链，找全局持有者。</p>
+</blockquote></div></details>
+<details class="q" id="c-q17-崩溃符号化为什么强调-buildid"><summary><span class="qt">C-Q17. 崩溃符号化为什么强调 buildId？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① abc 符号与 unstripped so 按版本归档；② buildId 不匹配时符号化仍"给出结果"但是错误映射且不报错；③ 发布流水线要强绑定；④ Native 崩溃栈需加载地址 + 符号表还原。</p>
+<blockquote>
+<p>追问：怎么自查？—— 符号化前先比对崩溃产物与符号表的 buildId/UUID。</p>
+</blockquote></div></details>
+<details class="q" id="c-q18-app_freeze-的现场应该看哪几段"><summary><span class="qt">C-Q18. APP_FREEZE 的现场应该看哪几段？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 系统 freeze 日志的主线程现场栈；② 最近主线程任务队列与 HiTrace 分段；③ 常见根因：同步 IO、锁等待、超长 build、跨进程同步调用；④ 与 GC 停顿、OOM 的现场不同。</p>
+<blockquote>
+<p>追问：和 JS_ERROR 的排查差异？—— 一个查"主线程被谁占住"，一个查异常栈与状态。</p>
+</blockquote></div></details>
+<details class="q" id="c-q19-多设备帧率适配为什么要能力开关矩阵"><summary><span class="qt">C-Q19. 多设备帧率适配为什么要能力开关矩阵？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 设备档位、高温降频、前台优先级都会改变实际帧率；② 硬编码机型判断不可维护；③ 动效/图片/预取/期望帧率按档位下发；④ 开关可远端覆盖以便线上劣化止损。</p>
+<blockquote>
+<p>追问：怎么验证适配？—— 60/90/120Hz + 低中高三档机型，动画时长一致、掉帧达标、功耗增量在预算内。</p>
+</blockquote></div></details>
+<details class="q" id="c-q20-机制题里保证和尽力而为怎么区分"><summary><span class="qt">C-Q20. 机制题里&quot;保证&quot;和&quot;尽力而为&quot;怎么区分？</span><span class="chev"></span></summary><div class="qb md"><p><code>L3</code> <strong>参考要点</strong>：① 先看调度者：系统服务托管 vs 应用自己跑；② 再看失效条件：进程冻结、资源回收、版本错配、链路中断；③ 最后给兜底与可观测；④ 答案要给"什么情况下结论会变"。</p>
+<blockquote>
+<p>追问：为什么高级档特别看重失效条件？—— 架构决策依赖当时的版本、设备与生态，写清失效条件才能避免环境变化后继续沿用旧结论。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-d--边界判断失效条件与答题模板"></a>附录 D · 边界判断、失效条件与答题模板</h2>
+<details class="q" id="d1-六题底层链路速记"><summary><span class="qt">D.1 六题底层链路速记</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>一句话链路</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01 渲染</td>
+<td>VSync → 输入/动画 → build/diff → measure/layout → paint → RS 合成 → 上屏</td>
+</tr>
+<tr>
+<td>Q02 依赖</td>
+<td>@Trace 访问器 → 渲染观察窗口收集 → 依赖图 → set 精确通知 → 合批刷新</td>
+</tr>
+<tr>
+<td>Q03 组网</td>
+<td>发现 → 认证 → 会话 → 自动选路 → 上层能力；应用只处理中断与幂等</td>
+</tr>
+<tr>
+<td>Q04 NAPI</td>
+<td>env 绑 JS 线程 → tsfn 队列 → JS 线程出队执行 → napi_ref 保活</td>
+</tr>
+<tr>
+<td>Q05 编译</td>
+<td>静态化 → abc → 解释/JIT/AOT → PGO 引导热点 → 机器码</td>
+</tr>
+<tr>
+<td>Q06 GC</td>
+<td>分配速率 → 年轻代回收 → 停顿落进帧周期 → 掉帧</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-保证--失效条件--兜底速查"><summary><span class="qt">D.2 保证 / 失效条件 / 兜底速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>保证到什么程度</th>
+<th>失效条件</th>
+<th>兜底</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>帧调度合批</td>
+<td>同帧写入只刷一次</td>
+<td>跨帧写入</td>
+<td>高频改状态用属性动画</td>
+</tr>
+<tr>
+<td>V2 属性级刷新</td>
+<td>标注且在渲染期被读取</td>
+<td>未标 @Trace、非渲染期读、条件分支跳过</td>
+<td>显式标注 + 结构稳定</td>
+</tr>
+<tr>
+<td>AOT/PGO</td>
+<td>热点函数优先编译</td>
+<td>profile 版本错配、动态写法</td>
+<td>复核热点清单、lint 阻断</td>
+</tr>
+<tr>
+<td>软总线会话</td>
+<td>系统托管建链与选路</td>
+<td>设备下线、链路断、目标未安装</td>
+<td>幂等 + 版本号 + 降级页</td>
+</tr>
+<tr>
+<td>tsfn 线程安全</td>
+<td>回调在 JS 线程串行</td>
+<td>队列无限堆积、未 release</td>
+<td>Native 侧合帧/限流</td>
+</tr>
+<tr>
+<td>后台长时任务</td>
+<td>申请成功期间持续运行</td>
+<td>系统资源回收、类型不符</td>
+<td>状态落盘 + 恢复</td>
+</tr>
+<tr>
+<td>帧率期望值</td>
+<td>向系统表达诉求</td>
+<td>功耗/温度/前台优先级</td>
+<td>时间戳插值 + 档位降级</td>
+</tr>
+<tr>
+<td>崩溃符号化</td>
+<td>能还原栈</td>
+<td>buildId 不匹配</td>
+<td>发布流水线强绑定符号表</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d3-边界判断题-12-道给现象推机制"><summary><span class="qt">D.3 边界判断题 12 道（给现象推机制）</span><span class="chev"></span></summary><div class="qb md"><p><strong>P-Q01.</strong> 同一帧改了三次状态，build 日志只有一次，但值累加了三次。→ 脏节点集合去重 + 帧调度合批；中间态不绘制。</p>
+<p><strong>P-Q02.</strong> V2 里某属性改了 UI 不动，过一会儿别的状态刷新时它"突然对了"。→ 未标 @Trace，被别的刷新顺带带出来；不是可观测。</p>
+<p><strong>P-Q03.</strong> 条件分支切换后，某个字段改动不再刷新对应节点。→ 本次渲染没读到该属性，依赖图已清理旧依赖。</p>
+<p><strong>P-Q04.</strong> 120Hz 设备上动画比 60Hz 快一倍。→ 用帧数计时；改时间戳插值。</p>
+<p><strong>P-Q05.</strong> 开了 PGO 但冷启动没改善。→ profile 与代码版本错配、采集机型不代表性、热点路径被重构。</p>
+<p><strong>P-Q06.</strong> 把排序下沉 TaskPool 后，滑动 GC 停顿依旧。→ 优化的是 CPU，不是分配速率；临时数组仍在主线程生成。</p>
+<p><strong>P-Q07.</strong> Native 解码每秒回调 1000 次，页面越来越卡。→ tsfn 队列堆积，JS 事件循环拥塞；需 Native 侧合帧。</p>
+<p><strong>P-Q08.</strong> 崩溃栈"符号化成功"但函数名完全不相干。→ buildId 与符号表不匹配，工具不会报错提示。</p>
+<p><strong>P-Q09.</strong> 协同编辑中一端断网重连，收藏被插入两条。→ 缺变更 id/幂等键，重发造成重复写入。</p>
+<p><strong>P-Q10.</strong> 接续到平板后列表滚动位置错乱。→ 用了绝对像素；应改为数据 key + 相对偏移，且等数据 ready。</p>
+<p><strong>P-Q11.</strong> 退后台音乐几分钟后停了。→ 进程被冻结；需申请匹配类型的长时任务并展示常驻通知。</p>
+<p><strong>P-Q12.</strong> 卡片数据经常是几小时前的。→ 卡片刷新有频率上限；重要变更应走代理刷新，卡片只读聚合快照。</p></div></details>
+<details class="q" id="d4-l3-机制题五段式答题模板"><summary><span class="qt">D.4 L3 机制题五段式答题模板</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">① 链路：把机制画成 3~5 步（谁触发 → 谁调度 → 谁清理 / 谁合成）
+② 数据结构：点出关键结构（脏节点集合、依赖图、会话表、tsfn 队列、profile…）
+③ 保证与失效条件：明确&quot;什么时候这个结论不成立&quot;
+④ 工程推导：由机制推出优化方向或架构取舍（不要背技巧清单）
+⑤ 验证：给一个能复现的实验 + 一个可量化指标（P90、掉帧率、分配速率、脏节点数）
+</code></pre></div></details>
+<details class="q" id="d5-验证实验清单"><summary><span class="qt">D.5 验证实验清单</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">① 帧链路：Inspector 刷新高亮 + HiTrace 分段（build / layout / paint）
+② 帧预算：60/90/120Hz 三档跑同一动画，对比时长与掉帧
+③ 依赖图：两子组件各读一个 @Trace，改 a 只刷 ViewA
+④ 条件分支：切分支后写入，观察依赖集合变化
+⑤ 编译：开/关 PGO 对比冷启动 P90；复用旧 profile 验证失效
+⑥ GC：锯齿密度 + GC 日志时间戳 + 帧序列三证对齐；降分配后复测
+⑦ NAPI：非 JS 线程直调 env 复现崩溃；高频投递观察队列堆积
+⑧ 软总线：关 Wi-Fi 观察选路切换；制造重发验证幂等
+⑨ 接续：v3 快照投给 v2 端验证降级；数据未 ready 时 scrollTo 验证竞态
+⑩ 符号化：用匹配/不匹配 buildId 的符号表各还原一次，对比结果
+</code></pre></div></details>
+<details class="q" id="d6-二刷路径"><summary><span class="qt">D.6 二刷路径</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>默写 D.1 六条链路与 D.2 的失效条件，讲不出的回 <code>A-Qxx</code> 补数据结构。</li>
+<li>附录 B 优先精读 B.1（帧调度）、B.5（依赖图成本）、B.7（会话幂等）、B.12（分配速率）。</li>
+<li>附录 C 20 题限时 30 分钟自答；附录 D.3 十二道边界判断题要能"由现象反推机制 + 给兜底"。</li>
+<li>用 D.4 五段式模板口述两题并录音回放，检查有没有"只给结论不给失效条件"。</li>
+<li>横向对照 <a href="s1-d03-f03.html">基础题库 · 鸿蒙 L3</a> 与 <a href="s4-d03-f03.html">源码题库 · 鸿蒙 L3</a>：基础题问"怎么决策"，机制题问"系统怎么调度"，源码题问"代码怎么写"。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q03</td>
+<td>渲染、依赖、组网</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q04~Q06</td>
+<td>NAPI、编译、GC</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A</td>
+<td>逐题底层深潜 A-Q01~A-Q06</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B</td>
+<td>底层机制专题 B.1~B.12</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C</td>
+<td>补充机制题 C-Q01~C-Q20</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 D</td>
+<td>边界判断、失效条件与答题模板</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div></div>
+</section>
+<nav class="pager"><a href="s2-d03-f02.html"><i>上一篇</i><b>鸿蒙 中级</b></a><a class="home" href="../s2/index.html">目录</a><a href="s2-d04-f01.html" class="nx"><i>下一篇</i><b>Flutter 初级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

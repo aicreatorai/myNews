@@ -1,0 +1,1828 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>机制题库 · 构建与发布工程（8 题） · 机制题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s2/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">构建 综合</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s2-d10-f01.html">构建_初级</a><a href="s2-d10-f02.html">构建_中级</a><a href="s2-d10-f03.html">构建_高级</a></div>
+<h1 class="pt">机制题库 · 构建与发布工程（8 题）</h1>
+<div class="meta">机制题库 · 8 题</div>
+<div class="pre md"><blockquote>
+<p><strong>L1 3 题 ｜ L2 3 题 ｜ L3 2 题</strong> ｜ 维度 <code>D17</code><br>
+<strong>与基础题库的差异：</strong> 基础题库覆盖构建流程、签名、Gradle 三阶段、变体、编译提速、CI、灰度、审核；本套换成 <strong>Gradle 插件、多渠道、App Bundle、构建缓存、依赖解析、符号管理、构建提速实战、热修合规</strong></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 7 节 / 40 题</summary><nav><a href="#s1"><span>L1 基础（3 题）</span><i>3</i></a><a href="#s2"><span>L2 进阶（3 题）</span><i>3</i></a><a href="#s3"><span>L3 高级（2 题）</span><i>2</i></a><a href="#s4"><span>附录 A · 逐题实战拆解（对应 Q01~Q08）</span><i>8</i></a><a href="#s5"><span>附录 B · 补充实战题 20 道（跨层场景与故障归因）</span><i>20</i></a><a href="#s6"><span>附录 C · 实战模板与速查</span><i>4</i></a><a href="#s7"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="l1-基础3-题"></a>L1 基础（3 题）</h2>
+<details class="q" id="为什么要写-gradle-插件和直接写-buildgradle-有什么区别"><summary><span class="qn">Q01</span><span class="qt">为什么要写 Gradle 插件？和直接写 build.gradle 有什么区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>直接写在 <code>build.gradle</code></strong><ul>
+<li>优点：简单、随工程走</li>
+<li>缺点：无法复用、逻辑与配置混杂、难以测试、配置阶段执行拖慢同步</li>
+</ul>
+</li>
+<li><strong><code>buildSrc</code></strong><ul>
+<li>工程内的插件代码，自动参与构建</li>
+<li>适合"本工程专用的构建逻辑"</li>
+<li>缺点：改动会让整个工程重新配置（可用 <code>includeBuild</code> 隔离）</li>
+</ul>
+</li>
+<li><strong>独立 Gradle 插件</strong><ul>
+<li>发布到 Maven/私有仓库，多工程复用</li>
+<li>可单元测试（<code>GradleRunner</code>）</li>
+<li>适合"公司内统一规范"（签名、混淆、埋点插桩、体积检查）</li>
+</ul>
+</li>
+<li><strong>插件能做什么</strong><ul>
+<li>注册新 Task（如"体积检查""依赖图校验"）</li>
+<li>修改已有 Task 的输入输出</li>
+<li>注入依赖/配置（统一编译参数）</li>
+<li>代码插桩（ASM 修改字节码）</li>
+</ul>
+</li>
+<li><strong>常见坑</strong>：在配置阶段做 IO（拖慢 sync）、用 <code>tasks.create</code> 而非 <code>register</code>（非惰性）</li>
+</ul>
+<blockquote>
+<p>追问：为什么插件里要用 <code>Provider</code>/惰性 API？—— 配置阶段只是"描述任务图"，不应真正执行；惰性 API 能让任务在被需要时才求值，配合配置缓存才能生效。</p>
+</blockquote></div></details>
+<details class="q" id="多渠道打包的原理是什么如何避免每加一个渠道就改代码"><summary><span class="qn">Q02</span><span class="qt">多渠道打包的原理是什么？如何避免&quot;每加一个渠道就改代码&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>本质</strong>：为每个渠道生成一个变体（Variant），注入渠道标识</li>
+<li><strong>三种注入方式</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方式</th>
+<th>说明</th>
+<th>优缺点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>manifest<wbr>Placeholders</code></td>
+<td>写入 <code>Android<wbr>Manifest.<wbr>xml</code> 的 <code>meta-<wbr>data</code></td>
+<td>简单，读取需 <code>Package<wbr>Manager</code></td>
+</tr>
+<tr>
+<td><code>build<wbr>Config<wbr>Field</code></td>
+<td>生成 <code>Build<wbr>Config.<wbr>CHANNEL</code></td>
+<td>类型安全，编译期可见</td>
+</tr>
+<tr>
+<td>资源文件</td>
+<td>生成 <code>channel.<wbr>txt</code> / <code>res<wbr>Value</code></td>
+<td>无需读 Manifest</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>避免改代码</strong><ul>
+<li>渠道信息<strong>只在构建时注入</strong>，业务代码统一读一个 <code>ChannelProvider</code></li>
+<li>用 <code>flavorDimensions</code> 管理"环境 × 渠道"，但维度不要超过 2（避免变体爆炸）</li>
+<li>或者：<strong>一个包 + 运行期读取渠道</strong>（读取安装来源/<code>meta-data</code>），彻底不区分渠道</li>
+</ul>
+</li>
+<li><strong>国内现实</strong><ul>
+<li>各应用市场要求"渠道包"来源可识别（用于结算/统计）</li>
+<li>现代方案：<strong>一个包 + 市场后台配置</strong>（减少维护成本）</li>
+</ul>
+</li>
+<li><strong>度量</strong>：变体数量、构建时间、渠道识别准确率</li>
+</ul>
+<blockquote>
+<p>追问：为什么"变体数量"要控制？—— 每个变体都独立配置与生成任务，2 个 buildType × 10 个 channel = 20 个变体，配置时间与 IDE 同步会明显变慢。</p>
+</blockquote></div></details>
+<details class="q" id="app-bundle-与动态特性dynamic-feature怎么用"><summary><span class="qn">Q03</span><span class="qt">App Bundle 与动态特性（Dynamic Feature）怎么用？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>AAB（Android App Bundle）</strong><ul>
+<li>上架格式，Google Play 按设备生成最优 APK（只下发对应 ABI/密度/语言）</li>
+<li>收益：下载体积可降 15%~30%</li>
+<li>限制：非 Play 渠道需自行用 <code>bundletool</code> 转 APK</li>
+</ul>
+</li>
+<li><strong>Dynamic Feature（按需下载模块）</strong><ul>
+<li>把非首屏功能拆成独立模块，用户触发时下载安装</li>
+<li>依赖 Play Core 库（<code>SplitInstallManager</code>）</li>
+<li>限制：<strong>只能用于 Play 分发的 App</strong>；国内渠道不可用</li>
+</ul>
+</li>
+<li><strong>按需资源（ODR / Install-Time Asset Pack）</strong><ul>
+<li>资源类（图片/音视频）可按需下载，逻辑更简单</li>
+</ul>
+</li>
+<li><strong>iOS 对应能力</strong><ul>
+<li><strong>On-Demand Resources</strong>（ODR）：资源按标签下载，适合游戏关卡</li>
+<li><strong>App Thinning</strong>：切片（设备相关资源）</li>
+</ul>
+</li>
+<li><strong>成本</strong><ul>
+<li>模块拆分增加工程复杂度</li>
+<li>首次使用需等待下载（要有进度与失败重试）</li>
+<li>国内渠道基本用不上</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：为什么国内很少用 AAB？—— 应用市场各自分发 APK，不支持 AAB 切片；通常用"单包 + 服务端按需下载资源"替代。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="l2-进阶3-题"></a>L2 进阶（3 题）</h2>
+<details class="q" id="构建缓存的原理是什么命中率怎么提升"><summary><span class="qn">Q04</span><span class="qt">构建缓存的原理是什么？命中率怎么提升？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D05</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>原理</strong>：Task 的"输入"（源码、资源、参数、依赖版本）算哈希 → 查缓存 → 命中则跳过执行，直接复用输出</li>
+<li><strong>两级缓存</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>级别</th>
+<th>位置</th>
+<th>命中场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>本地</td>
+<td>本机 <code>~/<wbr>.<wbr>gradle/<wbr>caches/<wbr>build-<wbr>cache-<wbr>1</code></td>
+<td>切分支、clean 后重建</td>
+</tr>
+<tr>
+<td>远端</td>
+<td>团队共享服务器</td>
+<td>同事/CI 已经跑过的相同输入</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>提升命中率</strong><ol>
+<li><strong>Task 正确声明输入输出</strong>（漏声明会导致不缓存或错误缓存）</li>
+<li><strong>避免时间戳/绝对路径</strong>进入输入（会导致哈希每次都变）</li>
+<li><strong>统一工具链版本</strong>（JDK/Gradle/AGP 不一致 → 哈希不同）</li>
+<li><strong>开启配置缓存</strong>（跳过配置阶段）</li>
+<li><strong>减少 <code>clean</code></strong>（clean 会清掉一切）</li>
+</ol>
+</li>
+<li><strong>常见问题</strong><ul>
+<li><strong>缓存污染</strong>：失败构建把坏产物写进缓存（表现为"编译报错但代码没问题"）→ 用 <code>--no-build-cache --rerun-tasks</code> 或清缓存目录</li>
+<li>命中率虚高但没提速（缓存的是轻量 Task）</li>
+</ul>
+</li>
+<li><strong>度量</strong>：<code>FROM-CACHE</code>/<code>UP-TO-DATE</code> 的 Task 占比、构建耗时 P50/P90</li>
+</ul>
+<blockquote>
+<p>追问：为什么"清理缓存"能解决玄学编译错误？—— 缓存里可能存了过期或损坏的中间产物（改配置/换 SDK 后未失效），清掉强制重建即可。</p>
+</blockquote></div></details>
+<details class="q" id="依赖冲突怎么排查版本对齐有哪几种策略"><summary><span class="qn">Q05</span><span class="qt">依赖冲突怎么排查？版本对齐有哪几种策略？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>表现</strong>：<code>Duplicate class</code>、<code>NoSuchMethodError</code>、运行时行为异常</li>
+<li><strong>排查</strong><ul>
+<li><code>./gradlew app:dependencies</code>（依赖树）</li>
+<li><code>./gradlew dependencyInsight --dependency okhttp</code></li>
+<li><code>pod outdated</code> / 对比 <code>Podfile.lock</code></li>
+<li><code>flutter pub deps</code></li>
+</ul>
+</li>
+<li><strong>解决策略</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>做法</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>排除</td>
+<td><code>exclude group/<wbr>module</code></td>
+<td>明确知道不需要</td>
+</tr>
+<tr>
+<td>强制</td>
+<td><code>resolution<wbr>Strategy.<wbr>force</code></td>
+<td>必须统一版本</td>
+</tr>
+<tr>
+<td>约束</td>
+<td><code>constraints</code> / <code>dependency<wbr>Management</code></td>
+<td>声明版本范围</td>
+</tr>
+<tr>
+<td>BOM</td>
+<td>引入平台 BOM 统一版本</td>
+<td>同一生态多库（Firebase/Compose）</td>
+</tr>
+<tr>
+<td>升级</td>
+<td>让双方依赖同版本</td>
+<td>长期方案</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>预防</strong><ol>
+<li>版本集中管理（<code>libs.versions.toml</code> / <code>ext</code>）</li>
+<li>CI 跑"重复类检查"</li>
+<li>定期审计无用依赖</li>
+</ol>
+</li>
+<li><strong>注意</strong>：<code>force</code> 可能掩盖真实不兼容（API 变了），要跑回归</li>
+</ul>
+<blockquote>
+<p>追问：为什么 AndroidX 与 support 库混用会 <code>Duplicate class</code>？—— 两者提供同名不同包的类，且迁移期间部分类被搬到 AndroidX；必须全量迁移，<code>jetifier</code> 只是过渡。</p>
+</blockquote></div></details>
+<details class="q" id="符号文件怎么管理崩溃还原流程是怎样的"><summary><span class="qn">Q06</span><span class="qt">符号文件怎么管理？崩溃还原流程是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D09</code> <code>L2</code></p>
+<p><strong>要求</strong>：这题考"能否闭环"，不是"知道有 dSYM"</p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>各端符号文件</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>平台</th>
+<th>文件</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Android</td>
+<td><code>mapping.<wbr>txt</code></td>
+<td>反混淆类/方法名</td>
+</tr>
+<tr>
+<td>Android</td>
+<td><code>native symbols</code>（<code>so</code> 的 <code>.<wbr>symtab</code>）</td>
+<td>Native 崩溃还原</td>
+</tr>
+<tr>
+<td>iOS</td>
+<td><code>.<wbr>d<wbr>SYM</code>（DWARF）</td>
+<td>符号化 OC/Swift 堆栈</td>
+</tr>
+<tr>
+<td>Flutter</td>
+<td><code>app.<wbr>*.<wbr>symbols</code></td>
+<td>Dart 堆栈还原</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>关键：版本与构建号绑定</strong><ul>
+<li>每个产物的符号必须与"版本号 + build + UUID/commit"一一对应</li>
+<li>丢失符号 = 该版本崩溃永远无法还原</li>
+</ul>
+</li>
+<li><strong>管理流程</strong><ol>
+<li>CI 构建时自动归档符号（按版本目录）</li>
+<li>上传到崩溃平台（或对象存储）</li>
+<li>崩溃上报后自动匹配符号还原</li>
+<li>保留策略（至少保留线上所有版本）</li>
+</ol>
+</li>
+<li><strong>常见问题</strong><ul>
+<li>符号上传失败但构建成功（无人发现）</li>
+<li>用了错误的符号（版本对不上 → 还原出错误函数名，比没有更糟）</li>
+<li>混淆规则变更导致 mapping 与代码不匹配</li>
+</ul>
+</li>
+<li><strong>度量</strong>：符号归档成功率、崩溃还原率</li>
+</ul>
+<blockquote>
+<p>追问：为什么要校验"UUID/构建号"？—— 同一版本号可能被多次构建（热修/重打包），符号不匹配会还原出完全错误的位置，误导排查方向。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="l3-高级2-题"></a>L3 高级（2 题）</h2>
+<details class="q" id="从-20-分钟到-3-分钟大型项目构建提速怎么做"><summary><span class="qn">Q07</span><span class="qt">从 20 分钟到 3 分钟：大型项目构建提速怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D05</code> <code>L3</code></p>
+<p><strong>要求</strong>：按 ROI 排序，说清"先做什么"</p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>第一步：度量</strong>（不做度量就是瞎优化）<ul>
+<li>全量构建、增量构建、IDE 同步、CI 时长分别统计</li>
+<li>用 <code>--profile</code>/Build Scan 找 Top 耗时 Task</li>
+</ul>
+</li>
+<li><strong>按 ROI 排序</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>优先级</th>
+<th>手段</th>
+<th>典型收益</th>
+<th>成本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><strong>配置缓存</strong></td>
+<td>配置阶段 -70%</td>
+<td>修不兼容插件</td>
+</tr>
+<tr>
+<td>2</td>
+<td><strong>构建缓存（本地+远端）</strong></td>
+<td>增量 -50%+</td>
+<td>搭服务</td>
+</tr>
+<tr>
+<td>3</td>
+<td><strong>模块化</strong>（真正解耦）</td>
+<td>改一处只编一个</td>
+<td>前期重构</td>
+</tr>
+<tr>
+<td>4</td>
+<td><strong>KSP 替代 KAPT</strong></td>
+<td>注解处理 -50%</td>
+<td>库方支持</td>
+</tr>
+<tr>
+<td>5</td>
+<td><strong>二进制化</strong></td>
+<td>稳定模块不重编</td>
+<td>调试体验下降</td>
+</tr>
+<tr>
+<td>6</td>
+<td>硬件（M 芯片 + SSD）</td>
+<td>2~3 倍</td>
+<td>花钱</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>常见误区</strong><ul>
+<li>只加硬件不改结构（天花板很快到）</li>
+<li>模块拆了但依赖没解耦（改公共库仍全量）</li>
+<li>开了并行但内存不足（反而更慢）</li>
+</ul>
+</li>
+<li><strong>度量验收</strong>：全量 &lt; 5min、增量 &lt; 1min、IDE sync &lt; 30s</li>
+</ul>
+<blockquote>
+<p>追问：为什么"配置缓存"ROI 最高？—— 它不改变代码结构、不影响调试，只跳过"配置阶段"；对多模块工程通常能省掉一半以上的等待。</p>
+</blockquote></div></details>
+<details class="q" id="热修复的合规边界在哪该怎么做发版策略"><summary><span class="qn">Q08</span><span class="qt">热修复的合规边界在哪？该怎么做发版策略？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>D10</code> <code>L3</code></p>
+<p><strong>要求</strong>：先说合规，再说技术</p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>合规红线</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>平台</th>
+<th>规定</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>App Store</td>
+<td>2.5.2</td>
+<td>禁止下载、安装、执行"引入或改变功能"的代码</td>
+</tr>
+<tr>
+<td>Google Play</td>
+<td>Deceptive Behavior</td>
+<td>禁止规避审核的动态代码</td>
+</tr>
+<tr>
+<td>国内</td>
+<td>相对宽松</td>
+<td>但需评估法律与平台风险</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>可做的"热修复"</strong><ol>
+<li><strong>服务端开关</strong>：关闭出问题的功能（最安全、最快）</li>
+<li><strong>配置下发</strong>：文案、排序、阈值、白名单</li>
+<li><strong>降级策略</strong>：切备用接口/静态兜底页</li>
+<li><strong>内容更新</strong>：运营素材、H5 页面</li>
+</ol>
+</li>
+<li><strong>不可做</strong><ul>
+<li>下发可执行代码（Dart/JS 包<strong>改变功能</strong>）</li>
+<li>动态新增业务模块</li>
+<li>绕过审核的功能开关（"审核时关闭、上线打开"）</li>
+</ul>
+</li>
+<li><strong>发版策略</strong><ul>
+<li>灰度：1% → 5% → 20% → 50% → 100%</li>
+<li>中止条件：崩溃率/核心转化超阈值</li>
+<li>回滚：客户端无法回滚版本，只能靠服务端开关止损</li>
+</ul>
+</li>
+<li><strong>面试表达</strong>："我们不做代码热修，只用配置与开关做止损；因为合规风险 &gt; 修复收益。"</li>
+</ul>
+<blockquote>
+<p>追问：为什么"审核时关闭、上线打开"是高危操作？—— 被判定为"欺骗审核"，可能导致开发者账号被封；且功能未经审核就触达用户，风险不可控。</p>
+</blockquote>
+<h1 id="第二部分--逐题机制链路实战配置与补充题">第二部分 · 逐题机制链路、实战配置与补充题</h1>
+<blockquote>
+<p><strong>本部分定位</strong>：正文 8 题是"综合实战题"，每道题都横跨 2~3 层机制；这里给的是<strong>能直接落地、能验收、能回滚</strong>的完整方案：机制链 → 可运行代码 → 实测数据 → 事故案例 → 失效边界 → 面试话术。<br>
+<strong>与基础题库的区别</strong>：基础题库的附录给"怎么配"；这里必须回答"<strong>为什么这样配，以及配错了会以什么形式爆出来</strong>"。<br>
+<strong>数字说明</strong>：所有耗时、体积、错误数均为演示用基线，用于展示口径与计算方式，实际答题请替换为自己的数据并说明采集方法。<br>
+<strong>建议用法</strong>：每题按「先跑通 → 再故意破坏 → 再修回」三步练；附录 B 是换场景的 20 道变体，附录 C 是可复用模板。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="附录-a--逐题实战拆解对应-q01q08"></a>附录 A · 逐题实战拆解（对应 Q01~Q08）</h2>
+<details class="q" id="a-q01--agp-插件与自定义-task从-apply-到任务图的完整链路"><summary><span class="qt">A-Q01 · AGP 插件与自定义 Task：从 apply 到任务图的完整链路</span><span class="chev"></span></summary><div class="qb md"><h4 id="1-机制链先讲清挂在哪">1. 机制链（先讲清挂在哪）</h4>
+<pre><code>settings.gradle.kts 的 pluginManagement / includeBuild(&quot;build-logic&quot;)
+  → 模块的 plugins { id(&quot;app.conventions.android-app&quot;) }
+    → Gradle 实例化 Plugin&lt;Project&gt;，调用 apply(target)
+      → 内部 pluginManager.apply(&quot;com.android.application&quot;)
+        → AGP 注册 androidComponents (Variant API)
+          → beforeVariants / onVariants 回调里，按 variant 创建 Task
+            → Task 被注册进 TaskGraph（register 是惰性的，create 是即时的）
+              → Task 有 @Input*/@Output* 声明 → Gradle 计算输入快照与缓存键
+</code></pre>
+<p>关键点：<strong>AGP 的 Task 不是写在 <code>build.gradle</code> 里的，是插件按变体动态注册的</strong>。所以自定义 Task 想拿到正确的 Manifest / 资源 / 变体名，必须走 <code>androidComponents.onVariants</code>，不能在 <code>apply</code> 里硬编码 <code>assembleDebug</code>。</p>
+<h4 id="2-完整可运行的约定插件">2. 完整可运行的约定插件</h4>
+<pre><code class="language-kotlin">// build-logic/convention/src/main/kotlin/BuildInfoPlugin.kt
+import com.android.build.api.variant.ApplicationAndroidComponentsExtension
+import org.gradle.api.Plugin
+import org.gradle.api.Project
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.*
+import org.gradle.workers.WorkAction
+import org.gradle.workers.WorkParameters
+import org.gradle.workers.WorkerExecutor
+import javax.inject.Inject
+
+@CacheableTask
+abstract class GenerateBuildInfoTask : DefaultTask() {
+    @get:Input abstract val variantName: Property&lt;String&gt;
+    @get:Input abstract val commitHash: Property&lt;String&gt;
+    @get:Input abstract val envName: Property&lt;String&gt;
+    @get:OutputFile abstract val output: RegularFileProperty
+
+    @get:Inject abstract val workerExecutor: WorkerExecutor
+
+    @TaskAction fun run() {
+        // 只读声明的输入；不访问 project、不读未声明文件、不读当前时间
+        val text = buildString {
+            appendLine(&quot;variant=${variantName.get()}&quot;)
+            appendLine(&quot;commit=${commitHash.get()}&quot;)
+            appendLine(&quot;env=${envName.get()}&quot;)
+        }
+        output.get().asFile.apply { parentFile.mkdirs(); writeText(text) }
+    }
+}
+
+class BuildInfoPlugin : Plugin&lt;Project&gt; {
+    override fun apply(target: Project) = with(target) {
+        val gitHash = providers.exec {
+            commandLine(&quot;git&quot;, &quot;rev-parse&quot;, &quot;--short=7&quot;, &quot;HEAD&quot;)
+        }.standardOutput.asText.map { it.trim() }      // Provider：惰性、可进缓存键
+
+        val ext = extensions.getByType(ApplicationAndroidComponentsExtension::class.java)
+        ext.onVariants { variant -&gt;
+            val name = variant.name.replaceFirstChar { it.uppercase() }
+            val task = tasks.register&lt;GenerateBuildInfoTask&gt;(&quot;generateBuildInfo$name&quot;) {
+                variantName.set(variant.name)
+                commitHash.set(gitHash)
+                envName.set(providers.gradleProperty(&quot;env&quot;).orElse(&quot;dev&quot;))
+                output.set(layout.buildDirectory.file(&quot;generated/build-info/${variant.name}/build-info.txt&quot;))
+                group = &quot;release&quot;
+                description = &quot;生成 ${variant.name} 的构建溯源信息&quot;
+            }
+            // 挂到 assets 之前：让产物参与 mergeAssets，而不是自己往 apk 里塞文件
+            variant.sources.assets?.addGeneratedSourceDirectory(
+                task, GenerateBuildInfoTask::output
+            )  // AGP 8.x 的 API；低版本用 variant.mergeAssets 的 dependsOn
+        }
+    }
+}
+</code></pre>
+<pre><code class="language-kotlin">// build-logic/convention/build.gradle.kts
+plugins { `kotlin-dsl` }
+dependencies {
+    compileOnly(&quot;com.android.tools.build:gradle:8.5.2&quot;)
+}
+gradlePlugin {
+    plugins.register(&quot;buildInfo&quot;) {
+        id = &quot;app.conventions.build-info&quot;
+        implementationClass = &quot;BuildInfoPlugin&quot;
+    }
+}
+</code></pre>
+<h4 id="3-验证四步拿不到输出不算会">3. 验证四步（拿不到输出不算会）</h4>
+<pre><code class="language-bash"># ① 任务是否按变体注册
+./gradlew :app:tasks --all | grep generateBuildInfo
+# generateBuildInfoDebug / generateBuildInfoRelease / generateBuildInfoProdRelease ...
+# ② 输入是否真的影响增量
+./gradlew :app:generateBuildInfoDebug --info --console=plain &gt; /tmp/t1.log 2&gt;&amp;1
+./gradlew :app:generateBuildInfoDebug --info --console=plain &gt; /tmp/t2.log 2&gt;&amp;1
+grep -m1 &quot;generateBuildInfoDebug&quot; /tmp/t2.log            # UP-TO-DATE
+./gradlew :app:generateBuildInfoDebug -Penv=staging --info --console=plain &gt; /tmp/t3.log 2&gt;&amp;1
+grep -m1 &quot;not up-to-date&quot; /tmp/t3.log                    # Input property 'envName' has changed
+# ③ 缓存键里有没有 commitHash
+./gradlew :app:generateBuildInfoDebug -Dorg.gradle.caching.debug=true 2&gt;&amp;1 | grep -A12 &quot;cache key&quot;
+# ④ 配置缓存兼容性
+./gradlew :app:assembleDebug --configuration-cache --console=plain 2&gt;&amp;1 | grep -E &quot;Reusing|problems&quot;
+</code></pre>
+<h4 id="4-三个高频事故的机制解释不是解决办法清单">4. 三个高频事故的<strong>机制</strong>解释（不是"解决办法"清单）</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>事故</th>
+<th>机制根因</th>
+<th>现场证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>改了环境变量产物没变</td>
+<td>Task 里 <code>System.<wbr>getenv("CI")</code> 未声明为 <code>@Input</code>，Gradle 认为输入没变 → <code>UP-<wbr>TO-<wbr>DATE</code></td>
+<td><code>-<wbr>-<wbr>info</code> 显示 <code>UP-<wbr>TO-<wbr>DATE</code> 但产物是旧的</td>
+</tr>
+<tr>
+<td>配置缓存报 <code>Task.<wbr>project at execution time</code></td>
+<td><code>@Task<wbr>Action</code> 里访问 <code>project</code>，配置缓存无法序列化 Project 引用</td>
+<td><code>configuration-<wbr>cache-<wbr>report.<wbr>html</code> 列出具体行号</td>
+</tr>
+<tr>
+<td>每个变体跑出来内容一样</td>
+<td>插件在 <code>apply</code> 阶段用固定 <code>variant<wbr>Name = "debug"</code>，没走 <code>on<wbr>Variants</code></td>
+<td><code>build/<wbr>generated/<wbr>build-<wbr>info/</code> 下各文件内容相同</td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="5-度量口径与失效边界">5. 度量口径与失效边界</h4>
+<ul>
+<li>正确性：<code>generateBuildInfo&lt;Variant&gt;</code> 产物里的 <code>variant</code> / <code>env</code> / <code>commit</code> 三项与命令参数一致（脚本断言）。</li>
+<li>增量：改一个 <code>Provider</code> 输入，只有该变体的这个 Task 重跑，<code>grep -c "not up-to-date"</code> = 1。</li>
+<li>边界：① <code>providers.exec</code> 在配置阶段不会执行，但<strong>执行阶段若命令失败</strong>会让构建挂，要给 <code>isIgnoreExitValue</code> 与兜底值；② <code>addGeneratedSourceDirectory</code> 是 AGP 8 的 API，升 AGP 时是首要回归点；③ 把 git hash 打进产物会让「同一源码不同 commit」的缓存键不同 —— 这是<strong>正确的</strong>，但会自然降低跨分支命中率，不要当成缓存失效去"优化"。</li>
+</ul>
+<blockquote>
+<p>面试话术：「自定义 Task 的核心不是会写 <code>@TaskAction</code>，而是把<strong>所有输入声明出来</strong>。我用 <code>onVariants</code> 按变体注册，<code>Provider</code> 传值，<code>@CacheableTask</code> + <code>@OutputFile</code> 让 Gradle 能算缓存键；验证时用 <code>--info</code> 确认改 <code>-Penv</code> 会触发 <code>Input property 'envName' has changed</code>，并用 <code>-Dorg.gradle.caching.debug=true</code> 打印缓存键逐项核对。」</p>
+</blockquote></div></details>
+<details class="q" id="a-q02--多渠道把秒级出-100-个包还原成签名块机制"><summary><span class="qt">A-Q02 · 多渠道：把「秒级出 100 个包」还原成签名块机制</span><span class="chev"></span></summary><div class="qb md"><h4 id="1-机制链为什么可以不重新编译">1. 机制链：为什么可以不重新编译</h4>
+<pre><code>APK = [ZIP 条目区][APK Signing Block][Central Directory][EOCD]
+v2/v3 摘要计算时：把整个 Signing Block（含其 size 字段）从字节序列中排除
+  → 往 Signing Block 里追加自定义 ID-value 对（渠道号），不改变被摘要的字节
+  → 签名仍然有效
+  → 只需改文件尾部一小段 + 更新块 size，无需重编译、无需重签
+</code></pre>
+<p>反过来说：<code>AndroidManifest.xml</code> 是 ZIP 条目，属于摘要范围，改它就必然破坏 v1 摘要与 v2 Merkle 根，必须重新打包 + 重签 —— 这就是「<code>meta-data</code> 方案慢」的结构性原因。</p>
+<h4 id="2-三种方案的实测对比同母包100-个渠道">2. 三种方案的实测对比（同母包、100 个渠道）</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>机制</th>
+<th>耗时</th>
+<th>签名</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>product<wbr>Flavors</code> × 100</td>
+<td>走完整 AGP 任务图，每个变体独立编译/打包/签名</td>
+<td>100 × 6min ≈ 10h</td>
+<td>每个包独立</td>
+<td>变体数放大配置阶段；签名一致但版本管理复杂</td>
+</tr>
+<tr>
+<td>改 <code>meta-<wbr>data</code> + 重打包</td>
+<td>改 ZIP 条目 → 摘要失效 → 必须重新签名</td>
+<td>100 × 8s ≈ 13min</td>
+<td>每次重签</td>
+<td>v1/v2 方案可能被工具改坏</td>
+</tr>
+<tr>
+<td><strong>Walle 写 Signing Block</strong></td>
+<td>追加 ID-value，不改被摘要字节</td>
+<td>100 × 0.3s ≈ <strong>30s</strong></td>
+<td>与母包<strong>完全一致</strong></td>
+<td>母包必须有 v2+</td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="3-完整脚本写入--读取--校验">3. 完整脚本（写入 + 读取 + 校验）</h4>
+<pre><code class="language-bash"># 写入
+java -jar walle-cli-all.jar put -c official app-release.apk out/app-official.apk
+java -jar walle-cli-all.jar batch -f channels.txt app-release.apk out/
+# 读取
+java -jar walle-cli-all.jar show out/app-xiaomi.apk
+# channel: xiaomi
+</code></pre>
+<pre><code class="language-kotlin">// App 侧读取（读的是签名块里的 ID-value，不是 Manifest）
+val channel = WalleChannelReader.getChannel(applicationContext) ?: &quot;unknown&quot;
+Analytics.setChannel(channel)
+</code></pre>
+<pre><code class="language-bash"># 校验脚本：三个维度，缺一不可
+for apk in out/*.apk; do
+  # ① 签名方案完整性（防止工具只保留了 v2）
+  apksigner verify --verbose &quot;$apk&quot; | grep -q &quot;v1 scheme (JAR signing): true&quot; || { echo &quot;❌ $apk 丢 v1&quot;; exit 1; }
+  apksigner verify --verbose &quot;$apk&quot; | grep -q &quot;v2 scheme.*: true&quot; || { echo &quot;❌ $apk 丢 v2&quot;; exit 1; }
+  # ② 渠道值能读出
+  java -jar walle-cli-all.jar show &quot;$apk&quot; | grep -q &quot;channel: &quot; || { echo &quot;❌ $apk 无渠道&quot;; exit 1; }
+done
+# ③ 在低系统版本机型装一个（minSdk 对应）
+adb -s &lt;api23-device&gt; install -r out/app-xiaomi.apk
+</code></pre>
+<h4 id="4-事故案例为什么全签了-v2还是有一部分用户装不上">4. 事故案例：为什么"全签了 v2"还是有一部分用户装不上</h4>
+<p>某次渠道工具升级后，<code>apksigner verify</code> 显示 v2/v3 都 true，测试机（Android 12）全部正常，但线上大量 Android 6 用户报 <code>INSTALL_PARSE_FAILED_NO_CERTIFICATES</code>。逐字节对比母包与渠道包发现：工具重写 Signing Block 时<strong>丢掉了 <code>META-INF/*.SF</code> 与 <code>*.RSA</code> 之外的 v1 摘要链</strong>，或者说母包本身 <code>minifyEnabled</code> 后由 AGP 只签了 v2/v3（因为 <code>minSdk</code> 在打包脚本里被误设为 24）。</p>
+<p>机制解释：Android 7.0 以下不认识 Signing Block，只找 <code>META-INF/</code> 下的 v1 签名；找不到就认为包未签名。<strong>"验签工具显示通过"不等于"所有目标系统能装"</strong>，因为工具默认按最高方案验证。</p>
+<p>修复与沉淀：① <code>signingConfigs</code> 里显式 <code>enableV1Signing = true / enableV2Signing = true / enableV3Signing = true</code>，不依赖 AGP 默认；② 渠道包抽检脚本增加 v1 断言；③ 发布清单加一条「在 minSdk 对应系统版本实装一次」。</p>
+<h4 id="5-失效边界与替代方案">5. 失效边界与替代方案</h4>
+<ul>
+<li><strong>边界</strong>：母包只有 v1 时不能用（无 Signing Block 可写）；AAB/Play 分发下渠道由商店决定，<code>getChannel</code> 读不到 → 改用 <strong>Play Install Referrer</strong> 或落地页参数 + 首次启动上报；部分加固方案会重写签名块，与渠道写入冲突（顺序必须是「加固 → 写渠道」）。</li>
+<li><strong>度量</strong>：出包耗时（30s vs 13min）、渠道值读取成功率（目标 100%）、投放归因与后台渠道维度一致率。</li>
+<li><strong>最容易被忽略的代价</strong>：渠道号写错<strong>事后无法补数据</strong>（归因全错），所以渠道清单要受版本控制，脚本生成的包名与清单逐条 diff。</li>
+</ul>
+<blockquote>
+<p>面试话术：「多渠道不是'多打几个包'，是要选一个<strong>不改摘要</strong>的写入位置。v2 校验器会显式跳过 APK Signing Block，所以把渠道号作为自定义 ID-value 写进去，100 个包 30 秒、签名与母包完全一致。代价是必须保留 v1 兜底 —— 我们踩过一次，验签工具显示 v2 通过但 Android 6 装不上，因为老系统只找 META-INF 里的 v1 签名。现在抽检脚本会强制断言 v1/v2 都在，并在 minSdk 机型上实装一次。」</p>
+</blockquote></div></details>
+<details class="q" id="a-q03--aab-与国内-apk-双产物同一-commit-的一致性怎么保证"><summary><span class="qt">A-Q03 · AAB 与国内 APK 双产物：同一 commit 的「一致性」怎么保证</span><span class="chev"></span></summary><div class="qb md"><h4 id="1-机制链aab-不是另一种-apk">1. 机制链：AAB 不是"另一种 APK"</h4>
+<pre><code>AAB（发布格式，不可安装）
+  ├─ BundleConfig.pb              ← 全局配置（支持哪些维度拆分）
+  ├─ base/manifest/AndroidManifest.xml  ← protobuf，不是 AXML
+  ├─ base/res/*.flat              ← 编译后但未 link 的资源片段
+  ├─ base/dex/classes*.dex
+  └─ BUNDLE-METADATA/...
+       ↓ 商店收到设备 spec（abi / density / locale / sdk）
+  bundletool / Play 读 toc.pb → 挑 split 集合 → 现场 link + 签名 → 下发
+</code></pre>
+<p>所以「AAB 装不上」不是缺某个参数，而是<strong>格式根本不同</strong>：系统 PackageParser 期望 ZIP 里有 AXML Manifest 与 <code>resources.arsc</code>，AAB 里两者都不是最终形态。</p>
+<h4 id="2-本地复现切片面试可直接报命令">2. 本地复现切片（面试可直接报命令）</h4>
+<pre><code class="language-bash"># 生成设备 spec
+java -jar bundletool.jar get-device-spec --output=/tmp/spec.json
+cat /tmp/spec.json
+# {&quot;supportedAbis&quot;:[&quot;arm64-v8a&quot;],&quot;supportedLocales&quot;:[&quot;zh-CN&quot;],&quot;screenDensity&quot;:440,&quot;sdkVersion&quot;:34}
+# 构建 APK Set
+java -jar bundletool.jar build-apks --bundle=app-release.aab \
+  --output=/tmp/app.apks --ks=release.jks --ks-pass=pass:&lt;pwd&gt; --ks-key-alias=app
+unzip -l /tmp/app.apks | grep &quot;splits/&quot; | head -20
+# 按设备挑包
+java -jar bundletool.jar extract-apks --apks=/tmp/app.apks \
+  --device-spec=/tmp/spec.json --output-dir=/tmp/device-apks
+du -ch /tmp/device-apks/*.apk | tail -1
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>产物</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>splits/<wbr>base-<wbr>master.<wbr>apk</code></td>
+<td>所有设备都需要</td>
+</tr>
+<tr>
+<td><code>splits/<wbr>base-<wbr>arm64_<wbr>v8a.<wbr>apk</code></td>
+<td>ABI 切片（native 库）</td>
+</tr>
+<tr>
+<td><code>splits/<wbr>base-<wbr>xxhdpi.<wbr>apk</code></td>
+<td>密度切片（图片）</td>
+</tr>
+<tr>
+<td><code>splits/<wbr>base-<wbr>zh.<wbr>apk</code></td>
+<td>语言切片（arsc 变体，见 L1 A-Q02）</td>
+</tr>
+<tr>
+<td><code>standalones/<wbr>*.<wbr>apk</code></td>
+<td>给不支持 split 的老设备（&lt;21）的全量包，不省体积</td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="3-双产物-ci一处生成三处校验">3. 双产物 CI：一处生成，三处校验</h4>
+<pre><code class="language-bash">#!/usr/bin/env bash
+set -euo pipefail
+VNAME=&quot;1.8.0&quot;; VCODE=$(git rev-list --count HEAD); COMMIT=$(git rev-parse --short=7 HEAD)
+OUT=&quot;artifacts/${VNAME}/${VCODE}&quot;; mkdir -p &quot;$OUT&quot;/{android,play,meta}
+
+# 同一 commit、同一 versionCode、同一上传密钥
+./gradlew :app:assembleRelease :app:bundleRelease \
+  -PversionName=&quot;$VNAME&quot; -PversionCode=&quot;$VCODE&quot; -PbuildId=&quot;$COMMIT&quot; --console=plain
+
+cp app/build/outputs/apk/release/app-release.apk     &quot;$OUT/android/App_${VNAME}.${VCODE}_${COMMIT}.apk&quot;
+cp app/build/outputs/bundle/release/app-release.aab  &quot;$OUT/play/App_${VNAME}.${VCODE}_${COMMIT}.aab&quot;
+cp app/build/outputs/mapping/release/mapping.txt     &quot;$OUT/meta/&quot;
+
+# 校验 ①：两个产物的 versionCode 一致
+APK_CODE=$(aapt dump badging &quot;$OUT&quot;/android/*.apk | grep -o &quot;versionCode='[0-9]*'&quot; | tr -d &quot;versionCode='&quot;)
+AAB_CODE=$(java -jar bundletool.jar dump manifest --bundle &quot;$OUT&quot;/play/*.aab \
+           --module base | grep -o 'versionCode=&quot;[0-9]*&quot;' | tr -d 'versionCode=&quot;')
+[ &quot;$APK_CODE&quot; = &quot;$VCODE&quot; ] &amp;&amp; [ &quot;$AAB_CODE&quot; = &quot;$VCODE&quot; ] || { echo &quot;❌ versionCode 漂移&quot;; exit 1; }
+
+# 校验 ②：签名方案一致（Play 会重签，但上传密钥要校验）
+apksigner verify --verbose &quot;$OUT&quot;/android/*.apk | grep -E &quot;v1 scheme|v2 scheme|v3 scheme&quot;
+jarsigner -verify -verbose -certs &quot;$OUT&quot;/play/*.aab | grep -m1 &quot;jar verified&quot;
+
+# 校验 ③：产物与符号同批（写 manifest）
+cat &gt; &quot;$OUT/meta/build-manifest.json&quot; &lt;&lt;JSON
+{&quot;versionName&quot;:&quot;$VNAME&quot;,&quot;versionCode&quot;:$VCODE,&quot;commit&quot;:&quot;$COMMIT&quot;,
+ &quot;apk_sha256&quot;:&quot;$(shasum -a 256 &quot;$OUT&quot;/android/*.apk | awk '{print $1}')&quot;,
+ &quot;aab_sha256&quot;:&quot;$(shasum -a 256 &quot;$OUT&quot;/play/*.aab | awk '{print $1}')&quot;,
+ &quot;mapping_sha256&quot;:&quot;$(shasum -a 256 &quot;$OUT/meta/mapping.txt&quot; | awk '{print $1}')&quot;}
+JSON
+shasum -a 256 &quot;$OUT&quot;/android/* &quot;$OUT&quot;/play/* &quot;$OUT&quot;/meta/* &gt; &quot;$OUT/meta/SHA256SUMS&quot;
+</code></pre>
+<h4 id="4-事故案例apk-与-aab-的-versioncode-差了-1">4. 事故案例：APK 与 AAB 的 versionCode 差了 1</h4>
+<p>某次发布，国内渠道提的是 <code>assembleRelease</code> 产物，Play 提的是 <code>bundleRelease</code> 产物，但 CI 里两个 job <strong>各自读 <code>git rev-list --count HEAD</code></strong>，中间正好有一次 hotfix 合入，导致 AAB 的 versionCode 大 1。后果：</p>
+<ul>
+<li>两条版本线错乱：崩溃上报里的 <code>versionName=1.8.0</code> 同时对应两个构建号，mapping 匹配不上；</li>
+<li>Play 后续提包被拒（<code>versionCode</code> 不能回退到国内线的值）；</li>
+<li>灰度指标按版本聚合时把两组用户混在一起。</li>
+</ul>
+<p><strong>机制根因</strong>：<code>versionCode</code> 被当作"构建时可计算的值"，而不是"一次发布事件的唯一编号"。修复：一次发布事件生成一次编号，写入 <code>build-manifest.json</code>，两个 job 都从这份 manifest 读，而不是各自计算。</p>
+<h4 id="5-失效边界">5. 失效边界</h4>
+<ul>
+<li>AAB 由 Play 用<strong>应用签名密钥</strong>重签，本地上传密钥签的包与之不同 → 不要试图用本地包覆盖 Play 安装的包（L1 A-Q18）。</li>
+<li><code>standalones</code> 不省体积，别把它算进「AAB 收益」。</li>
+<li>国内商店若也要求 AAB（少数），要单独确认它们是否支持 split 与现场签名；多数场景仍需 APK。</li>
+<li>校验口径：三处一致（versionName / versionCode / commit）+ 产物与符号同目录 + 指纹可比。</li>
+</ul>
+<blockquote>
+<p>面试话术：「AAB 是发布格式，切片发生在商店侧，靠 <code>toc.pb</code> + 设备 spec 挑 split。所以我们 CI 同一 commit 同时产 APK 和 AAB，并用一份 <code>build-manifest.json</code> 统一版本与 commit —— 曾经两个 job 各自算 versionCode，中间一次合入让两边差 1，直接导致 mapping 匹配不上和 Play 拒包。现在版本编号是发布事件的属性，不是构建时随手算的值。」</p>
+</blockquote></div></details>
+<details class="q" id="a-q04--自定义-task-的缓存安全从缓存键到污染-sop"><summary><span class="qt">A-Q04 · 自定义 Task 的缓存安全：从缓存键到污染 SOP</span><span class="chev"></span></summary><div class="qb md"><h4 id="1-机制链缓存到底信任了什么">1. 机制链：缓存到底"信任"了什么</h4>
+<pre><code>缓存键 = HASH(
+   Task 实现类 + ClassLoader 哈希,
+   所有 @Input / @InputFile / @InputFiles / @Classpath 的值与内容哈希,
+   @Output* 的名称,
+   Gradle 版本 / 分桶标识
+)
+命中 → 跳过 @TaskAction，直接把缓存里的输出解包到声明的输出路径
+</code></pre>
+<p><strong>关键推论</strong>：Gradle 并不知道你的 Task「写出来的东西对不对」，它只证明「输入集合和上次一样」。所以：</p>
+<ul>
+<li>读了<strong>没声明</strong>的环境变量/文件/时间 → 键里没有 → 错误复用；</li>
+<li>一次失败构建把<strong>不完整产物</strong>写进缓存 → 全员按同一键命中 → 静默拿到坏产物。</li>
+</ul>
+<h4 id="2-一个安全可缓存的-task-应该长什么样">2. 一个"安全可缓存"的 Task 应该长什么样</h4>
+<pre><code class="language-kotlin">@CacheableTask                       // ① 声明可缓存
+abstract class BundleAssetsTask : DefaultTask() {
+    @get:Input abstract val variant: Property&lt;String&gt;
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)   // ② 相对路径，跨机器可命中
+    abstract val sources: ConfigurableFileCollection
+    @get:Input abstract val flags: ListProperty&lt;String&gt;
+    @get:OutputDirectory abstract val out: DirectoryProperty
+
+    @TaskAction fun run() {
+        val dest = out.get().asFile.apply { deleteRecursively(); mkdirs() }
+        sources.files.sortedBy { it.name }.forEach { f -&gt;   // ③ 固定顺序 → 产物确定
+            dest.resolve(f.name).writeBytes(f.readBytes())
+        }
+        // ④ 绝不写：当前时间、绝对路径、构建人、未声明的 env
+    }
+}
+</code></pre>
+<p>四条约束：<strong>输入完整、输出可重定位、无未声明副作用、结果确定（顺序/时间无关）</strong>。任何一条不满足，<code>@CacheableTask</code> 就是在给团队投毒。</p>
+<h4 id="3-复现缓存污染真实判据">3. 复现缓存污染（真实判据）</h4>
+<pre><code class="language-bash"># 症状：某模块报 219 个 Unresolved reference: akiitu_fail（R.string.* 找不到），资源明明在
+# 判据：R.txt 有 1.5 万行，但 string 条目为 0
+grep -c &quot;^string &quot; app/build/intermediates/compile_symbol_list/debug/R.txt   # 0
+# 误操作：clean 后错误反而涨到 326
+./gradlew :akiitu-album:clean 2&gt;&amp;1 | grep &quot;from cache&quot;     # 10 from cache
+# 正解：只让坏掉的那一支重算，且不读缓存
+./gradlew :akiitu-album:compileDebugKotlin --no-build-cache --rerun-tasks &gt; /tmp/fix.log 2&gt;&amp;1
+echo &quot;EXIT=$?&quot;     # 0，0 错误；正确产物写回缓存后全员恢复
+</code></pre>
+<p><strong>为什么 <code>clean</code> 无效</strong>：它只删 Task 声明的输出目录（<code>build/</code>），全局缓存 <code>~/.gradle/caches/build-cache-1</code> 完好；下次构建按缓存键命中，<code>FROM-CACHE</code> 把损坏产物又恢复回来。</p>
+<h4 id="4-团队级远端缓存配置写入权限是核心">4. 团队级远端缓存配置（写入权限是核心）</h4>
+<pre><code class="language-kotlin">// settings.gradle.kts
+val isCi = System.getenv(&quot;CI&quot;) == &quot;true&quot;
+buildCache {
+    local { isEnabled = !isCi; removeUnusedEntriesAfterDays = 30 }
+    remote&lt;HttpBuildCache&gt; {
+        url = uri(System.getenv(&quot;CACHE_URL&quot;) ?: &quot;https://cache.internal/gradle/&quot;)
+        isPush = isCi                       // ★ 只有 CI 能写
+        credentials {
+            username = System.getenv(&quot;CACHE_USER&quot;) ?: &quot;&quot;
+            password = System.getenv(&quot;CACHE_TOKEN&quot;) ?: &quot;&quot;
+        }
+    }
+}
+</code></pre>
+<p>配套的防污染 SOP：<code>失败构建不写缓存</code> → <code>开发者只读</code> → <code>异常命中告警</code> → <code>按工具链分桶（gradle/agp/jdk/os）</code> → <code>一键只读开关</code> → <code>季度演练清空分桶</code>。</p>
+<h4 id="5-度量与失效边界">5. 度量与失效边界</h4>
+<pre><code>节省人时 = Σ_TaskType [ 命中次数 × 该类型平均执行时长 − 上传/下载开销 ] / 3600 × 受益人数
+</code></pre>
+<ul>
+<li><strong>不要只报命中率</strong>：命中 12000 个 0.3s 的 <code>preBuild</code>，省 1 小时；命中 800 个 45s 的 <code>compileKotlin</code>，省 10 小时 —— 后者才是 KPI。</li>
+<li>边界：跨分支天然低命中（输入不同）；大产物（&gt;100MB）在网络差时命中可能比本地重算更慢，要设不缓存白名单；缓存不能替代正确性验证。</li>
+<li>元教训：<code>./gradlew ... | grep | head; echo "EXIT=$?"</code> 取到的是 <code>head</code> 的退出码，永远 0 —— <strong>验证方法本身出错</strong>，比构建失败更隐蔽。</li>
+</ul>
+<blockquote>
+<p>面试话术：「缓存的本质是『信任别人机器上的二进制』，所以设计重点不是命中率，是<strong>写入权限与污染处置</strong>。我们只允许 CI 写、开发者只读，按工具链分桶；出现 <code>R.string</code> 找不到但资源在时，先看 <code>R.txt</code> 里 string 条目数是否为 0，再用 <code>--no-build-cache --rerun-tasks</code> 只重算那一支，正确产物写回缓存后全员恢复。看板按 Task 类型算节省人时，不看总命中率。」</p>
+</blockquote></div></details>
+<details class="q" id="a-q05--跨端依赖统一让漂移变成-ci-里的一条失败"><summary><span class="qt">A-Q05 · 跨端依赖统一：让&quot;漂移&quot;变成 CI 里的一条失败</span><span class="chev"></span></summary><div class="qb md"><h4 id="1-机制三端各有一套解析器凭什么保持一致">1. 机制：三端各有一套解析器，凭什么保持一致</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>端</th>
+<th>解析器</th>
+<th>锁文件</th>
+<th>版本语义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Android</td>
+<td>Gradle 依赖图 + 冲突仲裁（最高版本）</td>
+<td><code>gradle.<wbr>lockfile</code> / <code>libs.<wbr>versions.<wbr>toml</code></td>
+<td><code>^</code> 等价的宽松范围，靠仲裁</td>
+</tr>
+<tr>
+<td>iOS</td>
+<td>CocoaPods Specs / SPM Git tag</td>
+<td><code>Podfile.<wbr>lock</code> / <code>Package.<wbr>resolved</code></td>
+<td><code>~&gt;</code> / <code>.<wbr>up<wbr>To<wbr>Next<wbr>Major</code></td>
+</tr>
+<tr>
+<td>Flutter</td>
+<td>pub 版本求解（PubGrub）</td>
+<td><code>pubspec.<wbr>lock</code></td>
+<td><code>^1.<wbr>2.<wbr>3</code> → <code>&lt;2.<wbr>0.<wbr>0</code>（<code>0.<wbr>x</code> 特殊）</td>
+</tr>
+</tbody>
+</table></div>
+<p>三者<strong>没有任何共享状态</strong>。所谓"统一"不是让它们用同一个工具，而是把「应该一致的东西」抽成<strong>唯一真值</strong>，再用脚本比对实际解析结果。</p>
+<h4 id="2-唯一真值versionsyaml">2. 唯一真值：<code>versions.yaml</code></h4>
+<pre><code class="language-yaml"># versions.yaml（与代码同仓，改动走 PR）
+common:
+  app:        { display: &quot;1.8.0&quot;, build: 1832 }
+  proto:      { version: &quot;3.4.1&quot;, commit: &quot;a1b2c3d&quot; }   # 共享协议 schema
+sdks:
+  analytics:  { android: &quot;6.2.1&quot;, ios: &quot;6.2.1&quot;, flutter: &quot;analytics:^6.2.1&quot;, policy: &quot;https://...&quot; }
+  map:        { android: &quot;9.1.0&quot;, ios: &quot;9.1.0&quot;, flutter: &quot;map_sdk:^4.1.0&quot;, policy: &quot;https://...&quot; }
+  push:       { android: &quot;3.8.4&quot;, ios: &quot;3.8.4&quot;, flutter: &quot;push:^2.0.3&quot;,  policy: &quot;https://...&quot; }
+constraints:
+  max_drift_minor: 1        # 允许的最大 minor 差异（超出即失败）
+  forbid_dynamic: true      # 禁 + / latest.release / SNAPSHOT
+</code></pre>
+<h4 id="3-漂移校验脚本ci-卡口">3. 漂移校验脚本（CI 卡口）</h4>
+<pre><code class="language-python"># ci/check_versions.py
+import re, sys, yaml, json, pathlib
+truth = yaml.safe_load(open('versions.yaml'))
+problems = []
+
+# ① 三端展示版本/构建号
+apk = subprocess_output(['aapt','dump','badging','artifacts/app.apk'])
+vn = re.search(r&quot;versionName='([^']+)'&quot;, apk).group(1)
+vc = re.search(r&quot;versionCode='([^']+)'&quot;, apk).group(1)
+if (vn, vc) != (truth['common']['app']['display'], str(truth['common']['app']['build'])):
+    problems.append(f&quot;Android 版本漂移: {vn}+{vc}&quot;)
+
+# ② 各端实际解析出的 SDK 版本
+gradle_toml = pathlib.Path('gradle/libs.versions.toml').read_text()
+pod_lock = pathlib.Path('ios/Podfile.lock').read_text()
+pub_lock = yaml.safe_load(open('flutter/pubspec.lock'))
+for name, expect in truth['sdks'].items():
+    got = {
+        'android': re.search(rf'{name}\s*=\s*&quot;([\d.]+)&quot;', gradle_toml),
+        'ios': re.search(rf'- {name.title()} \(([\d.]+)\)', pod_lock),
+        'flutter': pub_lock['packages'].get(expect['flutter'].split(':')[0], {}).get('version'),
+    }
+    # 逐一比对（允许 constraints.max_drift_minor 的 minor 差）
+    ...
+
+# ③ 禁动态版本
+for f in pathlib.Path('.').rglob('*.gradle*'):
+    if re.search(r'latest\.release|latest\.integration|:\s*&quot;[\d.]+\+&quot;', f.read_text()):
+        problems.append(f&quot;动态版本: {f}&quot;)
+
+# ④ 依赖树快照 diff（防止&quot;顺便升级&quot;）
+subprocess.run(['./gradlew',':app:dependencies','--configuration','releaseRuntimeClasspath'],
+               stdout=open('artifacts/deps.txt','w'))
+if subprocess.run(['git','diff','--exit-code','artifacts/deps.txt']).returncode:
+    problems.append('依赖树变化，请在 PR 中说明')
+
+print('\n'.join(problems) or '✅ 三端版本与依赖一致')
+sys.exit(1 if problems else 0)
+</code></pre>
+<h4 id="4-事故案例intl-冲突其实是工具链漂移">4. 事故案例：<code>intl</code> 冲突其实是"工具链漂移"</h4>
+<p>某次 <code>flutter pub get</code> 报 <code>akiitu_route_tab depends on intl ^0.18.1 ... flutter_localizations from sdk depends on intl 0.20.2, version solving failed</code>。第一反应是加 <code>dependency_overrides</code>——这是错误方向。</p>
+<p>真实机制：<code>fvm</code> 没找到工程指定的 <code>.fvmrc</code>，回退到 PATH 上的全局 Flutter 3.44（Dart 3.12），其 <code>flutter_localizations</code> 把 <code>intl</code> 钉在 0.20.2；工程要求的是 3.16.9（其 <code>flutter_localizations</code> 配 intl 0.18.1）。<strong>冲突的不是两个包，是两个 SDK 版本</strong>。</p>
+<p>正确处置：</p>
+<pre><code class="language-bash">cd &lt;FLUTTER_ROOT&gt;
+fvm use 3.16.9                 # 生成 .fvmrc（本机配置）
+fvm flutter pub get            # 或直接用 /Users/&lt;u&gt;/fvm/versions/3.16.9/bin/flutter
+fvm flutter analyze            # 0 error
+</code></pre>
+<p>同类问题：内嵌包自带的 <code>.dart_tool/package_config.json</code> 指向打包机绝对路径（<code>/Users/caowei/...</code>），被提交进版本库后本机 <code>analyze</code> 报几百个找不到 SDK 的 error —— 删除该 <code>.dart_tool</code> 并让 <code>pub get</code> 重建；若已被版本库跟踪，还需从仓库移除（只加 <code>.gitignore</code> 无效）。</p>
+<h4 id="5-失效边界与治理">5. 失效边界与治理</h4>
+<ul>
+<li><code>dependency_overrides</code> / <code>force</code> / <code>overrides</code> 都在<strong>锁文件之外</strong>生效，会绕过求解 → CI 加断言禁止上线使用。</li>
+<li>库（SDK）不应提交锁文件，否则把自己的解析结果强加给宿主。</li>
+<li>breaking change 走「双版本并行期 + 迁移指南 + 契约测试（Protobuf <code>buf breaking</code>）」。</li>
+<li>度量：漂移检出数（应趋 0）、SDK 升级 PR 的回归通过率、<code>pub get</code> 在不同机器上的成功率。</li>
+</ul>
+<blockquote>
+<p>面试话术：「三端解析器互不相通，统一靠的是<strong>唯一真值 + CI 比对</strong>，不是靠人记住改三处。我们把版本写进 <code>versions.yaml</code>，脚本从 APK、<code>libs.versions.toml</code>、<code>Podfile.lock</code>、<code>pubspec.lock</code> 反读实际值并比对，含动态版本直接失败。踩过一次 <code>intl</code> 冲突，根因不是包而是 <code>fvm</code> 回退到了全局 Flutter —— 所以工具链版本也必须进真值表。」</p>
+</blockquote></div></details>
+<details class="q" id="a-q06--符号化全链路让线上每一条堆栈都能回到-commit"><summary><span class="qt">A-Q06 · 符号化全链路：让线上每一条堆栈都能回到 commit</span><span class="chev"></span></summary><div class="qb md"><h4 id="1-机制三端符号都是被剥离出去的那部分信息">1. 机制：三端符号都是"被剥离出去的那部分信息"</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>端</th>
+<th>符号文件</th>
+<th>生成机制</th>
+<th>匹配键</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Android (Java/Kotlin)</td>
+<td><code>mapping.<wbr>txt</code></td>
+<td>R8 每次混淆写出「原名 → 新名 + 行号」映射</td>
+<td>版本号 + commit（<strong>每次构建都不同</strong>）</td>
+</tr>
+<tr>
+<td>Android (native)</td>
+<td>带符号 <code>.<wbr>so</code>（<code>obj/<wbr>local/<wbr>&lt;abi&gt;/</code>）</td>
+<td>NDK 编译时保留 DWARF，发布前 strip</td>
+<td>build-id / 路径</td>
+</tr>
+<tr>
+<td>iOS</td>
+<td><code>App.<wbr>app.<wbr>d<wbr>SYM</code></td>
+<td>strip 把 <code>_<wbr>_<wbr>DWARF</code> 从 Mach-O 剥离，<code>dsymutil</code> 汇总</td>
+<td><strong>UUID</strong>（<code>LC_<wbr>UUID</code>）</td>
+</tr>
+<tr>
+<td>Flutter</td>
+<td><code>-<wbr>-<wbr>split-<wbr>debug-<wbr>info</code> 的 <code>*.<wbr>symbols</code></td>
+<td>gen_snapshot 分离调试信息</td>
+<td>与包同批</td>
+</tr>
+</tbody>
+</table></div>
+<p>共同机制：<strong>发布包为了体积把信息剥离，符号文件是那份信息的归档</strong>，两者靠一个唯一键关联。所以「按 versionName 归档」是错的 —— 同一版本重打包、不同 CI job，键都会变。</p>
+<h4 id="2-一条混淆堆栈的还原过程">2. 一条混淆堆栈的还原过程</h4>
+<pre><code>线上：java.lang.NullPointerException
+        at a.b.c.d(Unknown Source:12)
+        at com.company.app.order.m.a(SourceFile:47)
+
+mapping.txt:
+  com.company.app.order.OrderRepository -&gt; a.b.c.d:
+      112:135:Order load(java.lang.String) -&gt; d
+  com.company.app.order.OrderViewModel -&gt; com.company.app.order.m:
+      ...
+
+retrace:
+  → com.company.app.order.OrderRepository.load(OrderRepository.kt:112)
+  → com.company.app.order.OrderViewModel.refresh(OrderViewModel.kt:47)
+</code></pre>
+<pre><code class="language-bash">$ANDROID_HOME/cmdline-tools/latest/bin/retrace \
+  artifacts/1.8.0/1832/meta/mapping.txt &lt; /tmp/obfuscated.txt
+# 三份配套文件各自回答一个问题：
+# seeds.txt      → 被 keep 规则直接保留的类（我的 keep 是不是写多了）
+# usage.txt      → 被删掉的类（那个类为什么不见了）
+# configuration.txt → 合并后的规则全集（到底哪条规则在生效）
+</code></pre>
+<h4 id="3-ios-的-uuid-校验这一步不能省">3. iOS 的 UUID 校验（这一步不能省）</h4>
+<pre><code class="language-bash">dwarfdump --uuid artifacts/1.8.0/1832/ios/App.app.dSYM
+# UUID: 9F2C3D4E-... (arm64) .../DWARF/App
+grep -A3 &quot;Binary Images&quot; /tmp/crash.ips | head -5
+# 0x1000e4000 - 0x1012fffff +App arm64 &lt;9f2c3d4e...&gt;
+atos -arch arm64 -o .../DWARF/App -l 0x1000e4000 0x1000e8abc
+# -[OrderViewModel refresh] (in App) (OrderViewModel.swift:47)
+flutter symbolize -i /tmp/dart_stack.txt -d artifacts/1.8.0/1832/flutter/symbols/
+</code></pre>
+<p><strong>最危险的失效模式</strong>：拿不匹配的 dSYM 做 <code>atos</code>，它<strong>照样输出一个函数名，且是错的、不报错</strong>。所以归档目录要按构建号存，并把 UUID 写进 manifest；符号化前先自动比对。</p>
+<h4 id="4-同批归档脚本产物--符号--溯源清单">4. 同批归档脚本（产物 + 符号 + 溯源清单）</h4>
+<pre><code class="language-bash">#!/usr/bin/env bash
+set -euo pipefail
+VNAME=&quot;1.8.0&quot;; BUILD=$(git rev-list --count HEAD); COMMIT=$(git rev-parse --short=7 HEAD)
+OUT=&quot;artifacts/${VNAME}/${BUILD}&quot;
+mkdir -p &quot;$OUT&quot;/{android,ios,flutter,meta,logs}
+
+cp app/build/outputs/apk/release/app-release.apk      &quot;$OUT/android/&quot;
+cp app/build/outputs/mapping/release/{mapping.txt,seeds.txt,usage.txt,configuration.txt} &quot;$OUT/meta/&quot;
+cp build/App.xcarchive/dSYMs/*.dSYM -R               &quot;$OUT/ios/&quot; 2&gt;/dev/null || true
+cp -R build/symbols                                  &quot;$OUT/flutter/&quot;
+cp /tmp/build.log                                    &quot;$OUT/logs/&quot;
+
+# 把每个符号文件的&quot;匹配键&quot;写进清单
+DSYM_UUID=$(dwarfdump --uuid &quot;$OUT&quot;/ios/*.dSYM | head -1 | awk '{print $2}')
+cat &gt; &quot;$OUT/meta/build-manifest.json&quot; &lt;&lt;JSON
+{
+  &quot;versionName&quot;: &quot;$VNAME&quot;, &quot;versionCode&quot;: $BUILD, &quot;commit&quot;: &quot;$COMMIT&quot;,
+  &quot;toolchain&quot;: {
+    &quot;gradle&quot;: &quot;$(./gradlew --version | grep '^Gradle' | awk '{print $2}')&quot;,
+    &quot;java&quot;: &quot;$(java -version 2&gt;&amp;1 | head -1)&quot;,
+    &quot;xcode&quot;: &quot;$(xcodebuild -version | head -1)&quot;
+  },
+  &quot;symbols&quot;: {
+    &quot;mapping_sha256&quot;: &quot;$(shasum -a 256 &quot;$OUT/meta/mapping.txt&quot; | awk '{print $1}')&quot;,
+    &quot;dsym_uuid&quot;: &quot;$DSYM_UUID&quot;,
+    &quot;flutter_symbols_dir&quot;: &quot;flutter/symbols/&quot;
+  },
+  &quot;artifacts_sha256&quot;: {
+    &quot;apk&quot;: &quot;$(shasum -a 256 &quot;$OUT&quot;/android/*.apk | awk '{print $1}')&quot;
+  }
+}
+JSON
+shasum -a 256 &quot;$OUT&quot;/{android,ios,flutter,meta}/* 2&gt;/dev/null &gt; &quot;$OUT/meta/SHA256SUMS&quot; || true
+</code></pre>
+<p><strong>追溯三向</strong>：<code>版本号 → commit</code>（manifest）、<code>commit → 产物</code>（tag + CI 构建号）、<code>产物 → 符号</code>（同目录）。线上报一个崩溃，目标是 1 分钟内拿到对应 commit 的源码。</p>
+<h4 id="5-事故案例拿错-variant-的-mapping">5. 事故案例：拿错 variant 的 mapping</h4>
+<p>线上 1.8.0（release）崩溃，值班同学从 <code>artifacts/1.8.0/1831/meta/</code> 拿了 <code>mapping.txt</code>（那是 <code>releaseQa</code> 变体的），<code>retrace</code> 结果里的类名明显不属于该模块，但仍能输出"看起来像"的符号，排查半天才发现。</p>
+<p>机制：<strong>每个 variant 有独立的 R8 输出</strong>，混淆字典不同；<code>debug</code> 甚至没有 mapping。修复：① <code>output-metadata.json</code> 里读 variant、versionCode 并与崩溃上报比对；② CI 校验 manifest 里的 <code>mapping_sha256</code> 与实际文件；③ 崩溃平台自动上传本批符号，减少人工找文件。</p>
+<h4 id="6-失效边界">6. 失效边界</h4>
+<ul>
+<li>线上永远同时存在多个版本（1.7.2 还有 8% 用户），旧符号<strong>永久保留</strong>，内部测试包可按 30 天淘汰。</li>
+<li>Swift/三方 framework 各有独立 dSYM，缺一个对应栈帧就是裸地址。</li>
+<li>Release 优化内联会让一个地址对应多层逻辑帧，<code>atos</code> 多行输出是正常现象。</li>
+<li>Flutter <code>--obfuscate</code> 与 <code>--split-debug-info</code> 必须配套；只混淆不分离，堆栈无法还原。</li>
+</ul>
+<blockquote>
+<p>面试话术：「符号化的关键不是会用 <code>retrace</code>，是<strong>符号与产物的匹配键管理</strong>。Android 按 commit+variant，iOS 按 UUID，Flutter 按同批 symbols，三者都要与包放在同一构建号目录并写进 <code>build-manifest.json</code>。最坑的是 UUID 不匹配时 <code>atos</code> 会静默给错符号，所以我们的脚本在符号化前先校验 UUID。」</p>
+</blockquote></div></details>
+<details class="q" id="a-q07--构建提速实战把感觉快了变成可验收的-slo"><summary><span class="qt">A-Q07 · 构建提速实战：把「感觉快了」变成可验收的 SLO</span><span class="chev"></span></summary><div class="qb md"><h4 id="1-先分层度量再动手">1. 先分层度量，再动手</h4>
+<pre><code class="language-bash">./gradlew :app:assembleDebug --profile --console=plain &gt; /tmp/p.log 2&gt;&amp;1
+# build/reports/profile/ 里四块：Summary / Configuration / Dependency Resolution / Task Execution
+/usr/bin/time -f &quot;wall %e s&quot; ./gradlew :app:assembleDebug --console=plain &gt; /dev/null
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>现状</th>
+<th>占比</th>
+<th>观测手段</th>
+<th>目标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>配置阶段</td>
+<td>165s</td>
+<td>28%</td>
+<td><code>-<wbr>-<wbr>profile</code> / Build Scan</td>
+<td>≤ 20s</td>
+</tr>
+<tr>
+<td>编译（Kotlin/Swift）</td>
+<td>310s</td>
+<td>52%</td>
+<td>Task 明细</td>
+<td>≤ 70s</td>
+</tr>
+<tr>
+<td>资源与打包</td>
+<td>78s</td>
+<td>13%</td>
+<td>AAPT2 / link</td>
+<td>≤ 40s</td>
+</tr>
+<tr>
+<td>安装与启动</td>
+<td>42s</td>
+<td>7%</td>
+<td><code>adb</code> / Xcode run</td>
+<td>≤ 30s</td>
+</tr>
+<tr>
+<td><strong>增量 P50</strong></td>
+<td><strong>595s</strong></td>
+<td></td>
+<td>到 App 可交互</td>
+<td><strong>≤ 120s</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>口径纪律</strong>：同机、同 commit、同 JDK、每次 <code>./gradlew --stop</code> 保证 daemon 状态一致；至少 3 次取 P50 与 P90；区分 clean / 增量 / IDE sync / CI PR 四种场景。</p>
+<h4 id="2-roi-排序表决定先做哪个">2. ROI 排序表（决定先做哪个）</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>手段</th>
+<th>投入</th>
+<th>全量</th>
+<th>增量</th>
+<th>风险</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>配置缓存（修 6 个不兼容插件）</td>
+<td>1~2 周</td>
+<td>-28%</td>
+<td>-35%</td>
+<td>插件兼容</td>
+<td><strong>先做</strong>，不改业务</td>
+</tr>
+<tr>
+<td>2</td>
+<td>本地 + 远端构建缓存</td>
+<td>1 周</td>
+<td>-20%</td>
+<td>-50%</td>
+<td>缓存污染</td>
+<td>与 1 叠加</td>
+</tr>
+<tr>
+<td>3</td>
+<td>KAPT → KSP</td>
+<td>3~5 天</td>
+<td>-26%</td>
+<td>-47%</td>
+<td>生成代码回归</td>
+<td>与 1、2 叠加</td>
+</tr>
+<tr>
+<td>4</td>
+<td>关 <code>enable<wbr>Jetifier</code></td>
+<td>1 天</td>
+<td>-18%</td>
+<td>小</td>
+<td>老 SDK 不兼容</td>
+<td>一次性</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>api</code> → <code>implementation</code> 收敛</td>
+<td>2 周</td>
+<td>小</td>
+<td><strong>-60%</strong>（改底层时）</td>
+<td>暴露耦合</td>
+<td>结构性</td>
+</tr>
+<tr>
+<td>6</td>
+<td>模块化 / 二进制化</td>
+<td>1~2 月</td>
+<td>-30%</td>
+<td>-70%</td>
+<td>最高</td>
+<td>长期</td>
+</tr>
+<tr>
+<td>7</td>
+<td>升级硬件</td>
+<td>即时</td>
+<td>-2~3×</td>
+<td>-2~3×</td>
+<td>无</td>
+<td>兜底，单列贡献</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>机制解释（为什么 1 排第一）</strong>：<code>buildSrc</code> 改动会让所有 Task 的实现类哈希变化，配置缓存全失效；<code>tasks.create</code> 会 eager 实例化上千个 Task；配置阶段读文件/查 git 属于 IO。这些都不改业务代码，收益确定且可逐项回滚。</p>
+<h4 id="3-分阶段路线每阶段带回滚点">3. 分阶段路线（每阶段带回滚点）</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>周期</th>
+<th>动作</th>
+<th>预期</th>
+<th>回滚点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>W1</td>
+<td>3 天</td>
+<td>采集基线、Build Scan 归档、定义 SLO</td>
+<td>—</td>
+<td>无改动</td>
+</tr>
+<tr>
+<td>W2~3</td>
+<td>2 周</td>
+<td>配置缓存 / KSP / <code>-<wbr>-<wbr>parallel</code> / JVM 参数 / 关 jetifier</td>
+<td>-40%</td>
+<td>逐项开关</td>
+</tr>
+<tr>
+<td>W4~5</td>
+<td>2 周</td>
+<td>本地 + 远端缓存（CI 可写、开发者只读）</td>
+<td>增量 -50%</td>
+<td>远端一键只读</td>
+</tr>
+<tr>
+<td>M2</td>
+<td>6 周</td>
+<td>切「万能 base」、拆 3 个 feature、<code>api</code> 收敛</td>
+<td>增量 -30%</td>
+<td>按模块灰度</td>
+</tr>
+<tr>
+<td>M3</td>
+<td>4 周</td>
+<td>稳定底层出 aar/xcframework，源码一键切</td>
+<td>全量 -35%</td>
+<td><code>USE_<wbr>SOURCE=1</code></td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="4-验收与-roi-换算">4. 验收与 ROI 换算</h4>
+<pre><code class="language-yaml">slo:
+  incremental.p50: &quot;&lt;= 60s&quot;
+  incremental.p90: &quot;&lt;= 120s&quot;
+  ci_pr.p90: &quot;&lt;= 10min&quot;
+  build_success_rate: &quot;&gt;= 97%&quot;
+  sustained_weeks: 4          # ★ 连续 4 周不回退才算达标
+guardrails:
+  - 产物 sha256 与优化前一致，或差异可解释且 release 冒烟通过
+  - 缓存收益不得通过&quot;跳过必要校验&quot;换取
+  - 单测/静态检查覆盖率不得下降
+</code></pre>
+<pre><code>日节省 = (595 - 120)s × 25 次/人 × 60 人 / 3600 ≈ 198 人时/天
+年化 ≈ 198 × 220 天 × 1500 元/人天 × 30% 保守折算 ≈ 1,960 万元/年
+投入 = 2 人 × 3 个月 + 缓存服务器 ≈ 110 万元 → ROI ≈ 17×
+（实际汇报要写清折算系数来源，不能只报理论上限）
+</code></pre>
+<h4 id="5-失效边界与防回退">5. 失效边界与防回退</h4>
+<ul>
+<li>模块化拆分在 6 周内会<strong>先变慢</strong>（边界调整、接口抽取、CI 配置变多），要提前和业务方沟通。</li>
+<li>缓存收益可能被「工具链升级换桶」吃掉，看板要按 Task 类型算节省人时，而不是命中率。</li>
+<li>防回退四件套：<strong>默认生效</strong>（约定插件/模板工程，不靠个人记忆）、<strong>卡口</strong>（CI 超预算告警、新增模块评估）、<strong>看板</strong>（趋势公示）、<strong>季度复盘</strong>（规则保鲜）。</li>
+<li>反模式：只做一次性专项不设卡口；把优化做成可选开关（默认没人开）；用团队排行榜做负向批判（会让人绕开埋点）。</li>
+</ul>
+<blockquote>
+<p>面试话术：「我不会一上来就说模块化。先花两天用 <code>--profile</code> 拆出配置占 28%、编译占 52%，配置缓存一周就能拿到确定性收益。验收口径是增量 P50 ≤ 60s、P90 ≤ 120s，同机同 commit 测 3 次取中位数，<strong>连续 4 周不回退</strong>才算达标，靠约定插件默认生效 + CI 卡口 + 看板保住。收益换算成人时/年，并写明 30% 的保守折算。」</p>
+</blockquote></div></details>
+<details class="q" id="a-q08--热修合规把能不能做变成一条可判定的规则"><summary><span class="qt">A-Q08 · 热修合规：把「能不能做」变成一条可判定的规则</span><span class="chev"></span></summary><div class="qb md"><h4 id="1-条款背后的机制不是背编号">1. 条款背后的机制（不是背编号）</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>平台</th>
+<th>条款</th>
+<th>系统/审核机制</th>
+<th>工程含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>App Store</td>
+<td>2.5.2</td>
+<td>审核员检查是否存在<strong>下载可执行代码并改变功能</strong>的路径；运行时可被检测到</td>
+<td>JS/Dart/dex 下发改变功能 → 拒审/下架</td>
+</tr>
+<tr>
+<td>Google Play</td>
+<td>Deceptive Behavior / Device &amp; Network Abuse</td>
+<td>Play Protect 扫描 + 行为分析</td>
+<td>规避审核的动态代码视为欺诈</td>
+</tr>
+<tr>
+<td>国内</td>
+<td>相对宽松</td>
+<td>各市场规则不一，部分要求报备</td>
+<td>仍需评估法律与账号风险</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判定规则一句话</strong>：如果这份补丁走正常提审，审核员会认为它是「新功能」吗？会 → 不做热修。</p>
+<h4 id="2-能力矩阵与替代方案优先用风险最低的">2. 能力矩阵与替代方案（优先用风险最低的）</h4>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>手段</th>
+<th>能修什么</th>
+<th>机制位置</th>
+<th>合规风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>服务端开关 / Kill switch</strong></td>
+<td>关闭出问题的功能</td>
+<td>客户端编译期已有的分支</td>
+<td>无</td>
+</tr>
+<tr>
+<td><strong>配置下发</strong></td>
+<td>文案、排序、阈值、白名单</td>
+<td>数据驱动的既有能力</td>
+<td>无</td>
+</tr>
+<tr>
+<td><strong>降级策略</strong></td>
+<td>切备用接口、静态兜底页</td>
+<td>既有代码路径</td>
+<td>无</td>
+</tr>
+<tr>
+<td>H5 / 运营素材更新</td>
+<td>页面内容</td>
+<td>WebView 里的内容</td>
+<td>低（不能改变原生能力）</td>
+</tr>
+<tr>
+<td>dex 补丁（Tinker 等）</td>
+<td>Java/Kotlin 逻辑</td>
+<td>运行时 <code>Dex<wbr>Class<wbr>Loader</code></td>
+<td><strong>高</strong></td>
+</tr>
+<tr>
+<td>so 动态加载</td>
+<td>native 逻辑</td>
+<td><code>dlopen</code></td>
+<td><strong>高</strong> + 安全</td>
+</tr>
+<tr>
+<td>Flutter/RN bundle 下发</td>
+<td>UI + 业务逻辑</td>
+<td>引擎加载新 kernel/bundle</td>
+<td><strong>高</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="3-若确需补丁灰度流程与熔断">3. 若确需补丁：灰度流程与熔断</h4>
+<pre><code>1. 基线绑定：patchId = &lt;appVersion&gt;+&lt;buildNo&gt;+&lt;patchSeq&gt;，只对指定基线生效
+2. diff 审查：不允许新增权限/组件/SDK/原生库
+3. 内部验证：覆盖补丁路径 + 「卸载补丁」路径 + 连续启动失败自动清补丁
+4. 灰度：0.1% → 1% → 5% → 20% → 100%，每档看补丁加载成功率与新增崩溃聚类
+5. 熔断：加载失败率 &gt; 1% 或新增 Top 崩溃 → 停止下发 + 下发卸载指令
+6. 归档：补丁 + 基线 + 下发范围 + 撤回记录，保留 ≥ 180 天
+7. 兼容上限：只维护最近 2 个基线，超期强制升级
+</code></pre>
+<p><strong>为什么必须有"安全启动"</strong>：补丁本身可能崩，会把局部故障放大成全量故障。客户端要保留「不加载任何补丁」的启动能力，且连续启动失败自动清补丁 —— 这是热修方案的<strong>最后一道保险</strong>。</p>
+<h4 id="4-事故案例审核时关闭上线打开">4. 事故案例：「审核时关闭、上线打开」</h4>
+<p>某团队为避免审核员看到未完善功能，用开关在提审版本里隐藏，过审后远程打开。后果：① 被判定为<strong>欺骗审核</strong>，收到警告并面临账号风险；② 该功能从未经过审核就触达全量用户，出现资损时无法申诉；③ 功能开关从此背上「绕过审核」的历史，后续每次提审都被重点检查。</p>
+<p>机制层面：开关本身是合规的（用于灰度与止损），<strong>用途</strong>决定合规性。判定标准是「开关改变的是已审核功能的开放范围，还是引入了未审核的能力」。</p>
+<h4 id="5-失效边界与发版策略">5. 失效边界与发版策略</h4>
+<ul>
+<li>客户端<strong>无法回滚版本</strong>（App Store 尤其不能降级），唯一即时止血手段是服务端开关 → 所以「新功能 100% 有默认关闭的开关」应作为发布准入项。</li>
+<li>灰度：1% → 5% → 20% → 50% → 100%，中止条件为崩溃率 / 核心转化超阈值；Play 可暂停分阶段，App Store 只能暂停 Phased Release。</li>
+<li>热修让「线上跑的代码 ≠ 仓库里的代码」，崩溃符号化、问题复现、合规审计都变复杂 → 补丁版本必须写进崩溃上报公共参数与 <code>build-manifest</code>。</li>
+<li>度量：热修使用次数（应趋 0）、开关生效时延 P90、事故 MTTR。</li>
+</ul>
+<blockquote>
+<p>面试话术：「我们不做代码热修，只用配置与开关做止损，因为合规风险大于修复收益。判断标准很具体：这份改动如果走正常提审，审核员会不会认为它是新功能？会就不做。客户端不能回滚版本，所以发布准入里要求新功能默认关闭、开关能即时生效，并每季度演练一次关开关，验证生效时延 ≤ 5 分钟。」</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="附录-b--补充实战题-20-道跨层场景与故障归因"></a>附录 B · 补充实战题 20 道（跨层场景与故障归因）</h2>
+<div class="md"><blockquote>
+<p>用法：每题限时 90 秒，答案必须包含「机制根因」+「一条可观测判据」+「失效边界」。这些题专门练「多个机制叠在一起时怎么归因」。</p>
+</blockquote></div>
+<details class="q" id="b-q01-自定义-task-里改了环境变量产物却没变"><summary><span class="qt">B-Q01. 自定义 Task 里改了环境变量，产物却没变？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>机制：<code>System.getenv("CI")</code> 不是声明式输入，缓存键里没有这一项 → Gradle 判定 <code>UP-TO-DATE</code>。</li>
+<li>判据：<code>--info</code> 显示 <code>UP-TO-DATE</code> 但产物内容是旧的；<code>-Dorg.gradle.caching.debug=true</code> 打印的键里看不到该变量。</li>
+<li>修法：<code>providers.environmentVariable("CI")</code> 声明为 <code>@Input</code>，让变量名与值一起进键。</li>
+<li>边界：若确实不想让环境变化触发重算，要显式写注释并在 ADR 里记录理由。</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>doLast</code> 里读文件同样危险？—— 同理，未声明的文件读取不在输入快照里。</p>
+</blockquote></div></details>
+<details class="q" id="b-q02-配置缓存报-taskproject-at-execution-time怎么定位"><summary><span class="qt">B-Q02. 配置缓存报 Task.project at execution time，怎么定位？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>机制：配置缓存把配置阶段的结果序列化以复用，<code>Project</code> 引用不可序列化且执行期不可用。</li>
+<li>定位：<code>configuration-cache-report.html</code> 会给出具体 Task 与栈帧（如 <code>DefaultTask.getProject()</code> 调用行）。</li>
+<li>修法：把 <code>project</code> 引用挪到配置阶段、转成 <code>Property&lt;T&gt;</code>；用 <code>FileSystemOperations</code> / <code>ExecOperations</code> 注入服务替代 <code>project.exec</code> / <code>project.copy</code>。</li>
+<li>验证：连跑两次，第二次输出 <code>Reusing configuration cache</code> 且 <code>0 problems</code>。</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>buildSrc</code> 改一行会让配置缓存全失效？—— 它进入整个构建的 classpath，所有 Task 实现类哈希都变。</p>
+</blockquote></div></details>
+<details class="q" id="b-q03-渠道包-apksigner-verify-全绿android-6-用户却装不上"><summary><span class="qt">B-Q03. 渠道包 apksigner verify 全绿，Android 6 用户却装不上？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>机制：7.0 以下不认识 APK Signing Block，只找 <code>META-INF/</code> 下的 v1 签名；工具重写签名块时可能只保留 v2/v3。</li>
+<li>判据：<code>apksigner verify --verbose</code> 里 <code>v1 scheme (JAR signing): false</code>；错误是 <code>INSTALL_PARSE_FAILED_NO_CERTIFICATES</code>。</li>
+<li>修法：<code>signingConfigs</code> 显式 <code>enableV1Signing=true</code>（<code>minSdk&lt;24</code> 必须），抽检脚本强制断言 v1/v2 皆 true。</li>
+<li>边界：验签工具默认按最高方案验证，"通过"不等于所有目标系统能装。</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>minSdk&gt;=24</code> 可以只签 v2？—— 那些系统都实现了 v2 校验，无需 v1 兜底；但渠道工具要确认不会误删。</p>
+</blockquote></div></details>
+<details class="q" id="b-q04-adb-install-appaab-会报什么错为什么"><summary><span class="qt">B-Q04. adb install app.aab 会报什么错，为什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>报错通常是 <code>INSTALL_FAILED_INVALID_APK</code> 或 Manifest 解析失败，而不是"格式不对"的明确提示。</li>
+<li>机制：AAB 里 Manifest 是 protobuf、资源是 <code>.flat</code>、没有最终 AXML/<code>resources.arsc</code>/签名；PackageParser 按 APK 结构解析必然失败。</li>
+<li>正解：<code>bundletool build-apks</code> → <code>get-device-spec</code> → <code>extract-apks</code>，或直接走商店分发。</li>
+<li>边界：AAB 本质是 ZIP，所以 <code>unzip -l</code> 能打开，别被"能解压"误导。</li>
+</ul></div></details>
+<details class="q" id="b-q05-apk-与-aab-的-versioncode-差-1会有什么连锁后果"><summary><span class="qt">B-Q05. APK 与 AAB 的 versionCode 差 1，会有什么连锁后果？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>崩溃上报里同一 <code>versionName</code> 对应两个构建号 → mapping 匹配不上，符号化结果错。</li>
+<li>Play 后续提包可能因 <code>versionCode</code> 不能回退到国内线的值被拒。</li>
+<li>灰度指标按版本聚合时把两组用户混在一起，无法归因。</li>
+<li>根因不是"手滑"，是<strong>把 versionCode 当成构建时可计算的值</strong>，而它是「一次发布事件的唯一编号」。</li>
+<li>修法：一次发布生成一份 <code>build-manifest.json</code>，所有 job 从它读，不各自计算。</li>
+</ul></div></details>
+<details class="q" id="b-q06-clean-之后错误数反而从-219-涨到-326怎么解释"><summary><span class="qt">B-Q06. clean 之后错误数反而从 219 涨到 326，怎么解释？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>日志里 <code>10 from cache</code>：clean 只删 Task 声明的输出，全局 <code>~/.gradle/caches/build-cache-1</code> 完好，下次按缓存键把损坏产物恢复回来。</li>
+<li>判据：<code>R.txt</code> 有 1.5 万行但 <code>grep -c "^string "</code> = 0 → 资源符号表损坏。</li>
+<li>正解：<code>:&lt;模块&gt;:compileDebugKotlin --no-build-cache --rerun-tasks</code>，正确产物写回缓存后全员恢复。</li>
+<li>治理：失败构建不写缓存、CI 可写/开发者只读、异常命中告警、一键只读开关。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"清理一下就好"不算机制解释？—— 它只描述结果，没说明缓存键、输出目录与全局缓存三者的关系。</p>
+</blockquote></div></details>
+<details class="q" id="b-q07-缓存命中率-90团队却说没变快"><summary><span class="qt">B-Q07. 缓存命中率 90%，团队却说没变快？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>命中率按<strong>次数</strong>算，被 <code>preBuild</code> / <code>checkAarMetadata</code> 这类毫秒级任务灌水。</li>
+<li>正确 KPI：<code>Σ(命中次数 × 该 Task 类型平均耗时) − 上传下载开销</code>，按 Task 类型分组看。</li>
+<li>检查昂贵任务（<code>compileKotlin</code> / <code>dexBuilder</code>）是否真命中；大产物是否因网络开销反而更慢。</li>
+<li>边界：跨分支、工具链升级换桶后命中率天然低，属预期。</li>
+</ul></div></details>
+<details class="q" id="b-q08-三端-sdk-版本怎么统一靠改三处为什么必然漂移"><summary><span class="qt">B-Q08. 三端 SDK 版本怎么统一？靠&quot;改三处&quot;为什么必然漂移？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>三端各有独立解析器与锁文件，没有共享状态；人工同步漏一次就漂移。</li>
+<li>机制解法：唯一真值（<code>versions.yaml</code>）→ CI 从 APK / <code>libs.versions.toml</code> / <code>Podfile.lock</code> / <code>pubspec.lock</code> 反读实际值并比对 → 不一致阻断。</li>
+<li>加断言：禁动态版本（<code>+</code> / <code>latest.release</code> / SNAPSHOT）、依赖树快照 diff。</li>
+<li>边界：库不应提交锁文件；<code>dependency_overrides</code> / <code>force</code> 绕过求解，CI 要禁止上线使用。</li>
+</ul></div></details>
+<details class="q" id="b-q09-pub-get-报-intl-版本冲突第一反应加-dependency_overrides-错在哪"><summary><span class="qt">B-Q09. pub get 报 intl 版本冲突，第一反应加 dependency_overrides 错在哪？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>常见根因是<strong>工具链漂移</strong>：缺 <code>.fvmrc</code> → <code>fvm</code> 回退全局 Flutter → 其 <code>flutter_localizations</code> 钉住不同版本的 <code>intl</code>。</li>
+<li>判据：<code>flutter --version</code> 与工程要求不一致；<code>pubspec.lock</code> 里 <code>sdks: dart</code> 版本变化。</li>
+<li>正解：<code>fvm use 3.16.9</code>（或显式 SDK 路径）后重跑 <code>pub get</code> + <code>analyze</code>。</li>
+<li>边界：<code>dependency_overrides</code> 只让求解通过，运行期可能因 API 不兼容崩溃，且上线前常常忘了删。</li>
+</ul></div></details>
+<details class="q" id="b-q10-retrace-结果里的类名不像这个模块问题在哪"><summary><span class="qt">B-Q10. retrace 结果里的类名&quot;不像这个模块&quot;，问题在哪？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>最常见是拿错 variant 的 mapping（releaseQa / 另一渠道包），因为每个 variant 有独立 R8 混淆字典。</li>
+<li>判据：<code>output-metadata.json</code> 的 variant/versionCode 与崩溃上报比对；manifest 里 <code>mapping_sha256</code> 与实际文件比对。</li>
+<li>修法：产物与 mapping 同目录同构建号归档；崩溃平台自动上传本批符号。</li>
+<li>边界：<code>debug</code> 不混淆，没有 mapping；只留最新一份 mapping 等于让历史版本崩溃永远无法定位。</li>
+</ul></div></details>
+<details class="q" id="b-q11-为什么-atos-输出了符号排查还是被带偏"><summary><span class="qt">B-Q11. 为什么 atos 输出了符号，排查还是被带偏？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>UUID 不匹配时 <code>atos</code> 仍会给出"地址对应的函数名"，<strong>是错的且不报错</strong>。</li>
+<li>判据：<code>dwarfdump --uuid App.app.dSYM</code> 与崩溃日志 <code>Binary Images</code> 段的 <code>&lt;uuid&gt;</code> 逐字符比对。</li>
+<li>修法：归档键用构建号；UUID 写进 manifest；符号化前脚本自动校验。</li>
+<li>边界：每个 framework / extension 各有独立 dSYM，缺一个对应帧就是裸地址。</li>
+</ul></div></details>
+<details class="q" id="b-q12-符号文件该按什么键归档只按-versionname-为什么不够"><summary><span class="qt">B-Q12. 符号文件该按什么键归档？只按 versionName 为什么不够？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>每次构建的 mapping / dSYM UUID / Flutter symbols 都不同；同一 versionName 重打包也会产生新键。</li>
+<li>正确键：<code>构建号 + commit7</code>（iOS 还需 UUID），并与产物、日志、依赖快照放同一目录。</li>
+<li>追溯三向：版本号 → commit、commit → 产物、产物 → 符号。</li>
+<li>边界：线上永远有多版本并存，旧符号永久保留；内部测试包可 30 天淘汰。</li>
+</ul></div></details>
+<details class="q" id="b-q13-构建提速的-roi-怎么算才不会被追问倒"><summary><span class="qt">B-Q13. 构建提速的 ROI 怎么算，才不会被追问倒？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>口径：同机同 commit、每次 <code>--stop</code>、至少 3 次取 P50/P90；区分 clean / 增量 / IDE sync / CI PR。</li>
+<li>换算：<code>(ΔP50 × 日均次数 × 人数) / 3600 × 单价 × 保守折算系数</code>，折算系数来源要写明。</li>
+<li>分母：人力投入 + 缓存服务器 + 后续维护；分子要扣掉跳过必要校验换来的"假快"。</li>
+<li>边界：硬件贡献要单列，不能算作工程优化成果。</li>
+</ul></div></details>
+<details class="q" id="b-q14-优化完两周指标就回去了缺的是什么"><summary><span class="qt">B-Q14. 优化完两周指标就回去了，缺的是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>缺的是<strong>防回退机制</strong>：默认生效（约定插件/模板工程）、卡口（CI 超预算告警、新增模块评估）、看板（趋势公示）、季度复盘。</li>
+<li>典型回退来源：新模块/新插件增加任务图、工具链升级换缓存桶、有人开了新动态版本。</li>
+<li>验收要写 <code>sustained_weeks: 4</code>，一次性达标不算完成。</li>
+<li>边界：把优化做成"可选开关"等于没人开，收益随人员流动立刻消失。</li>
+</ul></div></details>
+<details class="q" id="b-q15-feature-flag-平台自己挂了客户端怎么保证可用"><summary><span class="qt">B-Q15. Feature Flag 平台自己挂了，客户端怎么保证可用？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>内置确定的 <code>clientDefault</code>（新功能默认关）+ 内存/本地持久化多级缓存；配置带版本号，不用半截数据。</li>
+<li>拉取超时短、失败不阻塞首屏；监控「使用默认值的设备占比」，突升就是平台故障信号。</li>
+<li>熔断通道与配置通道<strong>物理隔离</strong>：即时关闭指令走推送/长连接，不依赖配置拉取。</li>
+<li>边界：平台故障时恰恰是最需要关开关的时刻，两者共链路等于没有兜底。</li>
+</ul></div></details>
+<details class="q" id="b-q16-审核时关闭上线打开为什么是高危操作"><summary><span class="qt">B-Q16. 「审核时关闭、上线打开」为什么是高危操作？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>被判定为<strong>欺骗审核</strong>（App Store / Play 均严惩），可能导致账号风险；功能未经审核就触达全量用户。</li>
+<li>开关本身合规（用于灰度与止损），<strong>用途</strong>决定合规性：改变已审核功能的开放范围可以，引入未审核能力不行。</li>
+<li>判据：审核员看到的构建与上线后用户实际使用的功能路径是否一致。</li>
+<li>修复：功能未完成就延期上线，或用 TestFlight 外部测试先行验证，不要靠隐藏。</li>
+</ul></div></details>
+<details class="q" id="b-q17-热修补丁自己崩了为什么比原缺陷更严重"><summary><span class="qt">B-Q17. 热修补丁自己崩了，为什么比原缺陷更严重？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>原缺陷可能只影响某条路径，补丁在启动阶段加载 → 把局部故障放大成全量不可用。</li>
+<li>必备保险：客户端保留「不加载任何补丁」的安全启动能力，连续启动失败自动清补丁。</li>
+<li>灰度熔断：加载失败率 &gt; 1% 或新增 Top 崩溃聚类 → 停止下发 + 下发卸载指令。</li>
+<li>边界：只维护最近 2 个基线，否则 <code>n 基线 × m 补丁</code> 的兼容测试成本不可控。</li>
+</ul></div></details>
+<details class="q" id="b-q18-灰度指标全绿客服投诉却明显变多怎么查"><summary><span class="qt">B-Q18. 灰度指标全绿，客服投诉却明显变多，怎么查？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>投诉类问题常不产生崩溃/ANR，也不落在核心漏斗（文案错误、UI 遮挡、隐私感知、耗电）。</li>
+<li>切片：机型/系统/地域/渠道/用户分层，总量可能被大群体稀释。</li>
+<li>引入非技术信号：工单聚类、商店评论、退订/卸载率，并把关键词映射到具体埋点与页面路径。</li>
+<li>沉淀：把这次盲区写成新的卡口指标，别只补一次人工排查。</li>
+</ul></div></details>
+<details class="q" id="b-q19-发布前发现生产包里带测试域名属于哪一层防线失效"><summary><span class="qt">B-Q19. 发布前发现生产包里带测试域名，属于哪一层防线失效？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<ul>
+<li>六层防线：编译期注入 → 包名/图标区分 → 签名隔离 → CI 出包后校验 → 双人审批 → 灰度与开关。</li>
+<li>带测试域名说明第 1 层（用运行时 <code>if(isDebug)</code> 或错误 dart-define）和第 4 层（缺产物扫描）都失效。</li>
+<li>判据：<code>unzip -p app.apk classes*.dex | strings | grep -E "dev-api|10.0.2.2"</code>。</li>
+<li>修法：编译期注入 + tree-shaking 裁掉另一分支；CI 出包后强制扫描，命中即阻断上传商店。</li>
+<li>演练：每季度故意打一个 dev 包走发布流水线，脚本必须在上传前失败。</li>
+</ul></div></details>
+<details class="q" id="b-q20-60-秒讲一遍从改一行代码到用户可用并按层说出防呆点"><summary><span class="qt">B-Q20. 60 秒讲一遍「从改一行代码到用户可用」，并按层说出防呆点。</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>综合</code></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>段</th>
+<th>动作</th>
+<th>对应机制 / 防呆</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>小步提交 → PR → CI 必要校验集 → 合主干打 tag</td>
+<td>受影响分析；配置类改动命中即全量</td>
+</tr>
+<tr>
+<td>2</td>
+<td>CI 一处生成版本号，三处注入；<code>assemble<wbr>Release</code> + <code>bundle<wbr>Release</code> + <code>xcodebuild -<wbr>export<wbr>Archive</code></td>
+<td>签名块 / AAB 切片 / manifest 变量展开</td>
+</tr>
+<tr>
+<td>3</td>
+<td>产物校验：验签、环境扫描、权限清单、体积预算、符号文件齐备</td>
+<td>v1/v2/v3、AXML、arsc、dSYM UUID</td>
+</tr>
+<tr>
+<td>4</td>
+<td>归档 <code>build-<wbr>manifest.<wbr>json</code> + SHA256 + 依赖快照；上传内测平台 / TF</td>
+<td>三向追溯</td>
+</tr>
+<tr>
+<td>5</td>
+<td>提审 → 分阶段灰度 1%→5%→20%→50%→100%，每档看稳定性/性能/业务</td>
+<td>开关默认关闭、自动熔断</td>
+</tr>
+<tr>
+<td>6</td>
+<td>兜底：关开关 → 服务端降级 → 停放量 → 发版修复</td>
+<td>客户端不能回滚；开关生效时延 ≤5min</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>追问：这条链路上你亲自踩过最大的坑？—— 准备一个真实案例（如缓存污染、<code>intl</code> 冲突、渠道包丢 v1），按「现象 → 机制根因 → 判据 → 处置 → 沉淀的规则」五段讲。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-c--实战模板与速查"></a>附录 C · 实战模板与速查</h2>
+<details class="q" id="c1-发布前校验脚本六层防呆的第-4-层"><summary><span class="qt">C.1 发布前校验脚本（六层防呆的第 4 层）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash">#!/usr/bin/env bash
+set -euo pipefail
+APK=artifacts/app-release.apk
+fail() { echo &quot;❌ $1&quot;; exit 1; }
+
+# 版本与环境
+BADGING=$(aapt dump badging &quot;$APK&quot;)
+echo &quot;$BADGING&quot; | grep -q &quot;versionName='${EXPECT_VERSION}'&quot; || fail &quot;版本号不符&quot;
+unzip -p &quot;$APK&quot; classes*.dex &gt; /tmp/all.dex
+strings /tmp/all.dex | grep -qE &quot;dev-api\.|test-api\.|10\.0\.2\.2&quot; &amp;&amp; fail &quot;含测试环境地址&quot;
+strings /tmp/all.dex | grep -q &quot;test_secret&quot; &amp;&amp; fail &quot;含测试密钥&quot;
+apkanalyzer manifest debuggable &quot;$APK&quot; | grep -q &quot;false&quot; || fail &quot;debuggable=true&quot;
+
+# 签名（含 v1/v2/v3 全方案，防止渠道/加固工具丢方案）
+VERIFY=$(apksigner verify --verbose &quot;$APK&quot;)
+echo &quot;$VERIFY&quot; | grep -q &quot;v1 scheme (JAR signing): true&quot; || fail &quot;缺 v1 签名（minSdk&lt;24 必留）&quot;
+echo &quot;$VERIFY&quot; | grep -q &quot;v2 scheme.*: true&quot; || fail &quot;缺 v2 签名&quot;
+CUR=$(echo &quot;$VERIFY&quot; | grep &quot;SHA-256 digest&quot; | tr -d ' ')
+[ &quot;$CUR&quot; = &quot;$(cat release/cert-sha256.txt)&quot; ] || fail &quot;签名指纹不一致&quot;
+
+# 权限与体积
+apkanalyzer manifest permissions &quot;$APK&quot; &gt; /tmp/perm.txt
+diff -u release/permission-allowlist.txt /tmp/perm.txt || fail &quot;权限清单漂移&quot;
+python3 ci/size_gate.sh --baseline artifacts/baseline.json --max-increase 200KB || fail &quot;体积超预算&quot;
+
+# 符号与溯源
+for f in artifacts/meta/mapping.txt artifacts/ios/App.app.dSYM.zip artifacts/flutter/symbols; do
+  [ -s &quot;$f&quot; ] || [ -d &quot;$f&quot; ] || fail &quot;缺符号文件 $f&quot;
+done
+python3 ci/check_versions.py || fail &quot;三端版本/依赖漂移&quot;
+grep -q &quot;DEFAULT_NEW_FEATURE = false&quot; src/.../FeatureFlags.kt || fail &quot;新功能默认开启&quot;
+echo &quot;✅ 发布前校验通过&quot;
+</code></pre>
+<p><strong>六层防呆与拦截时机</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>手段</th>
+<th>拦住什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>编译期注入 + tree-shaking</td>
+<td>生产包带测试域名/密钥</td>
+</tr>
+<tr>
+<td>2</td>
+<td>包名/图标/名称区分</td>
+<td>测试包与正式包互相覆盖</td>
+</tr>
+<tr>
+<td>3</td>
+<td>签名隔离</td>
+<td>误传商店时被机制拒收</td>
+</tr>
+<tr>
+<td>4</td>
+<td>CI 出包后校验（上面脚本）</td>
+<td>配置漂移、权限漂移、缺符号文件</td>
+</tr>
+<tr>
+<td>5</td>
+<td>发布清单 + 双人审批</td>
+<td>流程性遗漏</td>
+</tr>
+<tr>
+<td>6</td>
+<td>灰度 + 远程开关</td>
+<td>上线后仍能止血</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-事故复盘模板必须挖到机制根因层"><summary><span class="qt">C.2 事故复盘模板（必须挖到「机制根因」层）</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-markdown"># 复盘：&lt;标题&gt;
+- 等级 / 时间线：P0；09:31 放量 5% → 09:35 告警 → 09:42 关开关 → 09:47 恢复（MTTR 16min）
+- 影响：xx 用户，xx 次崩溃，无资损
+
+## 直接原因
+&lt;一句话，如：R8 full mode 下某枚举被混淆，反射创建失败&gt;
+
+## 机制根因（这一层才是重点）
+1. 为什么构建没拦住？→ release 冒烟用例集未覆盖该页面
+2. 为什么灰度没拦住？→ 卡口只监控崩溃总量，未对新增崩溃聚类单独告警
+3. 为什么改动没触发回归？→ proguard 规则变更未进&quot;配置类改动命中即全量&quot;清单
+
+## 系统性原因
+- 流程：新增 SDK/混淆规则没有合规与回归评审
+- 工具：缺产物扫描与符号匹配校验
+- 组织：没有明确的 on-call 与演练机制
+
+## 做得好的
+&lt;如：自动告警 4min 触发；季度演练让开关 5min 生效&gt;
+
+## 行动项（有 owner + 截止日 + 可验证方式）
+| 项 | owner | 截止 | 验证方式 |
+|---|---|---|---|
+| 补 3 条 release 冒烟用例 | @qa | 11-20 | 下次发版执行记录 |
+| 新增崩溃聚类自动停量规则 | @apm | 11-25 | 演练注入触发成功 |
+| proguard 变更自动触发全量回归 | @效能 | 12-01 | CI 配置 diff |
+
+## 失效条件
+若同类事故再次发生，说明行动项未落地，升级为架构组专项
+</code></pre></div></details>
+<details class="q" id="c3-综合题方案评审提问清单"><summary><span class="qt">C.3 综合题方案评审提问清单</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>类别</th>
+<th>必问</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>目标</td>
+<td>解决谁的什么问题？现状数据的采集口径是什么？</td>
+</tr>
+<tr>
+<td>约束</td>
+<td>团队规模、模块数、发布节奏、能否侵入业务、可投人力、合规要求</td>
+</tr>
+<tr>
+<td>机制</td>
+<td>这个方案依赖哪个底层机制？它什么时候不成立？</td>
+</tr>
+<tr>
+<td>选项</td>
+<td>考虑过哪几个方案？放弃其他方案的理由是什么？</td>
+</tr>
+<tr>
+<td>代价</td>
+<td>引入什么新复杂度？谁长期维护？排障会不会变难？</td>
+</tr>
+<tr>
+<td>验证</td>
+<td>怎么证明有效（判据、对照组、观察窗口）？怎么证明没引入回归？</td>
+</tr>
+<tr>
+<td>回滚</td>
+<td>回滚点在哪？回滚本身演练过吗？</td>
+</tr>
+<tr>
+<td>防回退</td>
+<td>默认生效 / 卡口 / 看板 / 季度复盘分别是什么？</td>
+</tr>
+<tr>
+<td>组织</td>
+<td>owner 是谁？跨团队流程（权限、审批、合规）谈通了吗？</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c4-二刷路径与综合题答题模板"><summary><span class="qt">C.4 二刷路径与综合题答题模板</span><span class="chev"></span></summary><div class="qb md"><p><strong>二刷路径（4 天，每天 45 分钟）</strong></p>
+<ol>
+<li><strong>Day 1 · 构建扩展</strong>：A-Q01、A-Q04，把自定义 Task 与缓存键机制跑通（含故意破坏输入）。</li>
+<li><strong>Day 2 · 产物与分发</strong>：A-Q02、A-Q03，亲手解析签名块、用 <code>bundletool</code> 切一次片；能解释「秒级渠道包」与「AAB 装不上」。</li>
+<li><strong>Day 3 · 依赖与符号</strong>：A-Q05、A-Q06，跑一次三端漂移校验与符号化全链路；练 UUID 比对。</li>
+<li><strong>Day 4 · 效能与合规</strong>：A-Q07、A-Q08 + 附录 B 20 题限时 30 分钟；挑 3 题录音自答，检查有没有说「机制根因」。</li>
+</ol>
+<p><strong>综合题四段式（每题 2~3 分钟）</strong></p>
+<pre><code>① 结论与约束（20s）：先复述约束，再给选择
+② 机制链（50s）：跨了哪几层、每层依赖什么结构/算法、为什么这样设计
+③ 落地与验证（40s）：可运行配置/脚本 + 实测数据 + 可观测判据
+④ 代价、边界与回滚（30s）：什么时候不成立、会引入什么风险、怎么退
+</code></pre>
+<p><strong>示例（Q02 多渠道）</strong></p>
+<blockquote>
+<p>「① 约束是 100 个渠道、母包已签 v2/v3、不能重编译。② 机制上，v2 校验器计算 Merkle 摘要时会显式跳过整个 APK Signing Block，所以把渠道号作为自定义 ID-value 写进这一块，被摘要的字节完全不变，签名自然有效；而 <code>meta-data</code> 在 ZIP 条目里，改它必然破坏摘要，得重新打包重签。③ 实测 Walle 批量 100 个包 30 秒、<code>apksigner verify</code> 仍全绿、签名与母包一致；但我们的抽检脚本还断言 v1 为 true，并在 minSdk 机型实装一次。④ 代价与边界：母包必须有 v2+；Play 分发下渠道改走 Install Referrer；最怕的不是慢而是渠道号写错导致归因全错且无法补数据，所以渠道清单受版本控制并逐条 diff。我们踩过工具重写签名块丢 v1 的坑，Android 6 用户装不上，从那以后 v1 成了强制断言。」</p>
+</blockquote>
+<p><strong>达标线</strong></p>
+<ul>
+<li>[ ] 每题能说清「跨了哪几层机制」，而不是罗列工具名</li>
+<li>[ ] 每题能给出至少一条<strong>可观测判据</strong>（命令 + 期望输出）</li>
+<li>[ ] 每题能主动说出 2 个以上失效边界与 1 个回滚点</li>
+<li>[ ] 能把一次优化换算成人时/成本，并说明折算系数</li>
+<li>[ ] 能独立复述缓存污染、签名冲突、UUID 静默错、versionCode 漂移四条事故的机制链</li>
+<li>[ ] 能在 60 秒内讲完「从改一行代码到用户可用」并逐层点出防呆点</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q03</td>
+<td>插件、渠道、AAB</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q04~Q06</td>
+<td>缓存、依赖、符号</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q07~Q08</td>
+<td>提速实战、合规</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A</td>
+<td>逐题实战拆解 A-Q01~A-Q08</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B</td>
+<td>补充实战题 B-Q01~B-Q20</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C</td>
+<td>实战模板与速查</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s1-d10-f01.html">基础题库构建发布</a> ｜ <a href="s2-dx-f00.html">机制题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s2-d10-f01.html"><i>上一篇</i><b>构建 初级</b></a><a class="home" href="../s2/index.html">目录</a><a href="s2-d10-f02.html" class="nx"><i>下一篇</i><b>构建 中级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

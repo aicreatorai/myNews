@@ -1,0 +1,3440 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>设计模式与代码质量 面试题库 · 机制 · L2 中级（2 ~ 5 年） · 机制题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s2/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">设计模式 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s2-d08-f01.html">设计模式_初级</a><a href="s2-d08-f03.html">设计模式_高级</a></div>
+<h1 class="pt">设计模式与代码质量 面试题库 · 机制 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">机制题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 目标岗位：客户端中高级 / 组件与框架开发者<br>
+<strong>考察重点：</strong> 范式的实现机制（DSL/插件/管道/注入）、并发范式、数据与一致性契约、健壮性模式<br>
+<strong>配套：</strong> <a href="s2-d08-f01.html">L1 初级</a> ｜ <a href="s2-d08-f03.html">L3 高级</a> ｜ <a href="s1-d08-f02.html">基础题库设计模式</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 9 节 / 38 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、范式实现</span><i>8</i></a><a href="#s3"><span>二、并发范式</span><i>6</i></a><a href="#s4"><span>三、数据与一致性</span><i>8</i></a><a href="#s5"><span>四、健壮性模式</span><i>8</i></a><a href="#s6"><span>附录 A · 逐题实现精讲（对应 Q31~Q60）</span><i>4</i></a><a href="#s7"><span>附录 B · 补充高频题 20 道（机制实现与排障）</span></a><a href="#s8"><span>附录 C · 实现骨架速查、排障手册与自测</span><i>4</i></a><a href="#s9"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档问"<strong>这套机制怎么实现、代价是什么</strong>"，不是"怎么用某个库"</li>
+<li>与基础题库的分工：基础题库讲模式落点，本档讲范式自身的实现与边界</li>
+<li>通过线：30 题答对 20 题（67%），且至少 5 题能给出实现要点与失败模式</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一范式实现"></a>一、范式实现</h2>
+<details class="q" id="设计一个类型安全的-dsl关键是什么"><summary><span class="qn">Q31</span><span class="qt">设计一个类型安全的 DSL，关键是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>三要素</strong><ol>
+<li><strong>接收者限定</strong>：<code>@DslMarker</code>（Kotlin）/ <code>@resultBuilder</code>（Swift），限定作用域</li>
+<li><strong>构建器</strong>：<code>build()</code> 收敛产物，避免半成品泄漏</li>
+<li><strong>必填校验</strong>：<code>build()</code> 里检查必填项，缺失抛明确错误</li>
+</ol>
+</li>
+<li>
+<p>Kotlin 示例<br>
+<code>kotlin
+  @DslMarker annotation class UiDsl
+  @UiDsl class FormBuilder {
+      private val fields = mutableListOf&lt;Field&gt;()
+      fun field(name: String, block: FieldBuilder.() -&gt; Unit) { /* ... */ }
+      fun build(): Form = Form(fields.also { require(it.isNotEmpty()) })
+  }</code></p>
+</li>
+<li>
+<p><strong>收益</strong>：配置即代码（编译期校验、IDE 补全），替代 JSON/字符串</p>
+</li>
+<li><strong>代价</strong>：学习成本、错误信息可能难读、过度使用让"简单配置"变复杂</li>
+<li><strong>适用</strong>：复杂配置（构建脚本、UI 布局、测试断言、路由表）</li>
+<li><strong>不适用</strong>：配置项少、需要非开发人员编辑（用 JSON/YAML 更合适）</li>
+</ul>
+<blockquote>
+<p>追问：<code>@DslMarker</code> 解决什么问题？—— 防止嵌套作用域里误调用外层方法（不加的话 <code>field { field { } }</code> 能编过，语义混乱）。</p>
+</blockquote></div></details>
+<details class="q" id="插件化架构的接口怎么设计"><summary><span class="qn">Q32</span><span class="qt">插件化架构的接口怎么设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>核心抽象</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>角色</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Plugin</code></td>
+<td>生命周期（<code>install</code>/<code>uninstall</code>）+ 元信息（id/version/依赖）</td>
+</tr>
+<tr>
+<td><code>Plugin<wbr>Host</code></td>
+<td>注册、查找、事件分发</td>
+</tr>
+<tr>
+<td><code>Extension<wbr>Point</code></td>
+<td>扩展点（宿主定义的接口，插件实现）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>设计要点</strong><ol>
+<li><strong>依赖倒置</strong>：宿主只依赖接口，插件依赖宿主提供的 API 模块</li>
+<li><strong>版本兼容</strong>：接口带 <code>apiVersion</code>，插件声明所需版本</li>
+<li><strong>隔离</strong>：插件异常不能影响宿主（try/catch + 超时）</li>
+<li><strong>生命周期</strong>：明确"何时初始化、何时销毁"，避免内存泄漏</li>
+<li><strong>能力最小化</strong>：只暴露必要 API（不要给插件"任意执行"能力）</li>
+</ol>
+</li>
+<li><strong>注册方式</strong><ul>
+<li>编译期（注解处理器生成注册表，最可靠）</li>
+<li>运行期（<code>ServiceLoader</code>/扫描 dex/动态注册，灵活但易错）</li>
+</ul>
+</li>
+<li><strong>常见问题</strong>：插件互相依赖导致循环；插件升级破坏宿主；插件崩溃拖垮主流程</li>
+</ul>
+<blockquote>
+<p>追问：为什么要给插件设"超时"？—— 插件由第三方或业务团队维护，一个死循环就可能卡死宿主的主线程；所有调用都要有超时与异常隔离。</p>
+</blockquote></div></details>
+<details class="q" id="事件总线什么时候该用什么时候不该用"><summary><span class="qn">Q33</span><span class="qt">事件总线什么时候该用、什么时候不该用？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>该用</strong><ul>
+<li>跨模块广播（登录成功 → 多个模块刷新）</li>
+<li>系统事件（网络变化、前后台切换）</li>
+<li>一对多且发送方不关心接收方</li>
+</ul>
+</li>
+<li><strong>不该用</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>为什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>一对一调用</td>
+<td>用接口/回调，意图更明确</td>
+</tr>
+<tr>
+<td>需要返回值</td>
+<td>事件总线是单向的</td>
+</tr>
+<tr>
+<td>强时序依赖</td>
+<td>事件顺序不保证</td>
+</tr>
+<tr>
+<td>高频事件</td>
+<td>反射/分发开销大</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>滥用后的症状</strong><ul>
+<li>"改了没反应"：不知道谁在监听</li>
+<li>"改了多处生效"：一个事件被十几个订阅者处理，副作用难追踪</li>
+<li>内存泄漏：订阅未注销</li>
+</ul>
+</li>
+<li><strong>改良实践</strong><ol>
+<li>事件定义集中管理（<code>sealed class</code>，不用字符串）</li>
+<li>订阅绑定生命周期（<code>Lifecycle</code>/<code>viewModelScope</code>）</li>
+<li>关键链路用<strong>显式调用</strong>，只把"通知型"需求走总线</li>
+<li>可观测：事件发送/接收打点（排查"谁没收到"）</li>
+</ol>
+</li>
+</ul>
+<blockquote>
+<p>追问：为什么"用字符串做事件名"是隐患？—— 拼错不会编译报错，订阅静默失效；用 <code>sealed class</code> 或常量能编译期校验。</p>
+</blockquote></div></details>
+<details class="q" id="拦截器中间件管道怎么设计"><summary><span class="qn">Q34</span><span class="qt">拦截器/中间件管道怎么设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>两种执行模型</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>模型</th>
+<th>流程</th>
+<th>例子</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>洋葱模型</strong></td>
+<td>请求正序穿过，响应逆序返回，<code>proceed()</code> 前后都能介入</td>
+<td>OkHttp 拦截器、Koa</td>
+</tr>
+<tr>
+<td><strong>单向链</strong></td>
+<td>只处理请求，然后交给下一环，不回收响应</td>
+<td>事件过滤器</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>设计要点</strong><ol>
+<li><strong>顺序即行为</strong>：注册顺序要稳定且可配置（排序字段或注册顺序）</li>
+<li><strong>可中断</strong>：某环可短路返回（缓存命中直接返回）</li>
+<li><strong>可改写</strong>：请求/响应都是值对象，每环可替换</li>
+<li><strong>异常边界</strong>：每环的异常要么转换要么上抛，不能静默</li>
+<li><strong>组合与去重</strong>：同一环注册两次怎么办（拒绝/允许）</li>
+</ol>
+</li>
+<li><strong>常见问题</strong><ul>
+<li>顺序依赖隐式化（A 必须在 B 前但没有表达）→ 显式声明依赖</li>
+<li>拦截器里做耗时操作阻塞链路 → 异步化或限制</li>
+<li>调试困难（链路长）→ 打点每个环的进出</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p>追问：为什么"洋葱模型"能同时观察请求与响应？—— <code>proceed()</code> 返回后代码仍在该拦截器的调用栈里，此时拿到的就是最终响应，所以日志/统计拦截器放在最外层即可覆盖全链路。</p>
+</blockquote></div></details>
+<details class="q" id="di-容器的实现原理是什么注册解析作用域"><summary><span class="qn">Q35</span><span class="qt">DI 容器的实现原理是什么？（注册/解析/作用域）</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>三个核心件</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>件</th>
+<th>职责</th>
+<th>实现</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>注册表</td>
+<td>key → 定义（工厂/单例）</td>
+<td>Map；key 用类型+限定名</td>
+</tr>
+<tr>
+<td>解析器</td>
+<td>按依赖图创建实例</td>
+<td>递归调用工厂，构造注入</td>
+</tr>
+<tr>
+<td>作用域</td>
+<td>生命周期分层</td>
+<td>单例/会话/瞬态三档 + 作用域栈</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>关键机制</strong><ol>
+<li><strong>懒创建</strong>：注册时只存工厂，首次解析才实例化</li>
+<li><strong>单例缓存</strong>：scope 内创建后缓存</li>
+<li><strong>循环依赖</strong>：解析中标记"创建中"，再次遇到即报错（构造注入无法解环，属性注入才能）</li>
+<li><strong>作用域进出</strong>：页面进入开 scope，销毁清实例</li>
+</ol>
+</li>
+<li><strong>编译期方案</strong>（Hilt/Dagger）：注解处理器生成"查找代码"，无反射、错误提前</li>
+<li><strong>运行时方案</strong>（Koin/Swinject）：灵活，错误延迟到运行</li>
+<li><strong>常见问题</strong>：作用域泄漏（scope 未 close）、隐藏依赖（Service Locator 化）、构造参数爆炸</li>
+</ul>
+<blockquote>
+<p>追问：为什么构造注入解不了循环依赖？—— A 创建需要 B、B 创建需要 A，无限递归；只有"先创建空壳再注入属性"能断环，但会引入"半成品对象"，应优先重构依赖关系。</p>
+</blockquote></div></details>
+<details class="q" id="service-locator-与-di-的区别为什么前者常被禁止"><summary><span class="qn">Q36</span><span class="qt">Service Locator 与 DI 的区别？为什么前者常被禁止？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th></th>
+<th>DI（注入）</th>
+<th>Service Locator（主动取）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>依赖声明</td>
+<td>构造函数签名上可见</td>
+<td>隐藏在方法体里</td>
+</tr>
+<tr>
+<td>测试</td>
+<td>注入替身即可</td>
+<td>要全局替换容器状态</td>
+</tr>
+<tr>
+<td>失败时机</td>
+<td>缺依赖在构造时暴露</td>
+<td>用到才崩（延迟爆炸）</td>
+</tr>
+<tr>
+<td>耦合</td>
+<td>显式</td>
+<td>隐式全局耦合</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>为什么禁止</strong>：<code>Locator.get&lt;X&gt;()</code> 写满代码后，"谁依赖谁"完全不可见，重构与测试都退化</li>
+<li><strong>正当场景</strong>：极少数"基础设施自取"（日志、当前用户），且要收口到 1~2 个入口</li>
+<li><strong>迁移</strong>：从 Locator 迁 DI 是渐进的——先给类加构造参数，调用方逐步传入</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Locator 的"失败延迟"特别伤？—— 构造注入在对象创建时就失败（启动即崩，立刻发现）；Locator 在某次调用才崩，且只在特定路径触发，线上表现为"偶发崩溃"。</p>
+</blockquote></div></details>
+<details class="q" id="策略的注册与发现有哪些实现各自的风险"><summary><span class="qn">Q37</span><span class="qt">策略的&quot;注册与发现&quot;有哪些实现？各自的风险？</span><span class="chev"></span></summary><div class="qb md"><p><code>D13</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方式</th>
+<th>机制</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>手动注册</td>
+<td>启动时逐个 <code>register()</code></td>
+<td>漏注册静默失效</td>
+</tr>
+<tr>
+<td>注解 + 编译期生成</td>
+<td>APT/KSP 生成注册表</td>
+<td>构建慢、需工具链</td>
+</tr>
+<tr>
+<td>类路径扫描</td>
+<td>扫描 dex/jar</td>
+<td>启动开销、误扫</td>
+</tr>
+<tr>
+<td>清单/配置文件</td>
+<td>声明式列出</td>
+<td>文件与代码不同步</td>
+</tr>
+<tr>
+<td><code>sealed class</code> 穷举</td>
+<td>编译器枚举</td>
+<td>改动要改源码（但编译期保证）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>选择依据</strong><ul>
+<li>注册项少且稳定 → 手动注册</li>
+<li>多团队扩展 → 编译期生成</li>
+<li>需要穷举保证 → <code>sealed class</code></li>
+</ul>
+</li>
+<li><strong>通用兜底</strong>：解析失败要有<strong>可观测的降级</strong>（日志 + 默认策略），不能静默</li>
+</ul>
+<blockquote>
+<p>追问：为什么"漏注册静默失效"是最危险的故障模式？—— 它没有异常、没有日志，表现为"功能不存在"，往往到用户反馈才发现；注册表要能自检（启动时校验期望项数量）。</p>
+</blockquote></div></details>
+<details class="q" id="防腐层anti-corruption-layer在客户端怎么落"><summary><span class="qn">Q38</span><span class="qt">防腐层（Anti-Corruption Layer）在客户端怎么落？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>定义</strong>：在与外部系统（三方 SDK、老模块、服务端）交互处放一层翻译，把外部模型转成自己的领域模型</li>
+<li><strong>落点</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>防腐内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>三方 SDK</td>
+<td>包一层接口 + 转换自己的错误/回调模型</td>
+</tr>
+<tr>
+<td>服务端接口</td>
+<td>DTO → 领域模型</td>
+</tr>
+<tr>
+<td>老模块</td>
+<td>定义新接口，内部调用老实现</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>收益</strong>：外部变更不扩散；替换外部实现只改防腐层；领域模型保持干净</li>
+<li><strong>代价</strong>：多一层转换（性能与代码量）</li>
+<li><strong>判断</strong>：外部系统"不可控且会变"才值得；稳定内部依赖直接用</li>
+<li><strong>红线</strong>：防腐层不许泄漏外部类型（返回 SDK 对象 = 防腐失败）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"返回 SDK 的回调对象"等于防腐失败？—— 外部类型会传染到调用方，从此所有代码都绑定该 SDK，替换成本从"一层"变成"全库"。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二并发范式"></a>二、并发范式</h2>
+<details class="q" id="actor-模型解决什么它的可重入陷阱是什么"><summary><span class="qn">Q39</span><span class="qt">Actor 模型解决什么？它的可重入陷阱是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>模型</strong>：每个 Actor 有<strong>独立状态 + 邮箱</strong>，外部只能发消息，内部串行处理</li>
+<li><strong>解决</strong>：共享可变状态 → 无锁并发；状态永远只被一个"串行执行体"触碰</li>
+<li><strong>落点</strong>：Swift <code>actor</code>、Akka、Erlang；Kotlin 用 <code>Channel</code> + 单消费者协程模拟</li>
+<li><strong>可重入陷阱（Swift actor）</strong><ul>
+<li><code>await</code> 挂起时，Actor 可能先处理<strong>其他消息</strong></li>
+<li>"读-改-写"跨 await 就不是原子的 → 需要重入检查或拆小消息</li>
+</ul>
+</li>
+<li><strong>代价</strong><ol>
+<li>一切交互都是异步消息（拿同步结果要 await）</li>
+<li>死锁变体：互相 await 对方</li>
+<li>调试难（消息时序）</li>
+</ol>
+</li>
+<li><strong>适合</strong>：单实例的串行状态（缓存管理、连接池、会话）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Actor 内部"读一下再写回"可能出错？—— 两次访问之间发生了挂起，其他消息插队修改了状态；要么不用 await 跨越读改写，要么在入口就携带全部所需数据。</p>
+</blockquote></div></details>
+<details class="q" id="生产者-消费者的关键是背压有哪些策略"><summary><span class="qn">Q40</span><span class="qt">生产者-消费者的关键是&quot;背压&quot;，有哪些策略？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>模型</strong>：队列解耦产生速度与消费速度</li>
+<li><strong>背压策略</strong>（队列满时怎么办）</li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>行为</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>挂起生产者</td>
+<td>阻塞上游</td>
+<td>可靠数据（不可丢）</td>
+</tr>
+<tr>
+<td>丢弃最旧</td>
+<td>保最新</td>
+<td>实时位置/帧数据</td>
+</tr>
+<tr>
+<td>丢弃最新</td>
+<td>保队列稳定</td>
+<td>均匀采样</td>
+</tr>
+<tr>
+<td>合并</td>
+<td>相同 key 只留一条</td>
+<td>刷新类事件</td>
+</tr>
+<tr>
+<td>溢出到磁盘</td>
+<td>落盘续传</td>
+<td>大批量上传</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>配套设计</strong><ol>
+<li>队列容量要<strong>显式</strong>（无界队列 = 内存事故）</li>
+<li>消费失败的处理（重试几次/死信）</li>
+<li>优雅关闭（排空 vs 立即终止）</li>
+</ol>
+</li>
+<li><strong>度量</strong>：队列水位、丢弃数、消费延迟</li>
+</ul>
+<blockquote>
+<p>追问：为什么"无界队列"是定时炸弹？—— 生产快于消费时内存持续增长，直到 OOM；事件上报、日志写入是高发区，必须设容量与策略。</p>
+</blockquote></div></details>
+<details class="q" id="对象池的适用条件与失效模式"><summary><span class="qn">Q41</span><span class="qt">对象池的适用条件与失效模式？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D04</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>适用</strong>：创建贵、复用频繁、状态可重置（Message、Canvas、Buffer、数据库连接）</li>
+<li><strong>不适用</strong>：创建便宜的小对象（池管理成本 &gt; 收益）；状态难重置的对象（脏状态传染）</li>
+<li><strong>设计要点</strong><ol>
+<li><strong>获取/归还配对</strong>：<code>obtain</code>/<code>recycle</code>，配 <code>try-finally</code> 保证归还</li>
+<li><strong>状态重置</strong>：归还时清引用（否则泄漏 + 串数据）</li>
+<li><strong>上限与淘汰</strong>：池满策略（阻塞/丢弃/扩容上限）</li>
+<li><strong>校验</strong>：归还时可选校验（防损坏对象回流）</li>
+</ol>
+</li>
+<li><strong>失效模式</strong><ol>
+<li>忘记归还 → 池耗尽，<code>obtain</code> 永久阻塞</li>
+<li>归两次 → 两个使用者共享同一对象</li>
+<li>未重置 → 下一个使用者读到脏数据</li>
+</ol>
+</li>
+<li><strong>落点</strong>：Android <code>Message.obtain()</code>、Canvas 复用、OKHttp 连接池</li>
+</ul>
+<blockquote>
+<p>追问：为什么"双重归还"比"忘记归还"更危险？—— 忘记归还只是泄漏（可监控告警），双重归还让两个逻辑并发操作同一对象，表现为"偶发错乱"，极难定位；配对必须由语言结构保证。</p>
+</blockquote></div></details>
+<details class="q" id="什么是线程封闭有哪些落地形态"><summary><span class="qn">Q42</span><span class="qt">什么是线程封闭？有哪些落地形态？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>定义</strong>：数据只被一个线程访问，从而不需要任何同步</li>
+<li><strong>形态</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>形态</th>
+<th>说明</th>
+<th>例子</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主线程封闭</td>
+<td>UI 状态只在主线程碰</td>
+<td>视图树</td>
+</tr>
+<tr>
+<td>单线程执行器</td>
+<td>一类任务固定在某个串行队列</td>
+<td>数据库串行队列</td>
+</tr>
+<tr>
+<td>Actor/协程 confined</td>
+<td>状态绑定到调度器</td>
+<td><code>Dispatchers</code> + confined <code>Flow</code></td>
+</tr>
+<tr>
+<td>栈封闭</td>
+<td>局部变量天然封闭</td>
+<td>方法内对象</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>保障手段</strong><ol>
+<li><strong>约定 + 检查</strong>：调试断言（<code>assert(Thread.currentThread())</code>）</li>
+<li><strong>类型隔离</strong>：非主线程不可见的类型包装</li>
+<li><strong>通道交接</strong>：跨线程只传不可变值或消息</li>
+</ol>
+</li>
+<li><strong>崩溃信号</strong>：偶发的 <code>ConcurrentModificationException</code>、UI 状态错乱 → 多半是封闭被打破</li>
+</ul>
+<blockquote>
+<p>追问：为什么"共享 HashMap 但只读写不删改"也会崩？—— 读时结构可能正在被另一线程写（扩容/重哈希），ConcurrentModificationException 与脏读都可能发生；封闭或并发容器二选一。</p>
+</blockquote></div></details>
+<details class="q" id="信号量与资源池怎么配合计数怎么定"><summary><span class="qn">Q43</span><span class="qt">信号量与资源池怎么配合？计数怎么定？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>模式</strong>：<code>acquire</code> → 使用资源 → <code>release</code>；信号量计数 = 资源上限</li>
+<li><strong>计数依据</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>资源</th>
+<th>上限依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>网络并发</td>
+<td>设备与网络（常见 4~8）</td>
+</tr>
+<tr>
+<td>数据库连接</td>
+<td>单写多读</td>
+</tr>
+<tr>
+<td>线程池</td>
+<td>CPU 核数（CPU 密集）/ IO 等待倍数（IO 密集）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>设计要点</strong><ol>
+<li><strong>公平性</strong>：是否 FIFO（防饥饿）</li>
+<li><strong>超时</strong>：<code>acquire</code> 必须带超时（否则永久等待）</li>
+<li><strong>归还保证</strong>：finally 归还；归还两次要防御</li>
+<li><strong>可观测</strong>：等待队列长度（过长说明上限太小或任务太慢）</li>
+</ol>
+</li>
+<li><strong>误用</strong>：用信号量当锁（计数 1 可以，但语义混乱）；在持有信号量时嵌套获取另一个（死锁）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"acquire 无超时"是事故源？—— 任何一次泄漏（忘记 release）都会让后续调用永久挂起，表现为功能静默失效；超时把"挂死"变成"报错+上报"。</p>
+</blockquote></div></details>
+<details class="q" id="冷流与热流的语义差异怎么选"><summary><span class="qn">Q44</span><span class="qt">冷流与热流的语义差异？怎么选？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th></th>
+<th>冷流（Flow/cold）</th>
+<th>热流（StateFlow/SharedFlow/热信号）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>启动</td>
+<td>每个订阅者触发独立执行</td>
+<td>持续存在，订阅者加入现场</td>
+</tr>
+<tr>
+<td>数据</td>
+<td>新订阅从头跑</td>
+<td>只收订阅后的（或带重放）</td>
+</tr>
+<tr>
+<td>多订阅</td>
+<td>各自独立</td>
+<td>共享同源</td>
+</tr>
+<tr>
+<td>适合</td>
+<td>一次请求、文件读取</td>
+<td>状态、全局事件</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>选择</strong><ul>
+<li>"一次动作的结果" → 冷</li>
+<li>"持续的事实"（登录态、主题）→ 热（状态类）</li>
+<li>"事件广播" → 热事件流（注意重放=0，防重复消费）</li>
+</ul>
+</li>
+<li><strong>常见错误</strong><ol>
+<li>用冷流表达全局状态 → 每个订阅者各发一次请求</li>
+<li>热流带大重放 → 新订阅者收到一堆旧事件</li>
+<li>忘记取消订阅 → 泄漏</li>
+</ol>
+</li>
+<li><strong>组合</strong>：<code>shareIn</code>/<code>stateIn</code> 把冷流转热（注意启动策略与超时）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"热流重放=1"常被误用？—— 事件流需要"只给当下订阅者"，重放会让新进页面收到旧事件重复处理；状态流才需要重放最新值。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三数据与一致性"></a>三、数据与一致性</h2>
+<details class="q" id="缓存键怎么设计才不会串数据"><summary><span class="qn">Q45</span><span class="qt">缓存键怎么设计才不会&quot;串数据&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>键的构成维度</strong><ol>
+<li>资源标识（id/URL）</li>
+<li>请求参数（尺寸、语言、排序）</li>
+<li>用户维度（私有数据必须含用户标识）</li>
+<li>版本维度（数据结构版本、App 版本）</li>
+</ol>
+</li>
+<li><strong>事故模式</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>事故</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>用户 A 看到 B 的头像</td>
+<td>键缺用户维度</td>
+</tr>
+<tr>
+<td>缩略图当大图</td>
+<td>键缺尺寸参数</td>
+</tr>
+<tr>
+<td>升级后解析崩溃</td>
+<td>键缺结构版本</td>
+</tr>
+<tr>
+<td>切语言还是旧文案</td>
+<td>键缺 locale</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>原则</strong><ol>
+<li>键 = 请求的<strong>完整语义</strong>（影响结果的参数全进键）</li>
+<li>键规范统一生成（不手拼字符串）</li>
+<li>规范变更 → 全量失效（版本前缀）</li>
+</ol>
+</li>
+<li><strong>反例</strong>：<code>cache.get("avatar:" + userId)</code> 丢了尺寸与语言维度</li>
+</ul>
+<blockquote>
+<p>追问：为什么"键加版本前缀"比"清洗旧键"更稳？—— 旧键直接变成不可达（自然淘汰），不需要迁移逻辑；清洗总有遗漏，版本前缀是结构性保证。</p>
+</blockquote></div></details>
+<details class="q" id="分页协议选-offset-还是-cursor依据是什么"><summary><span class="qn">Q46</span><span class="qt">分页协议选 offset 还是 cursor？依据是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th></th>
+<th>offset/limit</th>
+<th>cursor（游标）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>数据变动</td>
+<td>翻页期间插入/删除 → 重复/丢数据</td>
+<td>基于位置锚点，稳定</td>
+</tr>
+<tr>
+<td>性能</td>
+<td>深页 offset 扫描慢</td>
+<td>索引定位，快</td>
+</tr>
+<tr>
+<td>实现</td>
+<td>简单</td>
+<td>需要稳定排序键</td>
+</tr>
+<tr>
+<td>能跳页</td>
+<td>能</td>
+<td>通常只能下一页</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>选择</strong><ul>
+<li>信息流/时间线（数据常变）→ <strong>cursor</strong></li>
+<li>后台管理/静态列表（可跳页）→ offset</li>
+</ul>
+</li>
+<li><strong>客户端配套</strong><ol>
+<li>加载更多触发条件（预加载阈值）</li>
+<li>去重（id 集合，防重复项）</li>
+<li>"没有更多"的判定（返回数 &lt; pageSize 或显式标志）</li>
+</ol>
+</li>
+<li><strong>反模式</strong>：用"第 N 页"的 offset 做无限滚动，新内容插入导致看到重复</li>
+</ul>
+<blockquote>
+<p>追问：为什么 cursor 需要"稳定排序键"？—— 游标记录的是"上次最后一条的位置"；排序键不稳定（如非唯一时间戳）会导致漏行或重复行，必须加唯一 tie-breaker。</p>
+</blockquote></div></details>
+<details class="q" id="数据结构版本演进schema-evolution的规则有哪些"><summary><span class="qn">Q47</span><span class="qt">数据结构版本演进（schema evolution）的规则有哪些？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>兼容性三类</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>变更</th>
+<th>兼容性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>新增可选字段</td>
+<td>向后兼容（旧代码读新数据 OK）</td>
+</tr>
+<tr>
+<td>删除字段</td>
+<td>破坏（旧代码写、新代码读要兜底）</td>
+</tr>
+<tr>
+<td>改类型/改语义</td>
+<td>破坏，必须版本化</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>规则</strong><ol>
+<li>字段只加不删（标记废弃）</li>
+<li>类型不变，语义不变（<code>status: Int</code> 的含义不许偷偷变）</li>
+<li>破坏性变更 → 版本号/新结构（v2 字段或新 key）</li>
+<li>本地存储迁移：升级路径逐版迁移，含"跳版"（1→3）</li>
+</ol>
+</li>
+<li><strong>客户端特有</strong>：老版本 App 还在跑老 schema → 服务端下发要双兼容窗口</li>
+<li><strong>验证</strong>：新旧版本互读的用例（新代码读旧数据、旧代码读新数据）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"本地缓存升级"最容易崩？—— 用户可能跳过多个版本升级，迁移链必须能从头跑；且缓存损坏（写一半）要能整体重建而不是崩溃。</p>
+</blockquote></div></details>
+<details class="q" id="乐观锁在客户端怎么用"><summary><span class="qn">Q48</span><span class="qt">乐观锁在客户端怎么用？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>场景</strong>：编辑同一资源的并发写（收藏状态、资料编辑）</li>
+<li><strong>机制</strong><ol>
+<li>读取时带 <code>version</code></li>
+<li>提交时带 <code>version</code>，服务端不匹配 → 409</li>
+<li>客户端处理冲突：提示 / 合并 / 重读重写</li>
+</ol>
+</li>
+<li><strong>替代：条件请求</strong>（<code>If-Match: etag</code>）</li>
+<li><strong>客户端策略</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>冲突类型</th>
+<th>策略</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>幂等开关类</td>
+<td>重读后重放意图</td>
+</tr>
+<tr>
+<td>编辑类</td>
+<td>提示"已被他人修改"，给覆盖/放弃</td>
+</tr>
+<tr>
+<td>可合并类</td>
+<td>字段级合并（复杂，慎用）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>反模式</strong>：忽略 409 直接重试 → 互相覆盖；或从未带版本 → 最后写入获胜（静默丢改动）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"最后写入获胜"对编辑类场景不可接受？—— 两个用户各自的修改都"成功"了，但结果只剩最后一个人的；数据丢失且无感知，必须显式冲突处理。</p>
+</blockquote></div></details>
+<details class="q" id="事件溯源event-sourcing的核心思想是什么客户端能用来做什么"><summary><span class="qn">Q49</span><span class="qt">事件溯源（Event Sourcing）的核心思想是什么？客户端能用来做什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>思想</strong>：不存"当前状态"，存"导致状态的事件序列"；状态 = 事件重放的结果</li>
+<li><strong>客户端用途</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>用途</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>调试回放</td>
+<td>重放用户操作序列，复现 Bug</td>
+</tr>
+<tr>
+<td>离线同步</td>
+<td>本地事件队列，联网后按序重放</td>
+</tr>
+<tr>
+<td>撤销/重做</td>
+<td>事件天然可逆放</td>
+</tr>
+<tr>
+<td>行为分析</td>
+<td>事件即埋点</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>代价</strong><ol>
+<li>事件定义要稳定（改语义 = 重放结果变）</li>
+<li>存储增长（要快照压缩）</li>
+<li>事件处理逻辑变更 → 重放结果不可比</li>
+</ol>
+</li>
+<li><strong>轻量落地</strong>：只对关键流程（订单、编辑器）做本地事件日志，不做全量 ES</li>
+</ul>
+<blockquote>
+<p>追问：为什么"改事件处理逻辑后重放"会得到不同状态？—— ES 的状态是逻辑的函数；逻辑升级后历史重放结果漂移，所以重放必须固定逻辑版本或只对"新事件"生效。</p>
+</blockquote></div></details>
+<details class="q" id="cqrs-的读写分离在客户端有意义吗"><summary><span class="qn">Q50</span><span class="qt">CQRS 的读写分离在客户端有意义吗？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>思想</strong>：写模型（命令，校验+变更）与读模型（查询，为展示优化）分离</li>
+<li><strong>客户端映射</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>CQRS 概念</th>
+<th>客户端形态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>写模型</td>
+<td>提交表单的校验/命令对象</td>
+</tr>
+<tr>
+<td>读模型</td>
+<td>列表/卡片展示模型（已格式化）</td>
+</tr>
+<tr>
+<td>分离点</td>
+<td>Repository 返回不同形态</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>收益</strong><ol>
+<li>列表查询不做完整业务装配（读模型直接给）</li>
+<li>写路径集中校验</li>
+</ol>
+</li>
+<li><strong>代价</strong>：两套模型与同步</li>
+<li><strong>判断</strong>：展示形态与领域形态差异大（列表聚合、跨实体）才值得；简单 CRUD 是过度设计</li>
+</ul>
+<blockquote>
+<p>追问：为什么"列表直接用领域模型"常常低效？—— 列表需要跨实体聚合与格式化字段，每次渲染都现算浪费；为列表定制读模型（预计算）是典型 CQRS 收益。</p>
+</blockquote></div></details>
+<details class="q" id="会话一致性对客户端意味着什么"><summary><span class="qn">Q51</span><span class="qt">&quot;会话一致性&quot;对客户端意味着什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>定义</strong>：同一用户/会话内，自己做的修改立即对自己可见（读己之写），其他用户最终一致</li>
+<li><strong>客户端含义</strong><ol>
+<li>提交成功后，<strong>本地先呈现结果</strong>（乐观更新），不等刷新</li>
+<li>他人修改可延迟到达（推送/轮询）</li>
+<li>列表与详情跳转不能"闪回旧值"（详情读本地快照）</li>
+</ol>
+</li>
+<li><strong>实现</strong><ol>
+<li>写后本地更新缓存（按"删除缓存+本地合并"）</li>
+<li>同一会话内请求路由到同一数据版本（服务端支持）</li>
+</ol>
+</li>
+<li><strong>反模式</strong>：提交成功后重新拉全量 → 网络抖动时看到"旧值闪回"</li>
+</ul>
+<blockquote>
+<p>追问：为什么"提交成功却显示旧数据"特别伤信任？—— 用户认为"我的操作没生效"，会重复提交（造成重复数据）；读己之写是体验与数据一致性的双重要求。</p>
+</blockquote></div></details>
+<details class="q" id="幂等契约怎么贯穿重试-去重-对账"><summary><span class="qn">Q52</span><span class="qt">幂等契约怎么贯穿&quot;重试-去重-对账&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>三段链路</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>段</th>
+<th>机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>发起</td>
+<td>客户端生成幂等键（UUID），随请求携带</td>
+</tr>
+<tr>
+<td>重试</td>
+<td>超时/失败重试时<strong>复用同一键</strong>（不是重新生成）</td>
+</tr>
+<tr>
+<td>对账</td>
+<td>服务端/客户端比对结果，补发或校正</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>实现要点</strong><ol>
+<li>键与"业务意图"绑定（同一意图同一键），放在任务/请求对象里</li>
+<li>服务端键的 TTL 与存储（防永久膨胀）</li>
+<li>结果不确定性：超时 ≠ 失败，状态要可查询</li>
+</ol>
+</li>
+<li><strong>常见错误</strong><ul>
+<li>每次重试生成新键（幂等失效）</li>
+<li>只在支付类接口做幂等（点赞/收藏重复）</li>
+<li>无对账（键丢了就永久丢）</li>
+</ul>
+</li>
+<li><strong>度量</strong>：重复率、对账差异数</li>
+</ul>
+<blockquote>
+<p>追问：为什么"超时后不能确定成败"是设计核心？—— 网络层只知道"没收到响应"，服务端可能已成功；一切设计（幂等键+查询+对账）都是围绕"让不确定性可收敛"。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四健壮性模式"></a>四、健壮性模式</h2>
+<details class="q" id="客户端的断路器模式怎么实现"><summary><span class="qn">Q53</span><span class="qt">客户端的&quot;断路器&quot;模式怎么实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>三态</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>状态</th>
+<th>行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>闭合</td>
+<td>正常放行，统计失败率</td>
+</tr>
+<tr>
+<td>打开</td>
+<td>直接快速失败（不真发请求）</td>
+</tr>
+<tr>
+<td>半开</td>
+<td>放行少量探测请求，成功则闭合</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>触发</strong>：滑动窗口失败率/连续失败数超阈值（按接口/域名分桶）</li>
+<li><strong>配套</strong><ol>
+<li>打开时的兜底（缓存/降级数据/默认值）</li>
+<li>半开探测的并发限制（只放 1 个）</li>
+<li>状态可观测（当前状态 + 上次跳变）</li>
+</ol>
+</li>
+<li><strong>客户端场景</strong>：某接口持续超时 → 熔断后页面直接用缓存，避免每页都等 30s</li>
+<li><strong>反模式</strong>：全局一个断路器（一个接口故障拖垮全部）；打开后永不恢复（无半开）</li>
+</ul>
+<blockquote>
+<p>追问：为什么断路器要"按依赖"分桶？—— 熔断的目的是隔离故障依赖；全局熔断会把健康接口也挡掉，扩大故障面。</p>
+</blockquote></div></details>
+<details class="q" id="令牌桶与漏桶的差别客户端哪里用得到"><summary><span class="qn">Q54</span><span class="qt">令牌桶与漏桶的差别？客户端哪里用得到？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th></th>
+<th>令牌桶</th>
+<th>漏桶</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>语义</td>
+<td>允许<strong>突发</strong>（桶里攒了令牌）</td>
+<td>严格恒定速率</td>
+</tr>
+<tr>
+<td>实现</td>
+<td>计数 + 补充速率</td>
+<td>固定间隔消费</td>
+</tr>
+<tr>
+<td>适用</td>
+<td>允许突发但限总量</td>
+<td>必须平滑</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>客户端落点</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>选择</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>上报接口限频</td>
+<td>令牌桶（攒批后突发发出去）</td>
+</tr>
+<tr>
+<td>心跳/轮询</td>
+<td>漏桶（严格间隔）</td>
+</tr>
+<tr>
+<td>请求并发上限</td>
+<td>信号量（另一维度）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>实现要点</strong>：时间基准（单调时钟）、持久化（重启后桶状态）、多维度叠加（全局+接口）</li>
+<li><strong>注意</strong>：限流的"限"要与服务端协商（客户端限流是预防，服务端才是权威）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"客户端限流"不能替代服务端限流？—— 多端、多版本、重装用户都会绕过客户端逻辑；客户端限流的价值是保护自己（省电省流量）与降低峰值，权威控制必须在服务端。</p>
+</blockquote></div></details>
+<details class="q" id="重试的契约要定义哪些参数"><summary><span class="qn">Q55</span><span class="qt">重试的契约要定义哪些参数？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>参数集</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>条件</td>
+<td>哪些错误可重试（超时/5xx 可，4xx 不可）</td>
+</tr>
+<tr>
+<td>次数</td>
+<td>上限（2~3）</td>
+</tr>
+<tr>
+<td>退避</td>
+<td>指数 + <strong>抖动</strong>（防同时重试）</td>
+</tr>
+<tr>
+<td>超时</td>
+<td>单次超时与总超时（总预算封顶）</td>
+</tr>
+<tr>
+<td>幂等</td>
+<td>重试前提是操作幂等（或带幂等键）</td>
+</tr>
+<tr>
+<td>取消</td>
+<td>页面销毁/用户取消立即停止</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>实现要点</strong><ol>
+<li>重试策略与业务解耦（策略可配置）</li>
+<li>全局并发下的抖动（jitter）必须加</li>
+<li>重试要记录（次数与原因，可观测）</li>
+</ol>
+</li>
+<li><strong>反模式</strong>：无限重试、立即重试、对非幂等接口自动重试、重试期间不响应取消</li>
+</ul>
+<blockquote>
+<p>追问：为什么"指数退避要加抖动"？—— 服务端故障时所有客户端同时重试会形成同步洪峰（重试风暴）；加随机抖动把请求摊开。</p>
+</blockquote></div></details>
+<details class="q" id="特性开关的架构设计要点"><summary><span class="qn">Q56</span><span class="qt">特性开关的架构设计要点？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>四类开关</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>生命周期</th>
+<th>处置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>发布开关</td>
+<td>几周</td>
+<td>上线后删除代码分支</td>
+</tr>
+<tr>
+<td>实验开关</td>
+<td>实验期</td>
+<td>实验结束清理</td>
+</tr>
+<tr>
+<td>运维开关（降级）</td>
+<td>长期</td>
+<td>保留但定期演练</td>
+</tr>
+<tr>
+<td>权限开关</td>
+<td>长期</td>
+<td>属于配置不是代码</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>设计要点</strong><ol>
+<li><strong>读取收口</strong>：统一入口 + 本地缓存（离线可用）+ 默认值</li>
+<li><strong>求值时机</strong>：进入页面时求值一次（避免中途变化导致 UI 撕裂）</li>
+<li><strong>组合爆炸</strong>：开关数量指数增长 → 限制同时生效数量</li>
+<li><strong>清理机制</strong>：过期开关自动告警</li>
+</ol>
+</li>
+<li><strong>常见事故</strong>：开关嵌套组合出未测试路径；缓存了脏配置；默认值与线上期望相反</li>
+</ul>
+<blockquote>
+<p>追问：为什么"发布开关"必须限时删除？—— 它包裹的旧代码长期不执行会腐化（编译不过、语义漂移），且开关组合让测试矩阵爆炸；发布开关是临时脚手架，不是配置。</p>
+</blockquote></div></details>
+<details class="q" id="降级矩阵怎么设计"><summary><span class="qn">Q57</span><span class="qt">降级矩阵怎么设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>维度</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>示例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>触发条件</td>
+<td>手动开关 / 自动（错误率、超时率）</td>
+</tr>
+<tr>
+<td>降级内容</td>
+<td>缓存数据 / 简化 UI / 关闭功能 / 引导重试</td>
+</tr>
+<tr>
+<td>生效范围</td>
+<td>全局 / 接口 / 页面 / 机型</td>
+</tr>
+<tr>
+<td>恢复条件</td>
+<td>手动恢复 / 自动探测恢复</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>设计原则</strong><ol>
+<li><strong>每个能力都有降级路径</strong>（设计期就定，不是出事后想）</li>
+<li><strong>降级不级联</strong>（A 降级不应触发 B 崩溃）</li>
+<li><strong>降级可观测</strong>（当前生效的降级要能查到）</li>
+<li><strong>用户可感知的降级要克制</strong>（体验劣化最小）</li>
+</ol>
+</li>
+<li><strong>演练</strong>：定期注入故障验证降级真的生效</li>
+<li><strong>反模式</strong>：降级路径从未测试过（真出事时降级代码本身有 Bug）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"降级路径没演练"等于没有降级？—— 降级代码平时不执行，未经真实流量验证；故障时的第一次运行往往就是它的线上首秀，事故率极高。</p>
+</blockquote></div></details>
+<details class="q" id="撤销重做undoredo怎么建模"><summary><span class="qn">Q58</span><span class="qt">撤销/重做（Undo/Redo）怎么建模？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D02</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>三种方案</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>原理</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>快照栈</td>
+<td>每步存全量状态</td>
+<td>状态小（表单）</td>
+</tr>
+<tr>
+<td>命令对（do/undo）</td>
+<td>存操作与逆操作</td>
+<td>状态大、操作可逆</td>
+</tr>
+<tr>
+<td>事件重放</td>
+<td>存事件，回退=回放 N-1 步</td>
+<td>已有事件流</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>设计要点</strong><ol>
+<li><strong>边界</strong>：什么算一步（合并连续输入为一组）</li>
+<li><strong>上限与内存</strong>：栈深度限制</li>
+<li><strong>跨撤销的状态</strong>：非文档状态（网络提交）如何处理</li>
+<li><strong>协作者</strong>：多人编辑时的撤销语义（只撤自己）</li>
+</ol>
+</li>
+<li><strong>常见坑</strong>：撤销后光标/滚动位置错乱；撤销了"已提交服务端"的操作（需区分本地撤销与提交）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"命令对"比"快照栈"适合编辑器？—— 大文档快照内存不可承受；命令存增量且可合并（连续输入合并为一个命令），内存与粒度都可控。</p>
+</blockquote></div></details>
+<details class="q" id="什么时候需要规则引擎轻量方案怎么做"><summary><span class="qn">Q59</span><span class="qt">什么时候需要&quot;规则引擎&quot;？轻量方案怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>需求信号</strong>：业务规则频繁变化（营销资格、风控提示、展示逻辑）、规则由非开发维护、规则组合多</li>
+<li><strong>轻量方案谱系</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>表达力</th>
+<th>成本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>配置开关</td>
+<td>低</td>
+<td>极低</td>
+</tr>
+<tr>
+<td>条件表达式（DSL/JSON 规则）</td>
+<td>中</td>
+<td>中</td>
+</tr>
+<tr>
+<td>脚本引擎（JS/Lua）</td>
+<td>高</td>
+<td>高（安全/性能/调试）</td>
+</tr>
+<tr>
+<td>服务端计算</td>
+<td>高</td>
+<td>依赖网络</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>设计要点</strong><ol>
+<li>规则输入收敛（事实对象），输出收敛（动作枚举）</li>
+<li>规则可解释（命中了哪条要能输出）</li>
+<li>默认行为明确（无规则时做什么）</li>
+<li>规则版本化（出问题可回滚）</li>
+</ol>
+</li>
+<li><strong>反模式</strong>：把业务逻辑全搬进规则引擎（变成没有类型检查的黑盒代码）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"规则引擎"要保留"解释命中原因"的能力？—— 排查"为什么用户没看到优惠"必须知道规则求值路径；不可解释的规则系统等于不可维护。</p>
+</blockquote></div></details>
+<details class="q" id="长流程多步任务怎么建模才不会断在哪一步都不知"><summary><span class="qn">Q60</span><span class="qt">长流程（多步任务）怎么建模才不会&quot;断在哪一步都不知&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>建模要素</strong><ol>
+<li><strong>显式步骤状态机</strong>：每步有 ID、前置依赖、成功/失败语义</li>
+<li><strong>每步幂等</strong>：任何一步可安全重跑</li>
+<li><strong>持久化进度</strong>：断点存哪一步、已完成的产物</li>
+<li><strong>恢复入口</strong>：启动/进入页面时检查未完成流程</li>
+</ol>
+</li>
+<li><strong>配套</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>关注点</th>
+<th>手段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>可观测</td>
+<td>当前步骤 + 各步耗时上报</td>
+</tr>
+<tr>
+<td>用户感知</td>
+<td>步骤文案与进度、失败定位到步</td>
+</tr>
+<tr>
+<td>失败处理</td>
+<td>重试当前步 vs 整体重来</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>典型场景</strong>：多图上传、实名认证流程、迁移向导</li>
+<li><strong>反模式</strong>：一个巨型函数跑全程（崩了从头来）；步骤间用内存状态传递（进程被杀即丢失）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"每步幂等"比"只记录到第几步"更重要？—— 记录位置只解决"从哪续"，重跑时若不幂等仍会重复副作用（重复上传/重复扣款）；两者缺一不可。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-a--逐题实现精讲对应-q31q60"></a>附录 A · 逐题实现精讲（对应 Q31~Q60）</h2>
+<div class="md"><blockquote>
+<p>L2 的及格线不是"知道这个范式"，而是<strong>能写出最小可运行骨架，并说清它怎么坏</strong>。<br>
+每题固定四段：<strong>场景</strong>（面试官追问）→ <strong>实现骨架</strong>（代码，省略样板但保留关键机制）→ <strong>失败模式与度量</strong> → <strong>追问</strong>。<br>
+使用说明要求至少 5 题能给出"实现要点 + 失败模式"，附录 A 的 30 题全部按这个口径写。</p>
+</blockquote></div>
+<details class="q" id="a1-范式实现q31q38"><summary><span class="qt">A.1 范式实现（Q31~Q38）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q31--类型安全-dsldslmarker-到底挡住了什么">A-Q31 · 类型安全 DSL：<code>@DslMarker</code> 到底挡住了什么</h4>
+<p><strong>场景</strong>：面试官："写个表单 DSL，怎么防止 <code>field { field { } }</code> 这种误用？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">@DslMarker
+annotation class FormDsl
+
+@FormDsl
+class FieldBuilder {
+    var name: String = &quot;&quot;
+    var label: String = &quot;&quot;
+    var required: Boolean = false
+    internal fun build() = Field(name, label, required)
+}
+
+@FormDsl
+class FormBuilder {
+    private val fields = mutableListOf&lt;Field&gt;()
+    private var title: String? = null
+
+    fun title(v: String) { title = v }
+    fun field(block: FieldBuilder.() -&gt; Unit) {
+        fields += FieldBuilder().apply(block).build()      // 每步产出完整子产物
+    }
+    fun build(): Form {
+        val t = requireNotNull(title) { &quot;form.title 必填&quot; }      // 必填校验集中在 build
+        require(fields.isNotEmpty()) { &quot;至少需要 1 个 field&quot; }
+        require(fields.map { it.name }.toSet().size == fields.size) { &quot;字段名重复&quot; }
+        return Form(t, fields.toList())                            // 冻结为不可变产物
+    }
+}
+fun form(block: FormBuilder.() -&gt; Unit): Form = FormBuilder().apply(block).build()
+
+val f = form {
+    title(&quot;收货信息&quot;)
+    field { name = &quot;phone&quot;; label = &quot;手机号&quot;; required = true }
+    // field { field { } }  ← 加了 @DslMarker 后编译报错：外层成员不再隐式可见
+}
+</code></pre>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>不加 <code>@DslMarker</code>：嵌套接收者隐式可见，外层 <code>field()</code> 在 <code>FieldBuilder</code> 里也能调，写出语义混乱但能编译的 DSL。</li>
+<li>半成品泄漏：<code>build()</code> 之前的可变 Builder 被外部持有 → 产物可被"隔空修改"；<code>build()</code> 必须做防御性拷贝。</li>
+<li>错误信息难读：DSL 报错常指向生成的 lambda；要在 <code>require</code> 消息里写明<strong>哪个节点缺什么</strong>（<code>"form.title 必填"</code>）。</li>
+<li>适用：复杂配置（构建脚本、路由表、测试断言、布局）；不适用：配置项少、需要非开发编辑（用 JSON/YAML）。</li>
+<li>度量：DSL 编译错误的可读性、配置项新增的改动文件数。</li>
+</ul>
+<blockquote>
+<p>追问：Swift 里对应什么？—— <code>@resultBuilder</code>（<code>ViewBuilder</code>/自定义 builder）+ 类型化的 <code>buildBlock</code>；同样靠"每步收敛产物"与编译期类型检查保证结构。</p>
+</blockquote>
+<h4 id="a-q32--插件化接口版本协商--超时隔离">A-Q32 · 插件化接口：版本协商 + 超时隔离</h4>
+<p><strong>场景</strong>：面试官："第三方团队写的插件死循环了，怎么保证宿主不卡死？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">interface PluginContext {
+    val apiVersion: Int
+    val permissions: Set&lt;String&gt;                 // 能力白名单
+    fun &lt;T&gt; service(key: String): T?            // 只暴露登记过的服务
+}
+interface Plugin {
+    val id: String
+    val minHostApi: Int
+    fun install(ctx: PluginContext)
+    fun uninstall()
+}
+class PluginHost(private val dispatcher: CoroutineDispatcher) {
+    private val plugins = linkedMapOf&lt;String, Plugin&gt;()       // 保序：安装顺序即事件顺序
+    fun register(p: Plugin, ctx: PluginContext) {
+        require(p.minHostApi &lt;= ctx.apiVersion) { &quot;${p.id} 要求宿主 API ≥ ${p.minHostApi}&quot; }
+        check(plugins.putIfAbsent(p.id, p) == null) { &quot;重复插件: ${p.id}&quot; }
+        p.install(ctx)
+    }
+    fun dispatch(event: PluginEvent) = plugins.values.forEach { p -&gt;
+        CoroutineScope(dispatcher).launch {
+            runCatching {
+                withTimeout(300) { p.onEvent(event) }         // 每次调用都带超时
+            }.onFailure { e -&gt;
+                Tracker.report(&quot;plugin_failed&quot;, mapOf(&quot;id&quot; to p.id, &quot;type&quot; to e::class.simpleName))
+                quarantine(p.id)                              // 连续失败 → 自动禁用
+            }
+        }
+    }
+    private fun quarantine(id: String) { /* 计数 + 熔断 + 可远程恢复 */ }
+}
+</code></pre>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>依赖倒置：宿主只依赖 <code>Plugin</code> 接口（放 api 模块），插件依赖宿主提供的 API 模块；插件之间不直接引用。</li>
+<li>注册方式：编译期注解生成（最可靠，漏注册变编译错误）vs 运行期 <code>ServiceLoader</code>/扫描 dex（灵活但启动开销、误扫）。</li>
+<li>常见故障：插件互相依赖成环、插件升级破坏宿主、插件异常拖垮主流程、插件持有 Activity 造成泄漏。</li>
+<li>度量：插件崩溃占比、超时率、启动耗时贡献、接入周期；治理层（配额、熔断、远程禁用）见 L3 Q63。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"每次调用"都要超时，而不是只在安装时？—— 死循环/阻塞可能发生在任何一次事件回调里；安装超时只保护初始化，运行期才是长尾风险。</p>
+</blockquote>
+<h4 id="a-q33--事件总线强类型--生命周期--可观测">A-Q33 · 事件总线：强类型 + 生命周期 + 可观测</h4>
+<p><strong>场景</strong>：面试官："页面 A 发事件，B/C/D 都响应，改需求要翻全项目，怎么改？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">sealed interface AppEvent {
+    data class LoggedIn(val uid: String) : AppEvent
+    data object NetworkRestored : AppEvent
+}
+class ScopedBus(private val main: CoroutineDispatcher) {
+    private val subs = ConcurrentHashMap&lt;KClass&lt;out AppEvent&gt;, CopyOnWriteArrayList&lt;Subscription&gt;&gt;()
+    data class Subscription(val owner: LifecycleOwner, val block: suspend (AppEvent) -&gt; Unit)
+
+    fun &lt;E : AppEvent&gt; on(type: KClass&lt;E&gt;, owner: LifecycleOwner, block: suspend (E) -&gt; Unit) {
+        val list = subs.getOrPut(type) { CopyOnWriteArrayList() }
+        val sub = Subscription(owner) { e -&gt; @Suppress(&quot;UNCHECKED_CAST&quot;) block(e as E) }
+        list += sub
+        owner.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) { list -= sub }    // 成对注销
+        })
+    }
+    suspend fun post(e: AppEvent) = withContext(main) {
+        val t0 = System.nanoTime()
+        subs[e::class]?.toList()?.forEach {                  // 快照遍历，允许回调里注销
+            runCatching { it.block(e) }.onFailure { Tracker.report(&quot;bus_handler_failed&quot;, it) }
+        }
+        Tracker.metric(&quot;bus_latency&quot;, System.nanoTime() - t0)
+    }
+}
+</code></pre>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>该用：跨模块广播（登录成功 → 多模块刷新）、系统事件（网络/前后台）、一对多且发送方不关心接收方。</li>
+<li>不该用：一对一调用（用接口/回调）、需要返回值、强时序依赖、高频事件（分发开销大）。</li>
+<li>滥用症状："改了没反应"（不知谁监听）、"改了多处生效"（十几订阅者）、内存泄漏（订阅未注销）。</li>
+<li>字符串事件名是隐患：拼错不报错、订阅静默失效；用 <code>sealed class</code> 编译期校验。</li>
+<li>可观测：发送/接收/耗时打点，否则线上无法回答"谁没收到"。度量事件重复消费率、订阅者数量、投递耗时。</li>
+</ul>
+<blockquote>
+<p>追问：什么时候坚决不用？—— 发送方与接收方能直接引用、需要同步返回值、需要严格时序（支付回调链）；这些用显式接口，编译期更安全。</p>
+</blockquote>
+<h4 id="a-q34--拦截器管道proceed-为什么只能调一次">A-Q34 · 拦截器管道：<code>proceed()</code> 为什么只能调一次</h4>
+<p><strong>场景</strong>：面试官："洋葱模型里日志拦截器怎么同时统计请求和响应？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">interface Chain { val request: Request; fun proceed(req: Request): Response }
+interface Interceptor { fun intercept(chain: Chain): Response }
+
+class RealChain(
+    private val list: List&lt;Interceptor&gt;, private val index: Int,
+    override val request: Request, private val terminal: (Request) -&gt; Response,
+) : Chain {
+    private var calls = 0
+    override fun proceed(req: Request): Response {
+        check(++calls == 1) { &quot;${list[index - 1]} 只能调用 proceed() 一次&quot; }
+        val next = RealChain(list, index + 1, req, terminal)
+        val rsp = list[index].intercept(next)
+        requireNotNull(rsp) { &quot;拦截器返回了空响应&quot; }
+        return rsp
+    }
+}
+class Timing : Interceptor {
+    override fun intercept(chain: Chain): Response {
+        val t0 = System.nanoTime()
+        val req = chain.request.copy(headers = chain.request.headers + (&quot;X-Trace&quot; to traceId()))
+        val rsp = chain.proceed(req)                        // 正向进入
+        Log.d(&quot;HTTP&quot;, &quot;${req.url} ${rsp.code} ${(System.nanoTime() - t0) / 1e6}ms&quot;)  // 逆向返回
+        return rsp
+    }
+}
+class CacheShortCircuit(private val cache: Cache) : Interceptor {
+    override fun intercept(chain: Chain): Response =
+        cache[chain.request.url] ?: chain.proceed(chain.request).also { cache[chain.request.url] = it }
+}
+</code></pre>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>两种模型：洋葱（<code>proceed</code> 前后都能介入，OkHttp/Koa）vs 单向链（只处理请求，事件过滤器）。</li>
+<li>顺序即行为：注册顺序要稳定且可配置；隐式顺序依赖（A 必须在 B 前但没表达）要改成显式声明依赖或排序字段。</li>
+<li>常见问题：某环吞异常、忘了 <code>proceed</code> 静默截断整条链、耗时操作阻塞链路、同一环注册两次。</li>
+<li>一次 <code>proceed</code> 约束的原因：一次请求对应一次响应；需要重试应在专门节点用<strong>新 chain + 循环</strong>实现。</li>
+<li>度量：每环进出耗时、短路率、异常率；日志打点让"链路长导致难调试"变得可查。</li>
+</ul>
+<blockquote>
+<p>追问：日志拦截器放最外层还是网络层？—— 放应用拦截器最外层：一次请求只调一次，能覆盖全链路；网络层在重定向/重试时会多次执行，日志重复。</p>
+</blockquote>
+<h4 id="a-q35--di-容器注册表解析器作用域">A-Q35 · DI 容器：注册表、解析器、作用域</h4>
+<p><strong>场景</strong>：面试官："不用 Hilt，手写一个最小 DI 容器，循环依赖怎么检测？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">class Container(private val parent: Container? = null) {
+    private val factories = mutableMapOf&lt;Key, (Container) -&gt; Any&gt;()
+    private val singletons = mutableMapOf&lt;Key, Any&gt;()
+    private val creating = ThreadLocal.withInitial { mutableSetOf&lt;Key&gt;() }  // 解析栈
+    data class Key(val type: KClass&lt;*&gt;, val qualifier: String? = null)
+
+    inline fun &lt;reified T : Any&gt; single(qualifier: String? = null, noinline f: (Container) -&gt; T) =
+        factories.put(Key(T::class, qualifier), f).also { singletons.remove(Key(T::class, qualifier)) }
+
+    inline fun &lt;reified T : Any&gt; factory(qualifier: String? = null, noinline f: (Container) -&gt; T) =
+        factories.put(Key(T::class, qualifier), f)
+
+    @Suppress(&quot;UNCHECKED_CAST&quot;)
+    fun &lt;T : Any&gt; get(type: KClass&lt;T&gt;, qualifier: String? = null): T {
+        val key = Key(type, qualifier)
+        singletons[key]?.let { return it as T }
+        check(creating.get().add(key)) { &quot;循环依赖: ${creating.get()} -&gt; $key&quot; }   // 检测成环
+        try {
+            val f = factories[key] ?: parent?.factories?.get(key) ?: error(&quot;未注册依赖: $key&quot;)
+            val v = f(this)                                    // 递归构造（依赖通过 get 取得）
+            if (key in factories &amp;&amp; isSingle(key)) singletons[key] = v
+            return v as T
+        } finally { creating.get().remove(key) }
+    }
+    fun closeScope() { singletons.clear() }                  // 页面销毁清实例
+}
+// 使用：val app = Container(); app.single { Api(retrofit) }; app.factory { Repo(get()) }
+// 页面：val page = Container(parent = app); page.single { PageVM(get()) }; ... page.closeScope()
+</code></pre>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>三个核心件：注册表（key → 工厂/单例）、解析器（按依赖图递归创建）、作用域（单例/会话/瞬态 + 作用域栈）。</li>
+<li>懒创建（注册时只存工厂）、单例缓存（scope 内复用）、循环检测（解析中标记"创建中"，再次遇到即报错）。</li>
+<li>构造注入解不了循环：A 需要 B、B 需要 A 无限递归；属性注入能断环但引入"半成品对象"，应优先重构依赖关系。</li>
+<li>编译期方案（Dagger/Hilt）：生成查找代码，零反射、错误提前；运行时方案（Koin/Swinject）：灵活但错误延迟。</li>
+<li>度量：容器启动耗时、单例数量、scope 泄漏（页面销毁后实例仍在）、构造参数爆炸（依赖 &gt; 6 个是信号）。</li>
+</ul>
+<blockquote>
+<p>追问：为什么 scope 未 close 比"多占点内存"严重？—— 页面级对象可能持有 Activity/Fragment/订阅，泄漏的是整条引用链；且下次进入页面拿到的是旧作用域实例，状态残留。</p>
+</blockquote>
+<h4 id="a-q36--service-locator失败为什么延迟爆炸">A-Q36 · Service Locator：失败为什么"延迟爆炸"</h4>
+<p><strong>场景</strong>：面试官："代码里到处 <code>Locator.get&lt;X&gt;()</code>，会有什么问题？"</p>
+<p><strong>实现骨架（反例与目标形态对照）</strong></p>
+<pre><code class="language-kotlin">// ❌ Locator：依赖隐藏在方法体，缺注册要等走到这一行才崩
+object Locator { inline fun &lt;reified T : Any&gt; get(): T = container.get(T::class) }
+class BadVM : ViewModel() {
+    fun load() {
+        val repo = Locator.get&lt;FeedRepository&gt;()            // 只在 load() 时解析
+        val tracker = Locator.get&lt;Tracker&gt;()                // 两个隐藏依赖
+    }
+}
+// ✅ 构造注入：依赖在签名上可见，缺依赖在对象创建时就失败
+class FeedVM(private val repo: FeedRepository, private val tracker: Tracker) : ViewModel()
+// 测试：FeedVM(FakeRepo(), NoOpTracker()) —— 不碰全局容器
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>DI</th>
+<th>Service Locator</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>依赖声明</td>
+<td>构造签名可见</td>
+<td>隐藏在方法体</td>
+</tr>
+<tr>
+<td>测试</td>
+<td>注入替身</td>
+<td>全局替换容器状态，用例互相污染</td>
+</tr>
+<tr>
+<td>失败时机</td>
+<td>构造时（启动即发现）</td>
+<td>用到才崩，只在特定路径触发</td>
+</tr>
+<tr>
+<td>耦合</td>
+<td>显式</td>
+<td>隐式全局耦合</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>为什么常被禁止：写满 <code>Locator.get</code> 后，"谁依赖谁"完全不可见，重构与测试都退化；线上表现为"偶发崩溃"。</li>
+<li>正当场景：极少数基础设施自取（日志、当前用户），且<strong>收口到 1~2 个入口</strong>。</li>
+<li>迁移渐进：先给类加构造参数、内部暂时回退到 Locator，调用方逐步传入，最后删掉回退。</li>
+<li>度量：<code>Locator.get</code> 调用点数量（目标递减）、构造注入覆盖率、启动期依赖校验是否进 CI。</li>
+</ul>
+<blockquote>
+<p>追问：Locator 和"全局单例"是一回事吗？—— 不完全：Locator 是<strong>获取方式</strong>（主动取），单例是<strong>生命周期</strong>（一份实例）；即使注入的是单例，依赖仍显式可见、测试仍可替换。</p>
+</blockquote>
+<h4 id="a-q37--策略注册与发现漏注册是最危险的故障">A-Q37 · 策略注册与发现：漏注册是最危险的故障</h4>
+<p><strong>场景</strong>：面试官："20 个策略，怎么保证启动时不漏？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">interface Handler { val key: String; fun handle(e: Event): Result&lt;Unit&gt; }
+object Handlers {
+    private val table = ConcurrentHashMap&lt;String, Handler&gt;()
+    fun register(h: Handler) {
+        val old = table.putIfAbsent(h.key, h)
+        check(old == null) { &quot;重复注册 ${h.key}：${old?.javaClass?.name} 与 ${h.javaClass.name}&quot; }
+    }
+    fun verify(expected: Set&lt;String&gt;) {                    // 启动期完整性断言
+        val missing = expected - table.keys
+        val extra = table.keys - expected
+        check(missing.isEmpty()) { &quot;缺少策略实现: $missing&quot; }
+        check(extra.isEmpty()) { &quot;未知策略实现: $extra&quot; }
+    }
+    fun of(key: String): Handler = table[key] ?: run {
+        Tracker.report(&quot;handler_missing&quot;, key)              // 显式失败 + 可观测
+        error(&quot;未注册策略: $key&quot;)
+    }
+}
+// KSP 生成（示意）：object GeneratedHandlers { fun load() { Handlers.register(TextHandler()) ... } }
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方式</th>
+<th>机制</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>手动注册</td>
+<td>启动时逐个 <code>register()</code></td>
+<td>漏注册静默失效</td>
+</tr>
+<tr>
+<td>注解 + 编译期生成</td>
+<td>KSP/KAPT 生成注册表</td>
+<td>构建慢、需工具链</td>
+</tr>
+<tr>
+<td>类路径扫描</td>
+<td>扫描 dex/jar</td>
+<td>启动开销、误扫、混淆后失效</td>
+</tr>
+<tr>
+<td>清单文件</td>
+<td>声明式列出</td>
+<td>文件与代码不同步</td>
+</tr>
+<tr>
+<td><code>sealed class</code> 穷举</td>
+<td>编译器枚举</td>
+<td>新增类型要改源码，但编译期保证</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>漏注册为什么最危险：没有异常、没有日志，表现为"功能不存在"，往往到用户反馈才发现 → 必须启动期自检。</li>
+<li>选择依据：注册项少且稳定 → 手动；多团队扩展 → 编译期生成；需要穷举保证 → <code>sealed class</code>。</li>
+<li>通用兜底：解析失败要有<strong>可观测的降级</strong>（日志 + 默认策略），不能静默返回 <code>null</code>。</li>
+<li>度量：注册数与期望数差异、未知 key 上报数、启动自检耗时。</li>
+</ul>
+<blockquote>
+<p>追问：<code>sealed class</code> 穷举算"注册"吗？—— 它是把注册表搬进类型系统：新增子类型时所有表达式 <code>when</code> 编译报错，等价于"漏实现即编译失败"，但代价是新增类型必须改源码。</p>
+</blockquote>
+<h4 id="a-q38--防腐层外部类型不许越过这层线">A-Q38 · 防腐层：外部类型不许越过这层线</h4>
+<p><strong>场景</strong>：面试官："换地图 SDK，为什么要改 20 个文件？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">// ① 自研接口：业务语言，不出现任何 SDK 类型
+interface LocationService {
+    fun current(): Result&lt;GeoPoint&gt;                       // GeoPoint 是自己的值对象
+    fun startUpdates(callback: (GeoPoint) -&gt; Unit)
+}
+data class GeoPoint(val lat: Double, val lng: Double, val accuracyM: Float)
+enum class LocationError { NO_PERMISSION, PROVIDER_OFF, TIMEOUT, SDK_INTERNAL }
+
+// ② 适配层：SDK 类型、错误码、回调线程全部在这里收口
+class AmapLocationAdapter(private val sdk: AMapLocationClient, private val main: Handler) : LocationService {
+    override fun current(): Result&lt;GeoPoint&gt; = runCatching {
+        val r = sdk.getLastKnownLocation()                // SDK 类型
+        GeoPoint(r.latitude, r.longitude, r.accuracy)
+            .also { require(it.lat in -90.0..90.0) { &quot;非法纬度&quot; } }
+    }.recoverCatching { e -&gt; throw e.toLocationError() }
+
+    override fun startUpdates(callback: (GeoPoint) -&gt; Unit) {
+        sdk.setLocationListener { r -&gt; main.post { callback(r.toGeoPoint()) } }  // 统一切主线程
+    }
+    private fun Int.toLocationError() = when (this) {
+        12 -&gt; LocationError.NO_PERMISSION; 13 -&gt; LocationError.PROVIDER_OFF
+        else -&gt; LocationError.SDK_INTERNAL
+    }
+}
+</code></pre>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>三类落点：三方 SDK（接口 + 错误/回调模型转换）、服务端接口（DTO → 领域模型）、老模块（定义新接口内部调老实现）。</li>
+<li>红线：<strong>防腐层不许泄漏外部类型</strong>。返回 SDK 的回调对象 = 外部类型传染到调用方，替换成本从"一层"变成"全库"。</li>
+<li>判断：外部系统"不可控且会变"才值得（推送/地图/支付）；稳定内部依赖直接依赖。</li>
+<li>代价：多一层转换、SDK 新能力透传滞后 → 留 <code>capabilities()</code> 能力探测与 <code>options</code> 扩展通道。</li>
+<li>度量：接口参数/返回值里外部类型的数量（应为 0）、替换 SDK 时需改动的文件数。</li>
+</ul>
+<blockquote>
+<p>追问：防腐层和适配器什么关系？—— 适配器是类级接口转换技巧，ACL 是模块级边界策略（接口 + 模型 + 错误码 + 线程 + 可降级 + 测试替身），适配器只是实现手段之一。</p>
+</blockquote></div></details>
+<details class="q" id="a2-并发范式q39q44"><summary><span class="qt">A.2 并发范式（Q39~Q44）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q39--actor可重入让读一下再写回不再原子">A-Q39 · Actor：可重入让"读一下再写回"不再原子</h4>
+<p><strong>场景</strong>：面试官："Swift <code>actor</code> 里 <code>if balance &gt;= n { await audit(); balance -= n }</code> 有什么问题？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-swift">// ❌ 跨 await 的读-改-写：恢复后本地假设已失效
+actor Wallet {
+    private var balance: Int = 100
+    func withdraw(_ n: Int) async -&gt; Bool {
+        guard balance &gt;= n else { return false }        // ① 检查
+        await audit(n)                                  // ② 挂起：其他任务可能进入并扣款
+        balance -= n                                    // ③ 可能变成负数
+        return true
+    }
+    private func audit(_ n: Int) async { }
+}
+// ✅ 方案 A：把&quot;检查 + 修改&quot;收进不跨 await 的同步方法
+actor WalletFixed {
+    private var balance: Int = 100
+    private func tryDeduct(_ n: Int) -&gt; Bool {
+        guard balance &gt;= n else { return false }
+        balance -= n; return true                      // 同一个同步段内完成
+    }
+    func withdraw(_ n: Int) async -&gt; Bool {
+        let ok = tryDeduct(n)
+        if ok { await audit(n) }                        // 副作用放到状态提交之后
+        return ok
+    }
+    private func audit(_ n: Int) async { }
+}
+</code></pre>
+<pre><code class="language-kotlin">// Kotlin 等价：Channel + 单消费者协程串行处理消息，天然无锁
+sealed interface CacheMsg { data class Put(val k: String, val v: String) : CacheMsg; data class Get(val k: String, val reply: CompletableDeferred&lt;String?&gt;) : CacheMsg }
+class CacheActor(scope: CoroutineScope) {
+    private val mailbox = Channel&lt;CacheMsg&gt;(capacity = 64)   // 显式容量，背压可控
+    private val map = mutableMapOf&lt;String, String&gt;()          // 状态只被下面这一个协程碰
+    init { scope.launch { for (msg in mailbox) when (msg) {
+        is CacheMsg.Put -&gt; map[msg.k] = msg.v
+        is CacheMsg.Get -&gt; msg.reply.complete(map[msg.k])
+    } } }
+    suspend fun get(k: String) = CompletableDeferred&lt;String?&gt;().let { mailbox.send(CacheMsg.Get(k, it)); it.await() }
+}
+</code></pre>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>模型：独立状态 + 邮箱，外部只能发消息，内部串行处理 → 消灭共享可变状态，无需锁。</li>
+<li>可重入陷阱：<code>await</code> 挂起期间 Actor 会处理其他消息，"读-改-写"被拆成两段；对策是同步段内完成、恢复后重新校验不变式（版本号）、或入口消息自带全部所需数据。</li>
+<li>代价：一切交互异步化（拿结果要 await）、互相 await 可致死锁变体、消息时序难调试。</li>
+<li>适合：单实例串行状态（缓存管理、连接池、会话）；不适合需要同步高频读的热路径。</li>
+<li>度量：邮箱水位、消息处理耗时、重入导致的状态冲突计数。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"入口消息自带全部数据"能缓解重入？—— 恢复后不再依赖挂起前读到的局部值，而是把校验与修改重新放到同一个原子段里；本质仍是"别跨 await 保持假设"。</p>
+</blockquote>
+<h4 id="a-q40--生产者-消费者无界队列是定时炸弹">A-Q40 · 生产者-消费者：无界队列是定时炸弹</h4>
+<p><strong>场景</strong>：面试官："埋点上报队列满了怎么办？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">// 显式容量 + 明确溢出策略 + 优雅关闭 + 可观测
+class EventPipeline(scope: CoroutineScope, private val sink: Sink) {
+    private val queue = Channel&lt;Event&gt;(capacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val dropped = AtomicLong(0)
+    init {
+        repeat(2) {                                        // 消费者数量 = 并发度
+            scope.launch {
+                for (e in queue) {
+                    runCatching { sink.send(e) }
+                        .onFailure { deadLetter(e, it) }   // 消费失败：重试/死信
+                }
+            }
+        }
+    }
+    fun offer(e: Event) {
+        val r = queue.trySend(e)
+        if (r.isFailure) dropped.incrementAndGet()        // 丢弃数要能查
+    }
+    suspend fun drain() { queue.close(); /* 等待消费者排空 */ }
+    fun metrics() = mapOf(&quot;dropped&quot; to dropped.get(), &quot;buffer&quot; to queue.isEmpty.toString())
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>背压策略</th>
+<th>行为</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>挂起生产者</td>
+<td>阻塞上游（<code>Channel</code> 默认 <code>SUSPEND</code>）</td>
+<td>可靠数据（支付、订单），不可丢</td>
+</tr>
+<tr>
+<td>丢弃最旧</td>
+<td>保最新（<code>DROP_<wbr>OLDEST</code> / <code>conflate</code>）</td>
+<td>实时位置、帧数据</td>
+</tr>
+<tr>
+<td>丢弃最新</td>
+<td>保队列稳定（<code>DROP_<wbr>LATEST</code>）</td>
+<td>均匀采样</td>
+</tr>
+<tr>
+<td>合并</td>
+<td>相同 key 只留一条</td>
+<td>刷新类事件</td>
+</tr>
+<tr>
+<td>溢出到磁盘</td>
+<td>落盘续传</td>
+<td>大批量上传、埋点</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>容量必须显式：生产快于消费时无界队列内存持续增长直到 OOM；日志/埋点写入是高发区。</li>
+<li>消费失败要有语义：重试几次、进死信、还是丢弃；否则失败事件无限重投堵塞队列。</li>
+<li>优雅关闭：排空（drain）还是立即终止，要在契约里写清；进程被杀时未排空的数据要能落盘。</li>
+<li>度量三件套：<strong>队列水位、丢弃数、消费延迟</strong>；只看成功率看不出积压。</li>
+</ul>
+<blockquote>
+<p>追问：<code>conflate</code> 会丢事件，为什么还常用？—— 它适用于"只关心最新值"的状态类流（位置、进度）；对必须逐条处理的支付/埋点事件要改用 <code>SUSPEND</code> + 落盘。</p>
+</blockquote>
+<h4 id="a-q41--对象池配对与重置比复用更关键">A-Q41 · 对象池：配对与重置比"复用"更关键</h4>
+<p><strong>场景</strong>：面试官："对象池偶发串数据，怎么定位？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">class BufferPool(private val max: Int = 8, private val chunk: Int = 8192) {
+    private val pool = ArrayDeque&lt;ByteBuffer&gt;()
+    private val inUse = Collections.newSetFromMap(IdentityHashMap&lt;ByteBuffer, Boolean&gt;())
+    @Synchronized fun obtain(): ByteBuffer {
+        val b = pool.removeFirstOrNull() ?: ByteBuffer.allocate(chunk)
+        check(inUse.add(b)) { &quot;对象被重复借出&quot; }
+        b.clear()                                          // 重置（在 obtain 与 recycle 都要做）
+        return b
+    }
+    @Synchronized fun recycle(b: ByteBuffer) {
+        check(inUse.remove(b)) { &quot;未借出或重复归还&quot; }      // 双重归还立刻暴露
+        b.clear()
+        if (pool.size &lt; max) pool.addLast(b)               // 上限，超出直接丢弃给 GC
+    }
+}
+// 配对由结构保证：inline fun &lt;R&gt; BufferPool.withBuffer(block: (ByteBuffer) -&gt; R): R {
+//     val b = obtain(); return try { block(b) } finally { recycle(b) }
+// }
+</code></pre>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>适用：创建贵、复用频繁、状态可重置（<code>Message.obtain()</code>、Canvas、Buffer、数据库连接）。不适用：创建便宜的小对象（池管理更贵）、状态难重置的对象。</li>
+<li>三个失效模式：忘记归还（池耗尽，<code>obtain</code> 永久阻塞/持续新建）、<strong>双重归还</strong>（两个使用者共享同一对象，偶发错乱，最难定位）、未重置（脏数据传染）。</li>
+<li>配对要由语言结构保证：<code>try-finally</code> / <code>use {}</code> / <code>withXxx {}</code> 高阶函数，而不是靠调用方记得。</li>
+<li>度量：池命中率、在借数量峰值、归还异常次数、泄漏嫌疑（在借数长期不回落）。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"双重归还"比"忘记归还"更危险？—— 忘记归还只是泄漏（可监控告警），双重归还让两个逻辑并发操作同一对象，表现为偶发错乱且无法稳定复现；用 <code>IdentityHashMap</code> 记录借用状态可在第一次就抛错。</p>
+</blockquote>
+<h4 id="a-q42--线程封闭把不加锁变成可证明的事">A-Q42 · 线程封闭：把"不加锁"变成可证明的事</h4>
+<p><strong>场景</strong>：面试官："共享 <code>HashMap</code> 只读写不删，为什么还会崩？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">// ❌ 表面&quot;只读&quot;，实际另一线程可能正在写（扩容/重哈希）
+val cache = HashMap&lt;String, String&gt;()
+fun get(k: String) = cache[k]                  // 读线程
+fun put(k: String, v: String) { cache[k] = v } // 写线程 → ConcurrentModification / 脏读
+// ✅ 线程封闭：状态只被一个串行执行体的协程触碰
+class Store(scope: CoroutineScope) {
+    private val dispatcher = Dispatchers.IO.limitedParallelism(1)   // 单线程执行器
+    private val map = HashMap&lt;String, String&gt;()                      // 无需并发容器
+    suspend fun get(k: String) = withContext(dispatcher) { map[k] }
+    suspend fun put(k: String, v: String) = withContext(dispatcher) { map[k] = v }
+}
+// ✅ 或主线程封闭 + 调试断言
+fun updateUi(s: UiState) {
+    check(Looper.myLooper() == Looper.getMainLooper()) { &quot;updateUi 必须在主线程&quot; }
+    render(s)
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>形态</th>
+<th>说明</th>
+<th>例子</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主线程封闭</td>
+<td>UI 状态只在主线程碰</td>
+<td>视图树</td>
+</tr>
+<tr>
+<td>单线程执行器</td>
+<td>一类任务固定在串行队列</td>
+<td>数据库串行队列</td>
+</tr>
+<tr>
+<td>Actor/协程 confined</td>
+<td>状态绑定到调度器</td>
+<td><code>limited<wbr>Parallelism(1)</code></td>
+</tr>
+<tr>
+<td>栈封闭</td>
+<td>局部变量天然封闭</td>
+<td>方法内对象</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>保障手段：约定 + 调试断言、类型隔离（非目标线程不可见的包装）、通道交接（跨线程只传不可变值或消息）。</li>
+<li>崩溃信号：偶发 <code>ConcurrentModificationException</code>、UI 状态错乱 → 多半是封闭被打破。</li>
+<li>坑：把"只在主线程写"写成注释而不是断言，半年后有人从回调线程改了状态；<code>@MainThread</code> 注解 + lint 才能守住。</li>
+</ul>
+<blockquote>
+<p>追问：封闭和"用 ConcurrentHashMap"怎么选？—— 封闭更简单且无锁，适合状态内聚在一个组件；并发容器适合多方都要直接访问的共享结构，但它只保证单次操作原子，不保证复合操作（check-then-act）原子。</p>
+</blockquote>
+<h4 id="a-q43--信号量计数怎么定归还怎么保证">A-Q43 · 信号量：计数怎么定、归还怎么保证</h4>
+<p><strong>场景</strong>：面试官："图片并发下载数怎么限？为什么 <code>acquire</code> 必须有超时？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">class UploadLimiter(private val permits: Int = 4) {
+    private val sem = Semaphore(permits, fair = true)      // 公平：防饥饿
+    suspend fun &lt;T&gt; run(block: suspend () -&gt; T): T {
+        val acquired = withTimeout(5_000) {                // 超时把&quot;挂死&quot;变成&quot;报错+上报&quot;
+            sem.acquire(); true
+        }
+        return try { block() } finally { sem.release() }   // finally 保证归还
+    }
+    fun metrics() = mapOf(&quot;available&quot; to sem.availablePermits(), &quot;queued&quot; to permits - sem.availablePermits())
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>资源</th>
+<th>上限依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>网络并发</td>
+<td>设备与网络（常见 4~8，OkHttp <code>max<wbr>Requests<wbr>Per<wbr>Host=5</code>）</td>
+</tr>
+<tr>
+<td>数据库连接</td>
+<td>单写多读</td>
+</tr>
+<tr>
+<td>线程池</td>
+<td>CPU 密集 ≈ 核数；IO 密集 ≈ 核数 × 等待/计算比</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li><code>acquire</code> 无超时是事故源：任何一次泄漏（忘记 release）都让后续调用永久挂起，表现为功能静默失效。</li>
+<li>归还两次会把并发上限撑破；用 <code>try-finally</code> 配对，必要时像对象池一样记录持有状态。</li>
+<li>误用：把信号量当锁（计数 1 可以但语义混乱）、持有 A 时嵌套获取 B（死锁）、公平性关闭导致低优先级任务饿死。</li>
+<li>度量：等待队列长度（<code>permits - availablePermits</code>）、平均等待时长、超时次数；队列过长说明上限太小或任务太慢。</li>
+</ul>
+<blockquote>
+<p>追问：信号量与对象池的区别？—— 信号量只控制"同时有几个在用"，不关心对象从哪来；对象池管"对象本身的复用与重置"。两者常一起用（连接池 = 池 + 许可）。</p>
+</blockquote>
+<h4 id="a-q44--冷流与热流语义选错请求就多发一遍">A-Q44 · 冷流与热流：语义选错，请求就多发一遍</h4>
+<p><strong>场景</strong>：面试官："页面和悬浮窗都订阅了用户信息流，结果发了两次请求，为什么？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">// ❌ 冷流表达全局状态：每个订阅者独立执行一次上游
+fun userFlow(api: Api): Flow&lt;User&gt; = flow { emit(api.fetchUser()) }
+val a = userFlow(api).collect { }        // 请求 1
+val b = userFlow(api).collect { }        // 请求 2
+// ✅ 状态类热流：一次上游，多个订阅者共享最新值
+class UserRepository(private val api: Api) {
+    private val _user = MutableStateFlow&lt;User?&gt;(null)     // replay = 1（状态该粘）
+    val user: StateFlow&lt;User?&gt; = _user.asStateFlow()
+    private val _effect = MutableSharedFlow&lt;UserEffect&gt;(replay = 0) // 事件不该粘
+    val effect: SharedFlow&lt;UserEffect&gt; = _effect.asSharedFlow()
+    suspend fun refresh() { _user.value = api.fetchUser() }         // 唯一写入口
+}
+// ✅ 把冷流转热：shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>冷流</th>
+<th>热流</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>启动</td>
+<td>每个订阅者触发独立执行</td>
+<td>持续存在，订阅者加入现场</td>
+</tr>
+<tr>
+<td>数据</td>
+<td>新订阅从头跑</td>
+<td>只收订阅后的（或带重放）</td>
+</tr>
+<tr>
+<td>多订阅</td>
+<td>各自独立</td>
+<td>共享同源</td>
+</tr>
+<tr>
+<td>适合</td>
+<td>一次请求、文件读取</td>
+<td>状态、全局事件</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>三类常见错误：用冷流表达全局状态（重复请求）、热流带大 <code>replay</code>（新页面收到一堆旧事件）、忘记取消订阅（泄漏）。</li>
+<li>组合：<code>shareIn</code>/<code>stateIn</code> 把冷流转热，注意 <code>SharingStarted</code> 与 <code>stopTimeoutMillis</code>（避免旋屏时上游反复重启）。</li>
+<li>度量：上游执行次数 / 订阅者数量（冷流误用时 ≈ 1:1）、重复消费事件数、活跃订阅者泄漏数。</li>
+</ul>
+<blockquote>
+<p>追问：<code>StateFlow</code> 的 <code>equals</code> 去重会不会吞掉"刷新动作"？—— 会：内容相同的新对象不触发收集。需要强制刷新时给模型加 <code>version</code>/<code>updatedAt</code>，或显式发一条 Effect；先确认是否真有"同值不同义"的需求。</p>
+</blockquote></div></details>
+<details class="q" id="a3-数据与一致性q45q46"><summary><span class="qt">A.3 数据与一致性（Q45~Q46）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q45--缓存键影响结果的参数必须全进键">A-Q45 · 缓存键：影响结果的参数必须全进键</h4>
+<p><strong>场景</strong>：面试官："用户 A 看到了 B 的头像，怎么排查？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">// ❌ 手拼字符串，缺维度
+fun avatarKey(userId: String) = &quot;avatar:$userId&quot;
+// ✅ 结构化键：所有影响结果的参数都进键 + 统一生成 + 版本前缀
+data class CacheKey(
+    val schema: Int = 3,                                  // 结构版本（升级即全量失效）
+    val resource: String,                                // 资源标识
+    val params: Map&lt;String, String&gt; = emptyMap(),        // 尺寸、语言、排序、过滤
+    val uid: String? = null,                             // 私有数据必带用户标识
+) {
+    fun value(): String = buildString {
+        append(&quot;v$schema/&quot;).append(resource)
+        uid?.let { append(&quot;/u:&quot;).append(it) }
+        params.toSortedMap().forEach { (k, v) -&gt; append(&quot;/$k:&quot;).append(v) }  // 排序保证稳定
+    }
+}
+val key = CacheKey(resource = &quot;avatar&quot;, params = mapOf(&quot;size&quot; to &quot;128&quot;, &quot;locale&quot; to &quot;zh-CN&quot;), uid = &quot;u42&quot;)
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>事故</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>用户 A 看到 B 的头像</td>
+<td>键缺用户维度</td>
+</tr>
+<tr>
+<td>缩略图当大图</td>
+<td>键缺尺寸参数</td>
+</tr>
+<tr>
+<td>升级后解析崩溃</td>
+<td>键缺结构版本</td>
+</tr>
+<tr>
+<td>切语言仍是旧文案</td>
+<td>键缺 locale</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>原则：键 = 请求的<strong>完整语义</strong>；规范统一生成（不手拼）；规范变更 → 版本前缀全量失效。</li>
+<li>版本前缀比"清洗旧键"稳：旧键直接不可达、自然淘汰，不需要迁移逻辑；清洗总有遗漏。</li>
+<li>坑：把 <code>Map</code> 直接用 <code>toString()</code> 当键，遍历顺序不稳定导致命中率抖动；要排序后拼接或 hash。</li>
+<li>度量：命中率、串数据投诉数、键空间大小（防无限膨胀）、失效后的回源峰值。</li>
+</ul>
+<blockquote>
+<p>追问：退出登录为什么要清空用户维度缓存？—— 即使键里带 uid，多账号切换时旧数据仍占空间且可能在调试/预加载路径被误读；退出是明确的失效边界，应按 uid 前缀整体清理。</p>
+</blockquote>
+<h4 id="a-q46--分页cursor-的稳定排序键是什么">A-Q46 · 分页：cursor 的"稳定排序键"是什么</h4>
+<p><strong>场景</strong>：面试官："无限滚动列表刷着刷着出现重复项，为什么？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">// ❌ offset：翻页期间有新内容插入 → 第 2 页首条 = 第 1 页末条（重复），或漏项
+suspend fun page(page: Int) = api.get(&quot;/feed?offset=${page * 20}&amp;limit=20&quot;)
+// ✅ cursor：以&quot;上次最后一条的排序位置&quot;为锚点，需唯一 tie-breaker
+data class Cursor(val createdAt: Long, val id: String)     // (时间, id) 联合唯一
+data class Page&lt;T&gt;(val items: List&lt;T&gt;, val next: Cursor?, val hasMore: Boolean)
+class FeedPaging(private val api: FeedApi) {
+    private val seen = HashSet&lt;String&gt;()
+    suspend fun loadNext(cursor: Cursor?): Page&lt;Item&gt; {
+        val rsp = api.get(cursor?.createdAt, cursor?.id, limit = 20)
+        val fresh = rsp.items.filter { seen.add(it.id) }    // 去重兜底（id 集合）
+        return Page(fresh, rsp.next, hasMore = rsp.items.size == 20 || rsp.next != null)
+    }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>offset/limit</th>
+<th>cursor</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>数据变动</td>
+<td>插入/删除 → 重复、漏数据</td>
+<td>基于位置锚点，稳定</td>
+</tr>
+<tr>
+<td>性能</td>
+<td>深页扫描慢</td>
+<td>索引定位，快</td>
+</tr>
+<tr>
+<td>实现</td>
+<td>简单</td>
+<td>需要稳定排序键</td>
+</tr>
+<tr>
+<td>跳页</td>
+<td>能</td>
+<td>通常只能下一页</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>选择：信息流/时间线（数据常变）用 cursor；后台管理/静态列表（需跳页）用 offset。</li>
+<li>客户端配套：预加载阈值（距底部 N 条触发）、按 id 去重、"没有更多"判定（返回数 &lt; pageSize <strong>或</strong> 显式 <code>hasMore</code>，优先用后者）。</li>
+<li>坑：排序键不唯一（同一毫秒多条）→ 漏行/重复；必须加唯一 tie-breaker（<code>id</code>）。</li>
+<li>度量：重复项率、漏项率、翻页耗时、预加载命中率。</li>
+</ul>
+<blockquote>
+<p>追问：cursor 里能放"页码"吗？—— 那就退化成 offset 了；cursor 应记录排序位置（时间戳+id 或服务端不透明 token），且客户端不该解析其内部结构。</p>
+</blockquote>
+<h4 id="a-q47--schema-演进跳版升级与缓存损坏">A-Q47 · Schema 演进：跳版升级与缓存损坏</h4>
+<p><strong>场景</strong>：面试官："本地缓存结构从 v1 改到 v3，用户可能从 v1 直接升级，怎么迁移？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">// 规则：字段只加不删（标记废弃）；语义与类型不变；破坏性变更用版本号/新 key
+@Serializable data class DraftV3(
+    val version: Int = 3,
+    val text: String = &quot;&quot;,
+    val tags: List&lt;String&gt; = emptyList(),
+    val ext: Map&lt;String, String&gt; = emptyMap(),     // 扩展位：新增字段不必改协议
+)
+class DraftStore(private val kv: DataStore&lt;String&gt;) {
+    suspend fun read(): DraftV3 = runCatching {
+        val raw = kv.get() ?: return DraftV3()
+        when (Json.parseToJsonElement(raw).jsonObject[&quot;version&quot;]?.jsonPrimitive?.int ?: 1) {
+            1 -&gt; DraftV1.decode(raw).toV2().toV3()        // 逐版迁移，不能 1 → 3 一把梭
+            2 -&gt; DraftV2.decode(raw).toV3()
+            3 -&gt; DraftV3.decode(raw)
+            else -&gt; DraftV3()                             // 未来版本 / 无法识别 → 丢弃而非崩溃
+        }
+    }.getOrElse { e -&gt;
+        Tracker.report(&quot;draft_corrupted&quot;, e)              // 写一半损坏 → 整体重建
+        kv.clear(); DraftV3()
+    }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>变更</th>
+<th>兼容性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>新增可选字段</td>
+<td>向后兼容（旧代码读新数据 OK）</td>
+</tr>
+<tr>
+<td>删除字段</td>
+<td>破坏（旧代码写、新代码读要兜底）</td>
+</tr>
+<tr>
+<td>改类型 / 改语义</td>
+<td>破坏，必须版本化</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>四条规则：字段只加不删（标 <code>@Deprecated</code>）、类型与语义不变（<code>status: Int</code> 的含义不许偷偷变）、破坏性变更用 v2 字段或新 key、本地迁移支持<strong>跳版</strong>（1→3 要能从头跑完整链）。</li>
+<li>客户端特有：老版本 App 仍在跑老 schema → 服务端下发需要<strong>双兼容窗口</strong>（新旧字段并存一段时间）。</li>
+<li>验证：新旧版本互读用例（新代码读旧数据、旧代码读新数据）+ 缓存损坏用例（截断 JSON）。</li>
+<li>度量：迁移成功率、因结构不兼容导致的缓存重建率、各 schema 版本活跃占比。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"本地缓存升级"最容易崩？—— 用户可能跳过多个版本，迁移链必须能从任意起点跑；且写一半的缓存（进程被杀）要能整体重建而不是解析崩溃。</p>
+</blockquote>
+<h4 id="a-q48--乐观锁409-不是重试一下就完了">A-Q48 · 乐观锁：409 不是"重试一下"就完了</h4>
+<p><strong>场景</strong>：面试官："两个人同时编辑同一份资料，客户端怎么处理？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">data class Profile(val id: String, val name: String, val version: Int)   // 读时带 version
+sealed interface SaveResult {
+    data class Ok(val next: Profile) : SaveResult
+    data class Conflict(val server: Profile) : SaveResult
+    data class Failed(val e: AppError) : SaveResult
+}
+suspend fun save(local: Profile): SaveResult = when (val r = api.update(local.id, local.name, ifMatch = local.version)) {
+    200 -&gt; SaveResult.Ok(r.body)
+    409 -&gt; SaveResult.Conflict(api.get(local.id))       // 取回服务端当前版本
+    else -&gt; SaveResult.Failed(r.toAppError())
+}
+// UI：Conflict → 展示&quot;已被他人修改&quot; + 覆盖 / 放弃 / 字段级对比（不要静默重试）
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>冲突类型</th>
+<th>策略</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>幂等开关类（收藏、点赞）</td>
+<td>重读后重放<strong>意图</strong>（设为 true，而不是覆盖某个字段）</td>
+</tr>
+<tr>
+<td>编辑类（资料、文档）</td>
+<td>提示用户，给覆盖/放弃/对比</td>
+</tr>
+<tr>
+<td>可合并类</td>
+<td>字段级合并（复杂，慎用）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>机制：读取带 <code>version</code> → 提交带 <code>version</code>/<code>If-Match: etag</code> → 不匹配返回 409 → 客户端显式处理。</li>
+<li>反模式：忽略 409 直接重试（互相覆盖）、从未带版本（最后写入获胜，静默丢改动）、把 409 当普通错误 Toast 一句"保存失败"。</li>
+<li>为什么"最后写入获胜"对编辑类不可接受：两个用户各自都"成功"了，结果只剩最后一个人的，数据丢失且无感知。</li>
+<li>度量：409 发生率、冲突后用户选择分布、因冲突导致的编辑丢失投诉数。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"意图重放"比"重读后覆盖"更适合开关类？—— 用户想表达的是"设为已收藏"这个意图，不是"把当前值改成 true"；重放意图在并发下幂等，覆盖字段则可能把别人的状态写回去。</p>
+</blockquote>
+<h4 id="a-q49--事件溯源轻量版存事件而不是存状态">A-Q49 · 事件溯源（轻量版）：存事件而不是存状态</h4>
+<p><strong>场景</strong>：面试官："线上有个 Bug 复现不了，事件日志能帮什么？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">// 事件不可变、带序号与逻辑版本；状态 = 事件重放结果
+sealed interface EditEvent {
+    val seq: Long
+    data class Insert(override val seq: Long, val pos: Int, val text: String) : EditEvent
+    data class Delete(override val seq: Long, val pos: Int, val len: Int) : EditEvent
+}
+class EditorLog {
+    private val events = mutableListOf&lt;EditEvent&gt;()
+    fun append(e: EditEvent) { require(e.seq == (events.lastOrNull()?.seq ?: 0) + 1) { &quot;事件序号不连续&quot; }; events += e }
+    fun replay(upTo: Long = Long.MAX_VALUE): String {       // 纯函数重放，可用于复现与撤销
+        val sb = StringBuilder()
+        events.takeWhile { it.seq &lt;= upTo }.forEach {
+            when (it) { is EditEvent.Insert -&gt; sb.insert(it.pos, it.text)
+                        is EditEvent.Delete -&gt; sb.delete(it.pos, it.pos + it.len) }
+        }
+        return sb.toString()
+    }
+    fun snapshotEvery(n: Int) { /* 每 n 条压缩一次，控制存储与重放耗时 */ }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>客户端用途</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>调试回放</td>
+<td>重放用户操作序列复现 Bug</td>
+</tr>
+<tr>
+<td>离线同步</td>
+<td>本地事件队列，联网后按序重放</td>
+</tr>
+<tr>
+<td>撤销/重做</td>
+<td>事件天然可逆放</td>
+</tr>
+<tr>
+<td>行为分析</td>
+<td>事件即埋点</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>事件定义要<strong>稳定且带序号</strong>：序号用于检测丢失/乱序、做断点续传与去重；没序号的同步协议无法判断"少没少"。</li>
+<li>重放逻辑必须版本化：逻辑升级后历史重放结果会漂移，要么固定重放器版本，要么让新逻辑只对"新事件"生效。</li>
+<li>代价：存储增长（快照压缩）、事件语义一旦改动重放结果变、处理逻辑变更导致历史不可比。</li>
+<li>轻量落地：只对关键流程（订单、编辑器）做本地事件日志，不做全量 ES（完整方案见 L3 Q72）。</li>
+<li>度量：事件量/日、重放耗时、快照压缩比、回放复现成功率。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"改事件处理逻辑后重放"会得到不同状态？—— ES 的状态是逻辑的函数；逻辑升级后历史重放结果漂移。生产环境要么把重放器版本随事件一起存，要么禁止对历史使用新逻辑。</p>
+</blockquote>
+<h4 id="a-q50--cqrs为列表定制读模型">A-Q50 · CQRS：为列表定制读模型</h4>
+<p><strong>场景</strong>：面试官："列表每渲染一行都要聚合 3 张表，怎么优化？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">// 写模型：命令 + 校验 + 领域对象
+data class PlaceOrderCommand(val cartId: String, val addressId: String, val intentId: String)
+class OrderCommandHandler(private val repo: OrderRepository) {
+    suspend fun handle(cmd: PlaceOrderCommand): Result&lt;Order&gt; { /* 校验 → 提交 → 发事件 */ }
+}
+// 读模型：为&quot;订单列表卡片&quot;预计算好的展示形态（不携带完整业务装配）
+data class OrderRow(
+    val id: String, val title: String, val amountText: String,
+    val statusText: String, val thumbUrl: String?,
+)
+class OrderQuery(private val dao: OrderRowDao) {
+    fun rows(): Flow&lt;List&lt;OrderRow&gt;&gt; = dao.observeRows()   // 直接给列表，不做完整装配
+}
+// 写路径提交后由事件驱动更新读模型，避免&quot;每个写入口都要记得刷新&quot;
+class OrderRowProjector { suspend fun on(e: OrderChanged) { dao.upsert(e.toRow()) } }
+</code></pre>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>收益：列表查询不做完整业务装配、写路径校验集中、读模型可按页面定制（列表/卡片各一份）。</li>
+<li>代价：两套模型与同步逻辑、模型数量翻倍、读模型更新漏入口 → 用<strong>事件驱动</strong>（所有写路径都发事件）而不是提交后手动刷新。</li>
+<li>判断：展示形态与领域形态差异大（跨实体聚合、预格式化）才值得；简单 CRUD 是过度设计。</li>
+<li>一致性：写后读己之写（本地读模型立即更新），跨设备最终一致；要标注清楚读模型的收敛时间。</li>
+<li>度量：列表首帧耗时、读模型与源数据不一致率、投影延迟。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"列表直接用领域模型"常低效？—— 列表需要跨实体聚合与格式化字段，每行现算浪费；为列表定制读模型（预计算、扁平化）是 CQRS 最典型的客户端收益。</p>
+</blockquote>
+<h4 id="a-q51--会话一致性读己之写">A-Q51 · 会话一致性：读己之写</h4>
+<p><strong>场景</strong>：面试官："用户改完昵称返回列表，为什么闪了一下旧昵称？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">class ProfileRepository(private val api: ProfileApi, private val dao: ProfileDao) {
+    private val _profile = MutableStateFlow&lt;Profile?&gt;(null)
+    val profile: StateFlow&lt;Profile?&gt; = _profile.asStateFlow()
+    suspend fun updateName(name: String) {
+        val old = _profile.value
+        _profile.update { it?.copy(name = name, version = (it.version ?: 0) + 1) }  // ① 乐观更新：本地先呈现
+        runCatching { api.updateName(name) }
+            .onFailure { e -&gt; _profile.value = old; throw e }                        // ② 失败回滚
+        // ③ 不重新拉全量：避免网络抖动时&quot;旧值闪回&quot;
+    }
+    suspend fun refreshFromRemote() { /* 由推送/下拉刷新触发，与提交路径解耦 */ }
+}
+</code></pre>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>定义：同一用户/会话内，自己做的修改立即对自己可见；他人修改可延迟到达。</li>
+<li>三个客户端含义：提交成功后本地先呈现（乐观更新）、他人修改走推送/轮询、列表与详情跳转不能"闪回旧值"（详情读本地快照）。</li>
+<li>反模式：提交成功后重新拉全量 → 网络抖动/主从延迟时看到旧值，用户认为"操作没生效"并重复提交。</li>
+<li>实现：写后本地更新缓存（删除缓存 + 本地合并）、同一会话内请求路由到同一数据版本。</li>
+<li>度量：旧值闪回率、提交后重复操作数、乐观更新回滚率。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"提交成功却显示旧数据"特别伤？—— 用户会认为操作没生效而重复提交（造成重复数据）；读己之写是体验与数据一致性的双重要求。</p>
+</blockquote>
+<h4 id="a-q52--幂等契约重试必须复用同一个键">A-Q52 · 幂等契约：重试必须复用同一个键</h4>
+<p><strong>场景</strong>：面试官："超时重试导致重复下单，代码哪里错了？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">// ❌ 每次重试生成新键 → 服务端视为新请求
+suspend fun badPlace(cart: Cart) = retry(3) { api.createOrder(idempotencyKey = UUID.randomUUID().toString(), cart) }
+// ✅ 键与&quot;业务意图&quot;绑定，持久化到任务对象，重试复用
+@Serializable data class OrderIntent(val key: String = UUID.randomUUID().toString(), val cartId: String, val createdAt: Long)
+class OrderSubmitter(private val api: OrderApi, private val dao: IntentDao) {
+    suspend fun submit(intent: OrderIntent): Order {
+        dao.insertIfAbsent(intent)                       // 先落盘：进程被杀后键仍是同一个
+        return retry(times = 3, backoff = exponentialWithJitter()) {
+            runCatching { api.createOrder(idempotencyKey = intent.key, intent.cartId) }
+                .recoverCatching { e -&gt; if (e is Timeout) api.queryByKey(intent.key) else throw e }
+                .getOrThrow()
+        }
+    }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>段</th>
+<th>机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>发起</td>
+<td>客户端生成唯一 ID，随请求携带</td>
+</tr>
+<tr>
+<td>重试</td>
+<td>超时/失败重试时<strong>复用同一键</strong></td>
+</tr>
+<tr>
+<td>对账</td>
+<td>服务端/客户端比对结果，补发或校正</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>键与"业务意图"绑定（同一意图同一键），放在任务/请求对象里；服务端键要有 TTL 防永久膨胀。</li>
+<li>结果不确定性：超时 ≠ 失败，必须配套"结果查询接口"；状态要可查询才能收敛。</li>
+<li>常见错误：每次重试生成新键、只在支付类接口做幂等（点赞/收藏同样重复）、无对账（键丢了就永久丢）。</li>
+<li>度量：重复率、对账差异数、不确定状态（pending 超时）积压量。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"超时后不能确定成败"是设计核心？—— 网络层只知道"没收到响应"，服务端可能已成功；幂等键 + 结果查询 + 对账三者都是围绕"让不确定性可收敛"。</p>
+</blockquote></div></details>
+<details class="q" id="a4-健壮性模式q53"><summary><span class="qt">A.4 健壮性模式（Q53）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q53--断路器按依赖分桶别全局一个">A-Q53 · 断路器：按依赖分桶，别全局一个</h4>
+<p><strong>场景</strong>：面试官："某接口持续超时，每页都等 30 秒，怎么止血？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">enum class BreakerState { CLOSED, OPEN, HALF_OPEN }
+class CircuitBreaker(
+    private val key: String,
+    private val failureThreshold: Int = 5,
+    private val windowMs: Long = 60_000,
+    private val openMs: Long = 30_000,
+    private val clock: Clock,
+) {
+    private var state = BreakerState.CLOSED
+    private var failures = 0
+    private var openedAt = 0L
+    private val probe = AtomicBoolean(false)              // 半开只放 1 个探测
+
+    suspend fun &lt;T&gt; call(fallback: suspend () -&gt; T, block: suspend () -&gt; T): T = when (state) {
+        BreakerState.OPEN -&gt; if (clock.now() - openedAt &gt; openMs) {
+            state = BreakerState.HALF_OPEN; doCall(fallback, block)
+        } else fallback()
+        BreakerState.HALF_OPEN, BreakerState.CLOSED -&gt; doCall(fallback, block)
+    }
+    private suspend fun &lt;T&gt; doCall(fallback: suspend () -&gt; T, block: suspend () -&gt; T): T =
+        if (state == BreakerState.HALF_OPEN &amp;&amp; !probe.compareAndSet(false, true)) fallback()
+        else runCatching { block() }
+            .onSuccess { reset(); probe.set(false) }
+            .onFailure { onFailure(); probe.set(false); Tracker.metric(&quot;breaker_$key&quot;, state.name) }
+            .getOrElse { fallback() }
+
+    private fun onFailure() { if (++failures &gt;= failureThreshold) { state = BreakerState.OPEN; openedAt = clock.now() } }
+    private fun reset() { failures = 0; state = BreakerState.CLOSED }
+}
+// 按接口/域名分桶：breakers[endpoint].call(fallback = { cached }) { api.get() }
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>状态</th>
+<th>行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>闭合</td>
+<td>正常放行，统计失败率</td>
+</tr>
+<tr>
+<td>打开</td>
+<td>直接快速失败（走兜底，不真发请求）</td>
+</tr>
+<tr>
+<td>半开</td>
+<td>放行少量探测，成功则闭合</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>触发：滑动窗口失败率/连续失败数（按接口/域名分桶）；打开时必须有兜底（缓存/降级数据/默认值）。</li>
+<li>半开探测并发限制（只放 1 个，否则瞬间全量回源）；打开后必须能自动恢复（无半开 = 永久熔断）。</li>
+<li>反模式：全局一个断路器（一个接口故障拖垮全部健康接口）、无兜底直接抛错给用户、状态不可观测。</li>
+<li>度量：各桶状态与跳变次数、快速失败占比、探测成功率、兜底命中率。</li>
+</ul>
+<blockquote>
+<p>追问：为什么断路器要"按依赖"分桶？—— 熔断目的是隔离故障依赖；全局熔断会把健康接口也挡掉，扩大故障面，且恢复时难以判断哪个依赖真的好了。</p>
+</blockquote>
+<h4 id="a-q54--令牌桶-vs-漏桶允许突发还是严格平滑">A-Q54 · 令牌桶 vs 漏桶：允许突发还是严格平滑</h4>
+<p><strong>场景</strong>：面试官："上报接口攒了一批数据要发出去，用哪种限流？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">// 令牌桶：按速率补令牌，桶内可攒 → 允许突发
+class TokenBucket(private val capacity: Int, private val refillPerSec: Double, private val clock: Clock) {
+    private var tokens = capacity.toDouble()
+    private var last = clock.monotonicNanos()
+    @Synchronized fun tryAcquire(n: Int = 1): Boolean {
+        refill()
+        if (tokens &lt; n) return false
+        tokens -= n; return true
+    }
+    private fun refill() {
+        val now = clock.monotonicNanos()
+        tokens = minOf(capacity.toDouble(), tokens + (now - last) / 1e9 * refillPerSec)
+        last = now
+    }
+}
+// 漏桶：固定间隔消费，严格恒定速率（心跳/轮询）
+class LeakyBucket(private val intervalMs: Long, private val clock: Clock) {
+    private var nextAllowed = 0L
+    @Synchronized fun tryAcquire(): Boolean {
+        val now = clock.monotonicMillis()
+        if (now &lt; nextAllowed) return false
+        nextAllowed = now + intervalMs; return true
+    }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>令牌桶</th>
+<th>漏桶</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>语义</td>
+<td>允许突发（攒了令牌）</td>
+<td>严格恒定速率</td>
+</tr>
+<tr>
+<td>实现</td>
+<td>计数 + 补充速率</td>
+<td>固定间隔消费</td>
+</tr>
+<tr>
+<td>适用</td>
+<td>攒批后突发上报</td>
+<td>心跳、轮询</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>时间基准必须用<strong>单调时钟</strong>（<code>elapsedRealtime</code>/<code>monotonic</code>），用墙上时间会因用户改时间/NTP 校正出现负数或瞬间放满。</li>
+<li>重启后桶状态：持久化会引入复杂度，不持久化则重启可"重置配额"（要评估是否被利用）。</li>
+<li>多维度叠加：全局桶 + 接口桶 + 用户桶；请求并发上限是另一维度（用信号量，别混进限流桶）。</li>
+<li>客户端限流不能替代服务端：多端、多版本、重装用户都会绕过客户端逻辑；客户端限流是保护自己（省电省流量）与削峰。</li>
+<li>度量：拒绝数、突发峰值、实际发送速率与协商速率的偏差。</li>
+</ul>
+<blockquote>
+<p>追问：为什么上报用令牌桶、心跳用漏桶？—— 上报的价值在"批量数据最终送达"，允许攒批后突发；心跳的价值在"节奏稳定"，抖动反而会被服务端判定异常或造成唤醒风暴。</p>
+</blockquote>
+<h4 id="a-q55--重试契约六个参数一个都不能少">A-Q55 · 重试契约：六个参数一个都不能少</h4>
+<p><strong>场景</strong>：面试官："写一个 retry 函数，需要哪些参数？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">data class RetryPolicy(
+    val maxAttempts: Int = 3,
+    val baseDelayMs: Long = 200,
+    val maxDelayMs: Long = 5_000,
+    val totalBudgetMs: Long = 15_000,                 // 总超时封顶
+    val retryIf: (Throwable) -&gt; Boolean = { it is IOException || it is HttpRetryable },
+    val clock: Clock, val sleeper: suspend (Long) -&gt; Unit,
+)
+suspend fun &lt;T&gt; RetryPolicy.run(block: suspend (attempt: Int) -&gt; T): T {
+    val deadline = clock.monotonicMillis() + totalBudgetMs
+    var attempt = 0
+    while (true) {
+        try { return block(++attempt) }
+        catch (e: CancellationException) { throw e }      // 取消立即传播，不重试
+        catch (e: Throwable) {
+            if (!retryIf(e) || attempt &gt;= maxAttempts || clock.monotonicMillis() &gt;= deadline) throw e
+            val exp = minOf(maxDelayMs, baseDelayMs shl (attempt - 1))
+            val delay = (exp / 2) + Random.nextLong(exp / 2)   // 等抖动（equal jitter）
+            Tracker.metric(&quot;retry&quot;, mapOf(&quot;attempt&quot; to attempt, &quot;reason&quot; to e::class.simpleName))
+            sleeper(minOf(delay, deadline - clock.monotonicMillis()))
+        }
+    }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>条件</td>
+<td>哪些错误可重试（超时/5xx 可，4xx 不可）</td>
+</tr>
+<tr>
+<td>次数</td>
+<td>上限（2~3）</td>
+</tr>
+<tr>
+<td>退避</td>
+<td>指数 + <strong>抖动</strong>（防同步洪峰）</td>
+</tr>
+<tr>
+<td>超时</td>
+<td>单次超时与总预算（总预算封顶）</td>
+</tr>
+<tr>
+<td>幂等</td>
+<td>重试前提是操作幂等（或带幂等键）</td>
+</tr>
+<tr>
+<td>取消</td>
+<td>页面销毁/用户取消立即停止</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>反模式：无限重试、立即重试（打爆故障服务）、对非幂等接口自动重试、重试期间不响应取消、只设单次超时没设总预算（3×30s 卡死页面）。</li>
+<li>指数退避必须加抖动：服务端故障时所有客户端同时重试会形成同步洪峰（重试风暴）。</li>
+<li>重试策略与业务解耦（可配置、可单测），并且重试要记录（次数与原因，可观测）。</li>
+<li>度量：重试率、重试成功率、总耗时 P95、因重试放大的请求量倍数。</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>runCatching {}</code> 在协程里会破坏取消？—— 它把 <code>CancellationException</code> 也当成失败捕获，若被重试策略吞掉，页面销毁后任务还在跑；必须显式重抛取消异常。</p>
+</blockquote>
+<h4 id="a-q56--特性开关求值时机与组合爆炸">A-Q56 · 特性开关：求值时机与组合爆炸</h4>
+<p><strong>场景</strong>：面试官："开关取到一半变了，页面一半新一半旧，为什么？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">// ❌ 到处读取 + 嵌套布尔：中途变化 + 2ⁿ 组合
+if (flags.get(&quot;home_v2&quot;) &amp;&amp; flags.get(&quot;new_pay&quot;) &amp;&amp; !flags.get(&quot;fix_1123&quot;)) renderV2() else renderV1()
+// ✅ 统一入口 + 类型化多值 + 进入页面求值一次 + 安全默认
+enum class HomeVariant { LEGACY, V2 }
+object Flags {
+    private val snapshot = AtomicReference&lt;Map&lt;String, String&gt;&gt;(emptyMap())
+    fun applyRemote(map: Map&lt;String, String&gt;) { snapshot.set(map) }        // 原子替换整份快照
+    fun homeVariant(uid: String): HomeVariant =
+        if (snapshot.get()[&quot;home_variant&quot;] == &quot;V2&quot; &amp;&amp; ab.hit(&quot;home_v2&quot;, uid)) HomeVariant.V2
+        else HomeVariant.LEGACY                                            // 拉取失败回旧行为
+    val killHomeV2: Boolean get() = snapshot.get()[&quot;kill_home_v2&quot;] == &quot;true&quot;
+}
+@Composable fun HomeScreen(uid: String) {
+    val variant = remember(uid) { Flags.homeVariant(uid) }                 // 一次求值，避免 UI 撕裂
+    when (variant) { HomeVariant.LEGACY -&gt; LegacyHome(); HomeVariant.V2 -&gt; V2Home() }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>生命周期</th>
+<th>处置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>发布开关</td>
+<td>几周</td>
+<td>上线后删除代码分支</td>
+</tr>
+<tr>
+<td>实验开关</td>
+<td>实验期</td>
+<td>结论归档后清理</td>
+</tr>
+<tr>
+<td>运维开关（降级）</td>
+<td>长期</td>
+<td>保留但定期演练</td>
+</tr>
+<tr>
+<td>权限开关</td>
+<td>长期</td>
+<td>属于配置不是代码</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>四个要点：读取收口（统一入口 + 本地缓存/默认值）、求值时机（进页面求值一次）、组合爆炸（限制同时生效数，多值枚举代替多个布尔）、清理机制（owner + 过期日 + 自动告警）。</li>
+<li>常见事故：开关嵌套出未测试路径、缓存了脏配置、默认值与线上期望相反（默认值必须是"旧行为"）。</li>
+<li>度量：开关数量、过期未清理数、组合路径数、开关相关缺陷数。</li>
+</ul>
+<blockquote>
+<p>追问：为什么发布开关必须限时删除？—— 它包裹的旧代码长期不执行会腐化（编译不过、语义漂移），且开关组合让测试矩阵指数膨胀；发布开关是临时脚手架，不是配置。</p>
+</blockquote>
+<h4 id="a-q57--降级矩阵没演练过的降级等于没有">A-Q57 · 降级矩阵：没演练过的降级等于没有</h4>
+<p><strong>场景</strong>：面试官："服务端挂了，你们每个能力都有降级吗？怎么验证？"</p>
+<p><strong>实现骨架（矩阵即配置，代码按表执行）</strong></p>
+<pre><code class="language-kotlin">data class DegradeRule(
+    val capability: String,
+    val trigger: Trigger,                 // 手动开关 / 自动错误率阈值
+    val scope: Scope,                     // 全局 / 接口 / 页面 / 机型
+    val action: DegradeAction,            // 缓存 / 简化 UI / 关闭 / 引导重试
+    val recover: Recover,                 // 手动 / 自动探测
+)
+val matrix = listOf(
+    DegradeRule(&quot;feed&quot;, Trigger.ErrorRate(0.5, windowMs = 60_000), Scope.Api(&quot;feed&quot;),
+        DegradeAction.CachedOrEmpty, Recover.AutoProbe(30_000)),
+    DegradeRule(&quot;recommend&quot;, Trigger.Manual(&quot;kill_recommend&quot;), Scope.Global,
+        DegradeAction.HideModule, Recover.Manual),
+    DegradeRule(&quot;image_hd&quot;, Trigger.WeakNetwork, Scope.Device(minRamMb = 2048),
+        DegradeAction.LowQuality, Recover.AutoProbe(60_000)),
+)
+class DegradeCenter(private val flags: Flags, private val metrics: Metrics) {
+    fun active(capability: String): DegradeRule? = matrix.find { it.capability == capability &amp;&amp; it.trigger.matches(flags, metrics) }
+        ?.also { Tracker.report(&quot;degrade_active&quot;, mapOf(&quot;cap&quot; to capability)) }   // 生效可查
+}
+</code></pre>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>四个维度：触发条件、降级内容、生效范围、恢复条件；设计期就给每个能力定好路径，不是出事后临时想。</li>
+<li>三条原则：降级不级联（A 降级不应触发 B 崩溃）、降级可观测（当前生效的降级能查到）、用户可感知的降级要克制。</li>
+<li>演练：定期注入故障（故障注入开关 / 测试环境 mock 5xx）验证降级真的生效；降级代码平时不跑，故障时的第一次运行往往就是线上首秀。</li>
+<li>度量：降级触发次数、降级期间崩溃率、降级路径自身错误率、恢复耗时。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"降级路径没演练"等于没有降级？—— 降级代码常年不执行，依赖、接口、文案都可能已经腐化；真出事时它自己就是新的故障源。</p>
+</blockquote>
+<h4 id="a-q58--undoredo命令对比快照栈更适合编辑器">A-Q58 · Undo/Redo：命令对比快照栈更适合编辑器</h4>
+<p><strong>场景</strong>：面试官："图片编辑器做 20 步撤销，内存会怎样？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">interface EditCommand { fun apply(d: Doc); fun revert(d: Doc); fun merge(next: EditCommand): EditCommand? = null }
+data class CropCmd(val rect: Rect, val prev: Rect) : EditCommand {
+    override fun apply(d: Doc) { d.crop = rect }
+    override fun revert(d: Doc) { d.crop = prev }        // 精确逆操作
+}
+data class FilterCmd(val id: String, val v: Float) : EditCommand {
+    override fun apply(d: Doc) { d.filters[id] = v }
+    override fun revert(d: Doc) { d.filters.remove(id) }
+    override fun merge(n: EditCommand) = (n as? FilterCmd)?.takeIf { it.id == id }  // 滑杆拖动合并成一步
+}
+class History(private val limit: Int = 30, private val doc: Doc) {
+    private val undo = ArrayDeque&lt;EditCommand&gt;(); private val redo = ArrayDeque&lt;EditCommand&gt;()
+    fun execute(c: EditCommand) {
+        c.apply(doc)
+        val merged = undo.lastOrNull()?.merge(c)
+        if (merged != null) undo[undo.lastIndex] = merged else undo.addLast(c)
+        if (undo.size &gt; limit) undo.removeFirst()
+        redo.clear()                                       // 新分支使 redo 失效
+    }
+    fun undo() { undo.removeLastOrNull()?.let { it.revert(doc); redo.addLast(it) } }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>原理</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>快照栈</td>
+<td>每步存全量状态</td>
+<td>状态小（表单）</td>
+</tr>
+<tr>
+<td>命令对（do/undo）</td>
+<td>存操作与逆操作</td>
+<td>状态大、操作可逆</td>
+</tr>
+<tr>
+<td>事件重放</td>
+<td>存事件，回退 = 重放 N-1 步</td>
+<td>已有事件流</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>一张 4K 图约 33MB，20 步快照就是 660MB → 必须存参数（几十字节）而非像素。</li>
+<li>四个设计点：什么算一步（连续输入合并）、栈深度上限、非文档状态（网络提交）如何处理、多人协作时只撤自己。</li>
+<li>常见坑：撤销后光标/滚动位置错乱、撤销了"已提交服务端"的操作（需区分本地撤销与提交）。</li>
+<li>度量：撤销栈内存占用、单步执行/撤销耗时、合并后的有效步数。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"命令对"比"快照栈"适合编辑器？—— 大文档快照内存不可承受；命令存增量、可合并、可序列化，内存与粒度都可控。</p>
+</blockquote>
+<h4 id="a-q59--规则引擎命中原因必须可解释">A-Q59 · 规则引擎：命中原因必须可解释</h4>
+<p><strong>场景</strong>：面试官："运营改规则不用发版，怎么做到又不变成黑盒？"</p>
+<p><strong>实现骨架（轻量条件 DSL，而非完整脚本引擎）</strong></p>
+<pre><code class="language-kotlin">data class Facts(val isVip: Boolean, val amountCents: Long, val city: String, val firstOrder: Boolean)
+sealed interface Rule {
+    val id: String
+    fun matches(f: Facts): Boolean
+}
+data class ThresholdRule(override val id: String, val minCents: Long, val cities: Set&lt;String&gt;) : Rule {
+    override fun matches(f: Facts) = f.amountCents &gt;= minCents &amp;&amp; (cities.isEmpty() || f.city in cities)
+}
+class RuleEngine(private val rules: List&lt;Rule&gt;) {
+    fun evaluate(f: Facts): Decision {
+        val hit = rules.firstOrNull { it.matches(f) }
+            ?: return Decision.NoMatch(reason = &quot;无规则命中，走默认&quot;)
+        return Decision.Grant(ruleId = hit.id, explain = &quot;命中 ${hit.id}&quot;)   // 可解释
+    }
+}
+sealed interface Decision { data class Grant(val ruleId: String, val explain: String) : Decision; data class NoMatch(val reason: String) : Decision }
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>表达力</th>
+<th>成本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>配置开关</td>
+<td>低</td>
+<td>极低</td>
+</tr>
+<tr>
+<td>条件表达式（DSL/JSON 规则）</td>
+<td>中</td>
+<td>中</td>
+</tr>
+<tr>
+<td>脚本引擎（JS/Lua）</td>
+<td>高</td>
+<td>高（安全/性能/调试）</td>
+</tr>
+<tr>
+<td>服务端计算</td>
+<td>高</td>
+<td>依赖网络</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>需求信号：规则频繁变化、由非开发维护、组合多；否则配置开关足够。</li>
+<li>四个设计点：输入收敛（事实对象）、输出收敛（动作枚举）、<strong>命中原因可解释</strong>（排查"为什么没看到优惠"）、规则版本化（可回滚）+ 明确默认行为。</li>
+<li>反模式：把业务逻辑全搬进规则引擎（变成没有类型检查的黑盒代码）、下发裸 JSON 直达业务（拼错字段即事故）。</li>
+<li>度量：规则命中分布、无匹配率、规则求值耗时、规则变更导致的回归缺陷数。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"解释命中原因"是硬要求？—— 不可解释的规则系统等于不可维护：客服、开发、运营三方都无法回答"这个用户为什么没资格"，只能靠猜和改规则试。</p>
+</blockquote>
+<h4 id="a-q60--长流程每步幂等比记到第几步更重要">A-Q60 · 长流程：每步幂等比"记到第几步"更重要</h4>
+<p><strong>场景</strong>：面试官："多图上传断点续传，进程被杀后怎么恢复？"</p>
+<p><strong>实现骨架</strong></p>
+<pre><code class="language-kotlin">enum class StepState { PENDING, RUNNING, DONE, FAILED }
+@Serializable data class UploadTask(
+    val taskId: String, val fileUri: String, val chunkSize: Int,
+    val totalChunks: Int, val steps: Map&lt;Int, StepState&gt;,   // 持久化进度
+    val idempotencyKey: String = UUID.randomUUID().toString(),
+)
+class UploadOrchestrator(private val dao: TaskDao, private val api: UploadApi) {
+    suspend fun resume(taskId: String) {
+        val task = dao.get(taskId) ?: return
+        for (i in 0 until task.totalChunks) {
+            if (task.steps[i] == StepState.DONE) continue      // 已完成跳过（幂等）
+            runCatching {
+                api.uploadChunk(task.idempotencyKey, index = i, bytes = readChunk(task, i))
+            }.onSuccess { dao.markDone(taskId, i) }            // 每步完成即落盘
+             .onFailure { dao.markFailed(taskId, i); Tracker.report(&quot;upload_step_failed&quot;, mapOf(&quot;step&quot; to i)); return }
+        }
+        dao.markTaskDone(taskId)
+    }
+}
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>关注点</th>
+<th>手段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>可观测</td>
+<td>当前步骤 + 各步耗时上报</td>
+</tr>
+<tr>
+<td>用户感知</td>
+<td>步骤文案与进度、失败定位到步</td>
+</tr>
+<tr>
+<td>失败处理</td>
+<td>重试当前步 vs 整体重来</td>
+</tr>
+<tr>
+<td>恢复入口</td>
+<td>启动/进入页面时检查未完成任务</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失败模式与度量</strong></p>
+<ul>
+<li>四个要素：显式步骤状态机（每步有 ID、前置依赖、成功/失败语义）、<strong>每步幂等</strong>、持久化进度、启动时的恢复入口。</li>
+<li>反模式：一个巨型函数跑全程（崩了从头来）、步骤间用内存状态传递（进程被杀即丢失）、只记录"第几步"但重跑不幂等（重复上传）。</li>
+<li>典型场景：多图上传、实名认证流程、迁移向导、大文件下载（分片 + hash 校验，见 L3 Q81）。</li>
+<li>度量：完成率、平均耗时、重试率、续传率、卡在某步的积压任务数。</li>
+</ul>
+<blockquote>
+<p>追问：为什么"每步幂等"比"只记录到第几步"更重要？—— 记录位置只解决"从哪续"，重跑时若不幂等仍会重复副作用（重复上传/重复扣款）；两者缺一不可。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-b--补充高频题-20-道机制实现与排障"></a>附录 B · 补充高频题 20 道（机制实现与排障）</h2>
+<div class="md"><blockquote>
+<p>判据同正文：能给出<strong>实现要点 + 失败模式 + 一个度量</strong>才算过。</p>
+</blockquote>
+<h4 id="b-q01--flow-的背压操作符怎么选">B-Q01 · Flow 的背压操作符怎么选？</h4>
+<ul>
+<li><code>buffer(capacity)</code> 缓存、<code>conflate()</code> 只留最新、<code>collectLatest()</code> 取消上一个处理、<code>debounce()</code> 等输入停、<code>sample()</code> 固定采样。</li>
+<li><code>conflate</code> 会丢中间值，只适合"只关心最新"的状态类流；支付/埋点必须逐条处理。</li>
+<li>度量：队列水位、丢弃数、消费延迟；失败模式是无界缓存导致 OOM。</li>
+</ul>
+<h4 id="b-q02--结构化并发与取消传播">B-Q02 · 结构化并发与取消传播</h4>
+<ul>
+<li><code>viewModelScope</code>/<code>coroutineScope</code> 保证子任务随作用域取消，异常双向传播；<code>supervisorScope</code> 让子任务失败不影响兄弟。</li>
+<li>失败模式：在 <code>GlobalScope</code> 起任务 → 页面销毁后仍运行并更新 UI；<code>finally</code> 里做挂起操作需 <code>NonCancellable</code>。</li>
+<li>度量：活跃协程数、作用域销毁后仍在跑的任务数。</li>
+</ul>
+<h4 id="b-q03--并发容器能保证复合操作原子吗">B-Q03 · 并发容器能保证复合操作原子吗？</h4>
+<ul>
+<li><code>ConcurrentHashMap</code> 只保证单次 <code>put/get</code> 原子；<code>if (!contains(k)) put(k, v)</code> 仍竞态，要用 <code>putIfAbsent</code>/<code>compute</code>。</li>
+<li>失败模式：多个线程各自 check-then-act，出现重复初始化、重复上报。</li>
+<li>度量：重复初始化次数、竞争失败率。</li>
+</ul>
+<h4 id="b-q04--死锁四条件在客户端哪里出现">B-Q04 · 死锁四条件在客户端哪里出现？</h4>
+<ul>
+<li>互斥、持有并等待、不可剥夺、循环等待；典型是"持有锁 A 时同步等主线程回调，而主线程在等锁 A"。</li>
+<li>客户端更常见的是<strong>主线程等待</strong>：<code>runBlocking</code> / <code>dispatch_semaphore_wait</code> 在主线程等异步结果。</li>
+<li>修法：全链路异步化、锁内不回调外部代码、<code>acquire</code> 带超时。</li>
+</ul>
+<h4 id="b-q05--优先级反转是什么客户端会遇到吗">B-Q05 · 优先级反转是什么，客户端会遇到吗？</h4>
+<ul>
+<li>低优先级任务持锁，高优先级（UI）任务等锁，中优先级任务抢占 CPU → UI 卡顿。</li>
+<li>落点：串行队列里塞了耗时 IO、数据库写事务阻塞主线程读。</li>
+<li>修法：队列按职责拆分、优先级继承/提升、耗时任务移到独立调度器。</li>
+</ul>
+<h4 id="b-q06--主线程卡顿怎么定位到设计问题">B-Q06 · 主线程卡顿怎么定位到设计问题？</h4>
+<ul>
+<li>现象：掉帧、<code>Choreographer</code> 跳过帧、<code>StrictMode</code> 报主线程磁盘/网络。</li>
+<li>设计根因：IO 与状态计算混在 UI 层、回调线程契约缺失、大列表同步 diff。</li>
+<li>度量：主线程长任务（&gt; 16ms）数量与分布、帧耗时 P95。</li>
+</ul>
+<h4 id="b-q07--缓存击穿穿透雪崩在客户端的形态">B-Q07 · 缓存击穿/穿透/雪崩在客户端的形态</h4>
+<ul>
+<li>击穿：热点 key 过期瞬间大量回源 → single-flight 合并同 key 请求；穿透：查询不存在的 id → 空值也短暂缓存；雪崩：大量 key 同批过期 → TTL 加随机抖动。</li>
+<li>客户端还有"启动风暴"：冷启动同时刷新十几个模块 → 分优先级与错峰。</li>
+<li>度量：回源 QPS 峰值、命中率、启动期并发请求数。</li>
+</ul>
+<h4 id="b-q08--本地事务与原子写怎么做">B-Q08 · 本地事务与原子写怎么做？</h4>
+<ul>
+<li>SQLite 事务（<code>transaction { }</code>）保证多表写入原子；文件写入用"临时文件 + <code>rename</code>"原子替换。</li>
+<li>失败模式：先删旧文件再写新文件，写一半崩溃导致数据全丢；多表写入只成功一半导致状态不一致。</li>
+<li>度量：损坏文件数、事务回滚率。</li>
+</ul>
+<h4 id="b-q09--为什么临时文件--rename是原子写标配">B-Q09 · 为什么"临时文件 + rename"是原子写标配？</h4>
+<ul>
+<li>同一文件系统内 <code>rename</code> 是原子操作：读者要么看到旧文件要么看到新文件，不会看到半份。</li>
+<li>要点：<code>fsync</code> 后再 rename、临时文件与目标是同一目录（跨分区 rename 不原子）。</li>
+<li>坑：Android <code>SharedPreferences.apply()</code> 是异步落盘，进程被杀时可能丢最后一次写入。</li>
+</ul>
+<h4 id="b-q10--etag版本号与缓存协商">B-Q10 · <code>ETag</code>/版本号与缓存协商</h4>
+<ul>
+<li><code>If-None-Match: etag</code> → 304 复用本地；<code>If-Match</code> 用于条件写（乐观锁）。</li>
+<li>客户端要持久化 etag 并与缓存体一起失效，否则出现"新的体 + 旧的 etag"。</li>
+<li>度量：304 比例、协商请求耗时、陈旧数据比例。</li>
+</ul>
+<h4 id="b-q11--单调时钟和墙上时钟分别用在哪">B-Q11 · 单调时钟和墙上时钟分别用在哪？</h4>
+<ul>
+<li>墙上时钟（<code>currentTimeMillis</code>）：展示、与服务端对账、过期时间；可被用户/NTP 改动。</li>
+<li>单调时钟（<code>elapsedRealtime</code> / <code>monotonic</code>）：耗时统计、限流桶补充、重试退避、超时预算。</li>
+<li>坑：用墙上时间算耗时会出现负数或巨大跳变，导致限流瞬间放满、重试立即触发。</li>
+</ul>
+<h4 id="b-q12--滑动窗口失败率怎么实现">B-Q12 · 滑动窗口失败率怎么实现？</h4>
+<ul>
+<li>环形数组按秒分桶，每次请求写桶、统计窗口内成功/失败数；比"固定窗口"更平滑（无边界突刺）。</li>
+<li>断路器、自动降级、告警都依赖它；窗口大小与阈值要按接口分别配置。</li>
+<li>坑：窗口内样本太少（冷启动）就触发熔断 → 加最小样本数门槛。</li>
+</ul>
+<h4 id="b-q13--单次超时与总预算为什么要分开">B-Q13 · 单次超时与总预算为什么要分开？</h4>
+<ul>
+<li>单次超时防止单次挂死；总预算防止"3 次重试 × 30s"把页面卡住。</li>
+<li>实现：进入流程时算 <code>deadline</code>，每次重试前用剩余预算裁剪退避时间。</li>
+<li>度量：端到端耗时 P95、因总预算耗尽而失败的比例。</li>
+</ul>
+<h4 id="b-q14--指数退避的抖动有哪几种">B-Q14 · 指数退避的抖动有哪几种？</h4>
+<ul>
+<li>全抖动 <code>random(0, base*2^n)</code>、等比抖动 <code>half + random(0, half)</code>、去相关抖动；目的都是打散同步重试。</li>
+<li>无抖动时所有客户端按同一节奏重试，形成重试风暴，服务端恢复瞬间再被打挂。</li>
+<li>坑：抖动种子用可预测值（如固定 Random(0)）等于没抖。</li>
+</ul>
+<h4 id="b-q15--灰度分桶为什么必须稳定">B-Q15 · 灰度分桶为什么必须稳定？</h4>
+<ul>
+<li><code>hash(uid + experimentId) % 100</code> 保证同一用户每次落在同一桶；用随机数会导致用户来回切换版本、指标污染。</li>
+<li>桶位要随实验 ID 变化（不同实验独立分桶），且要支持"白名单/黑名单"覆盖。</li>
+<li>度量：桶位分布偏差、跨版本切换用户数、实验指标方差。</li>
+</ul>
+<h4 id="b-q16--配置热更新如何避免半套配置">B-Q16 · 配置热更新如何避免"半套配置"？</h4>
+<ul>
+<li>整份快照原子替换（<code>AtomicReference&lt;Map&gt;</code>），不允许逐字段写；不合法则整体拒绝并回退默认。</li>
+<li>半套配置的危害：一部分新逻辑 + 一部分默认值，行为不可预测且难复现。</li>
+<li>度量：配置校验失败率、快照版本号跳变、配置变更后的崩溃率。</li>
+</ul>
+<h4 id="b-q17--命令模式和事件溯源都存操作区别在哪">B-Q17 · 命令模式和事件溯源都"存操作"，区别在哪？</h4>
+<ul>
+<li>命令模式：操作带 <code>do/undo</code>，目标是<strong>可逆交互</strong>（编辑器撤销）。</li>
+<li>事件溯源：事件是不可变事实，目标是<strong>状态由事件重放得出</strong>（同步、回放、审计）。</li>
+<li>共同点是"存增量而非快照"；区别是事件语义稳定、通常不就地撤销，而是追加补偿事件。</li>
+</ul>
+<h4 id="b-q18--状态机的守卫与事件排队怎么实现">B-Q18 · 状态机的守卫与事件排队怎么实现？</h4>
+<ul>
+<li>守卫：转移前置条件（<code>if (state is Playing &amp;&amp; intent is Pause)</code>），不满足则显式拒绝并记录，不静默忽略。</li>
+<li>事件排队：处理中到达的事件进队列（<code>Channel</code>），防重入与状态撕裂。</li>
+<li>坑：在转移函数里直接发网络请求 → 重试/重放会重复副作用；转移要纯，动作在提交后统一执行。</li>
+</ul>
+<h4 id="b-q19--死信队列与重试上限怎么配合">B-Q19 · 死信队列与重试上限怎么配合？</h4>
+<ul>
+<li>超过重试次数或判定不可重试（4xx、参数错误）的消息进死信，附原始 payload + 失败原因 + 次数。</li>
+<li>死信要有查看/重放/丢弃入口，否则只是换个地方堆积。</li>
+<li>度量：死信量、死信原因 Top、人工重放成功率。</li>
+</ul>
+<h4 id="b-q20--可观测性三件套在客户端怎么落">B-Q20 · 可观测性三件套在客户端怎么落？</h4>
+<ul>
+<li>日志（谁在什么时候做了什么）、指标（数值趋势：耗时/失败率/队列水位）、追踪（一次请求/一个流程的链路 ID）。</li>
+<li>关键链路要贯穿 <code>traceId</code>：从 UI 点击 → UseCase → 网络 → 服务端，否则跨端排障断链。</li>
+<li>坑：只打日志不做聚合，线上几百万条里捞不到 Top 问题；指标要带"版本 × 页面 × 机型"维度。</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-c--实现骨架速查排障手册与自测"></a>附录 C · 实现骨架速查、排障手册与自测</h2>
+<details class="q" id="c1-30-题实现骨架一句话速查"><summary><span class="qt">C.1 30 题实现骨架一句话速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题</th>
+<th>最小实现骨架</th>
+<th>头号失败模式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q31</td>
+<td><code>@Dsl<wbr>Marker</code> + 接收者 Builder + <code>build()</code> 校验</td>
+<td>嵌套作用域误调用外层方法</td>
+</tr>
+<tr>
+<td>Q32</td>
+<td><code>Plugin</code>/<code>Plugin<wbr>Host</code>/<code>Extension<wbr>Point</code> + <code>with<wbr>Timeout</code></td>
+<td>插件死循环卡死宿主</td>
+</tr>
+<tr>
+<td>Q33</td>
+<td><code>Concurrent<wbr>Hash<wbr>Map&lt;KClass, Subscriber&gt;</code> + 生命周期注销</td>
+<td>字符串事件名拼错静默失效</td>
+</tr>
+<tr>
+<td>Q34</td>
+<td><code>Real<wbr>Chain(index+1)</code> + <code>proceed</code> 一次校验</td>
+<td>某环吞异常/忘记传递</td>
+</tr>
+<tr>
+<td>Q35</td>
+<td>注册表 + 递归解析 + 创建中标记</td>
+<td>构造注入循环依赖无限递归</td>
+</tr>
+<tr>
+<td>Q36</td>
+<td>构造函数注入替身即可测</td>
+<td>缺依赖延迟到某条路径才崩</td>
+</tr>
+<tr>
+<td>Q37</td>
+<td><code>Map&lt;Key, Handler&gt;</code> + 启动期完整性校验</td>
+<td>漏注册静默失效</td>
+</tr>
+<tr>
+<td>Q38</td>
+<td>自研接口 + 适配器 + 错误码映射</td>
+<td>返回 SDK 类型导致防腐失败</td>
+</tr>
+<tr>
+<td>Q39</td>
+<td>邮箱 <code>Channel</code> + 单消费者串行</td>
+<td><code>await</code> 跨读-改-写的重入</td>
+</tr>
+<tr>
+<td>Q40</td>
+<td>有界 <code>Channel</code> + 明确溢出策略</td>
+<td>无界队列 OOM</td>
+</tr>
+<tr>
+<td>Q41</td>
+<td><code>obtain/<wbr>recycle</code> + <code>with<wbr>Xxx{}</code> 配对</td>
+<td>双重归还导致偶发串数据</td>
+</tr>
+<tr>
+<td>Q42</td>
+<td><code>limited<wbr>Parallelism(1)</code> + 主线程断言</td>
+<td>共享 HashMap 被并发写</td>
+</tr>
+<tr>
+<td>Q43</td>
+<td><code>Semaphore(permits, fair)</code> + 超时 + finally</td>
+<td>无超时 acquire 永久挂起</td>
+</tr>
+<tr>
+<td>Q44</td>
+<td><code>State<wbr>Flow</code>(状态) / <code>Shared<wbr>Flow(replay=0)</code>(事件)</td>
+<td>冷流表达全局状态重复请求</td>
+</tr>
+<tr>
+<td>Q45</td>
+<td>结构化 <code>Cache<wbr>Key</code> + 版本前缀</td>
+<td>缺 uid/尺寸/locale 串数据</td>
+</tr>
+<tr>
+<td>Q46</td>
+<td><code>cursor(created<wbr>At,id)</code> + id 去重</td>
+<td>offset 翻页插入导致重复</td>
+</tr>
+<tr>
+<td>Q47</td>
+<td><code>version</code> 字段 + 逐版迁移 + 损坏重建</td>
+<td>跳版升级迁移链断裂</td>
+</tr>
+<tr>
+<td>Q48</td>
+<td>读带 version → 提交 <code>If-<wbr>Match</code> → 409 显式处理</td>
+<td>忽略 409 直接重试互相覆盖</td>
+</tr>
+<tr>
+<td>Q49</td>
+<td>带序号不可变事件 + 版本化重放器</td>
+<td>逻辑升级导致重放结果漂移</td>
+</tr>
+<tr>
+<td>Q50</td>
+<td>命令对象 + 页面定制读模型 + 事件驱动投影</td>
+<td>手动刷新漏写入口</td>
+</tr>
+<tr>
+<td>Q51</td>
+<td>写后本地乐观更新 + 失败回滚</td>
+<td>提交后拉全量出现旧值闪回</td>
+</tr>
+<tr>
+<td>Q52</td>
+<td>意图 ID 持久化 + 重试复用 + 结果查询</td>
+<td>每次重试生成新键</td>
+</tr>
+<tr>
+<td>Q53</td>
+<td>三态 + 按依赖分桶 + 半开探测</td>
+<td>全局熔断 / 打开后不恢复</td>
+</tr>
+<tr>
+<td>Q54</td>
+<td>令牌桶（补令牌）/ 漏桶（固定间隔）</td>
+<td>用墙上时间导致桶状态跳变</td>
+</tr>
+<tr>
+<td>Q55</td>
+<td>六参数 <code>Retry<wbr>Policy</code> + 指数抖动</td>
+<td>吞掉 <code>Cancellation<wbr>Exception</code></td>
+</tr>
+<tr>
+<td>Q56</td>
+<td>统一入口 + 页面进入时一次求值</td>
+<td>开关组合 2ⁿ 路径</td>
+</tr>
+<tr>
+<td>Q57</td>
+<td>降级矩阵（触发/内容/范围/恢复）</td>
+<td>降级路径从未演练</td>
+</tr>
+<tr>
+<td>Q58</td>
+<td><code>undo/<wbr>redo</code> 双栈 + 命令合并</td>
+<td>大对象快照爆内存</td>
+</tr>
+<tr>
+<td>Q59</td>
+<td>事实对象 + 规则列表 + 命中解释</td>
+<td>规则变黑盒无法排障</td>
+</tr>
+<tr>
+<td>Q60</td>
+<td>步骤状态机 + 每步幂等 + 进度持久化</td>
+<td>只记步数不保证重跑幂等</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-排障手册从现象反推机制"><summary><span class="qt">C.2 排障手册：从现象反推机制</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>线上现象</th>
+<th>优先怀疑的机制</th>
+<th>第一手证据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>偶发数据错乱、无法复现</td>
+<td>对象池双重归还 / 共享可变状态 / 缓存键缺维度</td>
+<td>在借对象计数、缓存 key 全量日志</td>
+</tr>
+<tr>
+<td>页面销毁后崩溃或更新 UI</td>
+<td>订阅未注销 / <code>Global<wbr>Scope</code> / 回调线程</td>
+<td>生命周期日志、活跃协程数</td>
+</tr>
+<tr>
+<td>请求发了两遍 / 重复下单</td>
+<td>冷流多订阅 / 重试生成新键 / 按钮连点</td>
+<td>上游执行次数、幂等键日志</td>
+</tr>
+<tr>
+<td>列表出现重复项</td>
+<td>offset 分页 / cursor 排序键不唯一 / 未去重</td>
+<td>分页参数与返回 id 序列</td>
+</tr>
+<tr>
+<td>操作成功却显示旧值</td>
+<td>提交后拉全量 / 缓存未失效 / 会话一致性缺失</td>
+<td>写后读时序日志</td>
+</tr>
+<tr>
+<td>功能"点了没反应"</td>
+<td>注册漏项静默兜底 / 事件名拼错 / 断路器打开</td>
+<td>注册表自检、bus 投递日志</td>
+</tr>
+<tr>
+<td>某页面卡 30 秒</td>
+<td>单次超时无总预算 / acquire 无超时</td>
+<td>端到端耗时分布、等待队列长度</td>
+</tr>
+<tr>
+<td>升级后解析崩溃</td>
+<td>schema 未版本化 / 缓存结构混用</td>
+<td>schema 版本分布、损坏重建率</td>
+</tr>
+<tr>
+<td>弱网下错误率飙升</td>
+<td>无抖动重试风暴 / 无降级 / 无限流</td>
+<td>重试放大倍数、回源 QPS 峰值</td>
+</tr>
+<tr>
+<td>新页面收到旧 Toast</td>
+<td>用 StateFlow/LiveData 传一次性事件</td>
+<td>replay 配置、事件消费日志</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c3-度量指标字典选-23-个长期跟踪"><summary><span class="qt">C.3 度量指标字典（选 2~3 个长期跟踪）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>定义</th>
+<th>健康线</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>队列水位</td>
+<td>缓冲区当前元素数 / 容量</td>
+<td>长期 &lt; 50%，峰值有告警</td>
+</tr>
+<tr>
+<td>丢弃数</td>
+<td>因背压策略丢弃的事件数</td>
+<td>状态流允许，事件流应为 0</td>
+</tr>
+<tr>
+<td>命中率</td>
+<td>缓存命中 / 总读取</td>
+<td>按业务定，同时看回源 QPS</td>
+</tr>
+<tr>
+<td>重复率</td>
+<td>重复请求/重复消费次数</td>
+<td>幂等链路应为 0</td>
+</tr>
+<tr>
+<td>重试放大倍数</td>
+<td>实际请求数 / 用户发起数</td>
+<td>&lt; 1.5，超过说明策略有问题</td>
+</tr>
+<tr>
+<td>冷启动并发数</td>
+<td>启动 1s 内发出的请求数</td>
+<td>分优先级错峰后下降</td>
+</tr>
+<tr>
+<td>降级触发次数</td>
+<td>各矩阵规则生效次数</td>
+<td>故障注入演练时 &gt; 0</td>
+</tr>
+<tr>
+<td>迁移成功率</td>
+<td>schema 升级成功的会话占比</td>
+<td>≥ 99.9%，失败走重建</td>
+</tr>
+<tr>
+<td>注册自检差异</td>
+<td>期望策略数 − 实际注册数</td>
+<td>必须 = 0</td>
+</tr>
+<tr>
+<td>scope 泄漏数</td>
+<td>页面销毁后仍存活的实例</td>
+<td>必须 = 0</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c4-60-秒自测评分"><summary><span class="qt">C.4 60 秒自测评分</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>检查项</th>
+<th>分值</th>
+<th>自评</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>能手写 5 个以上最小实现骨架（DSL/DI/管道/断路器/池）</td>
+<td>25</td>
+<td></td>
+</tr>
+<tr>
+<td>30 题每题能说出至少 1 个失败模式</td>
+<td>20</td>
+<td></td>
+</tr>
+<tr>
+<td>能用 C.2 从现象反推到机制并说出第一手证据</td>
+<td>15</td>
+<td></td>
+</tr>
+<tr>
+<td>每题能给出至少 1 个可采集的度量</td>
+<td>15</td>
+<td></td>
+</tr>
+<tr>
+<td>能讲清"实现要点 + 代价"而不是只讲怎么用某个库</td>
+<td>15</td>
+<td></td>
+</tr>
+<tr>
+<td>C.3 指标能挑出 2~3 个说明为什么选它们</td>
+<td>10</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>判分</strong>：≥ 75 分进 L3；60~74 分重刷 C.1 骨架表与附录 A 的"失败模式"；&lt; 60 分先把 Q34/Q35/Q40/Q53/Q55 五个骨架手写一遍。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q31~Q38</td>
+<td>范式实现（DSL、插件化、事件总线、管道、DI、Locator、策略注册、防腐层）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q39~Q44</td>
+<td>并发范式（Actor、生产者消费者、对象池、线程封闭、信号量、冷热流）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q45~Q52</td>
+<td>数据与一致性（缓存键、分页、Schema 演进、乐观锁、事件溯源、CQRS、会话一致、幂等链路）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q53~Q60</td>
+<td>健壮性（断路器、限流、重试契约、特性开关、降级矩阵、撤销、规则引擎、长流程）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>A-Q31~A-Q60</td>
+<td>附录 A 逐题实现精讲</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>B-Q01~B-Q20</td>
+<td>附录 B 补充高频题</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>C.1~C.4</td>
+<td>附录 C 速查、排障与度量</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s2-d08-f01.html">L1 初级</a> ｜ <a href="s2-d08-f03.html">L3 高级</a> ｜ <a href="s1-d08-f02.html">基础题库设计模式</a></p></div>
+</section>
+<nav class="pager"><a href="s2-d08-f01.html"><i>上一篇</i><b>设计模式 初级</b></a><a class="home" href="../s2/index.html">目录</a><a href="s2-d08-f03.html" class="nx"><i>下一篇</i><b>设计模式 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

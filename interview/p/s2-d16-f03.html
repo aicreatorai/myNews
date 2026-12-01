@@ -1,0 +1,3690 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>存储与网络进阶面试题库 · L3 高级（5 年以上）｜机制题库 · 机制题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s2/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">存储网络 高级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s2-d16-f01.html">存储网络_初级</a><a href="s2-d16-f01-2.html">存储网络_综合</a><a href="s2-d16-f02.html">存储网络_中级</a></div>
+<h1 class="pt">存储与网络进阶面试题库 · L3 高级（5 年以上）｜机制题库</h1>
+<div class="meta">机制题库 · 25 题</div>
+<div class="pre md"><blockquote>
+<p>25 题 ｜ 维度 <code>D06</code> ｜ 目标：协议与存储的底层实现深挖——文件格式、加密协议、拥塞机制、分布式一致性<br>
+通过线：17/25</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 7 节 / 68 题</summary><nav><a href="#s1"><span>目录</span><i>25</i></a><a href="#s2"><span>附录 A · 25 题逐题架构稿（对应 Q01 ~ Q25）</span><i>3</i></a><a href="#s3"><span>附录 B · 20 道补充高级题（体系设计与边界判断）</span><i>20</i></a><a href="#s4"><span>附录 C · 十二份治理资产模板（可直接落进设计文档 / Runbook）</span><i>12</i></a><a href="#s5"><span>附录 D · 指标字典、评审清单与案例推演</span><i>3</i></a><a href="#s6"><span>附录 E · 白板模板、成熟度自评与落地计划</span><i>5</i></a><a href="#s7"><span>自查表（含附录复习条目）</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="目录"></a>目录</h2>
+<div class="md"><ul>
+<li>一、存储底层（Q01-Q09）</li>
+<li>二、协议底层（Q10-Q17）</li>
+<li>三、体系机制（Q18-Q25）</li>
+</ul></div>
+<details class="q" id="sqlite-文件格式的完整页布局"><summary><span class="qn">Q01</span><span class="qt">SQLite 文件格式的完整页布局？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L3</code></p>
+<ul>
+<li>Page 1：100 字节数据库头（magic <code>SQLite format 3\0</code>、page_size、文件变更计数、schema cookie、<code>user_version</code>、<code>reserved space</code>）+ 第一个 B 树页</li>
+<li>B 树页头：页类型（0x0D 叶表/0x05 内表/0x0A 叶索引/0x02 内索引）、空闲块链、单元数、内容起点</li>
+<li>Cell：变长 header（serial types）+ 数据；页内单元从尾部向前分配（头与数据相向增长）</li>
+<li>机制推论：reserved space 留给 SQLCipher（每页尾部加密区）；<code>auto_vacuum</code> 用 ptrmap 页管理指针</li>
+</ul>
+<blockquote>
+<p>追问：为什么页内单元"从尾部分配"？—— 页头在前、单元数据在后，中间的空闲区自然合并；新增单元无需移动已有数据，页内更新是 O(1) 空间操作。</p>
+</blockquote></div></details>
+<details class="q" id="sqlite-的-auto-checkpoint-策略机制"><summary><span class="qn">Q02</span><span class="qt">SQLite 的 auto-checkpoint 策略机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L3</code></p>
+<ul>
+<li>默认 WAL 1000 页触发被动 checkpoint（在提交写事务时顺带执行）</li>
+<li>被动 checkpoint 的限制：只能合并到"最早活跃读事务"为止（reader 的快照界）</li>
+<li><code>wal_checkpoint(TRUNCATE)</code>：独占写锁 + 等待读者 → 截断 WAL 为 0</li>
+<li><code>journal_size_limit</code>：checkpoint 后限制 WAL 文件残留大小</li>
+<li>工程权衡：checkpoint 频繁 = 写放大（重复拷贝页）；太少 = WAL 膨胀拖慢读</li>
+</ul>
+<blockquote>
+<p>追问：为什么"一个永不关闭的只读连接"会让 WAL 永不截断？—— checkpoint 不能越过任何活跃读者的快照点；长生命周期的只读连接把快照界钉在旧位置，之后所有写入只能堆在 WAL 里。</p>
+</blockquote></div></details>
+<details class="q" id="mmkv-的文件布局与崩溃一致性设计"><summary><span class="qn">Q03</span><span class="qt">MMKV 的文件布局与崩溃一致性设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L3</code></p>
+<ul>
+<li>文件头：<code>{CRC32（KV 数据区）, version, sequence}</code> 位于文件首（与数据同 mmap）</li>
+<li>写入：KV 追加 → 更新 CRC → 崩溃时 CRC 不匹配 → 从 CRC 有效点截断重放</li>
+<li>多进程序列号：进程写入后更新共享序列号；其他进程发现序列号增长 → 增量 reload</li>
+<li>与"全量重写"型的一致性对比：追加型天然接近 WAL 思想（先追加后整理）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 MMKV 校验用"CRC + 序列号"两层？—— CRC 防内容损坏（撕裂写），序列号防"内容完好但需要重读"（别的进程写了）；两个信号服务两个不同的失效模式。</p>
+</blockquote></div></details>
+<details class="q" id="leveldbrocksdb-的-lsm-层次与-compaction-机制"><summary><span class="qn">Q04</span><span class="qt">LevelDB/RocksDB 的 LSM 层次与 compaction 机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L3</code></p>
+<ul>
+<li>层次：MemTable（跳表）→ immutable → L0（SSTable，可重叠）→ L1..Ln（层内有序不重叠）</li>
+<li>compaction：L0→L1 合并去重；层间大小比值放大（10x）；tombstone 到最底层才真正清除</li>
+<li>写放大 = 数据被重写次数（层深）；读放大 = 查几层；bloom filter 削读放大</li>
+<li>移动端适用性：MMKV 简单场景足够；本地搜索索引/消息库可用 RocksDB 思路</li>
+</ul>
+<blockquote>
+<p>追问：为什么删除是"写入墓碑"而不是原地删？—— LSM 只追加，不可原地改；墓碑在 compaction 到最底层时与数据一并丢弃——这解释了"删了大量数据文件反而暂时变大"的现象。</p>
+</blockquote></div></details>
+<details class="q" id="core-data-的-row-cache-与-faulting-机制的成本模型"><summary><span class="qn">Q05</span><span class="qt">Core Data 的 row cache 与 faulting 机制的成本模型？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L3</code></p>
+<ul>
+<li>fetch 返回 NSManagedObject fault（无数据）→ 访问属性时按对象逐个 fire（每对象一次 SQL）</li>
+<li>row cache：coordinator 层缓存已 fire 的行数据；跨 context 共享（同 coordinator）</li>
+<li>批量优化：<code>fetchBatchSize</code>（分批 fault，IN 查询）、<code>resultType=DictionaryResultMode</code>（跳对象层）</li>
+<li>成本模型：N 对象 × 单对象 fire &gt; 一次大 IN 查询 &gt; 全量加载（按内存权衡）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"循环里访问 fault 对象"是 Core Data 性能杀手？—— 每次属性访问触发一次独立 SQL（N+1）；批量场景用 fetchBatchSize 让框架把相邻访问合并成批 IN 查询。</p>
+</blockquote></div></details>
+<details class="q" id="信封加密envelope-encryption在客户端的机制"><summary><span class="qn">Q06</span><span class="qt">信封加密（Envelope Encryption）在客户端的机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>结构：数据密钥 DEK（加密数据）+ 主密钥 KEK（加密 DEK）</li>
+<li>KEK 在安全区（Keychain/KeyStore 不可导出）或服务端 KMS 下发；DEK 随数据存（被 KEK 加密）</li>
+<li>轮换：换 KEK 只需重加密各 DEK（小数据量），不必重加密全库</li>
+<li>与 SQLCipher 对比：SQLCipher 单层密钥（换钥=全库重加密）；信封加密支持细粒度轮换与"字段级"加密</li>
+<li>风险：DEK 明文驻留内存窗口；服务端 KMS 有网络依赖（需离线缓存策略）</li>
+</ul>
+<blockquote>
+<p>追问：为什么信封加密能"便宜地轮换密钥"？—— 轮换只作用在 KEK→DEK 一层（每个 DEK 几十字节）；数据本体不动——把密钥层次化，把轮换成本从 O(数据) 降到 O(密钥数)。</p>
+</blockquote></div></details>
+<details class="q" id="同步系统的版本向量与冲突检测机制"><summary><span class="qn">Q07</span><span class="qt">同步系统的版本向量与冲突检测机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>版本向量：每实体记录 <code>{replicaId: counter}</code> 集合；比较 A/B：A≥B 且 A≠B → A 新；互有领先 → 并发（冲突）</li>
+<li>服务端中转模式：服务端收到写 → 分配全局版本（单调序号）→ 客户端同步时以服务端序为准，本地并发写通过与本地基线版本对比检测</li>
+<li>修复策略接在检测之后：字段合并 / LWW / 用户裁决</li>
+<li>时钟问题：HLC（混合逻辑时钟）= 物理时间 + 逻辑计数，兼顾可读与单调</li>
+</ul>
+<blockquote>
+<p>追问：为什么纯物理时间戳无法检测"并发"？—— 时间戳只能给出全序，无法区分"A 在 B 之后发生"与"A、B 并发但时钟巧合"；并发检测需要向量/因果结构。</p>
+</blockquote></div></details>
+<details class="q" id="crdt-的基本原理g-counter-与-rga"><summary><span class="qn">Q08</span><span class="qt">CRDT 的基本原理（G-Counter 与 RGA）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>CRDT 三性质：交换律、结合律、幂等性 → 任意顺序合并得到一致结果（无需协调）</li>
+<li>G-Counter：每副本只增自己的槽位 <code>{A:3, B:5}</code>，合并=逐槽取 max</li>
+<li>LWW-Register：值+时间戳合并（丢并发更新）；MV-Register：保留并发多值（上层裁决）</li>
+<li>RGA/序列 CRDT：支持并发插入删除的文本/列表结构（协同编辑）</li>
+<li>代价：元数据（版本/墓碑）随副本数与编辑历史增长；需要"墓碑回收"策略</li>
+</ul>
+<blockquote>
+<p>追问：为什么 CRDT 能做到"无冲突"而锁不需要？—— 合并函数满足交换/结合/幂等，任何收敛顺序结果相同；冲突在数据结构层被"吸收"，不需要互斥协调——这是以元数据空间换协调成本。</p>
+</blockquote></div></details>
+<details class="q" id="端云数据对账的机制设计防漂移"><summary><span class="qn">Q09</span><span class="qt">端云数据对账的机制设计（防漂移）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L3</code></p>
+<ul>
+<li>为什么需要：增量同步的 bug（漏拉/漏推/冲突处理错）会让端云慢慢不一致，常规测试难发现</li>
+<li>对账方式：<ol>
+<li>全量哈希分片对账：服务端按 id 分片下发哈希 → 客户端本地算 → 不匹配分片细查</li>
+<li>计数对账：按类型/时间段比对行数（粗但便宜，日常跑）</li>
+<li>抽样对账：随机 N 条端云比对（持续低耗）</li>
+</ol>
+</li>
+<li>修复：以服务端为准重建差异项；对账结果上报（漂移率指标）</li>
+<li>触发：登录时、定期（如 7 天）、同步错误计数超阈值</li>
+</ul>
+<blockquote>
+<p>追问：为什么"计数对账"能发现大部分漂移？—— 同步 bug 通常成批出现（某类操作漏同步），计数在类型/时间维度上会显著偏差；分片哈希只在计数异常时启用，兼顾成本与覆盖。</p>
+</blockquote></div></details>
+<details class="q" id="http2-帧结构与连接建立细节"><summary><span class="qn">Q10</span><span class="qt">HTTP/2 帧结构与连接建立细节？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D2</code> <code>L3</code></p>
+<ul>
+<li>帧头 9 字节：长度(24) + 类型(8) + 标志(8) + 流 ID(31，最高位保留)</li>
+<li>关键帧：SETTINGS（初始窗口/最大帧大小，连接前协商）、HEADERS（+HPACK）、DATA、WINDOW_UPDATE、RST_STREAM、GOAWAY</li>
+<li>伪头：<code>:method/:path/:scheme/:authority</code> 必须在最前（HPACK 有专门编码）</li>
+<li>连接前奏：客户端发 <code>PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n</code> 魔术串（区分 HTTP/1.1）</li>
+<li>GOAWAY：优雅关闭，携带"最后处理的流 ID"→ 客户端只重试该 ID 之后的流</li>
+</ul>
+<blockquote>
+<p>追问：为什么 GOAWAY 要带"最后流 ID"？—— 服务端已处理完的流重试可能造成重复提交（非幂等）；用边界区分"可安全重试"与"结果未知"，是连接级幂等设计。</p>
+</blockquote></div></details>
+<details class="q" id="quic-的丢包恢复与拥塞控制实现"><summary><span class="qn">Q11</span><span class="qt">QUIC 的丢包恢复与拥塞控制实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D2</code> <code>L3</code></p>
+<ul>
+<li>ACK 帧：携带 ACK 区间（SACK 语义）+ ACK 延迟（用于 RTT 估计校正）</li>
+<li>包号单调递增不复用 → 重传包有新编号 → 消除 TCP 的"重传歧义"（无法区分原始/重传导致 RTT 估计偏差）</li>
+<li>拥塞控制在用户态实现：默认 NewReno，可选 BBR；跨平台一致（不依赖内核）</li>
+<li>PTO（探制定时器）：无新数据可发时的"假装丢包"探测，防死等</li>
+</ul>
+<blockquote>
+<p>追问：为什么"包号不复用"是 QUIC 对 TCP 的根本改进之一？—— TCP 重传复用原序号，RTT 采样无法区分"原始往返"与"重传往返"，估计被污染；QUIC 每包唯一编号使 RTT 测量精确，拥塞控制更准。</p>
+</blockquote></div></details>
+<details class="q" id="tls-session-resumption-的两种机制session-id-vs-ticket"><summary><span class="qn">Q12</span><span class="qt">TLS Session Resumption 的两种机制（Session ID vs Ticket）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>Session ID：服务端存会话状态，客户端带 ID → 服务端查表恢复（服务端有状态，难水平扩展）</li>
+<li>Session Ticket：服务端加密会话状态发给客户端保管 → 重连时回传，服务端解密恢复（无状态，可扩展）</li>
+<li>PSK 模式（1.3）：恢复用预共享密钥派生，可与 ECDHE 结合（PSK-DHE）保持前向安全；纯 PSK 恢复无前向安全</li>
+<li>移动端推论：Ticket/PSK 让"重连"省 1-RTT；多机房部署需共享 ticket 密钥（否则恢复失败回全握手）</li>
+</ul>
+<blockquote>
+<p>追问：为什么多机房部署时"会话恢复失败"是常见问题？—— Ticket 加密密钥是服务端集群共享的；机房 A 签发的 ticket 到机房 B 解不开 → 回退完整握手（2-RTT），用户感知"切机房后首次请求慢"。</p>
+</blockquote></div></details>
+<details class="q" id="证书-pinning-的-spki-哈希机制与轮换设计"><summary><span class="qn">Q13</span><span class="qt">证书 Pinning 的 SPKI 哈希机制与轮换设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>Pin 对象：Subject Public Key Info 的 SHA-256 哈希（不含证书本身）→ 换证书但同密钥对时 pin 仍有效</li>
+<li>轮换设计：<ol>
+<li>双 pin（当前 + 备用密钥）→ 备用密钥预生成并部署到 CA</li>
+<li>到期策略：旧 pin 保留至"所有活跃客户端版本都包含新 pin"（客户端版本覆盖分析）</li>
+<li>应急：远程开关禁用 pinning（按版本/地域灰度关闭）</li>
+</ol>
+</li>
+<li>失效灾难模型：单 pin + 密钥丢失 = 全量用户不可用，只能发版</li>
+</ul>
+<blockquote>
+<p>追问：为什么"双 pin"不能只是"两把密钥轮流用"？—— 备用 pin 的意义是"备用密钥对应的证书链已在客户端白名单"，轮换时新证书直接匹配；否则轮换时需等客户端发版覆盖——pin 的治理本质是客户端版本覆盖率的时序管理。</p>
+</blockquote></div></details>
+<details class="q" id="hsts-的机制与降级防护"><summary><span class="qn">Q14</span><span class="qt">HSTS 的机制与降级防护？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>响应头：<code>Strict-Transport-Security: max-age=31536000; includeSubDomains; preload</code></li>
+<li>机制：客户端记住"此域名必须 HTTPS（max-age 内）"，<strong>HTTP 请求直接本地重定向/拒绝</strong>，不先尝试明文</li>
+<li>防护对象：SSL 剥离攻击（中间人把 https 降级为 http）</li>
+<li>preload 列表：硬编码在浏览器/系统内（首次访问前即生效）</li>
+<li>坑：max-age 设错（如 0）会让站点长时间无法 HTTPS；includeSubDomains 误伤子域</li>
+</ul>
+<blockquote>
+<p>追问：为什么 HSTS 能防"首次降级"而普通 HTTPS 不能？—— 普通 HTTPS 中首次请求可能被剥离降级；preload 的 HSTS 在客户端出厂即知"必须 HTTPS"，没有可降级的第一次。</p>
+</blockquote></div></details>
+<details class="q" id="cdn-缓存键与刷新机制的设计细节"><summary><span class="qn">Q15</span><span class="qt">CDN 缓存键与&quot;刷新机制&quot;的设计细节？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D2</code> <code>L3</code></p>
+<ul>
+<li>缓存键默认：完整 URL（含 query）；可配置忽略参数（sign 等需参与的参数例外——注意安全）</li>
+<li>刷新：URL 精确刷新 / 目录刷新 / 预热（主动拉取填充）；刷新有配额（防滥用）</li>
+<li>版本化 URL（文件名 hash）vs 刷新：版本化 URL 无需刷新（新 URL 即新缓存），刷新适合"URL 固定的资源"</li>
+<li>灰度发布配合：按区域/比例返回不同版本的资源（边缘函数/调度层）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"忽略参数"要小心签名参数？—— 忽略 sign 会导致"任何签名"命中同一缓存（绕过签名校验由 CDN 决定内容）；参与校验的参数必须进键，或改用"校验后剥离"模式。</p>
+</blockquote></div></details>
+<details class="q" id="数据库逻辑时钟hlc的实现机制"><summary><span class="qn">Q16</span><span class="qt">数据库&quot;逻辑时钟&quot;（HLC）的实现机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>HLC = <code>(physical_ms, logical)</code>：物理时钟为主、事件内递增逻辑位</li>
+<li>规则：本地事件 → max(本地物理时间, 收到的最大物理时间) + 逻辑递增；收到消息物理时间更大则跳变并清零逻辑位</li>
+<li>性质：因果有序（HLC(a) &lt; HLC(b) 若 a 因果先于 b）、接近物理时间（漂移有界）</li>
+<li>应用：同步系统用 HLC 做 LWW 的时间戳（避免纯物理时钟回拨问题）</li>
+<li>实现：64 位 packing（48ms + 16 计数）即可</li>
+</ul>
+<blockquote>
+<p>追问：为什么 HLC 比"NTP 校时 + 时间戳"可靠？—— NTP 校时仍可能跳变/回拨（用户手动改时间）；HLC 的逻辑位保证事件间严格递增，物理部分只做展示参考——单调性由结构保证而非外部时钟。</p>
+</blockquote></div></details>
+<details class="q" id="断线重连的消息补拉协议设计"><summary><span class="qn">Q17</span><span class="qt">断线重连的&quot;消息补拉&quot;协议设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>序号模型：服务端为每设备维护消息序号（单调递增）；客户端持久化"已确认序号"</li>
+<li>重连：<code>CONNECT(resume_token, last_seq)</code> → 服务端从 last_seq+1 补发 → 客户端逐条 ACK</li>
+<li>窗口控制：补拉量大 → 先拉"最新页"（先看到新消息）+ 后台补历史</li>
+<li>去重：seq 唯一 → 客户端按 seq 去重（重连竞态会造成重叠下发）</li>
+<li>会话过期：resume_token 过期 → 走"登录+全量同步"路径</li>
+</ul>
+<blockquote>
+<p>追问：为什么"先补新消息、后台补历史"是体验优化关键？—— 用户重连最关心"现在的新消息"；全量补齐可能秒级到分钟级，先新后旧让"可交互时间"最短——补拉协议要区分"实时流恢复"与"历史一致性"两个阶段。</p>
+</blockquote></div></details>
+<details class="q" id="网络库的并发域隔离机制设计"><summary><span class="qn">Q18</span><span class="qt">网络库的&quot;并发域隔离&quot;机制设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>问题：单一连接池/线程池下，埋点风暴、大文件下载会挤占关键请求</li>
+<li>域设计：按"业务关键度"划分并发域（P0 关键 API / 常规 / 媒体传输 / 埋点），各域独立 Dispatcher 与带宽配额</li>
+<li>HTTP/2 约束：同域名单连接下流级并发互相影响 → 关键域可用独立域名或优先级帧</li>
+<li>实现：OkHttp 多 OkHttpClient 共享 ConnectionPool 但独立 Dispatcher；或统一调度器做令牌桶</li>
+<li>度量：各域 P90 时延、排队时长、被抢占率</li>
+</ul>
+<blockquote>
+<p>追问：为什么"共享连接池但独立 Dispatcher"是折中最优？—— 连接复用要共享（建连成本高），并发控制要隔离（防抢占）；OkHttp 恰好支持共享 pool 的多 client——架构上"共享昂贵的、隔离易变的"。</p>
+</blockquote></div></details>
+<details class="q" id="数据库加密与搜索的兼容机制加密下全文检索"><summary><span class="qn">Q19</span><span class="qt">数据库加密与搜索的兼容机制（加密下全文检索）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>矛盾：SQLCipher 整页加密 → LIKE 与 FTS 无法在密文上工作</li>
+<li>方案：<ol>
+<li>分词后加密索引：检索词哈希 → 存"词哈希 → 文档 id"映射表（只支持精确词，无前缀/模糊）</li>
+<li>安全索引（可搜索加密/ORE）：支持范围比较但泄漏访问模式</li>
+<li>内存解密索引：解密后建内存倒排（启动成本+内存占用）</li>
+</ol>
+</li>
+<li>权衡：检索能力越强、泄漏面越大（频率/模式泄漏）——威胁模型决定方案</li>
+</ul>
+<blockquote>
+<p>追问：为什么"可搜索加密"仍被视为有泄漏？—— 它支持检索但暴露"相同词查询模式"与结果交集，配合流量分析可推断内容；安全强度要与数据敏感度匹配，不是所有数据都需要最强方案。</p>
+</blockquote></div></details>
+<details class="q" id="http-客户端的请求预算机制设计"><summary><span class="qn">Q20</span><span class="qt">HTTP 客户端的&quot;请求预算&quot;机制设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L3</code></p>
+<ul>
+<li>概念：给一次用户会话/一个页面设定请求预算（条数/字节/耗时间隔）</li>
+<li>组件：预算分配器（按页面/功能配置）→ 请求前检查（超预算→降级：读缓存/延后/丢弃低优先级）→ 超支上报</li>
+<li>与优先级体系的关系：预算是"量"的约束，优先级是"序"的约束，配合使用</li>
+<li>场景：预取策略（预算内预取 N 屏）、图片懒加载档位、埋点采样率动态调整</li>
+<li>度量：预算命中率、降级触发分布、用户流量与体验指标的平衡曲线</li>
+</ul>
+<blockquote>
+<p>追问：为什么"页面级预算"比"全局预算"更有效？—— 全局预算无法定位超支来源（哪个页面花的）；页面级预算把约束落在可归因单元，超支立即可优化——度量粒度再次决定治理精度。</p>
+</blockquote></div></details>
+<details class="q" id="同步系统离线写队列的顺序与并发机制"><summary><span class="qn">Q21</span><span class="qt">同步系统&quot;离线写队列&quot;的顺序与并发机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>队列模型：oplog 按产生顺序持久化；上传按"实体维度有序、实体间可并行"</li>
+<li>分组策略：hash(实体 id) % N 个上传通道 → 同实体串行、跨实体并行</li>
+<li>失败处理：单 op 失败阻塞该实体后续 op（保序）；其他实体继续</li>
+<li>服务端约束：按 opId 幂等 + 实体版本 CAS（版本不符返回冲突）</li>
+<li>死信：超过 N 次失败的 op 移入死信队列（用户可见提示），不阻塞通道</li>
+</ul>
+<blockquote>
+<p>追问：为什么"同一实体必须串行"而"跨实体可并行"？—— 同实体操作有因果序（先改名后删不能反）；跨实体并行提升吞吐且无因果依赖——按"因果域"划分并行边界是同步系统的通用设计。</p>
+</blockquote></div></details>
+<details class="q" id="网络质量自适应的测速与切换机制设计"><summary><span class="qn">Q22</span><span class="qt">网络质量自适应的&quot;测速与切换&quot;机制设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L3</code></p>
+<ul>
+<li>信号采集：每请求记录 <code>{RTT, 成败, 字节数, 耗时}</code> → 按接入点（IP/域名）聚合 EWMA</li>
+<li>IP 优选：并发对候选 IP 发轻量探测（TLS 握手时间/首字节）→ 排序 → 动态权重</li>
+<li>切换判定：当前 IP 连续失败/时延显著劣化 → 切次优 IP（带冷却，防乒乓）</li>
+<li>自适应参数联动：RTT 高 → 超时放宽、并发降低；丢包高 → 开启压缩/降图片</li>
+<li>冷启动：本地缓存上次优选结果（跨启动有效），无缓存时并行试探</li>
+</ul>
+<blockquote>
+<p>追问：为什么"切换要带冷却期"？—— 无冷却的失败切换会在网络抖动时乒乓（每个请求都换 IP），测速负载与连接重建成本激增；冷却期让劣化确认后再切换。</p>
+</blockquote></div></details>
+<details class="q" id="端侧数据生命周期的状态机设计"><summary><span class="qn">Q23</span><span class="qt">端侧&quot;数据生命周期&quot;的状态机设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>每条敏感数据的状态：<code>created → synced → archived → deleted(pending → purged)</code></li>
+<li>驱动：保留期限（政策 TTL）、注销事件、用户删除</li>
+<li>purged 实现：覆写文件内容（可选）+ 删除 + VACUUM（库）+ 销毁对应密钥（加密数据）</li>
+<li>审计：生命周期事件记录（何时删、因什么策略）——合规举证</li>
+<li>与备份冲突：备份中的数据不受端侧删除控制 → 敏感数据禁备份</li>
+</ul>
+<blockquote>
+<p>追问：为什么"销毁密钥"是加密数据的终极删除？—— 密文不可逆地依赖密钥；密钥销毁后即使密文/备份残留也无法恢复——把删除问题转化为密钥管理问题，比"擦除所有副本"可靠得多。</p>
+</blockquote></div></details>
+<details class="q" id="网络库的mock-与录制回放机制设计"><summary><span class="qn">Q24</span><span class="qt">网络库的&quot;Mock 与录制回放&quot;机制设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D16</code> <code>L3</code></p>
+<ul>
+<li>录制：拦截器在真实请求后把 <code>{请求指纹, 响应, 元数据（耗时/状态）}</code> 存档</li>
+<li>回放：按请求指纹（method+URL+归一化 body）匹配本地录制 → 直接返回（可注入延迟/错误）</li>
+<li>用途：UI 自动化稳定（无服务端依赖）、弱网/错误码场景复现、离线开发</li>
+<li>一致性风险：录制与真实接口漂移 → 录制元数据带 schema 版本，过期告警重录</li>
+<li>边界：回放数据含敏感字段 → 录制时脱敏或加密存储</li>
+</ul>
+<blockquote>
+<p>追问：为什么"请求指纹"要用归一化 body？—— 原始 body 含时间戳/uuid 等动态字段，指纹永远不匹配；按 schema 剔除易变字段后哈希，才能稳定命中录制。</p>
+</blockquote></div></details>
+<details class="q" id="存储层的容量水位自适应机制设计"><summary><span class="qn">Q25</span><span class="qt">存储层的&quot;容量水位自适应&quot;机制设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L3</code></p>
+<ul>
+<li>采集：设备剩余空间（StorageManager/<code>volumeAvailableCapacityKey</code>）+ 自身占用分布</li>
+<li>水位分级：</li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>水位</th>
+<th>行为</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>充裕</td>
+<td>正常缓存、预取、无限制</td>
+</tr>
+<tr>
+<td>自身配额超</td>
+<td>只清自身缓存（LRU 到配额内）</td>
+</tr>
+<tr>
+<td>设备低（&lt; 1GB）</td>
+<td>停预取、缩缓存上限 50%、拒大文件下载</td>
+</tr>
+<tr>
+<td>极低（&lt; 200MB）</td>
+<td>只保留核心数据、清理一切可重建、写操作限流</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>触发与恢复：监听空间变化事件，带迟滞（防水位附近震荡）</li>
+<li>度量：各水位分布、清理触发的成功率、低水位下的功能可用率</li>
+</ul>
+<blockquote>
+<p>追问：为什么水位切换要"迟滞"？—— 剩余空间在阈值附近波动（临时文件生成/清理）会导致模式高频切换（清了又缓存、缓存了又清，CPU/IO 抖动）；进阈值 + 退出阈值分离（如 &lt; 1GB 进入，&gt; 1.2GB 退出）消除震荡。</p>
+</blockquote>
+<h1 id="附录--源码级机制体系设计与治理资产">附录 · 源码级机制、体系设计与治理资产</h1>
+<blockquote>
+<p><strong>L3 与 L2 的分界</strong>：L2 问「这个帧/报文/状态是什么」，L3 问「<strong>如果由你来设计这套系统，边界在哪、代价怎么算、线上怎么治理</strong>」。同一道题，L2 答格式，L3 要答出取舍矩阵、失效降级、度量指标与演进路径。<br>
+<strong>本附录定位</strong>：把 25 道高阶题从"结论"升级为<strong>可交付的架构稿</strong>——每题给出架构链路、关键决策与参数、取舍矩阵、失效与降级、度量与验证，并附追问链；再给出治理资产模板、指标字典、评审清单、案例推演与成熟度自评。<br>
+<strong>三条贯穿线索</strong>：① <strong>成本可量化</strong>（写放大倍数、读放大层数、BDP、元数据膨胀率、版本覆盖率）；② <strong>一致性有边界</strong>（崩溃窗口、并发判定、漂移检测、密钥层次）；③ <strong>治理能落地</strong>（模板、阈值、演练、回滚）。<br>
+<strong>建议用法</strong>：附录 A 逐题写架构稿 → 附录 B 换问法自测 → 附录 C 直接取用治理资产模板 → 附录 D 用指标字典与评审清单做设计评审 → 附录 E 白板演练与成熟度自评。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="附录-a--25-题逐题架构稿对应-q01--q25"></a>附录 A · 25 题逐题架构稿（对应 Q01 ~ Q25）</h2>
+<div class="md"><blockquote>
+<p>每题固定六段：<strong>架构链路</strong>（分层与数据流）→ <strong>关键决策与参数</strong>（可写进设计文档的常量/开关）→ <strong>取舍矩阵</strong>（至少 3 个方案对比）→ <strong>失效与降级</strong>（含崩溃/弱网/版本覆盖）→ <strong>度量与验证</strong>（指标 + 判据）→ <strong>追问链</strong>（两层以上）。</p>
+</blockquote></div>
+<details class="q" id="a1-存储底层q01--q09"><summary><span class="qt">A.1 存储底层（Q01 ~ Q09）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--sqlite-页布局把文件格式讲成一套可推导的设计">A-Q01 · SQLite 页布局：把"文件格式"讲成一套可推导的设计</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>文件 = 定长页数组（page 1..N）
+  page 1 = 100B 文件头 + 第一个 b-tree 页（sqlite_master）
+     文件头关键字段：
+       [0..15]   &quot;SQLite format 3\0&quot;
+       [16..17]  page_size（1 表示 65536）
+       [18] write version / [19] read version（1=rollback / 2=WAL）
+       [20] reserved space（每页尾部保留字节，SQLCipher 用）
+       [24..27]  file change counter    [28..31] db size in pages
+       [32..35]  freelist trunk page    [36..39] freelist 总页数
+       [40..43]  schema cookie          [44..47] schema format number
+       [56..59]  text encoding          [60..63] user_version
+       [68..71]  application_id         [92..95] version-valid-for
+       [96..99]  SQLite version number
+  普通表 b-tree 页：
+       [0] 页类型(0x0D 叶表 / 0x05 内表 / 0x0A 叶索引 / 0x02 内索引)
+       [1..2] 首个空闲块偏移 [3..4] cell 数 [5..6] cell 内容起点 [7] 碎片字节数
+       [8..11] 最右子页号（仅内页）
+       → cell 指针数组自页头向后增长，cell 数据自页尾向前增长，中间是空闲区
+  cell = payload varint | rowid varint | record header(varint 长度 + serial types) | 列数据
+  payload &gt; maxLocal → 前 maxLocal 字节留在本页 + 4B 下一 overflow 页号 → overflow 链
+  auto_vacuum=FULL/INCREMENTAL → ptrmap 页记录每个页的&quot;反向指针&quot;（谁指向我）
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>取值</th>
+<th>推导</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>page_<wbr>size</code></td>
+<td>4096（512~65536，2 的幂）</td>
+<td>与文件系统块/内存页对齐；大页利扫描、小页利点查；WAL 下不可直接改</td>
+</tr>
+<tr>
+<td><code>reserved space</code></td>
+<td>默认 0；SQLCipher 48</td>
+<td>减少 <code>usable_<wbr>size</code>，使同样的数据更容易触发 overflow</td>
+</tr>
+<tr>
+<td><code>max<wbr>Local</code>（表叶）</td>
+<td>≈ <code>usable-<wbr>35</code></td>
+<td>决定 BLOB 何时溢出；溢出链让单行扫描跨多页 IO</td>
+</tr>
+<tr>
+<td><code>auto_<wbr>vacuum</code></td>
+<td>NONE / FULL / INCREMENTAL</td>
+<td>FULL 每次提交移动页 + 维护 ptrmap（写放大）；INCREMENTAL 手动分批回收</td>
+</tr>
+<tr>
+<td><code>WITHOUT ROWID</code></td>
+<td>主键即 B 树键</td>
+<td>省一次索引查找，但主键不宜大、插入顺序影响页分裂</td>
+</tr>
+<tr>
+<td><code>secure_<wbr>delete</code></td>
+<td>ON 时删除覆写</td>
+<td>合规场景需要，代价是写放大</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>需求</th>
+<th>方案</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>大 BLOB 存储</td>
+<td>内联 overflow 链</td>
+<td>扫描跨页 IO、页缓存有效行少</td>
+</tr>
+<tr>
+<td>大 BLOB 存储</td>
+<td>只存文件路径 + 校验和</td>
+<td>需管理文件生命周期与原子写（初级 A-Q26）</td>
+</tr>
+<tr>
+<td>顺序写入性能</td>
+<td>rowid 递增 / 时间序主键</td>
+<td>集中在最右叶页，页分裂少</td>
+</tr>
+<tr>
+<td>随机主键</td>
+<td>UUID</td>
+<td>页分裂与写放大，但避免热点与可猜测 ID</td>
+</tr>
+<tr>
+<td>空间回收</td>
+<td><code>VACUUM</code></td>
+<td>需约等于库大小临时空间 + 长 IO</td>
+</tr>
+<tr>
+<td>空间回收</td>
+<td><code>auto_<wbr>vacuum=INCREMENTAL</code> + <code>incremental_<wbr>vacuum(N)</code></td>
+<td>可控分批，但每页需 ptrmap 维护</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong></p>
+<ol>
+<li><strong>BLOB 拖慢查询</strong>：即使 <code>SELECT id</code>，行定位仍需读页头与 cell 指针；大 BLOB 让页缓存装的有效行骤降，全表扫描 IO 放大。</li>
+<li><strong>改 page_size 不生效</strong>：WAL 模式下必须先 checkpoint 再 VACUUM；运行时 <code>PRAGMA page_size</code> 只在建库前有效。</li>
+<li><strong>ptrmap 损坏</strong>：auto_vacuum 库的页移动依赖 ptrmap，损坏后 <code>VACUUM</code>/回收可能扩大故障面。</li>
+<li><strong>复制/备份</strong>：WAL 库只拷主库会漏帧（中级 A-Q02）；须用 <code>sqlite3_backup</code> 或停写窗口。</li>
+<li><strong>降级口径</strong>：低存储设备禁 <code>VACUUM</code>，改用"重建空库 + 导入 + rename"。</li>
+</ol>
+<p><strong>度量与验证</strong></p>
+<pre><code class="language-bash">xxd -l 100 app.db | head -7                      # 判据：magic + page_size(0x1000) + write version
+sqlite3 app.db &quot;PRAGMA page_count; PRAGMA freelist_count; PRAGMA integrity_check;&quot;
+sqlite3 app.db &quot;SELECT pagetype,count(*) FROM dbstat GROUP BY pagetype;&quot;   # 判据：overflow 页数 ≈ BLOB/4KB
+sqlite3 app.db &quot;SELECT name, sum(pgsize) FROM dbstat GROUP BY name ORDER BY 2 DESC;&quot;  # 各表占用
+</code></pre>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：页内 cell 为什么"从尾部分配"？→ 页头与指针数组向前增长、cell 数据向后增长，中间空闲区自然合并，新增 cell 无需移动已有数据。</li>
+<li>Q：<code>reserved space</code> 为什么会影响加密库性能？→ usable size 变小，同数据量下更容易溢出且每页有效载荷更低。</li>
+<li>Q：如何设计"千万级"本地表？→ 分区/分表 + 覆盖索引 + 游标分页（避免深 offset）+ 冷热分离 + 定期增量 vacuum + 按 <code>dbstat</code> 做容量归因。</li>
+</ul>
+<h4 id="a-q02--auto-checkpoint把wal-膨胀当成一个可治理的队列问题">A-Q02 · auto-checkpoint：把"WAL 膨胀"当成一个可治理的队列问题</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>写入侧：每个提交 append 帧 → WAL 帧数 W(t) 增长
+checkpoint 侧（4 种力度）：
+  PASSIVE  提交时顺带跑（默认每 1000 页）→ 不等待读者，回写到&quot;最老 read mark&quot;为止
+  FULL     等待所有读者退出后回写全部可回写帧
+  RESTART  回写 + 重置 WAL 头（换 salt），下次写入从 WAL 头开始
+  TRUNCATE 回写 + 把 WAL 截为 0（需独占锁）
+读者侧：每读者占一个 read mark（快照界）；checkpoint 不能越过最旧的 mark
+工程模型：W(t) = 写入速率 × 时间 − checkpoint 回写速率
+  → 稳态要求 回写速率 ≥ 写入速率，否则 WAL 无界增长（读放大 ↑、磁盘占用 ↑）
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>wal_<wbr>autocheckpoint</code></td>
+<td>1000 页（≈4MB）</td>
+<td>调小=频繁回写（写放大↑）、调大=WAL 膨胀（读放大↑）</td>
+</tr>
+<tr>
+<td><code>journal_<wbr>size_<wbr>limit</code></td>
+<td>字节（如 4MB）</td>
+<td>checkpoint 后 WAL 文件残留上限，避免"逻辑空但物理大"</td>
+</tr>
+<tr>
+<td><code>PRAGMA wal_<wbr>checkpoint(TRUNCATE)</code></td>
+<td>需独占 + 等读者</td>
+<td>备份前/退后台空闲时执行；前台执行会造成抖动</td>
+</tr>
+<tr>
+<td>长读事务上限</td>
+<td>秒级</td>
+<td>超过即告警/强制关闭，防止钉住快照</td>
+</tr>
+<tr>
+<td>checkpoint 时机</td>
+<td>空闲/后台/充电</td>
+<td>避开前台关键路径与启动阶段</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>写放大</th>
+<th>读放大</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>高频 PASSIVE（100 页）</td>
+<td>高（重复回写同页）</td>
+<td>低</td>
+<td>写少读多、磁盘紧张</td>
+</tr>
+<tr>
+<td>默认 1000 页</td>
+<td>中</td>
+<td>中</td>
+<td>通用</td>
+</tr>
+<tr>
+<td>低频 + 定时 TRUNCATE</td>
+<td>低</td>
+<td>高（WAL 大）</td>
+<td>批量导入、顺序写</td>
+</tr>
+<tr>
+<td>关闭自动 + 闲时手动</td>
+<td>可控</td>
+<td>可控但需治理</td>
+<td>大库/离线任务</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong></p>
+<ol>
+<li><strong>永不关闭的只读连接</strong>：把 read mark 钉在旧位置，PASSIVE 永远无法推进 → WAL 只增不减（正文 Q02 的经典事故）。</li>
+<li><strong>长事务</strong>：写事务本身也钉住快照；批量导入若用单事务，期间 WAL 帧全量堆积。</li>
+<li><strong><code>TRUNCATE</code> 返回 busy=1</strong>：有活跃读者时不截断，调用方不能当成功处理。</li>
+<li><strong>checkpoint 与前台写竞争</strong>：回写主库是随机 IO，与前台写抢 IO 造成延迟尖峰；需在空闲窗口执行。</li>
+<li><strong>降级</strong>：WAL 超阈值 → 停止非关键写入/预取，闲时强制 checkpoint；仍失败则告警并保留现场（不要直接删 <code>-wal</code>）。</li>
+</ol>
+<p><strong>度量与验证</strong></p>
+<pre><code class="language-bash">sqlite3 app.db &quot;PRAGMA wal_checkpoint(PASSIVE);&quot;     # 返回 (busy, log, checkpointed)
+adb shell run-as &lt;pkg&gt; wc -c databases/app.db-wal    # 判据：稳态下 WAL 大小有上界
+# 指标：WAL 大小 P90、checkpoint 成功率、busy 率、最长读事务时长、单次 checkpoint 耗时
+# 复现钉住：保持 BEGIN; SELECT... 不提交，持续写 → wc -c 单调增长且 PASSIVE 返回 busy=1
+</code></pre>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么 checkpoint 不能越过 read mark？→ 越过会把读者快照依赖的页覆写成新版本，破坏一致性快照。</li>
+<li>Q：怎么定位"到底是哪个连接钉住了"？→ 埋点记录每个只读事务的开启栈与时长，超阈值打印；WAL 膨胀时按栈聚合。</li>
+<li>Q：批量导入怎么设计？→ 分批事务（每批 500~1000 行）+ 每批后闲时 checkpoint + 导入期间禁长读 + 结束后 TRUNCATE。</li>
+</ul>
+<h4 id="a-q03--mmkv-崩溃一致性crc-与序列号如何分工">A-Q03 · MMKV 崩溃一致性：CRC 与序列号如何分工</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>文件头（与 KV 数据同处一块 mmap 区）：
+  {有效数据长度/CRC32, version, sequence}
+KV 区：连续追加的 varint 长度前缀记录
+内存：Map&lt;key, 最新记录偏移&gt;
+写：① append 记录 ② 更新内存字典 ③ 更新 CRC ④ 递增 sequence ⑤ 按策略 msync
+恢复：读文件头 → 按 CRC 校验有效数据区
+      → CRC 不匹配：从最后一个&quot;校验通过点&quot;截断，重放之前的记录重建字典
+多进程：进程写后更新共享 sequence；其它进程发现本地 sequence &lt; 文件 sequence
+      → 从本地已读偏移起增量重放新追加记录（不整文件重读）
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>作用</th>
+<th>失效模式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CRC32</td>
+<td>检测撕裂写/位损坏</td>
+<td>内容坏 → 截断到有效点</td>
+</tr>
+<tr>
+<td>sequence</td>
+<td>检测"内容完好但他人写过"</td>
+<td>需重载 → 增量重放</td>
+</tr>
+<tr>
+<td><code>msync(MS_<wbr>SYNC)</code></td>
+<td>强制脏页回写</td>
+<td>不调用则断电可丢最后几毫秒</td>
+</tr>
+<tr>
+<td><code>append<wbr>Frequency</code></td>
+<td>控制 CRC 更新与 msync 力度</td>
+<td>越激进越安全、越慢</td>
+</tr>
+<tr>
+<td><code>flock(LOCK_<wbr>EX)</code></td>
+<td>跨进程写互斥</td>
+<td>协作锁，绕过者不受约束</td>
+</tr>
+<tr>
+<td>mmap 大小</td>
+<td>按增长因子扩容</td>
+<td>扩容需重新映射，是停顿点</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>一致性目标</th>
+<th>方案</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>只求"坏不了"</td>
+<td>CRC 截断重放</td>
+<td>可能丢最后若干记录</td>
+</tr>
+<tr>
+<td>不丢已返回成功的写</td>
+<td>每次写 <code>msync(MS_<wbr>SYNC)</code></td>
+<td>速度优势大幅缩水（接近普通文件写）</td>
+</tr>
+<tr>
+<td>严格事务/多键原子</td>
+<td>换 SQLite（WAL）</td>
+<td>失去 mmap 的极简与速度</td>
+</tr>
+<tr>
+<td>跨进程强一致</td>
+<td>文件锁 + 序列号 + 通知机制</td>
+<td>仍是"刷新式"可见性，非逐次线性一致</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong></p>
+<ol>
+<li><strong>CRC 只发现不阻止</strong>：崩溃窗口内已写入但未回写的页丢失，且<strong>没有任何返回给调用者的错误</strong>。</li>
+<li><strong>序列号合并通知</strong>：短时间内多次写可能只被其它进程"一次性发现"，不能假设逐次可见。</li>
+<li><strong>mmap 扩容撕裂</strong>：扩容期间的崩溃可能留下半新旧的映射元数据，需要重开文件重建。</li>
+<li><strong>敏感值</strong>：明文 protobuf + 可选 value 加密（密钥仍在进程内），不是硬件级保护。</li>
+<li><strong>降级</strong>：检测到 CRC 失败 → 只读打开 + 备份损坏文件 + 从上次持久化快照/服务端重建，绝不"清空继续写"。</li>
+</ol>
+<p><strong>度量与验证</strong></p>
+<pre><code class="language-bash">adb shell run-as &lt;pkg&gt; xxd -l 32 files/mmkv/mmkv.default   # 判据：头部 CRC/sequence
+# 压测：循环写 + 随机 kill -9（1000 次）→ 判据：每次打开要么读到旧值要么读到新值，绝不崩溃/解析异常
+# 指标：损坏检出次数、msync 耗时 P90、compact 触发频次与单次停顿时长、多进程可见延迟
+</code></pre>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么 CRC 与序列号要两层？→ 前者防"内容坏"，后者防"内容好但需重读"，是正交失效模式（中级 A-Q04）。</li>
+<li>Q：MMKV 与 WAL 的思想同构在哪？→ 都是"追加新值 + 后台整理"，但 WAL 有累计校验链与事务提交点，MMKV 只有 CRC 与序列号。</li>
+<li>Q：什么数据绝不能放 MMKV？→ 支付凭据、未同步的离线写（应放 SQLite + oplog）、要求"提交成功即不可丢"的标记。</li>
+</ul>
+<h4 id="a-q04--lsm写放大读放大空间放大三者的兑换关系">A-Q04 · LSM：写放大、读放大、空间放大三者的兑换关系</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>写：WAL(顺序) → MemTable(跳表) → 满则转 immutable → flush 成 L0 SSTable
+    读：MemTable → immutable → L0(文件间可重叠) → L1..Ln(层内有序且不重叠)
+        bloom filter / 块索引 削减每层查找；tombstone 表示删除
+compaction：
+    L0→L1 合并（L0 文件重叠，需多路归并去重）
+    Ln→Ln+1 按大小比值(通常 10x)触发；tombstone 到最底层才真正丢弃
+三大放大：
+    写放大 ≈ 每层被重写次数（层深 × 放大比）
+    读放大 ≈ 需查的层数（bloom filter 降低无效查找）
+    空间放大 ≈ 1 + 1/(比值-1)（含未回收的旧版本与墓碑）
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值</th>
+<th>影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MemTable 大小</td>
+<td>4~64MB</td>
+<td>大则 flush 少、写放大低，但恢复 WAL 时间长</td>
+</tr>
+<tr>
+<td>层大小比值</td>
+<td>10</td>
+<td>大比值 → 层少（写放大低）但单层 compaction 更重</td>
+</tr>
+<tr>
+<td>L0 触发阈值</td>
+<td>4~8 文件</td>
+<td>阈值低则写停顿频繁；高则读放大上升</td>
+</tr>
+<tr>
+<td>compaction 策略</td>
+<td>Size-tiered / Leveled</td>
+<td>前者写放大低读放大高，后者反之</td>
+</tr>
+<tr>
+<td>bloom filter bits/key</td>
+<td>~10</td>
+<td>每多 1% 误判率约多一次无效 IO</td>
+</tr>
+<tr>
+<td>tombstone 保留</td>
+<td>直到最底层</td>
+<td>删大量数据后文件"暂时变大"的根因</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>选型</th>
+<th>理由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>高频小 KV 写</td>
+<td>Leveled LSM / MMKV</td>
+<td>顺序写，避免 B 树随机页更新</td>
+</tr>
+<tr>
+<td>读多写少 + 点查</td>
+<td>B+ 树（SQLite）</td>
+<td>读放大稳定、无后台 compaction 抖动</td>
+</tr>
+<tr>
+<td>本地全文/消息索引</td>
+<td>RocksDB 思路 + bloom</td>
+<td>海量键、需要有序扫描与前缀查找</td>
+</tr>
+<tr>
+<td>简单配置</td>
+<td>KV 追加（MMKV）</td>
+<td>LSM 的元数据与线程模型是纯负担</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong></p>
+<ol>
+<li><strong>compaction 抖动</strong>：后台合并抢占 IO/CPU，前台写被 L0 满触发的 write stall 卡住 → 延迟长尾。</li>
+<li><strong>墓碑堆积</strong>：批量删除后空间不释放、读放大增加；需手动触发全量 compaction 或设 TTL 清理。</li>
+<li><strong>移动端不适用性</strong>：多线程后台 compaction 与耗电、低存储设备的空间放大（临时需要 2 倍空间）冲突。</li>
+<li><strong>写放大转移到后台不等于消失</strong>：低端机上后台 IO 仍会拖慢前台并耗电。</li>
+<li><strong>降级</strong>：按设备档位关闭后台 compaction、限制并发线程数、低存储水位时暂停 flush 合并（初级综合 Q03 的容量水位）。</li>
+</ol>
+<p><strong>度量与验证</strong></p>
+<pre><code class="language-bash"># RocksDB: 用 db_bench / 自带统计
+# 指标：write amplification = bytes_written_to_disk / bytes_written_by_user
+#       read amplification = 每次查询实际读的 SSTable 数
+#       space amplification = db_size / logical_data_size
+# 判据：批量删 50% 数据后 db_size 短期上升（墓碑），全量 compaction 后回落
+</code></pre>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么删除是"写墓碑"而不是原地删？→ LSM 只追加不可原地改；墓碑在合并到最底层时与数据一并丢弃。</li>
+<li>Q：bloom filter 为什么削的是读放大而非写放大？→ 它让"该层一定不含此键"时跳过 IO，不改变数据被重写的次数。</li>
+<li>Q：移动端什么时候值得引入 LSM？→ 百万级本地消息/搜索索引、写远多于读、且能接受后台 compaction 与空间放大；否则 MMKV/SQLite 更简单。</li>
+</ul>
+<h4 id="a-q05--core-data-成本模型n1-的三档优化各自省了什么">A-Q05 · Core Data 成本模型：N+1 的三档优化各自省了什么</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>fetch 返回 N 个 fault（只有 objectID，无属性数据）
+路径 A（最差）：循环访问每个对象属性
+  → N 次 fire fault → N 次独立 SQL → 总耗时 ≈ N × (SQL 固定成本)
+路径 B（分批）：fetchBatchSize = B
+  → 框架把相邻访问合并为约 N/B 次 IN (...) 查询 → 总耗时 ≈ (N/B) × SQL 成本 + B×行传输
+路径 C（跳对象层）：resultType = .dictionaryResultType + propertiesToFetch
+  → 1 次查询直接返回字典数组，无 fault、无对象注册、无 row cache 写入
+路径 D（全量）：returnsObjectsAsFaults = false
+  → 1 次查询但把全部行 materialize 进内存/row cache → 内存峰值 ∝ N × 行宽
+row cache：coordinator 层缓存已 fire 的行，跨 context 共享（同 coordinator）
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>建议</th>
+<th>影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>fetch<wbr>Batch<wbr>Size</code></td>
+<td>20~100（按行宽）</td>
+<td>太小=查询次数多，太大=单次 IN 过大/内存尖峰</td>
+</tr>
+<tr>
+<td><code>properties<wbr>To<wbr>Fetch</code></td>
+<td>只取 UI 需要的列</td>
+<td>减少 row cache 与行传输</td>
+</tr>
+<tr>
+<td><code>returns<wbr>Objects<wbr>As<wbr>Faults</code></td>
+<td>保持默认 true</td>
+<td>设 false 会让只读列表也付出全量 materialize</td>
+</tr>
+<tr>
+<td><code>result<wbr>Type</code></td>
+<td>报表/列表用 dictionary</td>
+<td>省对象层，但失去关系遍历与 fault 惰性</td>
+</tr>
+<tr>
+<td><code>fetch<wbr>Limit/<wbr>Offset</code></td>
+<td>深分页改游标</td>
+<td>大 offset 仍要扫描，成本 ∝ offset</td>
+</tr>
+<tr>
+<td><code>NSManaged<wbr>Object<wbr>Context.<wbr>reset()</code></td>
+<td>阶段性调用</td>
+<td>释放注册对象与变更跟踪，row cache 仍在 coordinator</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>需求</th>
+<th>方案</th>
+<th>内存</th>
+<th>实现复杂度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>展示 N 行列表</td>
+<td>dictionaryResultType</td>
+<td>低</td>
+<td>低</td>
+</tr>
+<tr>
+<td>需要关系遍历/编辑</td>
+<td>fault + fetchBatchSize</td>
+<td>中</td>
+<td>中</td>
+</tr>
+<tr>
+<td>需要增量 UI 回调</td>
+<td>NSFetchedResultsController</td>
+<td>中</td>
+<td>高（缓存键治理，初级 A-Q08）</td>
+</tr>
+<tr>
+<td>大批量导出</td>
+<td>分批 fetch + autoreleasepool</td>
+<td>可控</td>
+<td>中</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong></p>
+<ol>
+<li><strong>N+1 的隐蔽触发</strong>：<code>NSFetchedResultsController</code> 计算 section、或访问关系属性时也会 fire，不只是显式循环。</li>
+<li><strong>row cache 无限增长</strong>：长生命周期 coordinator 缓存所有已 fire 行；大列表后需 <code>reset()</code> 或重建 container。</li>
+<li><strong>跨队列使用对象</strong>：把 <code>NSManagedObject</code> 传到别的队列会崩溃，须传 <code>objectID</code> 并在目标 context 里重新取。</li>
+<li><strong>深分页</strong>：<code>fetchOffset=100000</code> 仍要扫描前 10 万行，应改"按最后一条的排序键做游标"。</li>
+<li><strong>降级</strong>：低内存设备上强制 dictionaryResultType、缩小 batchSize、列表页禁用 section 计算。</li>
+</ol>
+<p><strong>度量与验证</strong></p>
+<pre><code class="language-text">// 启动参数 -com.apple.CoreData.SQLDebug 1
+// 判据 A：循环访问 1000 个 fault → 日志约 1000 条 SELECT
+// 判据 B：fetchBatchSize=20 → 约 50 条带 IN (...) 的 SELECT，耗时下降一个数量级
+// 判据 C：dictionaryResultType → 1 条 SELECT；内存峰值对比可用 Instruments Allocations
+// 指标：单列表 SQL 条数、fetch 耗时 P90、row cache 命中率、峰值内存
+</code></pre>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么"取 1000 个只访问 1 个"也可能慢？—— 若 <code>returnsObjectsAsFaults=false</code> 或 controller 计算 section，会强制全量 materialize。</li>
+<li>Q：<code>fetchBatchSize</code> 为什么有效？—— 把 N 次单点 SQL 合并成批 IN 查询，摊薄每条 SQL 的固定成本。</li>
+<li>Q：与 Room 的取舍对照？—— Core Data 靠内存对象 diff 做行级增量回调，Room 靠触发器做表级重查；前者精细但内存贵，后者简单但易发射风暴。</li>
+</ul>
+<h4 id="a-q06--信封加密把轮换成本从-o数据-降到-o密钥数">A-Q06 · 信封加密：把"轮换成本"从 O(数据) 降到 O(密钥数)</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>层次：
+  DEK（data encryption key）：随机生成，加密数据本体（文件/字段/库页）
+  KEK（key encryption key）：不可导出，存 Keychain/KeyStore（或服务端 KMS）
+  存储：密文 || Enc_KEK(DEK) || keyVersion || IV || tag(AEAD)
+写：生成/取 DEK → AES-GCM 加密数据 → 用 KEK 加密 DEK → 落盘
+读：按 keyVersion 取 KEK → 解出 DEK → 解数据 → 用后清零 DEK 内存
+轮换：
+  ① 生成新 KEK（或新版本）
+  ② 用旧 KEK 解开每个 DEK，用新 KEK 重新加密（每个几十字节）→ 更新 keyVersion
+  ③ 数据本体完全不动
+销毁：只删 KEK → 所有密文/备份残留不可解（crypto-shredding）
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>选项</th>
+<th>影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>KEK 位置</td>
+<td>设备安全区 / 服务端 KMS</td>
+<td>前者离线可用，后者可集中撤销但有网络依赖</td>
+</tr>
+<tr>
+<td>粒度</td>
+<td>全库 1 个 DEK / 每文件 1 个 / 每用户 1 个</td>
+<td>越细越能按主体销毁，元数据越多</td>
+</tr>
+<tr>
+<td>算法</td>
+<td>AES-256-GCM / ChaCha20-Poly1305</td>
+<td>AEAD 自带完整性校验；IV 每次随机且不可复用</td>
+</tr>
+<tr>
+<td><code>key<wbr>Version</code></td>
+<td>每条密文都带</td>
+<td>支持新旧密钥并存与渐进轮换</td>
+</tr>
+<tr>
+<td>离线策略</td>
+<td>缓存 DEK（内存）/ 缓存会话票据</td>
+<td>缓存窗口 = 安全窗口，需要超时清零</td>
+</tr>
+<tr>
+<td>与 SQLCipher 对比</td>
+<td>单层密钥（换钥 = 全库重加密）</td>
+<td>信封加密支持字段级/租户级轮换</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>信封加密</th>
+<th>SQLCipher（单层）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>轮换成本</td>
+<td>O(密钥数)</td>
+<td>O(库大小)</td>
+</tr>
+<tr>
+<td>细粒度销毁</td>
+<td>支持（删单个 KEK）</td>
+<td>只能整库</td>
+</tr>
+<tr>
+<td>检索能力</td>
+<td>可对明文字段建索引（部分加密）</td>
+<td>整页加密，LIKE/FTS 失效（A-Q19）</td>
+</tr>
+<tr>
+<td>实现复杂度</td>
+<td>高（密钥管理、版本、KMS）</td>
+<td>低（一个 PRAGMA key）</td>
+</tr>
+<tr>
+<td>DEK 内存窗口</td>
+<td>存在（需用后清零）</td>
+<td>密钥同样在进程内</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong></p>
+<ol>
+<li><strong>DEK 明文驻留内存</strong>：任何 dump/崩溃报告都可能包含；用后可清零的字节数组，避免不可变字符串。</li>
+<li><strong>KMS 网络依赖</strong>：离线时无法解新 KEK → 需缓存票据并设有效期，过期降级为只读 + 明确提示。</li>
+<li><strong>版本覆盖时序</strong>：轮换期间旧版客户端读不到新 keyVersion 的数据 → 需双密钥并存 + 灰度 + 覆盖率门槛。</li>
+<li><strong>IV 重用</strong>：同一 DEK 下 IV 重复会彻底破坏 GCM 安全性；必须随机 + 计数校验。</li>
+<li><strong>密钥进了备份</strong>：crypto-shredding 失效；KEK 必须 <code>ThisDeviceOnly</code> / Keystore 不可导出。</li>
+</ol>
+<p><strong>度量与验证</strong></p>
+<pre><code class="language-text">// 判据①：轮换 100GB 数据只需重加密 N 个 DEK（几十字节×N），耗时与数据量无关
+// 判据②：删 KEK 后读取返回解密失败，而非&quot;文件不存在&quot;
+// 判据③：keyVersion 并存测试 —— 旧版客户端仍能读旧密文，新版能读新旧两种
+// 指标：轮换耗时、解密失败率、KMS 不可用时长、DEK 内存驻留时长分布
+</code></pre>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么信封加密能便宜地轮换？—— 密钥层次化后，轮换只作用于 KEK→DEK 一层，数据本体不动。</li>
+<li>Q：与"服务端 KMS 下发 DEK"怎么组合？—— KMS 管 KEK、端侧缓存 DEK；撤销时服务端拒发 + 端侧删 KEK 双保险。</li>
+<li>Q：什么时候仍选 SQLCipher？—— 需要全库透明加密、无字段级需求、团队规模小不愿自建密钥体系时。</li>
+</ul>
+<h4 id="a-q07--版本向量为什么时间戳全序检测不出并发">A-Q07 · 版本向量：为什么"时间戳全序"检测不出并发</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>因果模型：
+  每副本维护向量 V = {replicaId: counter}；本地写 → V[self]++ 并附带 V 作为版本
+  比较 A 与 B：
+    ∀i A[i] ≥ B[i] 且 A ≠ B  → A 因果晚于 B（A 覆盖 B，无冲突）
+    ∀i A[i] = B[i]           → 同一版本
+    否则（互有领先）         → 并发（真冲突），需合并策略
+服务端中转模式（多数移动 App 的现实）：
+  服务端单点分配全局单调 seq（等价于&quot;一个副本&quot;）→ 客户端同步以服务端序为准
+  本地并发写用「基线版本 baseVersion」检测：提交时 baseVersion ≠ 当前 → 409 冲突
+时钟增强：HLC = (physical_ms, logical)（见 A-Q16），兼顾可读与单调
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>向量 vs 服务端 seq</td>
+<td>前者支持真多主/离线并发；后者简单、元数据恒定，但依赖服务端单点</td>
+</tr>
+<tr>
+<td>向量维度</td>
+<td>随副本数增长（移动端可用"设备 id 压缩 + 服务端裁剪旧副本"）</td>
+</tr>
+<tr>
+<td>冲突检测后接什么</td>
+<td>字段级合并 / LWW / MV-Register 多值 / 用户裁决</td>
+</tr>
+<tr>
+<td>因果序保真</td>
+<td>客户端离线写队列必须按"同实体因果序"上传（A-Q21）</td>
+</tr>
+<tr>
+<td>时钟回拨</td>
+<td>用户手改时间 → 纯物理时间戳失效；HLC 的逻辑位保证单调</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>能检测并发</th>
+<th>元数据</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>物理时间戳 LWW</td>
+<td>否（全序，静默丢更新）</td>
+<td>8B</td>
+<td>简单配置、允许覆盖</td>
+</tr>
+<tr>
+<td>服务端单调 seq</td>
+<td>通过 baseVersion 间接</td>
+<td>恒定</td>
+<td>常规 C/S 同步</td>
+</tr>
+<tr>
+<td>版本向量</td>
+<td>是</td>
+<td>O(副本数)</td>
+<td>多主、端到端同步</td>
+</tr>
+<tr>
+<td>HLC</td>
+<td>是（配合向量/基线）</td>
+<td>8B</td>
+<td>需要可读时间 + 单调</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 纯时间戳无法区分"A 在 B 之后"与"并发但时钟巧合"，会把并发误判为覆盖（丢更新）；② 向量随设备数膨胀，长期离线的旧副本要裁剪并保留"已裁剪副本的下界"；③ 服务端单点分配 seq 时，分区/多机房需全局有序（否则回退到向量）；④ 冲突策略选错（协同编辑用 LWW）会整段覆盖用户输入；⑤ 降级：冲突率高时自动切"保留多值 + 用户裁决"，而不是继续 LWW。</p>
+<p><strong>度量与验证</strong>：指标 = 冲突率（按实体类型）、冲突误判数、回滚/用户裁决次数、向量元数据占本地库比例、同步延迟 P90。判据：构造两设备同时改同一字段 → 服务端返回 409 且携带双方版本；用 HLC 时把一台设备时间回拨 1 小时，仍能得到单调版本。</p>
+<blockquote>
+<p>追问链：Q：为什么 LWW 在协同编辑不可接受？—— 后保存者整段覆盖前者。Q：服务端中转为什么仍是主流？—— 移动端多数场景是"单服务端 + 多客户端"，用 seq + baseVersion 就能以恒定元数据覆盖绝大多数冲突。Q：向量什么时候必须上？—— 真多主（多服务端/端对端/本地优先协同编辑）。</p>
+</blockquote>
+<h4 id="a-q08--crdt把冲突吸收进数据结构要付多少元数据">A-Q08 · CRDT：把"冲突"吸收进数据结构要付多少元数据</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>三性质：交换律 a⊔b=b⊔a、结合律 (a⊔b)⊔c=a⊔(b⊔c)、幂等 a⊔a=a
+  → 任意顺序/任意次数合并都收敛到同一结果，无需协调与锁
+状态型 CRDT（CvRDT）：传整个状态，合并函数 join
+  G-Counter：{A:3, B:5} → 每副本只增自己的槽，合并=逐槽取 max
+  PN-Counter：两个 G-Counter（增/减）
+  LWW-Register：(value, timestamp)，合并取大 → 丢并发更新
+  MV-Register：(value, versionVector) 集合，保留并发多值交上层裁决
+序列型（RGA / LWW-Element-Set / Yjs 思路）：
+  每个字符/元素带唯一 id + 因果位置；插入按 id 定序，删除写墓碑
+  → 支持并发插入删除的协同编辑
+代价：元数据 ∝ 副本数 + 编辑历史；墓碑需回收（否则无限增长）
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>状态型 vs 操作型</td>
+<td>CvRDT 传状态（简单、体积大）；CmRDT 传操作（省带宽，但要求因果可靠投递）</td>
+</tr>
+<tr>
+<td>id 生成</td>
+<td><code>(replica<wbr>Id, counter)</code> 全局唯一，删除靠 id 定位</td>
+</tr>
+<tr>
+<td>墓碑回收</td>
+<td>需"所有副本都已见过该删除"的确认（版本向量下界），否则删除会复活</td>
+</tr>
+<tr>
+<td>LWW 的时钟</td>
+<td>必须用 HLC/逻辑时钟，物理时钟回拨会乱序</td>
+</tr>
+<tr>
+<td>与 OT 对比</td>
+<td>OT 需中心转换操作，CRDT 无需协调但元数据更重</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>需求</th>
+<th>方案</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>计数器/点赞</td>
+<td>G-Counter / PN-Counter</td>
+<td>元数据 O(副本数)</td>
+</tr>
+<tr>
+<td>单值配置</td>
+<td>LWW-Register</td>
+<td>可能丢并发更新</td>
+</tr>
+<tr>
+<td>需保留并发多值</td>
+<td>MV-Register</td>
+<td>上层要有裁决 UI</td>
+</tr>
+<tr>
+<td>协同文本</td>
+<td>序列 CRDT</td>
+<td>元数据 ∝ 编辑历史，需压缩</td>
+</tr>
+<tr>
+<td>强一致账务</td>
+<td>不用 CRDT，走事务/CAS</td>
+<td>需要协调成本</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 元数据膨胀（长编辑历史 + 多副本）导致本地库与同步流量增大；② 墓碑提前回收会让已删除元素在迟到副本上"复活"；③ LWW 依赖时钟，用户改时间会破坏收敛；④ CRDT 保证收敛不保证语义正确（两人都插入同一位置，结果顺序可能非预期）；⑤ 降级：元数据超阈值时做"快照 + 截断历史"（checkpoint），历史段只读归档。</p>
+<p><strong>度量与验证</strong>：指标 = 元数据/有效数据比、合并耗时、收敛时间（所有副本一致所需同步轮数）、墓碑数、冲突裁决触发率。判据：三个副本以不同顺序合并同一批操作，最终状态逐字段相等（幂等/交换/结合三条性质各写一条单测）。</p>
+<blockquote>
+<p>追问链：Q：为什么 CRDT 不需要锁？—— 合并函数满足三性质，冲突在数据结构层被吸收。Q：删除为何写墓碑？—— 只追加的结构里，没有墓碑时迟到的插入副本会把已删元素重新带回来。Q：什么时候不该用？—— 强一致/账务/权限，或编辑历史极长且元数据不可接受时。</p>
+</blockquote>
+<h4 id="a-q09--端云对账增量同步的慢性漂移怎么被看见">A-Q09 · 端云对账：增量同步的"慢性漂移"怎么被看见</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>为什么需要：增量同步的 bug（漏拉/漏推/冲突处理错/游标提交顺序错）会让端云缓慢分叉，
+           常规功能测试只看&quot;当下一次同步&quot;，发现不了累积偏差
+三级对账（成本递增、覆盖递增）：
+  ① 计数对账（日常）：按 {实体类型, 时间段} 比行数 → 便宜、粗
+  ② 抽样对账（持续）：随机 N 条按 id 拉端云逐字段比对 → 低耗、能发现字段级偏差
+  ③ 分片哈希对账（计数异常时）：服务端按 id 区间下发 Merkle/分片哈希
+       → 客户端本地按相同规则算 → 不匹配的分片递归细分到具体 id → 精确修复
+修复：以服务端为准重建差异项（保留本地未上传的 oplog）；上报漂移率指标
+触发：登录时 / 定期（7 天）/ 同步错误计数超阈值 / 版本升级后
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>哈希规则一致性</td>
+<td>字段顺序、空值语义、时间精度、浮点归一化必须双端逐字节一致，否则误报</td>
+</tr>
+<tr>
+<td>分片大小</td>
+<td>过大=定位粗，过小=请求多；按 id 二分细分</td>
+</tr>
+<tr>
+<td>Merkle 树</td>
+<td>一次传输定位差异分支，减少往返</td>
+</tr>
+<tr>
+<td>对账时机</td>
+<td>闲时/充电/后台，避开前台关键路径与低存储水位</td>
+</tr>
+<tr>
+<td>修复优先级</td>
+<td>先修"用户可见"实体，再修派生/缓存数据</td>
+</tr>
+<tr>
+<td>漂移率</td>
+<td>差异实体数 / 总实体数，按版本、机型、同步路径分维度看</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方式</th>
+<th>成本</th>
+<th>能发现</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>计数</td>
+<td>极低</td>
+<td>成批漏同步</td>
+<td>每日跑</td>
+</tr>
+<tr>
+<td>抽样</td>
+<td>低</td>
+<td>字段级偏差（概率）</td>
+<td>持续跑</td>
+</tr>
+<tr>
+<td>分片哈希</td>
+<td>中</td>
+<td>精确 id 集合</td>
+<td>计数异常时</td>
+</tr>
+<tr>
+<td>全量下载比对</td>
+<td>高</td>
+<td>全部</td>
+<td>仅修复/小数据量</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 双端哈希规则不一致 → 全量误报（先做"已知一致数据集"的校验向量）；② 对账期间本地仍在写 → 把"正常在途变更"误判为漂移（需冻结写或记录水位）；③ 服务端日志窗口外的历史数据无法对账 → 走全量重建；④ 修复过程被杀 → 需幂等且可重入；⑤ 降级：低存储/弱网下只跑计数与低抽样率，把哈希对账延后到 WiFi 空闲。</p>
+<p><strong>度量与验证</strong>：指标 = 漂移率（按版本/机型/接口）、对账耗时、误报率、修复成功率、触发原因分布。判据：人为注入"漏推 20 条"→ 计数对账在该类型上出现偏差，哈希对账精确定位到 20 个 id 并修复后漂移率归零。</p>
+<blockquote>
+<p>追问链：Q：为什么计数对账能发现大部分漂移？—— 同步 bug 通常成批出现（某类操作漏同步），按类型/时间段计数显著偏差。Q：修复为什么要保留本地 oplog？—— 差异项可能含用户未上传的离线写，直接以服务端覆盖会丢用户数据。Q：与水位线的关系？—— 水位线保证"不漏拉"，对账保证"没算错"，两者互补。</p>
+</blockquote></div></details>
+<details class="q" id="a2-协议底层q10--q17"><summary><span class="qt">A.2 协议底层（Q10 ~ Q17）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q10--http2-帧连接建立与优雅关闭里的幂等边界">A-Q10 · HTTP/2 帧：连接建立与优雅关闭里的幂等边界</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>连接前奏：客户端发 PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n（区分 HTTP/1.1 与明文 h2c）
+  → 双方 SETTINGS 帧（INITIAL_WINDOW_SIZE / MAX_FRAME_SIZE / MAX_CONCURRENT_STREAMS /
+                      HEADER_TABLE_SIZE / ENABLE_PUSH）
+帧头 9B：Length(24) | Type(8) | Flags(8) | R(1)+StreamID(31)
+关键帧：
+  HEADERS(+HPACK，可 CONTINUATION) → DATA(受双层流控) → WINDOW_UPDATE
+  RST_STREAM(单流取消，带错误码) / PING(保活) / GOAWAY(连接级优雅关闭)
+  PRIORITY / SETTINGS ACK
+伪头 :method :path :scheme :authority 必须位于首部块最前
+流 ID：客户端奇数、服务端偶数；单调递增，不可复用
+GOAWAY：携带 Last-Stream-ID + 错误码 + 可选调试数据
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GOAWAY 的 Last-Stream-ID</td>
+<td>服务端声明"已处理到哪个流"；客户端只重试该 ID <strong>之后</strong>的流</td>
+</tr>
+<tr>
+<td>RST_STREAM 错误码</td>
+<td><code>NO_<wbr>ERROR</code>/<code>CANCEL</code>/<code>REFUSED_<wbr>STREAM</code>/<code>ENHANCE_<wbr>YOUR_<wbr>CALM</code> 等，决定能否重试</td>
+</tr>
+<tr>
+<td>流 ID 不复用</td>
+<td>保证 RST/迟到帧不会误伤新流</td>
+</tr>
+<tr>
+<td><code>SETTINGS</code> 需 ACK</td>
+<td>未 ACK 前不得依赖新值（如初始窗口）</td>
+</tr>
+<tr>
+<td>HEADERS 与 CONTINUATION</td>
+<td>头块必须连续，中间插入其它帧是协议错误</td>
+</tr>
+<tr>
+<td>连接级 vs 流级</td>
+<td>队头阻塞在 TCP 层仍是连接级（QUIC 才按流隔离，A-Q11）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>处理</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>收到 GOAWAY 且流 ID ≤ Last</td>
+<td>视为结果未知，不自动重试（防重复提交）</td>
+<td>可能漏结果 → 需业务幂等核对</td>
+</tr>
+<tr>
+<td>收到 GOAWAY 且流 ID &gt; Last</td>
+<td>安全重试到新连接</td>
+<td>无</td>
+</tr>
+<tr>
+<td><code>REFUSED_<wbr>STREAM</code></td>
+<td>可安全重试（服务端明确未处理）</td>
+<td>无</td>
+</tr>
+<tr>
+<td>连接级 RST/超时</td>
+<td>幂等请求重试，非幂等需幂等键</td>
+<td>重复提交</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 把 GOAWAY 之前的所有流都重试 → 重复下单；② 忽略 SETTINGS ACK 就用新窗口 → 对端按旧窗口判定 FLOW_CONTROL_ERROR；③ HTTP/2 单连接多路复用在丢包时所有流一起卡（中级 A-Q13）；④ 中间设备不支持 Upgrade/ALPN → 需 HTTP/1.1 回落；⑤ 降级：连接错误率高时切独立域名/HTTP/1.1 或启用 HTTP/3。</p>
+<p><strong>度量与验证</strong>：指标 = GOAWAY 次数与错误码分布、RST_STREAM 率、流级重试次数、连接复用率、队头阻塞导致的 P99 长尾。判据：<code>nghttp -nv</code> 看到连接前奏与 SETTINGS ACK；抓包看 GOAWAY 的 Last-Stream-ID，验证客户端只重试其后的流。</p>
+<blockquote>
+<p>追问链：Q：为什么 GOAWAY 要带 Last-Stream-ID？—— 区分"可安全重试"与"结果未知"，是连接级幂等设计。Q：流 ID 为什么不复用？—— 避免迟到帧/RST 误伤新流。Q：HTTP/2 解决了什么、没解决什么？—— 解决应用层队头阻塞与头开销，没解决 TCP 层的队头阻塞。</p>
+</blockquote>
+<h4 id="a-q11--quic-丢包恢复包号不复用到底修好了什么">A-Q11 · QUIC 丢包恢复：包号不复用到底修好了什么</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>ACK 帧：ACK Range（SACK 语义，可报告多个已收区间）+ ACK Delay（用于 RTT 估计校正）
+包号：严格单调递增，**重传包用新包号**（内容可相同，编号不同）
+  → 消除 TCP 的&quot;重传歧义&quot;：TCP 重传复用原序号，收到 ACK 时无法判断是对原始包还是重传包的确认
+  → RTT 采样被污染 → RTO 估计偏差 → 拥塞控制误判
+拥塞控制：用户态实现（NewReno / BBR），跨平台一致、可快速迭代，不依赖内核版本
+PTO（Probe Timeout）：无新数据可发时发探测包&quot;假装丢包&quot;，避免尾部丢包死等 RTO
+流级隔离：每 stream 独立按序与重传，丢包只影响所属 stream
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>packet number space</td>
+<td>Initial / Handshake / Application 三个独立编号空间，避免跨阶段歧义</td>
+</tr>
+<tr>
+<td><code>max_<wbr>ack_<wbr>delay</code></td>
+<td>对端允许延迟 ACK 的上限，用于 RTT 校正</td>
+</tr>
+<tr>
+<td>ACK Range 数量</td>
+<td>受 MTU 限制；区间碎片多时会截断</td>
+</tr>
+<tr>
+<td>PTO 计算</td>
+<td><code>SRTT + max(4·RTTVAR, granularity) + max_<wbr>ack_<wbr>delay</code>（含退避）</td>
+</tr>
+<tr>
+<td>拥塞控制可插拔</td>
+<td>同一连接换算法无需内核支持，便于 A/B</td>
+</tr>
+<tr>
+<td><code>HANDSHAKE_<wbr>DONE</code></td>
+<td>服务端确认握手完成，客户端可丢弃 Initial 密钥</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>TCP</th>
+<th>QUIC</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>重传标识</td>
+<td>复用序号（有歧义）</td>
+<td>新包号（无歧义）</td>
+</tr>
+<tr>
+<td>RTT 采样</td>
+<td>可能被重传污染</td>
+<td>精确</td>
+</tr>
+<tr>
+<td>队头阻塞</td>
+<td>连接级</td>
+<td>流级</td>
+</tr>
+<tr>
+<td>拥塞控制</td>
+<td>内核态、升级慢</td>
+<td>用户态、可迭代</td>
+</tr>
+<tr>
+<td>部署</td>
+<td>全网络兼容</td>
+<td>UDP 可能被封/限速，需回落</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 用户态拥塞控制与内核 TCP 流的公平性需评估（BBR 可能抢占）；② 中间设备限速 UDP/443 → 必须有 HTTP/2 回落与超时降级；③ ACK Range 在极端乱序下被截断导致过度重传；④ 0-RTT 重放面比 TLS 1.3 更大（UDP 无连接状态）；⑤ 降级：<code>Alt-Svc</code> 声明 h3 + 连接失败率超阈值自动切 h2，并把切换原因上报。</p>
+<p><strong>度量与验证</strong>：指标 = RTT 估计方差、PTO 触发次数、重传率、单流完成时延与整体 P99、h3→h2 回落率。判据：<code>netem loss 5%</code> 下 HTTP/2 的所有 stream 完成时点一起后移，HTTP/3 只有受影响 stream 后移；抓包看重传包编号递增。</p>
+<blockquote>
+<p>追问链：Q：为什么"包号不复用"是根本改进？—— 它让每个 ACK 都能明确对应一次发送，RTT 采样与丢包判定不再被重传歧义污染。Q：PTO 解决什么？—— 尾部丢包没有后续包产生 dupACK，TCP 只能等 RTO；PTO 主动探测缩短死等。Q：为什么拥塞控制在用户态是优势？—— 移动端系统版本碎片化，用户态库可统一算法并灰度迭代。</p>
+</blockquote>
+<h4 id="a-q12--会话恢复多机房部署为什么会恢复失败">A-Q12 · 会话恢复：多机房部署为什么会"恢复失败"</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>TLS 1.2：
+  Session ID：服务端存会话状态（有状态，需集群共享/粘性路由）
+  Session Ticket：服务端用 ticket 密钥加密会话状态发给客户端保管（无状态、可扩展）
+TLS 1.3：
+  PSK（由 ticket 派生）：恢复时带 pre_shared_key 扩展 + binder
+  PSK-(EC)DHE：恢复同时做 ECDHE → 保持前向安全；纯 PSK 无前向安全
+  0-RTT：PSK + early_data，需服务端去重窗口
+多机房故障链：
+  机房 A 用 ticket_key_A 签发 → 用户切到机房 B（ticket_key_B 不同）
+  → B 解不开 ticket → 回退完整握手（2-RTT）→ 首次请求明显变慢
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ticket 密钥轮换</td>
+<td>需集群共享 + 新旧密钥并存（解密用旧、签发用新）+ 轮换周期 &lt; ticket 寿命</td>
+</tr>
+<tr>
+<td>ticket 寿命</td>
+<td>越长恢复率越高，但密钥泄露窗口越长；PSK 无前向安全</td>
+</tr>
+<tr>
+<td><code>binder</code></td>
+<td>证明客户端确实持有该 PSK，防重放伪造</td>
+</tr>
+<tr>
+<td>会话状态包含</td>
+<td>协商套件、ALPN、master secret/PSK、SNI 相关策略</td>
+</tr>
+<tr>
+<td>客户端 ticket 存储</td>
+<td>进程内 + 跨启动持久化（移动端可缓存到磁盘，注意隐私）</td>
+</tr>
+<tr>
+<td>0-RTT 去重</td>
+<td>一次性 ticket、<code>ticket_<wbr>age</code> 校验、集群共享窗口</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>服务端状态</th>
+<th>水平扩展</th>
+<th>前向安全</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Session ID</td>
+<td>有</td>
+<td>需共享/粘性</td>
+<td>取决于原握手</td>
+</tr>
+<tr>
+<td>Ticket（1.2）</td>
+<td>无</td>
+<td>好</td>
+<td>取决于原握手</td>
+</tr>
+<tr>
+<td>PSK 纯恢复（1.3）</td>
+<td>无</td>
+<td>好</td>
+<td>否</td>
+</tr>
+<tr>
+<td>PSK-(EC)DHE（1.3）</td>
+<td>无</td>
+<td>好</td>
+<td>是</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 多机房 ticket 密钥不一致 → 恢复失败回退全握手（最常见"切机房首次请求慢"）；② 密钥轮换过快 → 旧 ticket 全失效，恢复率骤降；③ 0-RTT 被重放 → 只放幂等接口 + 服务端去重；④ 客户端把 ticket 与 SNI/ALPN 绑定，域名或协议变了不能用；⑤ 降级：恢复失败自动全握手且不影响正确性，但要打点区分"恢复失败"与"网络慢"。</p>
+<p><strong>度量与验证</strong>：指标 = 会话恢复成功率（按机房/版本）、握手 RTT 分布、0-RTT 接受/拒绝率、ticket 解密失败数。判据：<code>openssl s_client -sess_in/-sess_out</code> 复用会话时抓包出现 PSK 扩展、握手仅 1-RTT（或 0-RTT）；改 ticket 密钥后观察到 full handshake 比例上升。</p>
+<blockquote>
+<p>追问链：Q：为什么多机房恢复失败常见？—— ticket 加密密钥是集群共享状态，未同步就解不开。Q：PSK 为什么可能没有前向安全？—— 会话密钥仅由长期保存的 PSK 派生，PSK 泄露可解历史记录；PSK-DHE 加上临时 ECDHE 才恢复前向安全。Q：密钥怎么安全轮换？—— 新旧并存（旧可解、新只签）+ 轮换周期短于 ticket 寿命 + 集中下发与版本标记。</p>
+</blockquote>
+<h4 id="a-q13--pinning-轮换本质是客户端版本覆盖率的时序管理">A-Q13 · Pinning 轮换：本质是"客户端版本覆盖率的时序管理"</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>pin 对象：SHA-256(SPKI)（SubjectPublicKeyInfo，不含证书本身）
+  → 同一密钥对续期新证书，pin 仍有效
+阶段 0：内置 [当前公钥 pin, 备用公钥 pin]；备用密钥已生成、其证书链已由 CA 预签
+阶段 1：证书轮换 → 新证书直接使用备用密钥 → 命中备用 pin，老客户端可用
+阶段 2：把&quot;新备用 pin&quot;随新版本铺开 → 监控版本覆盖率
+阶段 3：覆盖率达标（如 ≥99%）→ 移除最旧 pin，完成一轮
+应急：远程开关（按版本/地域灰度）禁用 pinning；开关必须独立于被 pin 的域名下发
+灾难模型：单 pin + 私钥丢失/证书更换 = 全量用户不可用，只能发版（App 发版周期以周计）
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>pin 层级</td>
+<td>leaf 还是 intermediate；pin 中间 CA 更宽松但信任面更大</td>
+</tr>
+<tr>
+<td>双 pin / 三 pin</td>
+<td>至少 2；三 pin 支持"换过一轮还没铺满"的过渡</td>
+</tr>
+<tr>
+<td>覆盖率门槛</td>
+<td>按 DAU 版本分布算，不是按发布时长</td>
+</tr>
+<tr>
+<td>过期时间</td>
+<td>内置 pin 可配"到期后失效"（Android networkSecurityConfig 支持），避免老版本永久锁死</td>
+</tr>
+<tr>
+<td>远程开关</td>
+<td>必须走独立通道 + 签名，且默认 fail-safe（开关不可达时按内置策略执行）</td>
+</tr>
+<tr>
+<td>与 CT 关系</td>
+<td>正交：CT 事后可发现，pin 事前阻断</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>安全性</th>
+<th>运维风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单 pin（leaf 证书）</td>
+<td>最高</td>
+<td>极高（续期即挂）</td>
+</tr>
+<tr>
+<td>双 pin（SPKI）</td>
+<td>高</td>
+<td>可控（需覆盖率管理）</td>
+</tr>
+<tr>
+<td>只 pin 中间 CA</td>
+<td>中</td>
+<td>低（换 leaf 无感）</td>
+</tr>
+<tr>
+<td>不 pin + 依赖 CT/系统信任</td>
+<td>中</td>
+<td>最低</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 备用 pin 对应的证书链没有预先部署 → 轮换时新证书不被白名单接受，双 pin 形同虚设；② 覆盖率判断错误（用"发版后 N 天"而非真实版本分布）→ 删旧 pin 后长尾用户全挂；③ 远程开关自身被 pin 挡住（同域名）→ 必须用独立域名/通道；④ 抓包调试被 pin 拦截 → debug 构建单独配置；⑤ 降级：分地域关闭 pinning 并保留证书链校验，同时紧急发版。</p>
+<p><strong>度量与验证</strong>：指标 = 各版本活跃占比、pin 命中/失败率（按版本/地域）、开关下发到达率、证书轮换演练成功率。判据：在预发环境用备用密钥签新证书，逐个历史版本回归，全部握手成功才算可轮换；用 <code>openssl x509 -pubkey … | sha256 | base64</code> 校验内置 pin 与证书匹配。</p>
+<blockquote>
+<p>追问链：Q：为什么"双 pin"不能只是两把密钥轮流用？—— 备用密钥的证书链必须已在客户端白名单里，轮换才能立刻命中；本质是覆盖率时序。Q：为什么 pin SPKI 而非整证书？—— 续期换证书只要密钥对不变 pin 就有效。Q：应急开关怎么才可靠？—— 独立域名/通道 + 签名 + 灰度 + 开关不可达时的确定性默认行为。</p>
+</blockquote>
+<h4 id="a-q14--hsts为什么首次访问是唯一的降级缺口">A-Q14 · HSTS：为什么"首次访问"是唯一的降级缺口</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>响应头：Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+客户端维护 HSTS 列表（浏览器/系统内置 preload 列表 + 运行时学习到的域名）
+判定：请求 http://example.com 前先查列表 → 命中则**本地直接改写成 https**
+      （不发任何明文请求，也不接受 302 到 https 的中间跳转）
+防护对象：SSL 剥离（中间人把 https 链接改成 http，或劫持首次 302）
+缺口：preload 之外的域名，第一次访问仍可能走明文 → 攻击者可在这一次完成降级/注入
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>max-<wbr>age</code></td>
+<td>设 0 = 立即取消策略；设太长则配置错误难以撤回</td>
+</tr>
+<tr>
+<td><code>include<wbr>Sub<wbr>Domains</code></td>
+<td>会覆盖所有子域；存在仅 HTTP 的老子域时误伤</td>
+</tr>
+<tr>
+<td><code>preload</code></td>
+<td>需提交到浏览器内置列表，生效周期长、移除更慢；要求 max-age ≥ 1 年 + includeSubDomains</td>
+</tr>
+<tr>
+<td>移动端支持</td>
+<td>系统 <code>NSURLSession</code>/OkHttp 不自动执行浏览器 HSTS 策略；App 内应自行强制 HTTPS + 禁明文</td>
+</tr>
+<tr>
+<td>与 pinning</td>
+<td>HSTS 防降级，pin 防伪造证书；两者正交</td>
+</tr>
+<tr>
+<td>混合内容</td>
+<td>HTTPS 页面加载 HTTP 子资源仍会被拦/降级，需全站改造</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>首次访问</th>
+<th>运维成本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>仅 302 跳 HTTPS</td>
+<td>可被剥离</td>
+<td>最低</td>
+</tr>
+<tr>
+<td>HSTS（运行时学习）</td>
+<td>有缺口</td>
+<td>低</td>
+</tr>
+<tr>
+<td>HSTS preload</td>
+<td>无缺口（出厂即知）</td>
+<td>高（提交/移除慢）</td>
+</tr>
+<tr>
+<td>App 内强制 https + <code>cleartext<wbr>Traffic<wbr>Permitted=false</code></td>
+<td>无缺口</td>
+<td>中（需处理三方域名）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 首次访问缺口无法靠响应头自解，只能靠 preload 或 App 内置域名白名单；② <code>includeSubDomains</code> 误伤仅支持 HTTP 的子域（内网/旧服务）；③ <code>max-age</code> 配错（如 0 或过大）会让策略长期失效或无法撤销；④ 用户清空浏览器数据会丢失运行时学习的 HSTS 状态；⑤ 降级：分域灰度加入 preload，先在子域验证再上主域，保留"紧急从 preload 移除"的预案（周期长，不能当快速开关）。</p>
+<p><strong>度量与验证</strong>：指标 = 明文请求数（应为 0）、HSTS 命中率、SSL 剥离类告警、子域可用性。判据：<code>curl -sI https://x | grep -i strict-transport-security</code>；构造 http 链接观察客户端是否<strong>零明文请求</strong>直接发 HTTPS；Android 用 <code>networkSecurityConfig</code> 的 <code>cleartextTrafficPermitted=false</code> 验证。</p>
+<blockquote>
+<p>追问链：Q：为什么 HSTS 能防首次降级而普通 HTTPS 不能？—— preload 让客户端出厂即知"必须 HTTPS"，没有可降级的第一次。Q：<code>max-age=0</code> 有什么用？—— 主动取消策略（如误配 includeSubDomains 后的应急），但已经 preload 的列表不受它控制。Q：App 内怎么等价实现？—— 域名白名单强制 https + 禁明文 + 证书 pin，不依赖系统浏览器策略。</p>
+</blockquote>
+<h4 id="a-q15--cdn-缓存键与刷新安全参数与命中率的取舍">A-Q15 · CDN 缓存键与刷新：安全参数与命中率的取舍</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>缓存键：scheme + host + path + 归一化 query（可配忽略参数）+ Vary 维度
+  归一化：参数排序、大小写/编码归一、剔除噪声参数（utm_*、_=timestamp）
+  ⚠️ 鉴权/签名参数（sign、token、expires）必须参与键，或采用&quot;校验后剥离&quot;模式
+刷新：
+  URL 精确刷新（逐节点异步生效，有配额）/ 目录刷新 / 预热（主动回源填充）
+  → 刷新期间新旧版本并存（不同节点、不同用户命中不同副本）
+版本化 URL：a.&lt;contenthash&gt;.js → 内容变必换 URL → 无需刷新、无并存窗口
+灰度：边缘函数/调度层按区域/比例返回不同版本，配合版本化 URL 做 A/B
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>忽略参数白名单</td>
+<td>只忽略明确的噪声参数；默认保留（保守）</td>
+</tr>
+<tr>
+<td>签名参数</td>
+<td>必须进键；若必须忽略，则在边缘<strong>先校验签名再剥离</strong>（不能先剥离再缓存）</td>
+</tr>
+<tr>
+<td>刷新配额</td>
+<td>防滥用；大规模更新应靠版本化 URL 而非刷爆配额</td>
+</tr>
+<tr>
+<td>生效延迟</td>
+<td>全节点异步，需把"刷新完成"定义为可观测指标而非调用返回</td>
+</tr>
+<tr>
+<td><code>Cache-<wbr>Control: immutable</code></td>
+<td>配版本化 URL，新鲜期内连协商都省</td>
+</tr>
+<tr>
+<td>灰度一致性</td>
+<td>同一用户应稳定命中同一版本（按 uid/区域哈希，而非每请求随机）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>方案</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>静态资源</td>
+<td>版本化 URL + 长 max-age + immutable</td>
+<td>需构建流程生成 hash</td>
+</tr>
+<tr>
+<td>URL 固定的动态资源</td>
+<td>短 s-maxage + 精确刷新</td>
+<td>刷新延迟、新旧并存</td>
+</tr>
+<tr>
+<td>带签名的私有资源</td>
+<td>签名参数进键 或 <code>private</code> 不缓存</td>
+<td>命中率低</td>
+</tr>
+<tr>
+<td>带随机参数的统计 URL</td>
+<td>边缘忽略噪声参数</td>
+<td>命中率恢复但需防绕过</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 忽略 <code>sign</code> → 任意签名命中同一缓存，鉴权被 CDN 绕过（高危）；② 刷新未全节点生效 → 灰度期部分用户看到旧版，前端需兼容新旧资源共存；③ 版本化 URL 但 HTML 入口被长缓存 → 用户永远拿不到新 hash（入口必须短缓存/no-cache）；④ 灰度按请求随机 → 同一用户前后不一致；⑤ 降级：刷新配额耗尽时临时降低 s-maxage 让内容自然过期，而不是继续刷。</p>
+<p><strong>度量与验证</strong>：指标 = 边缘命中率、刷新生效时延（按节点）、新旧版本并存时长、忽略参数的 MISS 归因、签名校验失败数。判据：带不同 <code>sign</code> 的两个请求<strong>不共享缓存</strong>（<code>X-Cache</code> 首请均 MISS / 或返回 403）；URL 带 <code>?_=$RANDOM</code> 连发 10 次全 MISS，忽略该参数后恢复 HIT。</p>
+<blockquote>
+<p>追问链：Q：为什么"忽略参数"要小心签名参数？—— 忽略后 CDN 决定内容而不再校验签名，鉴权被绕过。Q：版本化 URL 为什么优于刷新？—— 新 URL 天然无旧副本，无配额、无延迟、无并存。Q：入口 HTML 该怎么配？—— 短 max-age / <code>no-cache</code>（每次协商），否则入口被缓存会让所有资源版本更新失效。</p>
+</blockquote>
+<h4 id="a-q16--hlc为什么ntp-校时--时间戳仍不够">A-Q16 · HLC：为什么"NTP 校时 + 时间戳"仍不够</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>HLC = (physical_ms, logical)，64 位 packing（如 48 位毫秒 + 16 位计数）
+本地事件：
+  if now_ms &gt; last.physical:  hlc = (now_ms, 0)
+  else:                       hlc = (last.physical, last.logical + 1)
+收到消息带 (msg.physical, msg.logical)：
+  physical' = max(now_ms, last.physical, msg.physical)
+  if physical' == last.physical == msg.physical: logical' = max(last.logical, msg.logical) + 1
+  elif physical' == last.physical:               logical' = last.logical + 1
+  elif physical' == msg.physical:                logical' = msg.logical + 1
+  else:                                          logical' = 0
+性质：
+  ① 若 a 因果先于 b 则 HLC(a) &lt; HLC(b)（因果有序）
+  ② HLC 的物理部分与本地物理时钟差有界（可读性）
+  ③ 逻辑位保证严格单调递增，不受时钟回拨影响
+应用：LWW 的时间戳、增量同步的游标辅助、跨端事件排序
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>位数分配</td>
+<td>48+16 覆盖毫秒时间 + 单毫秒内 65535 事件；超出要处理溢出</td>
+</tr>
+<tr>
+<td>逻辑位上限</td>
+<td>逼近上限时拒绝新事件或等待物理时钟推进，防溢出破坏单调</td>
+</tr>
+<tr>
+<td>持久性</td>
+<td><code>last HLC</code> 必须持久化；重启后若丢失可能生成更小的时间戳</td>
+</tr>
+<tr>
+<td>与向量时钟</td>
+<td>HLC 提供全序与因果单调，但<strong>不能单独检测并发</strong>（需配合向量/基线版本，A-Q07）</td>
+</tr>
+<tr>
+<td>与服务端 seq</td>
+<td>服务端仍是最终裁判；HLC 用于端侧排序与冲突提示</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>单调</th>
+<th>可读</th>
+<th>并发检测</th>
+<th>元数据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>物理时间戳</td>
+<td>否（可回拨）</td>
+<td>是</td>
+<td>否</td>
+<td>8B</td>
+</tr>
+<tr>
+<td>逻辑时钟（Lamport）</td>
+<td>是</td>
+<td>否</td>
+<td>否</td>
+<td>8B</td>
+</tr>
+<tr>
+<td>HLC</td>
+<td>是</td>
+<td>是</td>
+<td>否（需配合）</td>
+<td>8B</td>
+</tr>
+<tr>
+<td>版本向量</td>
+<td>因果偏序</td>
+<td>否</td>
+<td>是</td>
+<td>O(副本数)</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 用户手改系统时间到过去 → 物理部分停滞、逻辑位持续增长，接近 16 位上限；② 未持久化 <code>last HLC</code> → 重启后时间戳倒退，LWW 判定错乱；③ 多设备用 HLC 做 LWW 仍可能因"并发但时间接近"丢更新；④ 逻辑位溢出 → 必须限流或等待，不能静默回绕；⑤ 降级：检测到异常时钟跳变时切"以服务端 seq 为准"并在 UI 提示"时间异常"。</p>
+<p><strong>度量与验证</strong>：指标 = 逻辑位最大值分布、时钟回拨次数、<code>last HLC</code> 持久化失败数、LWW 冲突误判率。判据：把设备时间回拨 1 小时，连续产生 1000 个事件，HLC 仍严格递增；与服务端 seq 对照排序一致。</p>
+<blockquote>
+<p>追问链：Q：HLC 为什么比 NTP + 时间戳可靠？—— NTP 校时仍可能跳变/被用户手动改；HLC 的单调性由逻辑位结构保证，不依赖外部时钟。Q：HLC 能替代版本向量吗？—— 不能，它是全序，区分不了"因果先后"与"并发"，并发检测仍需向量或服务端基线。Q：为什么逻辑位要限流？—— 溢出回绕会破坏严格递增这一根本性质。</p>
+</blockquote>
+<h4 id="a-q17--断线补拉把可交互时间和历史一致性拆成两个阶段">A-Q17 · 断线补拉：把"可交互时间"和"历史一致性"拆成两个阶段</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>序号模型：服务端按设备维护单调递增 msg_seq；客户端持久化 last_ack_seq
+重连：CONNECT(resume_token, last_seq)
+  阶段 ① 实时流恢复（优先，最短可交互时间）：
+       服务端从 last_seq+1 先推&quot;最新一页&quot;消息 → 客户端立即可展示/响铃
+  阶段 ② 历史补齐（后台，最终一致性）：
+       分页拉 (last_seq, newest_seq) 之间的历史 → 按 seq 去重 → 补齐列表空洞
+去重：seq 唯一；重连竞态会产生重叠下发，客户端按 seq 集合去重
+会话过期：resume_token 过期/设备被踢 → 走 &quot;登录 + 全量同步&quot; 路径
+窗口控制：补拉量大时限制并发分页数、按时间分批，避免一次性把主线程与本地库打满
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>last_<wbr>seq</code> 持久化时机</td>
+<td>必须"落本地库 + ACK"同事务，否则崩溃后重复或漏</td>
+</tr>
+<tr>
+<td>先新后旧</td>
+<td>用户最关心"现在的新消息"；全量补齐可能秒级~分钟级</td>
+</tr>
+<tr>
+<td>分页大小</td>
+<td>50~200；过大阻塞 UI，过小请求数多</td>
+</tr>
+<tr>
+<td>空洞检测</td>
+<td>本地 seq 集合找缺口 → 定向补拉，而不是全量重拉</td>
+</tr>
+<tr>
+<td>resume_token 有效期</td>
+<td>长则恢复快但安全风险高；需绑定设备与账号</td>
+</tr>
+<tr>
+<td>去重窗口</td>
+<td>保留最近 N 个 seq；过旧的重复包无法识别（靠服务端幂等兜底）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>可交互时间</th>
+<th>一致性</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全量补齐后再展示</td>
+<td>长</td>
+<td>强</td>
+<td>用户等待</td>
+</tr>
+<tr>
+<td>先新后旧（推荐）</td>
+<td>短</td>
+<td>最终一致</td>
+<td>需两阶段与去重</td>
+</tr>
+<tr>
+<td>只补最新、丢弃历史</td>
+<td>最短</td>
+<td>弱</td>
+<td>历史列表空洞</td>
+</tr>
+<tr>
+<td>全量重拉</td>
+<td>最长</td>
+<td>强</td>
+<td>流量与库写入大</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 重连竞态（旧连接残留包 + 新连接包）造成重叠下发 → 无 seq 去重会重复展示；② <code>last_seq</code> 与本地数据不同事务 → 崩溃后"数据有了但位点没推进"（重复）或反之（漏）；③ resume_token 过期却仍按补拉路径走 → 死循环重试；④ 补拉量巨大（离线数周）→ 分页风暴与本地库写入阻塞；⑤ 降级：超过阈值直接走全量同步 + 按时间分片，并把补拉进度做成可中断可续。</p>
+<p><strong>度量与验证</strong>：指标 = 重连后可交互时间 P90、补拉完成时长、重复消息数、空洞率、resume_token 过期率。判据：断网期间注入 1000 条消息，重连后 1 秒内看到最新消息，后台补齐后本地 seq 集合连续（无空洞）、无重复条目。</p>
+<blockquote>
+<p>追问链：Q：为什么"先补新消息"是关键体验优化？—— 全量补齐可能分钟级，先新后旧让可交互时间最短。Q：补拉与水位线（中级 A-Q20）什么关系？—— 同一套 seq 思想；补拉多了一个"实时优先"的调度策略。Q：怎么防补拉风暴？—— 并发分页上限 + 分批 + 空洞定向补拉 + 超阈值切全量同步。</p>
+</blockquote></div></details>
+<details class="q" id="a3-体系机制q18--q25"><summary><span class="qt">A.3 体系机制（Q18 ~ Q25）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q18--并发域隔离为什么共享连接池--独立-dispatcher是折中最优">A-Q18 · 并发域隔离：为什么"共享连接池 + 独立 Dispatcher"是折中最优</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>问题：单一 OkHttpClient 下，埋点风暴 / 大文件下载会挤占关键 API 的连接与线程
+按业务关键度划分并发域：
+  P0 关键 API（登录、下单、支付）  → 独立 Dispatcher，高优先级，独立超时
+  P1 常规业务                     → 常规 Dispatcher
+  P2 媒体传输/大下载              → 带宽配额 + 并发上限
+  P3 埋点/日志                    → 独立域名 + 独立 client + 低优先级 + 采样
+实现：多个 OkHttpClient **共享同一个 ConnectionPool**（连接复用贵，要共享）
+      但各自独立 Dispatcher / 拦截器 / 超时（并发控制易变，要隔离）
+      或统一调度器做令牌桶：按域分配并发令牌与带宽配额
+HTTP/2 约束：同域名单连接下流级并发仍互相影响 → 关键域可用独立域名或优先级帧
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>域数量</td>
+<td>不宜过多（连接池碎片化）；3~4 个域足够</td>
+</tr>
+<tr>
+<td>共享 Pool</td>
+<td>参数一致（maxIdle/keepAlive），否则共享失效</td>
+</tr>
+<tr>
+<td>每域并发上限</td>
+<td>P0 高、P3 低；<code>Dispatcher.<wbr>max<wbr>Requests<wbr>Per<wbr>Host</code></td>
+</tr>
+<tr>
+<td>令牌桶</td>
+<td>全局带宽/并发配额，超配额请求排队或直接降级</td>
+</tr>
+<tr>
+<td>优先级帧</td>
+<td>HTTP/2/3 的 stream 优先级只是"建议"，中间设备可能忽略</td>
+</tr>
+<tr>
+<td>度量归因</td>
+<td>每个请求打上 domain tag，指标按域拆分</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>隔离度</th>
+<th>连接复用</th>
+<th>复杂度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单 client 单 Dispatcher</td>
+<td>无</td>
+<td>最好</td>
+<td>最低</td>
+</tr>
+<tr>
+<td>多 client 独立 Pool</td>
+<td>最强</td>
+<td>差（建连成本高）</td>
+<td>中</td>
+</tr>
+<tr>
+<td>多 client 共享 Pool + 独立 Dispatcher</td>
+<td>并发隔离</td>
+<td>好</td>
+<td>中（推荐）</td>
+</tr>
+<tr>
+<td>统一令牌桶调度器</td>
+<td>最精细</td>
+<td>好</td>
+<td>高</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 共享 Pool 但某域把空闲连接占满 → 其它域仍需新建（要靠配额而非"共享"本身解决）；② HTTP/2 同连接上 P0 与大下载仍共享 TCP 拥塞窗口 → 需要独立域名或限速；③ 埋点域用同一域名 → DNS/证书故障互相传导；④ 域划分过细 → 连接碎片化、TLS 握手次数上升；⑤ 降级：P0 超时/失败率上升时自动压缩 P2/P3 配额（采样率下调、暂停预取）。</p>
+<p><strong>度量与验证</strong>：指标 = 各域 P90 时延、排队时长、被抢占率、连接复用率、P3 高峰时 P0 成功率变化。判据：压测注入 1000 条埋点，P0 接口 P90 无明显变化；<code>EventListener</code> 里按 domain tag 聚合验证隔离生效。</p>
+<blockquote>
+<p>追问链：Q：为什么共享昂贵的、隔离易变的？—— 建连（DNS/TCP/TLS）成本高要复用；并发控制随业务变化要独立可配。Q：HTTP/2 下为什么还要独立域名？—— 单连接多 stream 共享一个拥塞窗口，优先级帧不保证生效。Q：怎么防降级策略本身造成雪崩？—— 配额调整带冷却与下限，避免 P3 被饿死导致数据全丢。</p>
+</blockquote>
+<h4 id="a-q19--加密下检索检索能力与泄漏面的兑换曲线">A-Q19 · 加密下检索：检索能力与泄漏面的兑换曲线</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>矛盾：SQLCipher 整页加密 → LIKE / FTS / 前缀匹配都无法在密文上工作
+三条路线（能力↑、泄漏↑）：
+  ① 分词后加密索引：对检索词算 keyed hash → 存 &quot;词哈希 → 文档 id&quot; 映射表
+       → 只支持精确词命中，无前缀/模糊/排序；泄漏&quot;相同词是否出现&quot;（频率）
+  ② 保序/可搜索加密（ORE / SSE）：支持范围比较、排序与部分模糊
+       → 泄漏大小关系与访问模式，配合流量分析可推断内容
+  ③ 内存解密索引：启动时解密数据建内存倒排
+       → 检索能力最强（完整 FTS），代价是启动成本、内存占用、明文驻留
+工程折中：只对&quot;非敏感的检索字段&quot;建明文索引，正文本身加密；索引与正文分表分权
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>威胁模型</td>
+<td>决定方案：能拿到数据库文件？能否观察查询流量？是否有 root？</td>
+</tr>
+<tr>
+<td>keyed hash 的盐</td>
+<td>词哈希必须带密钥（否则字典攻击可还原常见词）</td>
+</tr>
+<tr>
+<td>分词器</td>
+<td>中文需分词；词表本身也会泄露主题分布</td>
+</tr>
+<tr>
+<td>索引更新</td>
+<td>与正文同事务写，否则出现"索引有、正文无"的漂移</td>
+</tr>
+<tr>
+<td>内存索引生命周期</td>
+<td>用后释放/清零、锁屏时销毁、后台不保留</td>
+</tr>
+<tr>
+<td>填充与假查询</td>
+<td>缓解频率/模式泄漏，但放大存储与流量</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>精确词</th>
+<th>前缀/范围</th>
+<th>泄漏面</th>
+<th>成本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>词哈希索引</td>
+<td>支持</td>
+<td>不支持</td>
+<td>低（频率）</td>
+<td>低</td>
+</tr>
+<tr>
+<td>ORE / SSE</td>
+<td>支持</td>
+<td>支持</td>
+<td>中高（顺序/模式）</td>
+<td>中</td>
+</tr>
+<tr>
+<td>内存倒排</td>
+<td>全部</td>
+<td>全部</td>
+<td>高（内存明文）</td>
+<td>高（启动/内存）</td>
+</tr>
+<tr>
+<td>不加密检索字段</td>
+<td>全部</td>
+<td>全部</td>
+<td>该字段明文</td>
+<td>最低</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 词哈希无密钥 → 常见词被字典枚举还原；② 索引与正文不同事务 → 崩溃后漂移（需对账，A-Q09）；③ 内存索引在低端设备上 OOM → 需分片/降级为精确词；④ 可搜索加密的"访问模式泄漏"常被低估，威胁模型一变方案就不成立；⑤ 降级：低内存设备只启用词哈希精确检索，模糊搜索改走服务端（在合规允许时）。</p>
+<p><strong>度量与验证</strong>：指标 = 检索召回率/延迟、索引体积/正文体积比、启动建索引耗时、内存峰值、查询模式可区分度（安全评估）。判据：同一词在两篇文档中出现 → 词哈希相同（可检索）；不同词哈希不同；删正文后索引映射事务一致（无孤立 id）。</p>
+<blockquote>
+<p>追问链：Q：为什么"可搜索加密"仍被视为有泄漏？—— 它暴露相同词的查询模式与结果交集，配合流量分析可推断内容。Q：怎么定方案？—— 先写威胁模型（谁能看到什么），再按"检索能力 ↔ 泄漏面"曲线选点，不是一味选最强。Q：与信封加密怎么配合？—— 用独立 DEK 加密索引，销毁时只需删对应 KEK（A-Q06）。</p>
+</blockquote>
+<h4 id="a-q20--请求预算把量的约束做成可归因的治理单元">A-Q20 · 请求预算：把"量"的约束做成可归因的治理单元</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>概念：给一次用户会话 / 一个页面设定请求预算（条数、字节、耗时间隔）
+组件：
+  ① 预算分配器：按页面/功能配置 {maxRequests, maxBytes, window}
+  ② 请求前检查：拦截器读当前页面 tag → 查剩余预算
+       超额 → 降级（读缓存 / 延后 / 丢弃低优先级 / 降采样）
+  ③ 记账：按 domain/page 累计请求数与传输字节
+  ④ 超支上报：带页面 tag、超支项、触发的降级动作
+与优先级体系：预算管&quot;量&quot;，优先级管&quot;序&quot;，并发域管&quot;隔离&quot;，三者正交
+场景：预取策略（预算内预取 N 屏）、图片懒加载档位、埋点采样率动态调整
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>预算粒度</td>
+<td>页面级 &gt; 全局级（超支可归因到具体页面，立即优化）</td>
+</tr>
+<tr>
+<td>窗口</td>
+<td>页面生命周期 / 固定时间窗 / 一次会话</td>
+</tr>
+<tr>
+<td>降级顺序</td>
+<td>先砍预取与低优先级 → 再降图片档位 → 最后才影响关键请求</td>
+</tr>
+<tr>
+<td>关键请求豁免</td>
+<td>登录/支付/关键写不占预算或单独预算池</td>
+</tr>
+<tr>
+<td>与缓存协同</td>
+<td>命中缓存的请求是否计数（建议只计网络请求）</td>
+</tr>
+<tr>
+<td>动态预算</td>
+<td>弱网/低电量/低流量套餐下自动收紧</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>体验</th>
+<th>流量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>无预算</td>
+<td>最好（可能）</td>
+<td>不可控</td>
+</tr>
+<tr>
+<td>硬限额（超限直接拒绝）</td>
+<td>功能缺失</td>
+<td>最省</td>
+</tr>
+<tr>
+<td>分级降级（推荐）</td>
+<td>平滑</td>
+<td>可控</td>
+</tr>
+<tr>
+<td>动态预算 + 用户可控</td>
+<td>最优</td>
+<td>依策略</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 全局预算无法定位超支来源，治理失效；② 硬限额让"最后一张图"永远加载不出来（用户体验断崖）；③ 预算与优先级冲突（高优先级也超限）→ 需豁免池；④ 页面 tag 打错/缺失 → 记账全落到"unknown"，度量失真；⑤ 降级：预算耗尽优先读本地缓存与已预取数据，并明确告知"数据可能不是最新"（与正文 Q22 的陈旧度标记配合）。</p>
+<p><strong>度量与验证</strong>：指标 = 预算命中率、降级触发分布（按页面/功能）、人均会话流量、超支页面 Top N、降级后的关键链路成功率。判据：把某页面预算设为 10 条，注入 30 次请求 → 只有 10 条走网络，其余走缓存/丢弃，且上报里能定位到该页面。</p>
+<blockquote>
+<p>追问链：Q：为什么页面级预算更有效？—— 约束落在可归因单元，超支立即可定位优化；全局预算只知道"超了"。Q：与优先级/并发域的关系？—— 量/序/隔离三个正交维度，配合使用。Q：怎么避免预算把新功能"饿死"？—— 关键请求豁免池 + 灰度调整预算 + 上线前跑预算回归。</p>
+</blockquote>
+<h4 id="a-q21--离线写队列按因果域划分并行边界">A-Q21 · 离线写队列：按"因果域"划分并行边界</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>队列：oplog 持久化，按产生顺序 append
+并行边界 = 因果域（通常 = 实体 id）：
+  hash(entityId) % N → N 个上传通道
+  同一实体的 op 进同一通道 → 严格串行（保因果：先改名后删不能反）
+  不同实体可并行 → 提升吞吐且无因果依赖
+失败：单 op 失败**只阻塞该实体通道的后续 op**；其它实体继续
+      → 5xx/网络：退避重试；4xx/超限：移入死信，解阻塞通道
+服务端约束：按 opId 幂等 + 实体版本 CAS（baseVersion 不符返回 409）
+写路径：本地 write-through + oplog 同事务 → UI 立即反映，上传只负责传播
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>通道数 N</td>
+<td>按设备档位/网络状况；过多增加连接与并发写压力</td>
+</tr>
+<tr>
+<td>hash 稳定性</td>
+<td>同一 entityId 必须恒定映射到同一通道（重启后仍一致）</td>
+</tr>
+<tr>
+<td>死信阈值</td>
+<td>重试次数 / 驻留时长双条件，避免无限占用通道</td>
+</tr>
+<tr>
+<td>有序性保证</td>
+<td>通道内 FIFO + 服务端按实体版本 CAS 双重保障</td>
+</tr>
+<tr>
+<td>跨实体因果</td>
+<td>若存在依赖（如"建文件夹 → 移文件"），需显式依赖边或合并为同一因果域</td>
+</tr>
+<tr>
+<td>并发与耗电</td>
+<td>后台批量窗口对齐系统任务，避免 N 个通道各自唤醒</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>模型</th>
+<th>吞吐</th>
+<th>顺序正确性</th>
+<th>复杂度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全局单队列</td>
+<td>低</td>
+<td>强</td>
+<td>低</td>
+</tr>
+<tr>
+<td>全并行（无分组）</td>
+<td>高</td>
+<td>会乱序</td>
+<td>低</td>
+</tr>
+<tr>
+<td>按实体分组（推荐）</td>
+<td>高</td>
+<td>同实体有序</td>
+<td>中</td>
+</tr>
+<tr>
+<td>按实体 + 依赖 DAG</td>
+<td>最高</td>
+<td>最强</td>
+<td>高</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 跨实体存在隐含因果（父子关系）而分组未表达 → 服务端返回"父不存在"；② hash 通道数变化（重启后 N 不同）→ 同实体 op 落到不同通道，顺序失效；③ 单 op 持续失败阻塞整条通道 → 必须死信或超时跳过（但要标记用户可见）；④ 通道过多导致并发写把本地库锁打满（中级 A-Q19 的单写者）；⑤ 降级：弱网下把 N 降到 1~2 并批量合并上传，恢复后按积压量逐步放大。</p>
+<p><strong>度量与验证</strong>：指标 = 通道积压量与等待时长、跨实体并行度、409 冲突率、死信数、同实体乱序事故数（应为 0）。判据：同一实体连续发"改名 → 删除"，服务端日志中顺序一致；造一个持续 400 的 op，只该实体通道被阻塞并最终进死信，其它实体上传不受影响。</p>
+<blockquote>
+<p>追问链：Q：为什么按"因果域"而非"线程数"划分？—— 并行的正确性边界是有无因果依赖，与并发度是两个维度。Q：跨实体依赖怎么表达？—— 显式依赖边（op 带 dependsOn）或把相关实体映射到同一通道。Q：与服务端 CAS 的关系？—— 客户端保证有序发送，服务端用 baseVersion 兜底防止重连/竞态造成的乱序落地。</p>
+</blockquote>
+<h4 id="a-q22--网络质量自适应测速切换与防乒乓">A-Q22 · 网络质量自适应：测速、切换与"防乒乓"</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>信号采集（每请求）：{RTT, 成败, 字节数, 耗时, 接入点(IP/域名), 网络类型}
+  → 按接入点聚合 EWMA：srtt = (1-α)·srtt + α·sample（α≈0.125）
+IP 优选：对候选 IP 并发发轻量探测（TCP 握手 / TLS 首字节 / 小 HEAD）
+  → 排序 + 动态权重（成功率、时延、最近失败时间）
+切换判定：当前 IP 连续失败 k 次 或 srtt 显著劣化（&gt; 基线 × 阈值）
+  → 切次优 IP，并进入冷却期（冷却内不再切换）
+参数联动：RTT 高 → 超时放宽、并发降低；丢包高 → 开压缩 / 降图片档位 / 收紧预取
+冷启动：本地缓存上次优选结果（跨启动有效，带有效期）；无缓存时并行试探
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>探测成本</td>
+<td>探测本身耗流量与电量；按"仅在失败/冷启动/网络切换"触发，不周期全量探</td>
+</tr>
+<tr>
+<td>冷却期</td>
+<td>通常 30~120s；防网络抖动引起的乒乓切换</td>
+</tr>
+<tr>
+<td>劣化阈值</td>
+<td>相对基线（而非绝对值）；不同网络类型维护不同基线</td>
+</tr>
+<tr>
+<td>权重衰减</td>
+<td>旧样本随时间衰减，避免一次故障长期拖累某个 IP</td>
+</tr>
+<tr>
+<td>与 HTTPDNS 协同</td>
+<td>候选 IP 来自 HTTPDNS（中级 A-Q15）；优选是其客户端侧闭环</td>
+</tr>
+<tr>
+<td>网络切换</td>
+<td><code>Network<wbr>Callback</code>/<code>NWPath<wbr>Monitor</code> 触发"清连接池 + 重探测"，不等失败</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>收敛速度</th>
+<th>稳定性</th>
+<th>成本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>每次请求并发探测所有 IP</td>
+<td>快</td>
+<td>高</td>
+<td>极高（流量翻倍）</td>
+</tr>
+<tr>
+<td>首包测速 + 定期复测</td>
+<td>中</td>
+<td>高</td>
+<td>低</td>
+</tr>
+<tr>
+<td>仅失败时切换</td>
+<td>慢</td>
+<td>最高</td>
+<td>最低</td>
+</tr>
+<tr>
+<td>EWMA + 冷却 + 权重（推荐）</td>
+<td>中快</td>
+<td>高</td>
+<td>中</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 无冷却的失败切换会在抖动时乒乓（每请求换 IP），测速负载与连接重建成本激增；② 探测流量本身在弱网下加剧拥塞 → 需限量与错峰；③ 缓存的优选结果跨网络类型复用（WiFi 结果用到 4G）会误导；④ 所有候选同时劣化 → 反复切换无收益，应进入"保守模式"减少并发与预取；⑤ 降级：测速服务不可用时回落系统 DNS + 默认超时，不因此阻塞请求。</p>
+<p><strong>度量与验证</strong>：指标 = 切换次数/会话、乒乓率（冷却期内被抑制的切换数）、各接入点成功率与 srtt、探测流量占比、首包成功率。判据：注入 20% 随机失败 → 切换次数有上界且冷却生效；切 WiFi↔蜂窝时日志出现主动重探测而非等心跳超时。</p>
+<blockquote>
+<p>追问链：Q：为什么切换要带冷却期？—— 抖动会让无冷却的判定反复触发，测速与重建成本比"暂时慢一点"更贵。Q：为什么用 EWMA 而非最近一次样本？—— 单次 RTT 噪声大，指数加权既能跟随趋势又抑制毛刺。Q：与请求预算（A-Q20）怎么联动？—— 劣化时收紧预算与预取，避免弱网下继续加压。</p>
+</blockquote>
+<h4 id="a-q23--数据生命周期状态机把删除转化为密钥管理">A-Q23 · 数据生命周期状态机：把"删除"转化为"密钥管理"</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>每条敏感数据的状态：
+  created → synced → archived → deleted(pending → purged)
+驱动事件：保留期限（合规 TTL）、用户删除、注销、策略变更、设备解绑
+purged 实现（分级）：
+  普通文件：覆写（可选）→ unlink → fsync 目录
+  SQLite  ：删行 → VACUUM / incremental_vacuum（覆盖旧页）
+  加密数据：销毁对应 KEK/DEK（crypto-shredding）→ 密文残留不可解即等价删除
+  派生副本：内存缓存、LruCache、日志、崩溃报告、剪贴板、索引、WebView 缓存
+审计：每次生命周期事件记录 {时间, 数据 id, 触发策略, 执行结果} → 合规举证
+备份冲突：iCloud/Google 备份不受端侧删除控制 → 敏感数据必须禁备份
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>状态持久化</td>
+<td>生命周期状态本身也要持久化，否则重启后"pending"丢失导致永远不 purged</td>
+</tr>
+<tr>
+<td>幂等与可重入</td>
+<td>每个状态迁移可重复执行（崩溃后续跑），带迁移版本号</td>
+</tr>
+<tr>
+<td>TTL 判定时钟</td>
+<td>用服务端时间/HLC，不用可被用户修改的本地时间（A-Q16）</td>
+</tr>
+<tr>
+<td>销毁顺序</td>
+<td>先停写入/同步 → 再销毁密钥 → 再删密文 → 最后清派生副本</td>
+</tr>
+<tr>
+<td>合规留存</td>
+<td>某些数据有法定最短留存期，与"用户删除权"冲突时要按策略裁决并留痕</td>
+</tr>
+<tr>
+<td>密钥粒度</td>
+<td>按用户/按数据分组的 KEK 才能做"最小化销毁"（A-Q06）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>删除方式</th>
+<th>可靠性</th>
+<th>成本</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>unlink</td>
+<td>低（可恢复）</td>
+<td>最低</td>
+<td>非敏感缓存</td>
+</tr>
+<tr>
+<td>覆写 + VACUUM</td>
+<td>中高</td>
+<td>高（IO/空间）</td>
+<td>明文数据库</td>
+</tr>
+<tr>
+<td>销毁密钥</td>
+<td>最高</td>
+<td>低</td>
+<td>加密数据（含备份副本）</td>
+</tr>
+<tr>
+<td>整库重建</td>
+<td>高</td>
+<td>高</td>
+<td>注销/迁移</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 只删主库不清 WAL / 备份 / 索引 → 数据仍可恢复；② 先删后停同步 → 后台任务把数据写回（中级 A-Q30）；③ 密钥进了备份 → crypto-shredding 失效（KEK 必须 <code>ThisDeviceOnly</code>）；④ <code>pending → purged</code> 迁移被杀且无持久化 → 永久停在 pending，数据实际还在；⑤ 降级：低存储设备上跳过覆写，直接销毁密钥 + 删文件，并在审计里记录所用降级路径。</p>
+<p><strong>度量与验证</strong>：指标 = pending 滞留时长分布、purge 成功率、审计事件完整率、注销后残留检出数。判据：注销流程后重启，按"存储点清单"逐项断言为空；刻意保留备份副本，销毁 KEK 后解密失败；人为 kill 在 pending 阶段，重启后迁移续跑完成。</p>
+<blockquote>
+<p>追问链：Q：为什么"销毁密钥"是终极删除？—— 密文不可逆依赖密钥，把删除问题转成密钥管理问题，比"擦除所有副本"可靠得多。Q：合规留存与用户删除权冲突怎么办？—— 状态机里显式区分"逻辑删除（不可见）"与"物理清除（purged）"，按策略延期物理清除并留痕。Q：怎么证明删干净了？—— 自动化用例逐存储点断言 + 审计事件回放。</p>
+</blockquote>
+<h4 id="a-q24--mock-与录制回放请求指纹为什么要归一化">A-Q24 · Mock 与录制回放：请求指纹为什么要"归一化"</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>录制：拦截器在真实请求后存档
+  {请求指纹, 响应(status/headers/body), 元数据(耗时, 协议, 时间戳, schemaVersion)}
+回放：按请求指纹匹配本地录制 → 直接返回（可注入延迟/错误码/乱序）
+指纹 = method + canonical URL + hash(normalizedBody)
+  归一化：剔除 timestamp / nonce / uuid / deviceId 等易变字段（按 schema 配置）
+        → 参数排序、body 按字段白名单保留
+用途：UI 自动化稳定（无服务端依赖）、弱网/错误码场景复现、离线开发、回归基线
+一致性风险：录制与真实接口漂移 → 元数据带 schemaVersion，过期告警重录
+边界：回放数据含敏感字段 → 录制时脱敏（Token/手机号/身份证）或加密存储
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>归一化规则</td>
+<td>按 schema 配置而非通用正则，避免把业务字段误剔除</td>
+</tr>
+<tr>
+<td>匹配策略</td>
+<td>精确指纹 → 前缀/模糊匹配（带优先级）→ 默认 fallback</td>
+</tr>
+<tr>
+<td>延迟注入</td>
+<td>从录制元数据回放真实耗时分布，或注入固定档位（弱网）</td>
+</tr>
+<tr>
+<td>schemaVersion</td>
+<td>与接口契约版本绑定；变更时录制失效并告警</td>
+</tr>
+<tr>
+<td>录制范围</td>
+<td>只录只读接口；写接口回放会掩盖副作用、产生假通过</td>
+</tr>
+<tr>
+<td>存储与脱敏</td>
+<td>回放包进版本库还是本地生成？含敏感数据的必须脱敏 + 加密</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>稳定性</th>
+<th>保真度</th>
+<th>维护成本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>手写 mock JSON</td>
+<td>高</td>
+<td>低（易漂移）</td>
+<td>高</td>
+</tr>
+<tr>
+<td>录制回放（归一化）</td>
+<td>高</td>
+<td>中高</td>
+<td>中</td>
+</tr>
+<tr>
+<td>本地 mock server</td>
+<td>中</td>
+<td>高（含状态码/延迟）</td>
+<td>中</td>
+</tr>
+<tr>
+<td>直连测试环境</td>
+<td>低</td>
+<td>最高</td>
+<td>低</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① body 含 timestamp/uuid → 原始指纹永不匹配，回放全部 miss；② 录制过期未察觉 → 测试"通过"但生产接口已变（假安全）；③ 回放写接口 → 掩盖真实副作用，上线后重复提交问题暴露不出来；④ 回放数据含真实用户信息 → 合规风险；⑤ 降级：录制 miss 时可选"回落真实网络"（仅本地调试）或"明确失败"（CI 必须后者，避免静默漏测）。</p>
+<p><strong>度量与验证</strong>：指标 = 回放命中率、录制过期数、回放用例通过率与生产接口一致性、回放包体积、脱敏覆盖率。判据：同一用例重复跑 100 次结果完全一致（无网络抖动）；把响应体加一个字段但 schemaVersion 不变 → 应有告警；含 Token 的响应在回放包里 <code>grep</code> 不到明文。</p>
+<blockquote>
+<p>追问链：Q：为什么指纹要用归一化 body？—— 动态字段让指纹永不相等；按 schema 剔除易变字段才能稳定命中。Q：怎么防"录制漂移"？—— schemaVersion + 契约测试 + 定期自动重录 + 过期告警。Q：为什么写接口不建议回放？—— 会掩盖幂等/重复提交等真实副作用，测试结论失真。</p>
+</blockquote>
+<h4 id="a-q25--容量水位自适应为什么阈值要迟滞">A-Q25 · 容量水位自适应：为什么阈值要"迟滞"</h4>
+<p><strong>架构链路</strong></p>
+<pre><code>采集：设备剩余空间（StorageManager / volumeAvailableCapacityKey）+ 自身占用分布（按缓存类型）
+水位分级与行为：
+  充裕        → 正常缓存、预取、无限制
+  自身配额超  → 只清自身缓存（LRU 到配额内）
+  设备低(&lt;1GB) → 停预取、缓存上限砍半、拒大文件下载、埋点降采样
+  极低(&lt;200MB) → 只保留核心数据、清理一切可重建、写操作限流、禁 VACUUM/compaction
+迟滞（hysteresis）：进入阈值 A、退出阈值 B（B &gt; A），如 &lt;1GB 进入、&gt;1.2GB 退出
+  → 消除剩余空间在阈值附近波动造成的模式高频切换
+触发：监听系统空间变化事件 + 自身写入时检查 + 定时复核
+</code></pre>
+<p><strong>关键决策与参数</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>决策</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>迟滞宽度</td>
+<td>通常为阈值的 10%~20%；太窄仍震荡、太宽恢复慢</td>
+</tr>
+<tr>
+<td>分级动作</td>
+<td>从"只影响自身"到"影响功能"，逐级收紧，避免一上来就禁功能</td>
+</tr>
+<tr>
+<td>清理顺序</td>
+<td>可重建缓存 → 过期预取 → 埋点队列 → 旧版本资源；核心数据最后</td>
+</tr>
+<tr>
+<td>清理可中断</td>
+<td>分批删除 + 记录进度，避免长时间持锁/占 IO</td>
+</tr>
+<tr>
+<td>与网络联动</td>
+<td>低水位时同步/预取也要降频（否则反复写满）</td>
+</tr>
+<tr>
+<td>用户可感知</td>
+<td>极低水位要给出明确提示与"去清理"入口，而不是静默失败</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>取舍矩阵</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>稳定性</th>
+<th>功能可用性</th>
+<th>实现</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单阈值即时切换</td>
+<td>差（震荡）</td>
+<td>抖动</td>
+<td>低</td>
+</tr>
+<tr>
+<td>双阈值迟滞（推荐）</td>
+<td>好</td>
+<td>平滑</td>
+<td>中</td>
+</tr>
+<tr>
+<td>连续函数（按剩余空间线性调配额）</td>
+<td>最好</td>
+<td>最平滑</td>
+<td>中高</td>
+</tr>
+<tr>
+<td>只在写失败时被动处理</td>
+<td>好</td>
+<td>差（已经失败）</td>
+<td>最低</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>失效与降级</strong>：① 无迟滞 → 阈值附近"清了又缓存、缓存了又清"，CPU/IO 抖动与耗电；② 只按绝对剩余空间判定，大容量设备与小容量设备体感不一致（可按比例 + 绝对值双条件）；③ 清理过程被杀 → 下次重启要能续跑（持久化清理进度）；④ 极低水位仍允许 VACUUM/compaction → 需要临时空间翻倍，直接失败甚至损坏；⑤ 降级：清理失败（权限/文件占用）时记录并跳过，不阻塞主流程，但要上报失败率。</p>
+<p><strong>度量与验证</strong>：指标 = 各水位分布时长、模式切换次数（越低越好）、清理触发成功率、低水位下核心功能可用率、写失败率。判据：把剩余空间在 1GB 附近反复扰动 → 模式切换次数应显著少于阈值穿越次数；极低水位下大文件下载被拒并有明确提示。</p>
+<blockquote>
+<p>追问链：Q：为什么水位切换要迟滞？—— 剩余空间在阈值附近波动会造成模式高频切换，进/出阈值分离可消除震荡。Q：与"写失败再处理"相比好在哪？—— 主动分级在失败前收紧，避免用户已经遇到写失败/卡顿。Q：与并发域/请求预算怎么联动？—— 低水位同时收紧预取预算、埋点采样、后台 compaction，是同一套"资源自适应"策略的不同执行点。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="附录-b--20-道补充高级题体系设计与边界判断"></a>附录 B · 20 道补充高级题（体系设计与边界判断）</h2>
+<div class="md"><blockquote>
+<p>用法：每题限时 90 秒，答案必须含 <strong>1 条取舍 + 1 条可量化判据</strong>；只会说结论不算通过。</p>
+</blockquote></div>
+<details class="q" id="b-q01-checkpoint-为什么不能越过-read-mark越过会发生什么"><summary><span class="qt">B-Q01. checkpoint 为什么不能越过 read mark？越过会发生什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L3</code></p>
+<ul>
+<li>越过会把读事务快照依赖的旧页覆写成新版本，读者按 mxFrame 取到的页与快照不一致（读到"未来"的数据）。</li>
+<li>判据：保持一个长读事务，持续写并跑 PASSIVE → <code>wal_checkpoint</code> 返回 <code>busy=1</code>，<code>log &gt; checkpointed</code>，<code>wc -c app.db-wal</code> 单调增长。</li>
+<li>取舍：牺牲"WAL 及时回收"换"快照一致性"；治理手段是限制长读事务时长而非强推 checkpoint。</li>
+<li>
+<blockquote>
+<p>追问：怎么定位是谁钉住的？—— 给每个只读事务埋开启栈与时长，超阈值打印并按栈聚合。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q02-wal-涨到-500mb你会先改哪个参数"><summary><span class="qt">B-Q02. WAL 涨到 500MB，你会先改哪个参数？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L3</code></p>
+<ul>
+<li><strong>先不改参数</strong>：先找"钉住快照的长读事务/长写事务"，改 <code>wal_autocheckpoint</code> 只会改变回写频率，治不了根因。</li>
+<li>判据：<code>PRAGMA wal_checkpoint(PASSIVE)</code> 的 busy 位、最长读事务时长埋点、<code>journal_size_limit</code> 是否生效。</li>
+<li>取舍：调小 checkpoint 阈值 → 写放大上升；调大 → 读放大与磁盘占用上升。根因修完再谈阈值。</li>
+<li>
+<blockquote>
+<p>追问：备份前该怎么做？—— <code>wal_checkpoint(TRUNCATE)</code>（需无读者）或直接用 <code>sqlite3_backup</code> API。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q03-信封加密为什么能把轮换成本从-o数据-降到-o密钥数"><summary><span class="qt">B-Q03. 信封加密为什么能把轮换成本从 O(数据) 降到 O(密钥数)？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>数据由 DEK 加密、DEK 由 KEK 加密；轮换 KEK 只需解开并重新加密每个 DEK（几十字节 × N），数据本体不动。</li>
+<li>判据：轮换 100GB 数据的耗时与数据量无关，只随 DEK 数量线性变化；对比 SQLCipher <code>rekey</code> 的全库重写。</li>
+<li>取舍：换来细粒度销毁与便宜轮换，付出密钥管理、keyVersion 并存、DEK 内存窗口的复杂度。</li>
+<li>
+<blockquote>
+<p>追问：什么时候仍选 SQLCipher？—— 需要透明全库加密、无字段级需求、团队不愿自建 KMS 时。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q04-crypto-shredding-在什么情况下会失效"><summary><span class="qt">B-Q04. crypto-shredding 在什么情况下会失效？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>KEK/DEK 进了备份或与密文一起被导出；或同一 KEK 保护的数据里还有明文副本/派生索引/日志。</li>
+<li>判据：销毁密钥后仍能读到明文（说明存在未加密副本），或备份恢复后解密成功。</li>
+<li>取舍：必须 KEK 不可导出（<code>ThisDeviceOnly</code> / Keystore）+ 全链路加密 + 派生副本清点。</li>
+<li>
+<blockquote>
+<p>追问：怎么证明删干净了？—— 自动化逐存储点断言 + 保留备份副本做解密失败验证。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q05-删了-50-数据lsm-数据库文件为什么反而变大"><summary><span class="qt">B-Q05. 删了 50% 数据，LSM 数据库文件为什么反而变大？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L3</code></p>
+<ul>
+<li>LSM 只追加：删除写的是 <strong>tombstone（墓碑）</strong>，旧数据仍在 SSTable 里，直到 compaction 到最底层才一并丢弃。</li>
+<li>判据：删除后 <code>db_size / logical_data_size</code>（空间放大）短期上升，触发全量 compaction 后回落。</li>
+<li>取舍：追加换顺序写吞吐，代价是空间放大与墓碑回收策略；移动端低存储设备尤其敏感。</li>
+<li>
+<blockquote>
+<p>追问：墓碑能提前删吗？—— 只有在"所有副本都已见过该删除"之后（版本向量下界），否则删除会复活。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q06-bloom-filter-削的是写放大读放大还是空间放大"><summary><span class="qt">B-Q06. bloom filter 削的是写放大、读放大还是空间放大？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L3</code></p>
+<ul>
+<li><strong>读放大</strong>：让"该层肯定不含此键"时跳过一次 SSTable IO；不改变数据被重写次数，也不减少空间占用。</li>
+<li>判据：加 bloom filter 后每次点查实际读的 SSTable 数下降，而 <code>bytes_written_to_disk / bytes_written_by_user</code> 不变。</li>
+<li>取舍：bits/key 越多误判率越低但内存越大；约 10 bits/key 是常见平衡点。</li>
+<li>
+<blockquote>
+<p>追问：为什么 leveled compaction 读放大更低？—— 层内文件不重叠，每层最多查一个文件；L0 例外（可重叠）。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q07-hlc-能替代版本向量吗"><summary><span class="qt">B-Q07. HLC 能替代版本向量吗？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>不能：HLC 给出<strong>全序</strong>（单调、可读），区分不了"a 因果先于 b"与"a、b 并发"；并发检测需要偏序结构（向量或服务端基线版本）。</li>
+<li>判据：两个设备同时改同字段，HLC 只会让"时间戳大者胜"，静默丢掉另一份更新；版本向量会判定并发并触发合并。</li>
+<li>取舍：HLC 元数据恒定 8B、可读；向量 O(副本数)但能检测并发。常规 C/S 用"服务端 seq + baseVersion"折中。</li>
+<li>
+<blockquote>
+<p>追问：HLC 相比纯物理时间戳强在哪？—— 逻辑位保证严格递增，用户改系统时间也不会让 LWW 判定倒退。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q08-为什么-lww-在协同编辑里一定不可接受"><summary><span class="qt">B-Q08. 为什么 LWW 在协同编辑里一定不可接受？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>LWW 按时间戳整值覆盖，两人同时编辑同一段落时后保存者<strong>整段覆盖</strong>前者，用户会认为"我的修改丢了"。</li>
+<li>判据：两副本并发插入不同文本，LWW 合并后只剩一个值；MV-Register 保留两个值、序列 CRDT 能合并两段。</li>
+<li>取舍：CRDT/OT 换来无冲突合并，付出元数据 ∝ 编辑历史与实现复杂度。</li>
+<li>
+<blockquote>
+<p>追问：什么场景 LWW 反而合适？—— 单值配置、允许覆盖、并发概率极低且无高价值数据。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q09-crdt-的墓碑为什么不能看着没用了就回收"><summary><span class="qt">B-Q09. CRDT 的墓碑为什么不能&quot;看着没用了&quot;就回收？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>某个迟到副本若还没见过该删除，它保留的插入操作会在合并时把已删元素带回来（删除复活）。</li>
+<li>判据：构造三副本、其中一个离线；提前回收墓碑后让离线副本上线，元素重新出现。</li>
+<li>取舍：回收条件是"所有副本都已确认见过删除"（版本向量下界），代价是长期保留元数据；可用快照 + 截断历史做 checkpoint。</li>
+<li>
+<blockquote>
+<p>追问：怎么控制元数据膨胀？—— 定期快照、副本裁剪（保留下界）、按文档分段而非全历史。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q10-为什么计数对账能发现大部分端云漂移"><summary><span class="qt">B-Q10. 为什么&quot;计数对账&quot;能发现大部分端云漂移？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L3</code></p>
+<ul>
+<li>同步 bug 通常<strong>成批出现</strong>（某类操作漏同步/游标提交顺序错），按实体类型与时间段比对行数会显著偏差。</li>
+<li>判据：人为注入"漏推 20 条"→ 该类型计数偏差 20；随后分片哈希对账精确定位到 20 个 id。</li>
+<li>取舍：计数极便宜但只能发现"有偏差"，不能定位；哈希分片贵但精确，故作为第二级而非日常全跑。</li>
+<li>
+<blockquote>
+<p>追问：双端哈希为什么常误报？—— 字段顺序、空值语义、时间精度、浮点归一化不一致，需先做"已知一致数据集"校验向量。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q11-goaway-里的-last-stream-id-到底用来做什么"><summary><span class="qt">B-Q11. GOAWAY 里的 Last-Stream-ID 到底用来做什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D2</code> <code>L3</code></p>
+<ul>
+<li>划分"服务端已处理"与"结果未知"的边界：客户端只重试 <strong>ID 大于</strong> Last-Stream-ID 的流，避免重复提交。</li>
+<li>判据：抓包看 GOAWAY 的 Last-Stream-ID；验证客户端重试列表里不含 ≤ 该 ID 的非幂等请求。</li>
+<li>取舍：牺牲一点可用性（结果未知的请求需业务核对）换取不重复下单。</li>
+<li>
+<blockquote>
+<p>追问：<code>REFUSED_STREAM</code> 呢？—— 服务端明确未处理，可安全重试（与 GOAWAY 的语义不同）。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q12-quic-重传包为什么必须用新包号"><summary><span class="qt">B-Q12. QUIC 重传包为什么必须用新包号？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D2</code> <code>L3</code></p>
+<ul>
+<li>TCP 重传复用原序号，收到 ACK 时无法区分确认的是原始包还是重传包 → <strong>重传歧义</strong>污染 RTT 采样，进而污染 RTO 与拥塞控制。</li>
+<li>判据：抓包看重传帧的包号严格递增；对比 TCP 在丢包场景下 SRTT 估计的方差明显更大。</li>
+<li>取舍：每包唯一编号让 RTT 精确，代价是包号空间管理与更多状态（三个独立编号空间）。</li>
+<li>
+<blockquote>
+<p>追问：PTO 补的是什么？—— 尾部丢包没有后续包产生 dupACK，TCP 只能等 RTO；PTO 主动探测缩短死等。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q13-多机房部署里会话恢复失败的根因是什么"><summary><span class="qt">B-Q13. 多机房部署里&quot;会话恢复失败&quot;的根因是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>Session Ticket / PSK 由<strong>集群共享的 ticket 密钥</strong>加密；机房 A 签发的 ticket 到机房 B 解不开 → 回退完整握手。</li>
+<li>判据：按机房分组看会话恢复成功率；<code>openssl s_client -sess_in</code> 跨机房复用时出现 full handshake。</li>
+<li>取舍：无状态可扩展 vs 密钥同步；解法是集中下发 + 新旧密钥并存（旧可解、新只签）+ 轮换周期短于 ticket 寿命。</li>
+<li>
+<blockquote>
+<p>追问：0-RTT 为什么更敏感？—— 它还需要集群共享去重窗口与 <code>ticket_age</code> 校验，否则重放无法识别。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q14-双-pin-为什么不能只是两把密钥轮流用"><summary><span class="qt">B-Q14. 双 pin 为什么不能只是&quot;两把密钥轮流用&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>备用 pin 的意义是"备用密钥对应的证书链已在客户端白名单"；轮换时新证书直接命中，否则要等客户端发版覆盖。</li>
+<li>判据：预发环境用备用密钥签新证书，逐个历史版本回归，全部握手成功才算可轮换。</li>
+<li>取舍：pin 的治理本质是<strong>客户端版本覆盖率的时序管理</strong>，删旧 pin 的门槛应按 DAU 版本分布而非"发版后 N 天"。</li>
+<li>
+<blockquote>
+<p>追问：应急开关怎么才可靠？—— 独立域名/通道 + 签名 + 灰度 + 开关不可达时的确定性默认行为。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q15-hsts-preload-为什么能防首次降级"><summary><span class="qt">B-Q15. HSTS preload 为什么能防&quot;首次降级&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L3</code></p>
+<ul>
+<li>普通 HTTPS 的首次请求可能被 SSL 剥离降级；preload 列表硬编码在客户端/浏览器，出厂即知"必须 HTTPS"，不存在可降级的第一次。</li>
+<li>判据：对 preload 域名构造 http 链接，客户端<strong>零明文请求</strong>直接发 HTTPS（无 302 中间跳）。</li>
+<li>取舍：换取无缺口防护，付出提交/移除周期长、<code>includeSubDomains</code> 误伤子域的运维成本。</li>
+<li>
+<blockquote>
+<p>追问：App 内怎么等价实现？—— 域名白名单强制 https + <code>cleartextTrafficPermitted=false</code> + 证书 pin，不依赖系统浏览器策略。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q16-cdn-缓存键忽略签名参数有什么风险"><summary><span class="qt">B-Q16. CDN 缓存键&quot;忽略签名参数&quot;有什么风险？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D2</code> <code>L3</code></p>
+<ul>
+<li>忽略 <code>sign</code>/<code>token</code> 后，任意签名都命中同一缓存副本 → 内容由 CDN 决定，源站鉴权被绕过（越权访问私有资源）。</li>
+<li>判据：带两个不同 <code>sign</code> 的请求，第二次应 MISS 或 403；若 HIT 且返回同一内容即存在漏洞。</li>
+<li>取舍：命中率 vs 鉴权；正解是签名参数进键，或在边缘<strong>先校验签名再剥离</strong>（不能先剥离再缓存）。</li>
+<li>
+<blockquote>
+<p>追问：版本化 URL 为什么更优？—— 内容变必换 URL，无需刷新、无并存窗口、无配额消耗；但入口 HTML 必须短缓存。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q17-为什么页面级请求预算比全局预算有效"><summary><span class="qt">B-Q17. 为什么&quot;页面级请求预算&quot;比&quot;全局预算&quot;有效？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L3</code></p>
+<ul>
+<li>全局预算只知道"超了"，无法定位超支来源；页面级把约束落在<strong>可归因单元</strong>，超支立即能定位到具体页面去优化。</li>
+<li>判据：把某页预算设为 10 条并注入 30 次请求 → 只有 10 条走网络，上报里能定位到该页面 tag。</li>
+<li>取舍：预算管"量"、优先级管"序"、并发域管"隔离"，三者正交；关键请求需豁免池以免被饿死。</li>
+<li>
+<blockquote>
+<p>追问：降级顺序怎么定？—— 先砍预取与低优先级 → 再降图片档位 → 最后才影响关键请求，避免体验断崖。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q18-离线写队列为什么按实体分组而不是全并行"><summary><span class="qt">B-Q18. 离线写队列为什么按&quot;实体&quot;分组而不是全并行？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>同一实体的操作有<strong>因果序</strong>（先改名后删不能反），跨实体无依赖可并行；按因果域划分并行边界才同时保证正确与吞吐。</li>
+<li>判据：同实体连续发"改名→删除"，服务端日志顺序一致；造一个持续 400 的 op，只该实体通道被阻塞。</li>
+<li>取舍：全局单队列吞吐低、全并行会乱序；<code>hash(entityId)%N</code> 是折中，且 N 变化要保证映射稳定。</li>
+<li>
+<blockquote>
+<p>追问：跨实体有依赖怎么办？—— 显式 <code>dependsOn</code> 依赖边，或把相关实体映射到同一通道。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q19-容量水位为什么要用双阈值迟滞"><summary><span class="qt">B-Q19. 容量水位为什么要用&quot;双阈值迟滞&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L3</code></p>
+<ul>
+<li>剩余空间在阈值附近波动（临时文件生成/清理）会导致模式高频切换，出现"清了又缓存、缓存了又清"的 CPU/IO 抖动。</li>
+<li>判据：把剩余空间在 1GB 附近反复扰动，模式切换次数应显著少于阈值穿越次数（如 &lt;1GB 进入、&gt;1.2GB 退出）。</li>
+<li>取舍：迟滞宽度太窄仍震荡、太宽恢复慢；通常取阈值的 10%~20%。</li>
+<li>
+<blockquote>
+<p>追问：极低水位还要禁什么？—— 禁 VACUUM/compaction（需临时空间翻倍）、收紧预取与埋点采样、写操作限流。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q20-先补新消息后台补历史为什么是补拉协议的关键"><summary><span class="qt">B-Q20. &quot;先补新消息、后台补历史&quot;为什么是补拉协议的关键？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D08</code> <code>L3</code></p>
+<ul>
+<li>重连后用户最关心"现在的新消息"；全量补齐可能秒级到分钟级，两阶段让<strong>可交互时间</strong>最短，一致性由后台补齐保证。</li>
+<li>判据：断网期间注入 1000 条消息，重连后 1 秒内看到最新消息，后台补齐后本地 seq 集合连续且无重复。</li>
+<li>取舍：可交互时间 vs 强一致；代价是需要 seq 去重、空洞检测与"分页上限 + 超阈值切全量同步"的降级路径。</li>
+<li>
+<blockquote>
+<p>追问：<code>last_seq</code> 怎么存才不会漏/重复？—— 与本地消息落库<strong>同事务</strong>提交位点，否则崩溃后重复或漏。</p>
+</blockquote>
+</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="附录-c--十二份治理资产模板可直接落进设计文档--runbook"></a>附录 C · 十二份治理资产模板（可直接落进设计文档 / Runbook）</h2>
+<details class="q" id="c1-存储健康巡检清单"><summary><span class="qt">C.1 存储健康巡检清单</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>判据 / 命令</th>
+<th>阈值</th>
+<th>超阈值动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>库完整性</td>
+<td><code>PRAGMA quick_<wbr>check</code>（采样 1%）</td>
+<td>全部 ok</td>
+<td>停写 → <code>integrity_<wbr>check</code> → 备份 → 重建</td>
+</tr>
+<tr>
+<td>WAL 大小</td>
+<td><code>wc -<wbr>c app.<wbr>db-<wbr>wal</code></td>
+<td>&lt; 4×<code>journal_<wbr>size_<wbr>limit</code></td>
+<td>定位长事务 → 闲时 TRUNCATE</td>
+</tr>
+<tr>
+<td>freelist 占比</td>
+<td><code>freelist_<wbr>count/<wbr>page_<wbr>count</code></td>
+<td>&lt; 20%</td>
+<td>闲时 <code>incremental_<wbr>vacuum(N)</code></td>
+</tr>
+<tr>
+<td>最长读事务</td>
+<td>埋点 P99</td>
+<td>&lt; 2s</td>
+<td>打印开启栈、拆分事务</td>
+</tr>
+<tr>
+<td>单表体积</td>
+<td><code>dbstat</code> 按 name 聚合</td>
+<td>按容量预算</td>
+<td>冷热分离 / 归档</td>
+</tr>
+<tr>
+<td>BLOB 溢出</td>
+<td><code>dbstat</code> 的 overflow 页数</td>
+<td>接近 0</td>
+<td>改存文件路径</td>
+</tr>
+<tr>
+<td>SP/MMKV 体积</td>
+<td><code>wc -<wbr>c</code></td>
+<td>按品类配额</td>
+<td>拆键 / compact / 迁移 DataStore</td>
+</tr>
+<tr>
+<td>首开耗时</td>
+<td>加密库 KDF + 首次读</td>
+<td>P90 &lt; 300ms</td>
+<td>缓存派生密钥、评估降 kdf_iter</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-wal--checkpoint-治理配置模板"><summary><span class="qt">C.2 WAL / checkpoint 治理配置模板</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">journal_mode            = WAL
+synchronous             = NORMAL            // 崩溃不损坏，最多丢最近事务
+wal_autocheckpoint      = 1000              // 按页面，可按写速率调
+journal_size_limit      = 4194304           // checkpoint 后 WAL 残留上限
+busy_timeout            = 5000
+长事务上限               = 2000ms            // 超阈值打点并告警
+强制 checkpoint 时机     = 退后台 &amp;&amp; 无活跃读 &amp;&amp; 电量充足 &amp;&amp; 非低存储
+备份流程                 = sqlite3_backup API 或 checkpoint(TRUNCATE) + 停写窗口
+禁止事项                 = 直接删除 -wal / -shm；前台强制 TRUNCATE；VACUUM 放启动路径
+</code></pre></div></details>
+<details class="q" id="c3-密钥与信封加密轮换-runbook"><summary><span class="qt">C.3 密钥与信封加密轮换 Runbook</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">准备：新 KEK 生成于 Keychain/Keystore（不可导出）；备用密钥已随版本铺开
+① 标记 keyVersion = v2，新旧 KEK 并存（旧可解、新只签）
+② 后台分批：对每个 DEK → Dec(oldKEK) → Enc(newKEK) → 写回 keyVersion（幂等可续）
+③ 灰度：按版本/地域 1% → 10% → 100%，每档观察解密失败率
+④ 覆盖率门槛（DAU 版本分布 ≥99%）达成后停用旧 KEK（先停用签发，再延迟删除）
+⑤ 应急回滚：恢复旧 KEK 解密能力（数据本体未变，回滚成本低）
+⑥ 销毁：删 KEK 而非只删密文；确认备份中的 KEK 不存在
+审计：记录 keyVersion、轮换时间、失败数、回滚事件
+</code></pre></div></details>
+<details class="q" id="c4-schema-双写迁移模板"><summary><span class="qt">C.4 schema 双写迁移模板</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">版本号基准：PRAGMA user_version（不是 App 版本）
+阶段 1：ALTER/建新表 → 写路径双写 old+new（同事务）→ 读路径 COALESCE(new, old)
+        后台回填：UPDATE ... WHERE new IS NULL LIMIT 500（分批 + 可重入）
+阶段 2（下一发版周期）：覆盖率达标 &amp;&amp; 剩余回填=0 → 去双写与回退 → 删 old
+跨版本升级：迁移脚本按 version 逐级执行，禁止只写&quot;上一版→这一版&quot;
+回归用例：迁移到 60% 时 kill -9 → 重启后读值正确且回填续跑
+禁止事项：双写漏掉旁路写入（原生 SQL / 导入 / 同步回写）；回填用单条大事务
+</code></pre></div></details>
+<details class="q" id="c5-同步协议契约模板"><summary><span class="qt">C.5 同步协议契约模板</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">拉取：GET /changes?cursor=&lt;seq&gt;&amp;limit=100 → {items, nextCursor, hasMore}
+      410 Gone / reset=true → 全量重拉（客户端必须实现）
+推送：POST /ops  [{opId, entityId, type, payload, baseVersion}]
+      幂等：服务端按 opId SETNX + TTL；重复返回首次结果
+      冲突：baseVersion ≠ 当前版本 → 409 + {serverVersion, serverState, diff}
+本地事务：apply(变更) 与 save(cursor) 必须同事务；oplog 与本地 write-through 同事务
+顺序：hash(entityId) % N 通道；同实体 FIFO，跨实体并行
+状态机：pending → sending → done / failed(退避) / dead(死信)
+清理：done 保留窗口 W 供对账，超窗口归档删除
+</code></pre></div></details>
+<details class="q" id="c6-端云对账-runbook"><summary><span class="qt">C.6 端云对账 Runbook</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">触发：登录时 / 每 7 天 / 同步错误计数超阈值 / 客户端版本升级后
+① 计数对账：按 {实体类型, 时间段} 比行数 → 偏差 &gt; 阈值 进入 ②
+② 抽样对账：随机 N 条逐字段比对 → 发现字段级偏差进入 ③
+③ 分片哈希：服务端按 id 区间下发 Merkle/分片哈希 → 客户端同规则计算
+   → 不匹配分片二分细分到具体 id
+④ 修复：以服务端为准重建差异项；**保留本地未上传 oplog**（防丢用户离线写）
+⑤ 上报：漂移率（按版本/机型/接口）、误报数、修复成功率
+前置：冻结或记录写水位；双端哈希规则用&quot;已知一致数据集&quot;校验向量对齐
+</code></pre></div></details>
+<details class="q" id="c7-证书-pinning-轮换-runbook"><summary><span class="qt">C.7 证书 Pinning 轮换 Runbook</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">内置：[当前 SPKI pin, 备用 SPKI pin]（备用密钥的证书链已由 CA 预签）
+① 证书轮换 → 新证书用备用密钥 → 老客户端命中备用 pin
+② 新备用 pin 随新版本铺开 → 监控 DAU 版本覆盖率
+③ 覆盖率 ≥99% → 移除最旧 pin（按版本分布判定，不按发版天数）
+应急：独立域名/通道下发开关（签名 + 灰度 + 不可达时确定性默认行为）
+演练：预发用备用密钥签证书，逐个历史版本回归握手
+禁止：单 pin；pin leaf 证书而非 SPKI；应急开关与被 pin 域名同通道
+</code></pre></div></details>
+<details class="q" id="c8-tls--quic-连接治理配置模板"><summary><span class="qt">C.8 TLS / QUIC 连接治理配置模板</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">TLS：最低 1.2（优先 1.3）；ALPN = h2, http/1.1；会话 ticket 密钥集群共享 + 新旧并存
+     0-RTT 仅放行幂等 GET 白名单；服务端去重窗口 + ticket_age 校验
+QUIC：Alt-Svc: h3=&quot;:443&quot;; ma=...；连接失败率 &gt; 阈值 → 回落 h2 并上报
+      CID 迁移需 PATH_CHALLENGE；Initial 包 ≥1200B
+连接池：多 client 共享 ConnectionPool + 独立 Dispatcher（按并发域）
+        keepAlive 略短于服务端；网络切换清池；HTTP/2 开 pingInterval
+时钟：session ticket / 0-RTT 判定用服务端时间校正，不信任本地时间
+</code></pre></div></details>
+<details class="q" id="c9-并发域与请求预算配置模板"><summary><span class="qt">C.9 并发域与请求预算配置模板</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">域：P0 关键 API（登录/支付）｜P1 常规业务｜P2 媒体/大下载｜P3 埋点/日志
+共享 ConnectionPool；独立 Dispatcher / 超时 / 拦截器
+maxRequestsPerHost: P0=高, P1=中, P2=低(带带宽配额), P3=最低(独立域名)
+页面预算：{maxRequests: 10, maxBytes: 512KB, window: 页面生命周期}
+降级顺序：预取 → 埋点采样率 → 图片档位 → 非关键请求（P0 走豁免池）
+弱网联动：RTT 高 → 超时放宽 + 并发降低；丢包高 → 压缩 + 预算收紧
+度量：每请求打 domain/page tag；按域拆 P90、排队时长、被抢占率
+</code></pre></div></details>
+<details class="q" id="c10-弱网--故障注入矩阵"><summary><span class="qt">C.10 弱网 / 故障注入矩阵</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>参数</th>
+<th>主要观察对象</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>高延迟</td>
+<td>RTT 300~2000ms</td>
+<td>超时放宽、请求预算、BDP 与流控窗口</td>
+</tr>
+<tr>
+<td>高丢包</td>
+<td>2%~20%</td>
+<td>快速重传 / PTO / h2 vs h3 队头阻塞</td>
+</tr>
+<tr>
+<td>低带宽</td>
+<td>50~200kbps</td>
+<td>图片档位、压缩、预取降级</td>
+</tr>
+<tr>
+<td>频繁断连</td>
+<td>每 10s 断一次</td>
+<td>心跳判定、退避抖动、补拉两阶段</td>
+</tr>
+<tr>
+<td>网络切换</td>
+<td>WiFi ↔ 蜂窝反复</td>
+<td>清连接池、HTTPDNS 重解析、CID 迁移</td>
+</tr>
+<tr>
+<td>长无响应</td>
+<td>超时 30s+</td>
+<td>幂等重试、UI loading、取消与资源释放</td>
+</tr>
+<tr>
+<td>时钟回拨</td>
+<td>设备时间 −1h</td>
+<td>HLC 单调、签名窗口、ticket_age</td>
+</tr>
+<tr>
+<td>低存储</td>
+<td>剩余 &lt; 200MB</td>
+<td>水位迟滞、禁 VACUUM/compaction、写限流</td>
+</tr>
+<tr>
+<td>证书异常</td>
+<td>过期 / 换链 / pin 不匹配</td>
+<td>CT/pin 校验、应急开关到达率</td>
+</tr>
+<tr>
+<td>服务端 5xx / 409</td>
+<td>注入比例 10%</td>
+<td>单飞刷新、oplog 死信、冲突合并</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c11-mock-与录制回放规范"><summary><span class="qt">C.11 Mock 与录制回放规范</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">指纹 = method + canonical URL + hash(normalizedBody)
+归一化按 schema 配置（剔除 timestamp/nonce/uuid/deviceId），禁止通用正则误删业务字段
+录制元数据：{status, headers, body, 耗时, schemaVersion, 录制时间}
+回放：精确指纹 → 前缀/模糊（带优先级）→ CI 中 miss 必须显式失败，禁止静默回落真实网络
+范围：只录只读接口；写接口回放会掩盖幂等/重复提交问题
+脱敏：Token / 手机号 / 身份证等字段录制时替换；回放包加密存储
+漂移治理：schemaVersion 绑定接口契约 + 定期自动重录 + 过期告警 + 契约测试
+</code></pre></div></details>
+<details class="q" id="c12-注销删除与生命周期审计清单"><summary><span class="qt">C.12 注销删除与生命周期审计清单</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-text">顺序（不可颠倒）：① 停同步/上报/定时任务 → ② 服务端删除确认 → ③ 本地逐点删除
+   → ④ 三方 SDK 删除 API → ⑤ 重建必要空库/空配置 → ⑥ 重启全链路校验
+存储点清单：
+  [ ] SQLite 主库 + -wal + -shm + -journal    [ ] VACUUM / 重建空库
+  [ ] 文件目录（Documents/Caches/tmp/外部）    [ ] SP / DataStore / MMKV
+  [ ] Keychain / AndroidKeyStore 条目          [ ] WebView Cookie 与缓存 / 剪贴板
+  [ ] 内存缓存与单例状态 / LruCache            [ ] 日志与崩溃报告 / 埋点队列
+  [ ] 三方 SDK 私有目录                        [ ] 备份标记（敏感数据禁备份）
+审计事件：{时间, 数据 id, 触发策略, 迁移状态, 执行结果, 降级路径}
+自动化断言：表数、Keychain 条目、缓存目录、Cookie 均为空且 App 可正常初始化
+</code></pre></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="附录-d--指标字典评审清单与案例推演"></a>附录 D · 指标字典、评审清单与案例推演</h2>
+<details class="q" id="d1-指标字典治理看板字段"><summary><span class="qt">D.1 指标字典（治理看板字段）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>定义</th>
+<th>健康区间 / 用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>写放大倍数</td>
+<td>磁盘写入字节 / 用户写入字节</td>
+<td>LSM/全量重写型选型依据</td>
+</tr>
+<tr>
+<td>读放大层数</td>
+<td>单次查询实际读的 SSTable/页数</td>
+<td>bloom filter 与 compaction 效果</td>
+</tr>
+<tr>
+<td>空间放大比</td>
+<td>库文件大小 / 逻辑数据量</td>
+<td>墓碑与旧版本回收效果</td>
+</tr>
+<tr>
+<td>WAL 大小 P90</td>
+<td><code>-<wbr>wal</code> 字节数分布</td>
+<td>checkpoint / 长事务治理</td>
+</tr>
+<tr>
+<td>checkpoint busy 率</td>
+<td>返回 <code>busy=1</code> 的比例</td>
+<td>读者钉住快照的频率</td>
+</tr>
+<tr>
+<td>最长读事务时长</td>
+<td>活跃读事务 P99</td>
+<td>WAL 膨胀根因定位</td>
+</tr>
+<tr>
+<td>损坏率 / 自检耗时</td>
+<td><code>quick_<wbr>check</code> 采样结果与耗时</td>
+<td>启动劣化与数据可靠性</td>
+</tr>
+<tr>
+<td>轮换耗时</td>
+<td>KEK 轮换总耗时</td>
+<td>应只随 DEK 数量变化</td>
+</tr>
+<tr>
+<td>解密失败率</td>
+<td>按版本/机房拆分</td>
+<td>keyVersion 覆盖与票据密钥同步</td>
+</tr>
+<tr>
+<td>冲突率</td>
+<td>409 数 / 写操作总数</td>
+<td>冲突策略与并发度评估</td>
+</tr>
+<tr>
+<td>漂移率</td>
+<td>差异实体数 / 总实体数</td>
+<td>端云对账的核心指标</td>
+</tr>
+<tr>
+<td>补拉可交互时间</td>
+<td>重连到可展示最新消息</td>
+<td>两阶段补拉的收益指标</td>
+</tr>
+<tr>
+<td>空洞率 / 重复率</td>
+<td>seq 集合缺口与重复数</td>
+<td>补拉去重与位点事务正确性</td>
+</tr>
+<tr>
+<td>会话恢复成功率</td>
+<td>按机房/版本拆分</td>
+<td>ticket 密钥同步质量</td>
+</tr>
+<tr>
+<td>0-RTT 接受/拒绝率</td>
+<td>early data 处理分布</td>
+<td>重放防护是否过严/过松</td>
+</tr>
+<tr>
+<td>回落率</td>
+<td>h3→h2 降级比例</td>
+<td>UDP 可用性</td>
+</tr>
+<tr>
+<td>切换次数 / 乒乓率</td>
+<td>接入点切换与被抑制次数</td>
+<td>冷却期是否生效</td>
+</tr>
+<tr>
+<td>pin 命中/失败率</td>
+<td>按版本/地域拆分</td>
+<td>覆盖率门槛判定</td>
+</tr>
+<tr>
+<td>各域 P90 / 排队时长</td>
+<td>按 domain tag 聚合</td>
+<td>并发域隔离效果</td>
+</tr>
+<tr>
+<td>预算命中率 / 降级分布</td>
+<td>按页面 tag 聚合</td>
+<td>请求预算归因</td>
+</tr>
+<tr>
+<td>水位切换次数</td>
+<td>模式迁移计数</td>
+<td>迟滞是否有效</td>
+</tr>
+<tr>
+<td>注销残留检出数</td>
+<td>自动化断言失败项</td>
+<td>删除清单完整性</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-设计评审清单20-问"><summary><span class="qt">D.2 设计评审清单（20 问）</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>[ ] 每条结论是否给出<strong>可量化判据</strong>（命令 / 日志 / 指标），而不是"更快/更安全"？</li>
+<li>[ ] 是否写清<strong>崩溃窗口</strong>：提交点在哪一次 fsync/rename/帧上？</li>
+<li>[ ] 是否列出<strong>并发边界</strong>：哪些操作互斥、哪些按因果域串行？</li>
+<li>[ ] 一致性模型是强一致、快照还是最终一致？用户能否感知陈旧？</li>
+<li>[ ] 写放大 / 读放大 / 空间放大三者是否都算过？</li>
+<li>[ ] 长事务、长读连接、批量导入对 checkpoint 的影响是否有上限与告警？</li>
+<li>[ ] 密钥层次、keyVersion 并存、覆盖率门槛、应急回滚是否成文？</li>
+<li>[ ] 删除路径是否覆盖 WAL、备份、派生索引、内存、三方 SDK？</li>
+<li>[ ] 增量同步是否同时实现"全量重拉"路径（410/reset）？</li>
+<li>[ ] apply 与 cursor、oplog 与本地写是否同事务？</li>
+<li>[ ] 冲突策略是否按数据类型区分（LWW / 合并 / 用户裁决）？</li>
+<li>[ ] 对账是否双端哈希规则一致、且能定位到具体 id？</li>
+<li>[ ] 证书轮换是否按 DAU 版本覆盖率而非发版天数判定？</li>
+<li>[ ] 0-RTT 是否只放幂等接口、服务端是否有去重窗口？</li>
+<li>[ ] QUIC 失败是否有 h2 回落与上报？</li>
+<li>[ ] 并发域是否共享 Pool 而隔离 Dispatcher？P0 是否有豁免池？</li>
+<li>[ ] 请求预算是否页面级、降级是否有顺序、关键请求是否豁免？</li>
+<li>[ ] 弱网 / 低存储 / 时钟回拨 / 切网 四类场景是否有注入用例？</li>
+<li>[ ] 水位是否有迟滞、清理是否可中断可续？</li>
+<li>[ ] 是否有 Rollout / Rollback / 应急开关，且开关通道独立于被治理对象？</li>
+</ul></div></details>
+<details class="q" id="d3-三个案例推演"><summary><span class="qt">D.3 三个案例推演</span><span class="chev"></span></summary><div class="qb md"><p><strong>案例 1 · 版本上线后 WAL 膨胀导致冷启动卡顿</strong></p>
+<pre><code>现象：新版本上线 3 天后，低存储机型冷启动 P90 从 800ms 涨到 4s，伴随 SQLITE_BUSY 上升
+取证：① 线上看板 WAL 大小 P90 从 3MB 涨到 180MB；② checkpoint PASSIVE 的 busy 率 62%
+      → 判据指向&quot;读者钉住快照&quot;，不是写入速率
+定位：按&quot;最长读事务开启栈&quot;聚合 → 新加的&quot;消息列表常驻 Flow&quot;持有不关闭的只读连接
+修复：① 列表改一次性查询 + 显式刷新；② 长事务上限 2s 告警；③ 闲时 TRUNCATE
+     ④ 设 journal_size_limit + WAL 大小告警阈值
+沉淀：禁止长生命周期只读连接；把 WAL 大小与读事务时长纳入发版门禁
+复盘要点：改 wal_autocheckpoint 只能改回写频率，不能解决被钉住的快照（B-Q02）
+</code></pre>
+<p><strong>案例 2 · 证书轮换后长尾用户全量连接失败</strong></p>
+<pre><code>现象：更换服务端证书后，99% 用户正常，0.8% 老版本用户所有请求 SSLHandshakeException
+取证：按版本聚合 pin 失败率 → 集中在 3 个未升级版本；这些版本只内置了旧 pin
+根因：轮换时直接启用了&quot;全新密钥对&quot;，备用 pin 对应的证书链从未随版本铺开（B-Q14）
+修复：① 紧急用旧密钥证书恢复（若私钥仍可用）② 独立通道下发 pinning 关闭开关（签名+灰度）
+     ③ 后续按&quot;双 pin + 预签备用证书链 + 覆盖率 ≥99% 才删旧 pin&quot;重做流程
+沉淀：pin 治理 = 版本覆盖率时序管理；应急开关必须独立于被 pin 的域名
+复盘要点：双 pin 若备用密钥未预部署，等于单 pin，没有任何冗余
+</code></pre>
+<p><strong>案例 3 · 断线重连后消息重复与历史空洞</strong></p>
+<pre><code>现象：地铁弱网下重连，用户看到同一条消息出现两次，且更早的历史消息缺失
+取证：① 重连竞态日志显示旧连接残留包与新连接包重叠下发 → 未按 seq 去重
+     ② last_seq 与消息落库分两次提交 → 崩溃后位点落后于数据（重复）/ 超前（漏）
+     ③ 补拉只有&quot;拉最新一页&quot;，没有后台历史补齐与空洞检测
+修复：① 本地维护 seq 集合，推送到达先去重再落库（同事务）
+     ② 消息与 last_ack_seq 同事务提交
+     ③ 补拉改两阶段：先新后旧 + 分页空洞定向补齐 + 超阈值切全量同步
+沉淀：把&quot;可交互时间&quot;与&quot;历史一致性&quot;拆成两个可独立度量的指标（A-Q17）
+复盘要点：去重窗口要有界，过旧的重复包靠服务端幂等兜底，不能只靠端侧
+</code></pre></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-e--白板模板成熟度自评与落地计划"></a>附录 E · 白板模板、成熟度自评与落地计划</h2>
+<details class="q" id="e1-l3-架构题白板模板120-秒六段式"><summary><span class="qt">E.1 L3 架构题白板模板（120 秒六段式）</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 定性 + 边界（15s）：「这是最终一致系统，一致性边界在 seq 提交点，不是请求返回点。」
+② 画架构链路（30s）：分层图 + 数据流，标出【提交点】【快照界】【因果域】三个关键位
+③ 关键决策与参数（20s）：报 2~3 个常量与理由（checkpoint 1000 页、双阈值 1GB/1.2GB、覆盖率 99%）
+④ 取舍矩阵（25s）：至少 3 个方案 × 2~3 个维度，明确&quot;为什么不选另外两个&quot;
+⑤ 失效与降级（20s）：主动给 2 条失效路径 + 1 条降级路径，不要等面试官问
+⑥ 度量与验证（10s）：报 2 个指标 + 1 条可复现判据，收口到&quot;怎么知道它工作正常&quot;
+</code></pre>
+<p><strong>评分锚点</strong>：只讲①=背过概念；能画②并有③④=能设计；主动给⑤⑥=做过线上治理并扛过事故。面试官打断追问时，直接跳到对应段落，不要从头重讲。</p></div></details>
+<details class="q" id="e2-存储与网络机制能力成熟度自评"><summary><span class="qt">E.2 存储与网络机制能力成熟度自评</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>级别</th>
+<th>典型表现</th>
+<th>对应本文档</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L1 会用</td>
+<td>知道 SP/DataStore/SQLite 有哪些 API，会用 OkHttp 发请求</td>
+<td>正文 + 初级附录</td>
+</tr>
+<tr>
+<td>L2 懂机制</td>
+<td>能说清 WAL、缓存链、握手、连接池内部怎么运作</td>
+<td>中级附录 A</td>
+</tr>
+<tr>
+<td>L3 能证明</td>
+<td>能报出帧格式、状态机、关键数字与可复现判据</td>
+<td>中级附录 C / 高级附录 A</td>
+</tr>
+<tr>
+<td>L4 能设计</td>
+<td>能给出取舍矩阵、失效降级、度量指标并写成设计文档</td>
+<td>高级附录 A/C/D</td>
+</tr>
+<tr>
+<td>L5 能治理</td>
+<td>有 Runbook、演练、看板、灰度与回滚，能带团队落地</td>
+<td>高级附录 C/D/E</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>自评方法</strong>：随机抽 5 道题，每道按六段式讲 120 秒；能完整给到⑥且能答住两层追问 = L4；能额外说出"这套机制在我们线上出过什么事故、指标怎么变" = L5。</p></div></details>
+<details class="q" id="e3-术语索引40-条--l3-增量"><summary><span class="qt">E.3 术语索引（40 条 · L3 增量）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>一句话</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>usable_<wbr>size</code></td>
+<td><code>page_<wbr>size − reserved space</code>，页内可用字节</td>
+</tr>
+<tr>
+<td>ptrmap</td>
+<td>auto_vacuum 记录"谁指向此页"的反向指针页</td>
+</tr>
+<tr>
+<td>overflow 链</td>
+<td>大 payload 跨页续存的页链</td>
+</tr>
+<tr>
+<td><code>WITHOUT ROWID</code></td>
+<td>以主键为 B 树键，省一次索引查找</td>
+</tr>
+<tr>
+<td>read mark / mxFrame</td>
+<td>读者快照界 / 本次可见的最大 WAL 帧号</td>
+</tr>
+<tr>
+<td><code>wal_<wbr>checkpoint(RESTART)</code></td>
+<td>回写并换 salt，使旧帧失效</td>
+</tr>
+<tr>
+<td>write stall</td>
+<td>L0 文件过多导致前台写被暂停</td>
+</tr>
+<tr>
+<td>tombstone（LSM）</td>
+<td>追加式删除标记，到最底层才真正清除</td>
+</tr>
+<tr>
+<td>bloom filter</td>
+<td>判定"某层一定不含此键"，削读放大</td>
+</tr>
+<tr>
+<td>写/读/空间放大</td>
+<td>数据重写次数 / 查询层数 / 库大小与逻辑量之比</td>
+</tr>
+<tr>
+<td>compaction 策略</td>
+<td>Size-tiered（写放大低）vs Leveled（读放大低）</td>
+</tr>
+<tr>
+<td>DEK / KEK</td>
+<td>数据密钥 / 密钥加密密钥</td>
+</tr>
+<tr>
+<td>envelope encryption</td>
+<td>用 KEK 加密 DEK，把轮换成本降到 O(密钥数)</td>
+</tr>
+<tr>
+<td>crypto-shredding</td>
+<td>销毁密钥使密文与备份残留不可解</td>
+</tr>
+<tr>
+<td><code>key<wbr>Version</code></td>
+<td>密文携带的密钥版本，支持新旧并存</td>
+</tr>
+<tr>
+<td>HLC</td>
+<td>混合逻辑时钟 <code>(physical_<wbr>ms, logical)</code>，单调且可读</td>
+</tr>
+<tr>
+<td>版本向量</td>
+<td><code>{replica<wbr>Id: counter}</code>，用偏序检测并发</td>
+</tr>
+<tr>
+<td>baseVersion / CAS</td>
+<td>乐观并发控制的基线与比较并交换</td>
+</tr>
+<tr>
+<td>LWW / MV-Register</td>
+<td>最后写入胜 / 保留并发多值</td>
+</tr>
+<tr>
+<td>G-Counter / PN-Counter</td>
+<td>只增计数器 / 增减计数器 CRDT</td>
+</tr>
+<tr>
+<td>RGA / 序列 CRDT</td>
+<td>支持并发插入删除的列表结构</td>
+</tr>
+<tr>
+<td>因果域</td>
+<td>有因果依赖的操作集合，是并行划分的正确边界</td>
+</tr>
+<tr>
+<td>cursor / 410 reset</td>
+<td>增量水位 / 水位过旧触发全量重拉</td>
+</tr>
+<tr>
+<td>Merkle 分片对账</td>
+<td>按 id 区间下发哈希，二分定位差异项</td>
+</tr>
+<tr>
+<td>漂移率</td>
+<td>差异实体数 / 总实体数</td>
+</tr>
+<tr>
+<td>GOAWAY / Last-Stream-ID</td>
+<td>优雅关闭与"可安全重试"的边界</td>
+</tr>
+<tr>
+<td><code>REFUSED_<wbr>STREAM</code></td>
+<td>服务端明确未处理，可安全重试</td>
+</tr>
+<tr>
+<td>CRYPTO 帧</td>
+<td>QUIC 中承载 TLS 1.3 握手字节的帧</td>
+</tr>
+<tr>
+<td>packet number space</td>
+<td>QUIC 的 Initial/Handshake/Application 独立编号空间</td>
+</tr>
+<tr>
+<td>PTO</td>
+<td>探测超时，补尾部丢包无 dupACK 的死等</td>
+</tr>
+<tr>
+<td>重传歧义</td>
+<td>TCP 重传复用序号导致 RTT 采样被污染</td>
+</tr>
+<tr>
+<td>PSK-(EC)DHE</td>
+<td>会话恢复同时做 ECDHE 以保持前向安全</td>
+</tr>
+<tr>
+<td>ticket 密钥同步</td>
+<td>多机房会话恢复的前提</td>
+</tr>
+<tr>
+<td>SCT / CT 日志</td>
+<td>证书透明度凭证与公开 append-only 日志</td>
+</tr>
+<tr>
+<td>SPKI pin / 覆盖率门槛</td>
+<td>按公钥哈希绑定 / 按 DAU 版本分布决定删旧 pin</td>
+</tr>
+<tr>
+<td>HSTS preload</td>
+<td>出厂内置的"必须 HTTPS"域名列表</td>
+</tr>
+<tr>
+<td>归一化指纹</td>
+<td>剔除易变字段后的请求指纹，用于录制回放</td>
+</tr>
+<tr>
+<td>并发域</td>
+<td>按业务关键度划分的隔离单元</td>
+</tr>
+<tr>
+<td>请求预算</td>
+<td>页面/会话级的请求量约束（管"量"）</td>
+</tr>
+<tr>
+<td>迟滞（hysteresis）</td>
+<td>进/出阈值分离，消除模式震荡</td>
+</tr>
+<tr>
+<td>生命周期状态机</td>
+<td><code>created→synced→archived→deleted(pending→purged)</code></td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e4-90-天存储与网络治理落地计划"><summary><span class="qt">E.4 90 天存储与网络治理落地计划</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>周期</th>
+<th>交付物</th>
+<th>验收判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>摸底</td>
+<td>D1~D14</td>
+<td>存储点清单、接口与连接治理现状、指标基线</td>
+<td>C.1 巡检表跑通；WAL/命中率/握手 RTT 有基线</td>
+</tr>
+<tr>
+<td>止血</td>
+<td>D15~D30</td>
+<td>长事务治理、checkpoint 策略、连接池半开治理、单飞刷新</td>
+<td>WAL P90 回落；并发 401 刷新次数 == 1</td>
+</tr>
+<tr>
+<td>建体系</td>
+<td>D31~D60</td>
+<td>同步契约（C.5）、对账 Runbook（C.6）、并发域与预算（C.9）</td>
+<td>注入漏推 20 条能被对账定位并修复</td>
+</tr>
+<tr>
+<td>安全加固</td>
+<td>D61~D75</td>
+<td>信封加密轮换（C.3）、pin 轮换（C.7）、注销删除（C.12）</td>
+<td>备用证书逐历史版本回归通过；注销断言全空</td>
+</tr>
+<tr>
+<td>演练与沉淀</td>
+<td>D76~D90</td>
+<td>弱网注入矩阵（C.10）、案例复盘（D.3）、看板（D.1）</td>
+<td>10 类注入用例通过；评审清单 20 问全绿</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="e5-二刷路径与达标清单l3-通过线-1725"><summary><span class="qt">E.5 二刷路径与达标清单（L3 通过线 17/25）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>天</th>
+<th>范围</th>
+<th>动作</th>
+<th>达标判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>D1</td>
+<td>Q01~Q06（存储底层）</td>
+<td>默画页布局、WAL checkpoint、LSM 三放大、信封加密层次</td>
+<td>能写出三大放大的定义与兑换关系</td>
+</tr>
+<tr>
+<td>D2</td>
+<td>Q07~Q13（一致性与协议）</td>
+<td>手推版本向量/CRDT/HLC；画 H2 帧与 QUIC 包</td>
+<td>能说清"HLC 不能检测并发"的原因</td>
+</tr>
+<tr>
+<td>D3</td>
+<td>Q14~Q21（体系设计）</td>
+<td>用 D.2 评审清单评审自己的方案</td>
+<td>每题能写出 3 方案 × 3 维度的取舍矩阵</td>
+</tr>
+<tr>
+<td>D4</td>
+<td>Q22~Q25 + 附录 B</td>
+<td>20 道补充题限时自测（90 秒/题）</td>
+<td>≥16/20 且每题含取舍 + 量化判据</td>
+</tr>
+<tr>
+<td>D5</td>
+<td>附录 C/D/E</td>
+<td>选 3 份模板改写成自己项目的 Runbook；讲 3 个案例</td>
+<td>能报出每个方案的降级路径与 2 个指标</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>[ ] 能用 E.1 六段式在 120 秒内讲清任意一道正文题，且含取舍矩阵与度量指标。</li>
+<li>[ ] 能报出 D.1 中至少 10 个指标的定义与健康区间。</li>
+<li>[ ] 能默画页布局、WAL checkpoint 队列模型、信封加密层次、并发域划分四张图。</li>
+<li>[ ] 附录 B 20 题 ≥16/20，答案含 1 条取舍 + 1 条量化判据。</li>
+<li>[ ] 能把 C 中任意 3 份模板改写成自己项目的 Runbook（含阈值、回滚、演练）。</li>
+<li>[ ] 能对每个方案主动说出"什么时候不该用"（如 CRDT 不用于账务、LSM 不用于小配置）。</li>
+<li>[ ] 能就 D.3 任一案例给出"取证 → 根因 → 修复 → 沉淀"的完整复盘，而不是泛泛说"加日志"。</li>
+<li>[ ] 能把 L1/L2/L3 三档串成一条完整答题链：是什么 → 帧与序列 → 体系与治理。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="自查表含附录复习条目"></a>自查表（含附录复习条目）</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>分区</th>
+<th>题号</th>
+<th>掌握度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>存储底层</td>
+<td>Q01-Q09</td>
+<td></td>
+</tr>
+<tr>
+<td>协议底层</td>
+<td>Q10-Q17</td>
+<td></td>
+</tr>
+<tr>
+<td>体系机制</td>
+<td>Q18-Q25</td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A 逐题架构稿</td>
+<td>A-Q01~A-Q25</td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B 体系设计补充题</td>
+<td>B-Q01~B-Q20</td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C 治理资产模板</td>
+<td>C.1~C.12</td>
+<td></td>
+</tr>
+<tr>
+<td>附录 D 指标/评审/案例</td>
+<td>D.1~D.3</td>
+<td></td>
+</tr>
+<tr>
+<td>附录 E 模板/自评/路径</td>
+<td>E.1~E.5</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>下一步：</strong> 按 E.5 的 5 天路径二刷并用 E.2 自评；需回补格式级证据看 <a href="s2-d16-f02.html">02_存储网络_中级</a>，需回补基础机制链路看 <a href="s2-d16-f01.html">01_存储网络_初级</a>，跨档综合实战看 <a href="s2-d16-f01-2.html">综合文件</a>。</p>
+<p><strong>配套：</strong> <a href="s2-d16-f01.html">01_存储网络_初级</a> · <a href="s2-d16-f02.html">02_存储网络_中级</a> · <a href="s2-d16-f01-2.html">综合文件</a> · <a href="s1-d16-f03.html">基础题库</a> · <a href="s2-dx-f00.html">机制题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s2-d16-f02.html"><i>上一篇</i><b>存储网络 中级</b></a><a class="home" href="../s2/index.html">目录</a><a href="s2-d17-f01.html" class="nx"><i>下一篇</i><b>安全 综合</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

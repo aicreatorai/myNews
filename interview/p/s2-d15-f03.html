@@ -1,0 +1,2805 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>机制题库 · 适配与体验 · L3 高级（5 年+） · 机制题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s2/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">适配 高级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s2-d15-f01.html">适配_初级</a><a href="s2-d15-f01-2.html">适配_综合</a><a href="s2-d15-f02.html">适配_中级</a></div>
+<h1 class="pt">机制题库 · 适配与体验 · L3 高级（5 年+）</h1>
+<div class="meta">机制题库 · 25 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 25 题</strong> ｜ 目标岗位：资深/专家、架构师<br>
+<strong>考察重点：</strong> 源码级流程、极端场景、机制权衡与性能——traversal 源码、求解器性能、布局边界机制、Insets 动画控制、文本引擎、强制策略迁移<br>
+<strong>配套：</strong> <a href="s2-d15-f01.html">L1 初级</a> ｜ <a href="s2-d15-f02.html">L2 中级</a> ｜ <a href="s2-dx-f00.html">分级标准</a> ｜ <a href="s2-d15-f01-2.html">综合卷</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 11 节 / 58 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、布局引擎源码与极端场景</span><i>7</i></a><a href="#s3"><span>二、Insets 与窗口机制高级</span><i>6</i></a><a href="#s4"><span>三、资源与主题高级</span><i>6</i></a><a href="#s5"><span>四、文本引擎高级</span><i>3</i></a><a href="#s6"><span>五、配置极端场景</span><i>3</i></a><a href="#s7"><span>附录 A · 逐题源码级深挖（对应 Q01~Q25）</span><i>5</i></a><a href="#s8"><span>附录 B · 边界判断题 16 道（给现象，给出机制、度量与回滚）</span><i>16</i></a><a href="#s9"><span>附录 C · 源码索引、度量字典与平台升级手册</span><i>7</i></a><a href="#s10"><span>附录 D · 二刷路径与 L3 工程论证手册</span><i>5</i></a><a href="#s11"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档定位：机制题库高级——回答"源码里怎么跑、极端条件下怎么失效、方案之间的机制性权衡"</li>
+<li>判据：不止知道结论，能给出代价、度量方式与回滚路径</li>
+<li>与基础题库 L3 的分工：基础题库讲体系与设计方法论，这里深挖单点机制的底层实现</li>
+<li>通过线：25 题答对 18 题（72%）</li>
+<li><strong>扩充部分</strong>：正文之后含附录 A（25 题源码级深挖与回滚路径）、B（16 道边界判断题）、C（源码索引/度量字典/平台升级手册）、D（二刷路径与 L3 论证模板）；正文题目与通过线不变</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一布局引擎源码与极端场景"></a>一、布局引擎源码与极端场景</h2>
+<details class="q" id="viewrootimplperformtraversals-的源码级流程是怎样的哪些条件会跳过某个阶段"><summary><span class="qn">Q01</span><span class="qt">ViewRootImpl.performTraversals 的源码级流程是怎样的？哪些条件会跳过某个阶段？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>入口：Choreographer 回调 doTraversal → performTraversals，内部维护 mLayoutRequested（measure/layout 需要）、mFullRedrawNeeded 等标志</li>
+<li>主流程：performMeasure（仅当 layoutRequested）→ performLayout → draw（mDirty 非空或 full redraw）</li>
+<li>跳过条件：仅 invalidate 时跳过 measure/layout（脏区 draw）；测量参数未变且无 force layout 时 measure 可跳过（measureHierarchy 里还有窗口尺寸协商，可能测两次以决定窗口大小）</li>
+<li>窗口协商：第一次 measure 后若期望尺寸与窗口不符，会调整 host 宽高再测一次——这是"根测量跑两次"的机制根源</li>
+<li>度量方法：systrace 中看 traversal 各阶段耗时分布，定位是 measure 重还是 draw 重</li>
+</ol>
+<blockquote>
+<p>追问：为什么有时一帧里 performMeasure 出现两次？—— 窗口尺寸协商（先按期望测、再按最终窗口尺寸测）或代码在同一 traversal 中又触发了 requestLayout 但被合并进本次。</p>
+</blockquote></div></details>
+<details class="q" id="cassowary-算法本身是什么为什么-apple-选它做布局求解"><summary><span class="qn">Q02</span><span class="qt">Cassowary 算法本身是什么？为什么 Apple 选它做布局求解？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>本质：增量式约束求解——基于单纯形法的线性规划，支持不等式与加权误差最小化</li>
+<li>增量优势：约束增删/参数变化时从上次解出发做对偶单纯形迭代，多数变化只需少量 pivot，避免全量重解</li>
+<li>为什么适合 UI：交互式场景下约束频繁小幅变化，增量解"稳定且平滑"（目标含"贴近旧解"项），动画自然</li>
+<li>代价：单纯形最坏指数级（实践近似线性）；每条约束都是方程，数量大时建表与迭代开销显著</li>
+<li>工程印证：Apple 官方建议约束批量激活/失活（activate/deactivate）、避免逐条修改触发多次求解</li>
+</ol>
+<blockquote>
+<p>追问：为什么"约束越少不一定越快"？—— 约束过少产生歧义，求解器仍要做全可行域搜索并选解；适度冗余（如明确的宽高锚点）反而缩小搜索空间。</p>
+</blockquote></div></details>
+<details class="q" id="auto-layout-的性能瓶颈在哪如何从机制层面优化"><summary><span class="qn">Q03</span><span class="qt">Auto Layout 的性能瓶颈在哪？如何从机制层面优化？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>瓶颈：约束求解（Cassowary 迭代）+ intrinsic size 测量（文本排版）+ 深层视图树的 invalidate 传播</li>
+<li>建表开销：每个视图的 x/y/w/h 是变量，嵌套层级使变量间耦合加深，单纯形表规模上升</li>
+<li>优化一：约束批量变更（deactivateAll/activate 一次），避免多次 layout pass</li>
+<li>优化二：静态复杂视图用固定 frame（或 UIStackView 替代深约束链）；滚动 cell 用手动布局/预计算高度</li>
+<li>优化三：减少 ambiguous/冲突日志（诊断用 constraint conflicts 断点）；文本密集 cell 缓存 intrinsic 高度</li>
+</ol>
+<blockquote>
+<p>追问：为什么"列表滚动时 Auto Layout 掉帧，改成手动 frame 就好"？—— 每帧滚动触发 cell 复用重布线 + 求解 + 文本测量三重开销；手动布局跳过求解器，把布局成本变成常数级。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-的-relayout-boundary-与-repaint-boundary-机制如何权衡使用"><summary><span class="qn">Q04</span><span class="qt">Flutter 的 relayout boundary 与 repaint boundary 机制如何权衡使用？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>relayout boundary：脏布局上传的截断点（parentUsesSize=false / tight / sizedByParent）；repaint boundary：重绘脏区上传的截断点（独立 layer）</li>
+<li>repaint boundary 的代价：额外 layer（显存与合成开销）与 draw 分离成本；收益：脏区小、合成快</li>
+<li>经典插桩：ListView 默认给 item 加 RepaintBoundary——列表滚动时只有新 item 重绘，合成器复用已有 layer</li>
+<li>滥用反例：每个小组件都包 boundary → layer 爆炸、合成开销反超重绘收益</li>
+<li>决策依据：用 DevTools 查看图层树与 rasterizer 时间，"raster thread 忙"才考虑增 boundary，"ui thread 忙"先看 relayout 范围与 rebuild 范围</li>
+</ol>
+<blockquote>
+<p>追问：为什么加了很多 RepaintBoundary 反而更卡了？—— 每个_boundary 是一层纹理，合成器逐层处理显存带宽；图层收益只有在"局部高频重绘"时成立，静态 UI 加层是纯开销。</p>
+</blockquote></div></details>
+<details class="q" id="android-双重-measure-在源码层面是如何发生的constraintlayout-如何规避"><summary><span class="qn">Q05</span><span class="qt">Android 双重 measure 在源码层面是如何发生的？ConstraintLayout 如何规避？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>源码路径：LinearLayout.measureChildWithMargins + weight 分支先 measureHorizontal/Vertical 一轮，再对 weight 子项补测（源码中的 remeasure 逻辑）</li>
+<li>RelativeLayout：sortChildren 按依赖图拓扑排序，存在横向与纵向两轮依赖测量，子 View 可能 onMeasure 多次</li>
+<li>嵌套放大：父的双测 × 每个子树整体重测，复杂度按层级相乘</li>
+<li>ConstraintLayout 方案：把所有子约束收集成约束系统，用求解器（Cassowary 变体）一次性解出所有位置尺寸，单趟测量 + 内部优化（包裹内容时仍可能有第二趟）</li>
+<li>权衡：求解器开销 vs 层级扁平收益——简单线性布局 LinearLayout 仍更快，复杂关系布局 ConstraintLayout 赢</li>
+</ol>
+<blockquote>
+<p>追问：为什么 ConstraintLayout 的 wrap_content 有性能警告？—— wrap_content 需要先解一次系统知道内容尺寸、再按内容重新求解，内部确实可能两趟；官方文档也标注 wrap_content 有额外开销。</p>
+</blockquote></div></details>
+<details class="q" id="android-嵌套滚动nestedscrolling机制的完整协议是什么"><summary><span class="qn">Q06</span><span class="qt">Android 嵌套滚动（NestedScrolling）机制的完整协议是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>协议三方：子（NestedScrollingChild 发起）→ 父（NestedScrollingParent 响应）→ 两者协商消费</li>
+<li>流程：onStartNestedScroll（父表态参与哪些轴）→ onNestedPreScroll（父先消费）→ 子自行滚动 → onNestedScroll（子消费后剩余给父）→ onStop</li>
+<li>"Pre" 的设计意义：父有机会"先吃"（如 AppBar 折叠），保证父级效果优先于子内容滚动</li>
+<li>事件本质：仍由子的 onTouchEvent 驱动，通过 NestedScrollingChildHelper 向上广播——不是事件分发机制（dispatchTouchEvent）的替代</li>
+<li>典型实现：CoordinatorLayout+AppBarLayout、RecyclerView 间嵌套、BottomSheet</li>
+</ol>
+<blockquote>
+<p>追问：为什么不用 dispatchTouchEvent/onInterceptTouchEvent 实现折叠头？—— 拦截是"全有全无"的（父拦截后子收不到），无法实现"父吃一半、子吃一半"的连续分配；嵌套滚动协议提供了逐像素协商能力。</p>
+</blockquote></div></details>
+<details class="q" id="constraintlayout-求解器的工作原理与约束数量-vs-嵌套深度的权衡是什么"><summary><span class="qn">Q07</span><span class="qt">ConstraintLayout 求解器的工作原理与&quot;约束数量 vs 嵌套深度&quot;的权衡是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>内部：把约束图转成线性系统，用 Cassowary 风格求解器（含缓存与增量求解）一次解出全部 x/y/w/h</li>
+<li>机制收益：把"嵌套的测量传递"变成"扁平的一次求解"，测量次数与深度解耦</li>
+<li>代价：约束规模上升时求解时间增长（非线性最坏情况）；Guideline/Group/Barrier 等结构有额外解析成本</li>
+<li>权衡经验：扁平化收益一般大于求解器开销，但"两层 LinearLayout 就能表达"的场景不必硬上 ConstraintLayout</li>
+<li>性能工具：Layout Inspector 的渲染计数、ConstraintLayout 的 optimize 参数（measurer/barrier 缓存），MotionLayout 场景单独评估</li>
+</ol>
+<blockquote>
+<p>追问：为什么"全用 ConstraintLayout 一层"有时比"合理嵌套"还慢？—— 约束数量爆炸使求解器建表与迭代成本上升；机制上最优解是"约束适度 + 求解一次"，不是"零嵌套"。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二insets-与窗口机制高级"></a>二、Insets 与窗口机制高级</h2>
+<details class="q" id="api-35-强制-edge-to-edge-的机制变化与迁移策略是什么"><summary><span class="qn">Q08</span><span class="qt">API 35 强制 edge-to-edge 的机制变化与迁移策略是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>变化：targetSdk 35 起系统忽略 fitsSystemWindows 的窗口级 padding 行为与 windowOptOutEdgeToEdgeEnforcement（过渡期标志），窗口恒定全屏绘制</li>
+<li>机制影响：所有依赖"系统自动留白"的布局瞬间失效——insets 分发仍在，但默认不再转 padding</li>
+<li>迁移路径：统一入口 ViewCompat.setOnApplyWindowInsetsListener 按类型（systemBars/cutout/ime/displayCutout）消费；公共层做 insets "再下发"工具</li>
+<li>兼容策略：低版本用 compat 库对齐行为，避免分支逻辑；对齐三类场景——根 padding、滚动内容 clipToPadding、交互控件避让</li>
+<li>回滚与灰度：先用 opt-out 标志灰度新逻辑，监控点击穿透/遮挡类崩溃与用户反馈，再全量移除</li>
+</ol>
+<blockquote>
+<p>追问：为什么"只在 API 35 判断"的迁移方案会出问题？—— edge-to-edge 行为在 30~34 已可手动开启，分支双逻辑造成行为不一致与测试矩阵翻倍；正确做法是"一套 insets 处理 + compat 对齐"。</p>
+</blockquote></div></details>
+<details class="q" id="用-windowinsetsanimation-实现键盘跟随的完整机制与边界是什么"><summary><span class="qn">Q09</span><span class="qt">用 WindowInsetsAnimation 实现键盘跟随的完整机制与边界是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>申请控制权：WindowInsetsController.controlWindowInsetsAnimation(TYPE.ime, …) 返回代理对象，应用逐帧 setInsets 位置</li>
+<li>被动跟随：设置 Callback(SYNC_TO_IME)，onProgress 中拿到逐帧 insets，用 ViewCompat 提升/位移内容——帧与系统键盘曲线严格同步</li>
+<li>边界一：API 30 以下无此机制，需 fallback（高度监听 + 估值器模拟曲线，标注已知差异）</li>
+<li>边界二：control 与系统动画的"所有权"冲突（同时申请/取消），需处理 listener 的 onCancelled 与重入</li>
+<li>验证：录屏对比键盘动画与内容位移逐帧误差（应 ≤1 帧）；浮动键盘/外接键盘/折叠形态各测</li>
+</ol>
+<blockquote>
+<p>追问：为什么"自己监听高度 + ValueAnimator"永远调不到完全同步？—— 系统键盘动画的时长/插值器不可稳定获取，且逐帧高度由 WMS 驱动；insets animation 的 progress 是系统源数据，理论上限即同步。</p>
+</blockquote></div></details>
+<details class="q" id="ios-keyboardlayoutguide-与自定义-keyboard-avoidance-的机制对比与选择"><summary><span class="qn">Q10</span><span class="qt">iOS keyboardLayoutGuide 与自定义 keyboard avoidance 的机制对比与选择？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>keyboardLayoutGuide（15+）：系统逐帧更新 guide frame，约束驱动布局，动画由 UIKit 协调——零维护成本</li>
+<li>自定义方案：keyboardWillChangeFrame → 计算目标高度 → UIView.animate 用系统给的 duration/curve 同步约束</li>
+<li>自定义的机制风险：动画 curve 是原始数值（非 UIViewAnimationCurve 枚举可直用），要转换成 CAMediaTiming 参数，否则曲线不一致产生"抖"</li>
+<li>Guide 的边界：bottom anchored 语义固定（含 safeArea 选项）；需要"键盘上方工具栏 + 输入框"复杂结构时 Guide 略欠灵活，但仍可用约束组合</li>
+<li>决策：标准输入场景用 Guide；需要跨容器联动/自定义轨迹（如内容滚动补偿）时用通知 + 协调器动画，并把曲线转换做对</li>
+</ol>
+<blockquote>
+<p>追问：为什么自定义键盘动画在 iOS 15 后"看起来不对劲"？—— 系统键盘动画改用弹簧物理曲线，duration/curve 的旧式参数无法精确表达；Guide 或 UISpringTimingParameters（系统提供的参数）才能对齐。</p>
+</blockquote></div></details>
+<details class="q" id="折叠屏-posturehinge-的机制模型是什么适配策略怎么设计"><summary><span class="qn">Q11</span><span class="qt">折叠屏 Posture/Hinge 的机制模型是什么？适配策略怎么设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>数据源：Jetpack WindowManager 的 WindowLayoutInfo → FoldingFeature（state: FLAT/HALF_OPENED，occlusionType，hinge 位置）</li>
+<li>机制：铰链信息由 OEM 服务（device state manager）上报，经 WindowManager 转成布局信息分发，与应用窗口同一坐标系</li>
+<li>Posture 模型：TableTop（半折，下半为支撑）、Book（合盖方向）、Flat——布局按 posture 而非"角度"设计</li>
+<li>适配策略：TableTop 模式"上显示下操作"（视频控制区、键盘区在下屏）；occlusion=FULL 时 hinge 区是物理遮挡，不能放内容</li>
+<li>状态连续：posture 变化不销毁 Activity（configChanges 接管 + 手动重布局），列表/播放状态必须保留；测试用模拟 posture + 真机矩阵</li>
+</ol>
+<blockquote>
+<p>追问：为什么铰链遮挡区域不能只靠 insets "加 padding"解决？—— 遮挡是"窗口中间的洞"而非边缘 inset，insets 模型（四边）表达不了中间分割；需要读 FoldingFeature 的 bounds 自行做布局分区。</p>
+</blockquote></div></details>
+<details class="q" id="多窗口自由窗口下-insets-与布局的来源机制发生了什么变化"><summary><span class="qn">Q12</span><span class="qt">多窗口/自由窗口下 insets 与布局的来源机制发生了什么变化？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>insets 来源从"物理屏幕系统栏"变为"窗口在显示层中的位置"：分屏时状态栏 inset 可能为 0（你的窗口不在顶栏下）</li>
+<li>事件流：窗口移动/缩放 → WMS 更新窗口 frame → insets 重算分发 → onConfigurationChanged（尺寸类）</li>
+<li>布局依据必须改：Display.getRealSize/<code>Screen bounds</code> 全部失效；用 WindowMetrics（当前/最大窗口边界）</li>
+<li>频率变化：拖拽分栏时 insets/config 以高频流式到来——重建类响应（Activity recreate）代价不可接受，需响应式布局</li>
+<li>iOS 对应：Scene 体系 + UINSeriesLayoutGuide 类似逻辑；Flutter 下 MediaQuery 按窗口（View）隔离，多视图引擎侧已支持</li>
+</ol>
+<blockquote>
+<p>追问：为什么"根据屏幕宽选布局"的代码在自由窗口下全部失效？—— 判断对象错了：屏幕 ≠ 窗口；窗口可以任意小于屏幕，必须基于窗口自身度量（WindowMetrics/MediaQuery）做断点。</p>
+</blockquote></div></details>
+<details class="q" id="挖孔屏瀑布屏下状态栏与-cutout-的协商机制是什么"><summary><span class="qn">Q13</span><span class="qt">挖孔屏/瀑布屏下状态栏与 cutout 的协商机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>协商双方：应用声明 layoutInDisplayCutoutMode 期望 + 系统按 displayCutout inset 下发实际遮挡</li>
+<li>瀑布屏（curved/waterfall）：额外有 rounded corner / curved area inset（WaterfallInsets/API 30+），弯曲区不可交互</li>
+<li>状态栏联动：延伸进 cutout 区域时状态栏图标布局由系统管理（avoid），应用内容负责避开 cutout inset 而不是状态栏高度</li>
+<li>极端场景：刘海在侧边（横屏左手柄）、双挖孔、可变挖孔（摄像头升降）——insets 是动态的，任何写死都错</li>
+<li>测试矩阵：cutout 模拟器 + 真机各形态；检查"视频角落 UI"、"全屏游戏 HUD"、"沉浸式阅读"三类场景</li>
+</ol>
+<blockquote>
+<p>追问：为什么"避开状态栏高度"不足以避开挖孔？—— cutout inset 可能大于状态栏（如侧边挖孔横向遮挡）；两者是独立 inset 类型，必须分别消费 displayCutout。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三资源与主题高级"></a>三、资源与主题高级</h2>
+<details class="q" id="android-切换主题不重建的实现机制applyoverrideconfiguration与边界是什么"><summary><span class="qn">Q14</span><span class="qt">Android &quot;切换主题不重建&quot;的实现机制（applyOverrideConfiguration）与边界是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>机制：attachBaseContext 里用 createConfigurationContext(overrideConfig) 创建局部配置的 Context，资源解析按 override 走，Activity 不重建</li>
+<li>应用内主题切换：维护 override 的 uiMode/locale，切换时重建 Activity 的 Resources 引用 + 通知视图刷新（自实现 dispatch）</li>
+<li>边界一：视图不会自动刷新——已 inflate 的布局/缓存 Drawable 需要手动失效（自研"主题事件总线"）</li>
+<li>边界二：第三方 SDK/WebView 的资源上下文未必跟随 override，出现"应用内一套色、SDK 弹窗另一套"</li>
+<li>权衡：省去重建的开销与状态丢失，但把"资源一致性"责任全转到应用层；官方 setDefaultNightMode 31+ 的 uiMode apply 方案是折中</li>
+</ol>
+<blockquote>
+<p>追问：为什么"免重建切深色"上线后总有页面颜色错乱？—— 缓存的 Drawable/TypedValue/自定义 View 色值在 override 后没有失效路径；免重建方案必须配套"全量资源失效"机制，否则一致性无保障。</p>
+</blockquote></div></details>
+<details class="q" id="uifontmetrics-的-scaledvalue-缩放原理是什么如何为自定义字体建立完整-dynamic-type-体系"><summary><span class="qn">Q15</span><span class="qt">UIFontMetrics 的 scaledValue 缩放原理是什么？如何为自定义字体建立完整 Dynamic Type 体系？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>原理：系统为每个 textStyle 维护"内容大小类别 → pt"的曲线表，scaledValue(for:) 按当前类别在表上插值，把基准 pt 映射到目标 pt</li>
+<li>自定义字体接入：UIFontMetrics(forTextStyle:).scaledFont(for: customFont)，生成带 metrics 的 UIFont（系统纹理缓存与度量随类别变化）</li>
+<li>生效闭环：dynamicProvider（闭包按 contentSizeCategory 返回 scaledFont）+ adjustsFontForContentSizeCategory + 约束自适应</li>
+<li>非线性保护：辅助功能大字号（AX 类别）增幅高于普通档，scaledValue 已含该曲线；自算 <code>size × scale</code> 会与系统不一致</li>
+<li>度量：比较自定义字体与系统同 style 字体在各档位的行高差，修正 lineHeight/hugging，避免混排基线漂移</li>
+</ol>
+<blockquote>
+<p>追问：为什么 AX 大字号下自定义字体的按钮比系统的"大得多"？—— 自己线性放大 × 倍率，而系统曲线在 AX 档刻意放缓；必须走 UIFontMetrics 才共享同一条缩放曲线。</p>
+</blockquote></div></details>
+<details class="q" id="app-bundle-的资源按需分发splitspudd机制对适配有什么影响"><summary><span class="qn">Q16</span><span class="qt">App Bundle 的资源按需分发（splits/PUDD）机制对适配有什么影响？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>机制：AAB 构建期按密度/语言/ABI 切分 APK（splits），设备侧 Play 只下发匹配维度——密度资源不再全量打包</li>
+<li>适配影响一：资源"就近缩放"的机会变少（只装了本密度桶），设计必须在目标密度精确；运行时切 DPI（桌面/投屏）可能缺资源</li>
+<li>语言按需：用户改语言后 Play 按需补语言包——<strong>离线/受控网络场景</strong>（海外企业设备）可能延迟生效</li>
+<li>PDU/on-demand 模块：feature 模块延迟下载，首次进入需兜底（加载态/重试）</li>
+<li>兜底机制：资源缺失的 NotFoundException 崩溃监控；重要兜底图放 base（无限定符默认资源）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 AAB 上线后"换语言后 UI 混杂"？—— 语言 split 未及时下载或部分模块未含该语言，回退到默认语言；需监控 split 安装事件并在语言切换时校验资源可用性。</p>
+</blockquote></div></details>
+<details class="q" id="广色域display-p3的渲染管线机制是什么适配要动哪些环节"><summary><span class="qn">Q17</span><span class="qt">广色域（Display P3）的渲染管线机制是什么？适配要动哪些环节？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>管线：源图（带 ICC/色彩空间标签）→ 解码到工作空间 → GPU 渲染（扩展 sRGB 线性空间）→ 输出按显示器特性映射（EDR/色调映射）</li>
+<li>iOS：UIImage 按 Asset 的色彩空间标签解码；UIColor 的 init(displayP3:) 显式指定；Draw 时 layer 的 contentsFormat 决定缓冲格式</li>
+<li>Android：Bitmap 有 colorSpace 属性（API 26+），硬件位图与 wide-gamut 需开启（Activity 的 colorMode=wideColorGamut）</li>
+<li>Flutter/Skia：默认 sRGB 工作空间，P3 支持需引擎/平台层配合（如 IMPeller 的 wide gamut 支持）</li>
+<li>代价：宽色域缓冲显存与带宽增加；不启用时 P3 图被裁剪到 sRGB（"看起来变灰"）</li>
+</ol>
+<blockquote>
+<p>追问：为什么同一张 P3 图在 Web 正常、在 App 里"发灰"？—— App 端渲染管线把 P3 裁剪到 sRGB（未启用 wide gamut 或缓冲格式是 sRGB），色域外色彩被压缩；Web 端浏览器按标签做了色彩管理。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-的-asset-变体与分辨率解析机制是什么与原生资源体系有何差异"><summary><span class="qn">Q18</span><span class="qt">Flutter 的 Asset 变体与分辨率解析机制是什么？与原生资源体系有何差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>机制：assets 目录按目录名匹配分辨率变体（…/2.0x/、…/3.0x/），主条目 + devicePixelRatio 就近匹配，运行时缩放</li>
+<li>与原生差异：无编译期裁剪/校验、无密度桶语义（纯倍率）、无 "nearest config" 的复杂规则——机制简单但能力也少</li>
+<li>声明方式：pubspec 声明目录即包含全部变体；Image.asset 按当前 DPR 查找变体</li>
+<li>混合渲染坑：Flutter 的逻辑像素与平台视图（PlatformView）的 dp/pt 对齐依赖 devicePixelRatio 传递一致，否则混合场景错位</li>
+<li>优化空间：无 AAB 式按需裁剪，包体管理要靠自定义构建脚本按目标设备/渠道裁剪变体</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Flutter 包体里 @2x/@3x 图占了大量体积而原生应用没有？—— 原生有 Asset Catalog/Bundle 按设备裁剪，Flutter 默认全量打包变体；需要构建期按目标市场裁剪或转 WebP/矢量。</p>
+</blockquote></div></details>
+<details class="q" id="资源混淆andresguard-等对适配机制有什么潜在破坏原理是什么"><summary><span class="qn">Q19</span><span class="qt">资源混淆（AndResGuard 等）对适配机制有什么潜在破坏？原理是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>原理：重写 resources.arsc 与资源文件名（短名替换）+ 7zip 深压缩，减小包体——本质是"改资源索引层"</li>
+<li>破坏面一：按名字反射取资源的代码（getIdentifier("xxx")）在混淆后失效——动态适配逻辑（按命名约定找图/主题）断裂</li>
+<li>破坏面二：keep 规则遗漏导致 -night/-xxhdpi 等限定符目录或特定资源被错误处理，运行时匹配异常</li>
+<li>破坏面三：热修/插件框架自带 arsc 操作与资源混淆冲突（两套索引改写互相踩）</li>
+<li>防御：资源白名单（动态访问/反射的资源全保留）、CI 里跑"混淆后全机型冒烟"、监控 NotFoundException 上报</li>
+</ol>
+<blockquote>
+<p>追问：为什么资源混淆后"深色模式下一部分图标不换"？—— 按 -night 目录组织的部分资源在混淆重写时未被正确映射（规则遗漏），夜间变体丢失；白名单与混淆后验证是唯一可靠防线。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四文本引擎高级"></a>四、文本引擎高级</h2>
+<details class="q" id="textkit-1-与-textkit-2-的机制差异是什么迁移中的行为变化有哪些"><summary><span class="qn">Q20</span><span class="qt">TextKit 1 与 TextKit 2 的机制差异是什么？迁移中的行为变化有哪些？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>TextKit1：NSLayoutManager 直接管理 glyph 生成与布局，逐行同步排版；TextKit2（15+）：NSTextContentManager/Storage/Layout 分层，惰性排版 + glyphless placeholder（附件/表情不再强制同步生成）</li>
+<li>核心变化：TextKit2 非连续布局（lazy），未显示区域不生成 glyph——长文本内存与首屏性能改善</li>
+<li>行为差异：某些自定义 NSLayoutManager 子类/逐行查询 API 在 TextKit2 下不适用；行高与断行在边缘 case 有差异（如某些 emoji/字距）</li>
+<li>迁移开关：UITextView 的 usesTextKit2（默认开）；UILabel 测量路径 15+ 走 TextKit2 引擎，实测回归必须覆盖长文本/混排/RTL</li>
+<li>兜底：发现不兼容时降级 TextKit1（API 支持回退），并记录具体差异案例</li>
+</ol>
+<blockquote>
+<p>追问：为什么升级后"某些文本测量的高度和以前差 1px 级别"？—— 引擎换代后断行与字距微调实现不同（TextKit2 的惰性与 shaping 差异）；高度敏感 UI（对齐线）需要重新校准而不是假设像素级兼容。</p>
+</blockquote></div></details>
+<details class="q" id="复杂文本-shaping阿拉伯语天城文emoji在排版引擎里怎么处理对适配的影响是什么"><summary><span class="qn">Q21</span><span class="qt">复杂文本 shaping（阿拉伯语/天城文/emoji）在排版引擎里怎么处理？对适配的影响是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>shaping：字符序列 → 字形序列（含上下文变形、连写 ligature、定序重排），由 HarfBuzz（Android/Skia）/CoreText（iOS）完成</li>
+<li>阿拉伯语特性：RTL + 连写变形，一个词在不同位置字形不同；天城文：元音附标重排（matra reordering）</li>
+<li>对适配的影响：字符数 ≠ 宽度（连写合并 glyph）、截断必须按"字形簇"而非 char（emoji ZWJ 序列不能截半）</li>
+<li>混排方向：Bidi 算法（UAX #9）决定段落/嵌入方向；数字在 RTL 中保持 LTR 是 Bidi 规则的结果</li>
+<li>工程坑：substring 按字符切割破坏 ZWJ 序列（emoji 裂开）、自绘截断用 charIndex 导致乱码；一切文本操作用 grapheme/字形簇 API</li>
+</ol>
+<blockquote>
+<p>追问：为什么 RTL 文本里"电话号码显示顺序不对"？—— Bidi 上下文错误（外层段落方向强设或未用 LRM 隔离标记），数字嵌入 RTL 段时方向解析歧义；用 Unicode 隔离符或按内容设定 direction 修正。</p>
+</blockquote></div></details>
+<details class="q" id="大文本的测量与渲染性能优化机制有哪些"><summary><span class="qn">Q22</span><span class="qt">大文本的测量与渲染性能优化机制有哪些？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>测量成本模型：排版 O(n) 且带 shaping 常数；重复测量（每次 layout 都算）是主要浪费——缓存 StaticLayout/TextPainter 结果</li>
+<li>Android：PrecomputedText 后台排版；TextView 的 textLocale/movementMethod 变化会失效缓存——理解失效条件才能保住缓存</li>
+<li>iOS：缓存 boundingRect 结果（按 width/attribute key）；超长用 TextKit2 惰性 + 分页（NSTextContentManager 分段）</li>
+<li>Flutter：TextPainter 的 layout 缓存与 maxLines 提前终止；列表用 itemExtent/原型 cell 避免逐项测量</li>
+<li>度量：用排版耗时打点（Systrace 的 text layout / Instruments 的 CoreText）量化收益；阈值化策略（超长文本截断 + 查看全文）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"聊天列表改成 itemExtent 定高后性能提升明显"？—— 跳过每项文本排版测量（把 O(文本) 降到 O(1) 查表）；定高语义换性能的典型权衡，代价是失去自适应行高。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五配置极端场景"></a>五、配置极端场景</h2>
+<details class="q" id="android-15-的-16kb-页面对齐与-edge-to-edge-等强制策略对适配体系的系统性影响是什么"><summary><span class="qn">Q23</span><span class="qt">Android 15 的 16KB 页面对齐与 edge-to-edge 等强制策略对适配体系的系统性影响是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>16KB 页对齐：影响 native so 的内存映射与加载——资源/适配层面间接影响低端机内存压力模型（分级策略要复核）</li>
+<li>edge-to-edge 强制（targetSdk 35）：见 Q08 的迁移机制——适配体系从"依赖系统留白"转向"insets 自治"</li>
+<li>策略趋势判断：平台把"正确性责任"逐步移交应用（宽色域、e2e、predictive back），框架只提供机制不提供默认</li>
+<li>系统性影响：适配代码必须收敛到统一 insets/资源/文本三层的"中间件"，而不是散落业务代码</li>
+<li>治理：建立"平台版本升级 checklist"（每年 WWDC/Google I/O 后扫描 deprecated 行为），强制策略提前两个版本演练</li>
+</ol>
+<blockquote>
+<p>追问：为什么说"强制策略"意味着适配代码需要架构化？—— 散点处理无法覆盖平台年年加码的强制项；统一中间层（insets 分发器、资源守卫、文本度量封装）才能在新版本上做单点升级。</p>
+</blockquote></div></details>
+<details class="q" id="画中画分屏自由窗口组合下尺寸变化链路的极端场景有哪些如何兜底"><summary><span class="qn">Q24</span><span class="qt">画中画/分屏/自由窗口组合下，尺寸变化链路的极端场景有哪些？如何兜底？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>极端一：分屏拖拽分栏 → config/insets 高频流式变化，若每次走 Activity 重建则卡死；必须响应式布局 + 节流</li>
+<li>极端二：PiP 进入（尺寸骤变小窗）→ onPictureInPictureModeChanged + 布局切换；小窗下输入/菜单降级（隐藏次要 UI）</li>
+<li>极端三：窗口比例悬殊（1:3 竖条窗）→ 设计断点失效区间，需要"最小可用宽度"降级布局（单列极简）</li>
+<li>兜底机制：布局层用窗口度量断点而非设备类型；状态全程保活（不依赖重建保存）；关键操作入口在小窗模式下保持可达</li>
+<li>验证：自动化"窗口几何 fuzz"（随机拖拽/缩放）+ 内存泄漏观察（反复重建/重布局）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 PiP 小窗下弹 Dialog 会有问题？—— 小窗 surface 极小且部分交互被系统接管，Dialog 的窗口管理与尺寸计算按普通窗口假设；PiP 下应挂起交互或转全屏确认。</p>
+</blockquote></div></details>
+<details class="q" id="webview-内的适配机制是怎么独立运作的与原生适配体系如何对齐"><summary><span class="qn">Q25</span><span class="qt">WebView 内的适配机制是怎么独立运作的？与原生适配体系如何对齐？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L3</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>WebView 内部是独立排版引擎（Blink）：viewport meta（layout width=device-width, initial-scale）决定 CSS 像素映射，默认视口 980px 的"兼容模式"是移动端网页错乱的根源</li>
+<li>与原生的对齐点一：深色模式（WebSettings 算法式变暗 forceDark 已废弃 → prefers-color-scheme + setAlgorithmicDarkeningAllowed 机制）</li>
+<li>对齐点二：字号（WebView 内 textZoom 与系统 fontScale 挂钩，与原生 sp 体系独立缩放，混排页面出现字号不一致）</li>
+<li>对齐点三：安全区——WebView 不知道原生 insets，需 JS 桥注入 safe-area-inset 变量（viewport-fit=cover + env()）</li>
+<li>独立性风险：WebView 的 DPR/视口与宿主窗口在多窗口/分屏下的组合是错乱高发区，需在桥层统一"窗口上下文"下发</li>
+</ol>
+<blockquote>
+<p>追问：为什么 H5 页面在 App 里"底部被手势条挡住而浏览器里正常"？—— 浏览器自己处理了 safe-area env；WebView 需要 viewport-fit=cover + 宿主注入 insets（JS 桥或 setCompiledSafeAreaInsets），缺失时 env 值为 0。</p>
+</blockquote>
+<h1 id="附录--源码级机制极端场景与体系权衡">附录 · 源码级机制、极端场景与体系权衡</h1>
+<blockquote>
+<p><strong>本附录的定位</strong>：正文 25 题考"源码里怎么跑、极端条件怎么失效"，附录把它变成<strong>有代价、有度量、有回滚路径的工程论证</strong>。<br>
+逐题固定五段：<strong>源码/机制锚点 → 性能模型 → 极端场景与失效边界 → 度量与验证 → 权衡与回滚</strong>，结尾给追问链。<br>
+与 <a href="s2-d15-f02.html">L2 中级</a> 附录的分工：L2 证明"参数怎么参与运算"，L3 回答"什么时候该换方案、怎么量化收益、出问题怎么退回去"。<br>
+所有数字均为<strong>量级参考</strong>（不同设备/系统版本差异很大），答题时必须说明"用哪份线上数据校准"。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-a--逐题源码级深挖对应-q01q25"></a>附录 A · 逐题源码级深挖（对应 Q01~Q25）</h2>
+<details class="q" id="a1-布局引擎源码与极端场景q01q07"><summary><span class="qt">A.1 布局引擎源码与极端场景（Q01~Q07）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--performtraversals一次-traversal-的分支全图">A-Q01 · performTraversals：一次 traversal 的分支全图</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>ViewRootImpl#doTraversal → performTraversals()
+  ├─ 前置：mFirst / windowSizeMayChange / mLayoutRequested / mDirty / mStopped
+  ├─ relayoutWindow()：与 WindowManager 协商窗口尺寸、Surface、InsetsState
+  ├─ measureHierarchy(host, lp, desiredWindowWidth/Height)
+  │    ① 用 baseSize 试探一次 host.measure
+  │    ② 若 measure 结果含 MEASURED_STATE_TOO_SMALL 或期望尺寸≠窗口
+  │       → 调整 desired 尺寸再测（最多有限次试探）
+  ├─ if (layoutRequested) performMeasure(...)
+  ├─ if (didLayout) performLayout(...) → dispatchOnGlobalLayout / 尺寸回调
+  ├─ if (mDirty 非空 || mFullRedrawNeeded || animating) performDraw()
+  └─ mIsInTraversal = false；若期间又置了标记，scheduleTraversals 再排一帧
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段跳过条件</th>
+<th>源码判据</th>
+<th>现象</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>measure/layout 跳过</td>
+<td><code>!m<wbr>Layout<wbr>Requested</code> / <code>!m<wbr>First</code> 且尺寸未变</td>
+<td>只 <code>invalidate</code> 时只跑 draw</td>
+</tr>
+<tr>
+<td>measure 单 View 跳过</td>
+<td><code>View#measure</code> 里 <code>!force<wbr>Layout &amp;&amp; spec 相同</code> → 直接返回</td>
+<td>缓存命中，日志无 <code>on<wbr>Measure</code></td>
+</tr>
+<tr>
+<td>draw 跳过</td>
+<td><code>m<wbr>Dirty.<wbr>is<wbr>Empty() &amp;&amp; !m<wbr>Full<wbr>Redraw<wbr>Needed &amp;&amp; !animating</code></td>
+<td>纯布局变化也可能不重绘</td>
+</tr>
+<tr>
+<td>整帧跳过</td>
+<td><code>m<wbr>Stopped</code>（Activity 已 stop）</td>
+<td>后台不产生 traversal</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>性能模型</strong></p>
+<p>一次 traversal 成本 ≈ <code>Σ(measure 节点 × 单节点排版成本) + Σ(layout 节点) + Σ(draw 节点 × 栅格化成本) + 合成</code>。窗口协商（measureHierarchy）会让<strong>根测量最多跑若干次</strong>，其代价乘以整棵树深度——这是"根测量两次"不是 bug 而是协商代价的源码依据。</p>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>在 <code>on<wbr>Layout</code> 里 <code>request<wbr>Layout</code></td>
+<td>连续两帧 traversal</td>
+<td>框架只合并同一帧的标记，不阻止跨帧请求</td>
+</tr>
+<tr>
+<td>窗口尺寸流式变化（分屏拖拽）</td>
+<td>每帧 relayoutWindow + 全量 traversal</td>
+<td>高频配置变化下重建策略完全不可用</td>
+</tr>
+<tr>
+<td>硬件加速关闭</td>
+<td>draw 走软件路径，脏矩形优化失效</td>
+<td><code>m<wbr>Dirty</code> 语义仍在，但重绘成本按整窗算</td>
+</tr>
+<tr>
+<td><code>measure</code> 缓存未命中</td>
+<td>深树每节点都跑 <code>on<wbr>Measure</code></td>
+<td>缓存依赖 spec 完全相同，配置变化即全失效</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong></p>
+<pre><code class="language-bash"># Perfetto/Systrace 顺序：
+# Choreographer#doFrame → traversal → relayoutWindow → measure → layout → draw
+#   → RenderThread → SurfaceFlinger
+adb shell dumpsys gfxinfo &lt;pkg&gt; framestats     # 定位超 16.7ms 的帧
+</code></pre>
+<p>在自定义 View 的 <code>onMeasure/onLayout/onDraw</code> 打点计数，对照 Systrace 的 traversal 段，可区分"measure 重"还是"draw 重"。</p>
+<p><strong>权衡与回滚</strong>：无法回滚框架源码，能回滚的是<strong>布局策略</strong>——把复杂 item 从"多层 weight"退回"固定 extent + 扁平约束"；若优化后首帧仍超预算，优先取消窗口协商触发条件（固定窗口尺寸/避免 <code>wrap_content</code> 根布局）。</p>
+<blockquote>
+<p>追问链：① <code>performMeasure</code> 与 <code>measureHierarchy</code> 会不会重复测量同一节点？—— 会，前者是 traversal 正式测量，后者是窗口尺寸协商的试探，且都从 host 开始；只是协商测量有短路条件。② 为什么 <code>invalidate</code> 不走 <code>relayoutWindow</code>？—— 它只置脏区，不涉及窗口几何；但 <code>performTraversals</code> 仍会被调度，只是大量分支被跳过。</p>
+</blockquote>
+<h4 id="a-q02--cassowary为什么是单纯形而不是解方程组">A-Q02 · Cassowary：为什么是单纯形而不是"解方程组"</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>约束 c: a·x ≤/=/≥ b，x = 所有 view 的 minX/minY/width/height
+  → 引入 slack 变量把不等式转等式；
+    非 required 约束再引入 e⁺/e⁻ 误差变量，目标含 strength·w·(e⁺+e⁻)
+  → 构造单纯形表 tableau，按 strength 分层做字典序优化
+  → 约束/常量变化：从上一帧的基可行解出发做对偶单纯形 pivot（增量）
+  → stay 约束（低 strength，贴近旧解）保证解的唯一性与连续性
+</code></pre>
+<ol>
+<li>不能用高斯消元的原因：约束里有不等式、有优先级、有"尽量接近旧值"的目标，本质是<strong>线性规划</strong>而非线性方程组。</li>
+<li>增量是关键：UI 里绝大多数变化是"改一个 constant"或"激活/失活几条约束"，从旧基解出发通常只需少量 pivot；全量重建 tableau 的成本与约束数超线性相关。</li>
+<li>最坏复杂度是指数级（单纯形的经典结论），但 UI 约束图稀疏、变量有大量边界，实践近似线性——Apple 选它的现实依据是"交互式场景的稳态开销"，不是最坏界。</li>
+<li>与 Android <code>ConstraintLayout</code> 的 <code>LinearSystem</code> 对照：后者用类似的单纯形变体 + 专用优化（如 match_constraint 直接推导、链条快速路径），但目标函数没有"贴近旧解"的动画友好项。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<p>约束数 (m)、变量数 (n)（约 4×视图数），单次求解 pivot 次数随 (m) 增长；层级嵌套使变量耦合加深，tableau 更稠密 → 实测深约束链比扁平约束慢数倍。经验阈值：列表 cell 内约束数量控制在<strong>十几条量级</strong>，超过就该考虑手动布局。</p>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>约束冲突（required × required）</td>
+<td>UIKit 打破一条并打日志</td>
+<td>求解器不保证"设计意图"，只保证有解</td>
+</tr>
+<tr>
+<td>欠定（ambiguous）</td>
+<td>多解，位置随求解顺序漂移</td>
+<td>需要额外约束消歧</td>
+</tr>
+<tr>
+<td>首帧/批量重建</td>
+<td>无旧基解可用，全量求解尖峰</td>
+<td>增量优势只在"连续小幅变化"时成立</td>
+</tr>
+<tr>
+<td>约束图成环</td>
+<td>迭代不收敛或极慢</td>
+<td>求解器假定约束系统一致</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：Instruments Time Profiler 看 <code>NSISEngine</code> 相关符号耗时；用 <code>-[UIWindow _autolayoutTrace]</code> 检查 AMBIGUOUS；对照实验"逐条改 20 次 constant" vs "批量 activate 一次"的 layout pass 次数。</p>
+<p><strong>权衡与回滚</strong>：复杂静态视图改用 frame 手动布局、滚动 cell 预计算高度；回滚路径是保留 <code>translatesAutoresizingMaskIntoConstraints</code> 兼容层或把约束生成抽成可开关的工厂，出问题一键切回 frame 布局。</p>
+<blockquote>
+<p>追问链：① 为什么"贴近旧解"能让动画自然？—— 目标函数把偏离旧值也计入代价，约束小改时解连续移动而非跳到另一个等价最优解。② ConstraintLayout 的求解器能直接用于 iOS 吗？—— 算法同类，但目标函数、优先级表达与增量策略不同，工程实现不可互换。</p>
+</blockquote>
+<h4 id="a-q03--auto-layout-性能瓶颈把三段成本拆开">A-Q03 · Auto Layout 性能瓶颈：把三段成本拆开</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>一次 layout pass 的成本 =
+  ① 约束图构建/更新（setNeedsUpdateConstraints → updateConstraints）
+  ② 求解（Cassowary pivot，见 A-Q02）
+  ③ intrinsic content size 引擎（文本排版：CoreText/TextKit，O(文本长)）
+  ④ 写回 frame + 触发子视图 layoutSubviews + 脏区绘制
+</code></pre>
+<ol>
+<li>常被忽略的是 ③：一个多行 <code>UILabel</code> 的 intrinsic size 需要完整排版；如果 cell 有 3 个 label 且每次 <code>layoutSubviews</code> 都失效 intrinsic，成本是"求解 + 3 次文本排版"。</li>
+<li><code>UIView#invalidateIntrinsicContentSize</code> 触发的是"隐式约束参数变化"，会让引擎重新求解；文本未变时不该调用。</li>
+<li>深层视图树的 <code>setNeedsLayout</code> 上传与 <code>layoutSubviews</code> 下传都是 O(树高 × 分支)，但没有 relayout boundary 这类截断点（UIKit 不像 Flutter 提供显式边界），所以<strong>减少视图数</strong>比微调约束更有效。</li>
+<li><code>UICollectionView</code>/<code>UITableView</code> 的 self-sizing 会把 intrinsic 计算放进滚动热路径；<code>estimatedRowHeight</code> 偏差过大还会引发多次补算。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>优化</th>
+<th>省掉哪一段</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>批量 <code>activate/<wbr>deactivate</code></td>
+<td>① 的重复建表与多次求解</td>
+<td>需要集中管理约束集合</td>
+</tr>
+<tr>
+<td>缓存 intrinsic 高度</td>
+<td>③ 的重复文本排版</td>
+<td>缓存 key 必须含文案/字体/宽度</td>
+</tr>
+<tr>
+<td>静态视图改 frame 布局</td>
+<td>①② 全部</td>
+<td>失去响应式能力，需手动适配 size class</td>
+</tr>
+<tr>
+<td><code>UIStack<wbr>View</code> 替换长约束链</td>
+<td>约束数量</td>
+<td>StackView 内部仍走约束求解</td>
+</tr>
+<tr>
+<td>关闭 self-sizing，用固定/预估高度</td>
+<td>③ 在滚动期</td>
+<td>需处理动态内容高度</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>滚动 cell 内逐帧改 constant</td>
+<td>掉帧</td>
+<td>求解器没有"只算这一帧"的轻量通道</td>
+</tr>
+<tr>
+<td>大字号 + 多行文本</td>
+<td>intrinsic 排版成本翻倍</td>
+<td>缓存按宽度失效，横竖屏切换全部重算</td>
+</tr>
+<tr>
+<td>约束冲突日志刷屏</td>
+<td>每次 layout 都尝试打破约束</td>
+<td>日志本身也耗时</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：Instruments 里同时抓 Time Profiler（<code>NSISEngine</code>、CoreText 符号）与 Core Animation（帧率）；对照实验把 cell 的约束换成手动 frame，比较滚动期 P95 帧耗时。</p>
+<p><strong>权衡与回滚</strong>：性能问题优先"缩小求解域"（cell 内手动布局、缓存高度），而不是"全局禁用 Auto Layout"；回滚用约束工厂开关，保留同一套尺寸数据的两种渲染实现。</p>
+<blockquote>
+<p>追问链：① 为什么 <code>UIStackView</code> 有时反而更慢？—— 它把排列逻辑也变成约束，多层嵌套 StackView 会叠加求解规模；扁平的显式约束或手动布局可能更快。② 缓存 intrinsic 高度为什么容易出 bug？—— 文案、字体、可用宽、Dynamic Type 档位任一变化都会使旧值失效，漏一个就出现文字截断。</p>
+</blockquote>
+<h4 id="a-q04--两种-boundaryui-thread-与-raster-thread-的分工">A-Q04 · 两种 boundary：ui thread 与 raster thread 的分工</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>relayout boundary（RenderObject）
+  → 截断 markNeedsLayout 的向上传播，减少 flushLayout 的重排范围
+  → 无额外 GPU 资源，纯布局脏标记优化
+
+repaint boundary（RenderObject + OffsetLayer）
+  → 截断 markNeedsPaint 的向上传播，把子树绘制到独立 layer
+  → 代价：额外的 Layer 对象、显存（layer 尺寸×4B×DPR²）、合成阶段的 drawLayer
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>瓶颈在哪</th>
+<th>观测信号</th>
+<th>该加什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ui thread 的 layout 段高</td>
+<td>DevTools Timeline 的 <code>Layout</code> 段长</td>
+<td>缩小 rebuild/relayout 范围、<code>parent<wbr>Uses<wbr>Size: false</code>、固定 extent</td>
+</tr>
+<tr>
+<td>ui thread 的 paint 段高</td>
+<td><code>Paint</code> 段长、markNeedsPaint 调用多</td>
+<td>RepaintBoundary 隔离静态子树</td>
+</tr>
+<tr>
+<td>raster thread 忙</td>
+<td>Rasterizer 耗时长、layer 数多</td>
+<td><strong>减</strong> boundary、降 DPR/复杂度</td>
+</tr>
+<tr>
+<td>两者都不忙但掉帧</td>
+<td>合成/VSYNC 调度、平台侧</td>
+<td>查 layer 树与过度绘制</td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li>经典正例：<code>ListView</code> 默认给每个 item 包 <code>RepaintBoundary</code>，滚动时新 item 独立重绘，旧 item 的 layer 被合成器复用。</li>
+<li>经典反例：给每个小组件都包 boundary → layer 数量随 item 数线性增长，显存与合成成本反超重绘收益，在中低端机上更明显。</li>
+<li>二级效应：过多 layer 会增大 <code>SceneBuilder</code> 的构建与 GPU 命令数，且 <code>saveLayer</code> 类操作会打断渲染管线的批处理。</li>
+<li>Android 对照：<code>View</code> 的硬件加速 RenderNode 本身就是"按 View 的绘制边界"，但子节点默认共享 display list 更新；<code>setLayerType(LAYER_TYPE_HARDWARE)</code> 才是显式独立 layer，代价与 Flutter 的 boundary 同构。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<p>收益 ≈ <code>被隔离子树重绘成本 × 重绘次数</code>；成本 ≈ <code>layer 显存 + 合成开销 × 帧数</code>。只有当"子树重绘频繁且其他部分静止"时收益为正；静态页面加 boundary 一定是净亏。</p>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全页面动画（整屏都在变）</td>
+<td>boundary 无收益</td>
+<td>没有"静止部分"可供复用</td>
+</tr>
+<tr>
+<td>大尺寸 layer（整屏 × 多层）</td>
+<td>显存峰值高、低内存机被回收</td>
+<td>boundary 不控制 layer 尺寸</td>
+</tr>
+<tr>
+<td>边界内的子树仍频繁 layout</td>
+<td>只挡 paint，不挡 layout</td>
+<td>两种边界互不替代</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：DevTools 的 Performance overlay 分别看 UI/Raster 两条；<code>debugDumpLayerTree()</code> 打印 layer 数；A/B 开关 boundary 对比滚动 P95 帧耗时与显存。</p>
+<p><strong>权衡与回滚</strong>：把 boundary 放在"变化频率的天然分界"（列表 item、静态背景、动态图表），并由配置开关控制；线上发现 raster 忙时一键关闭非必要 boundary。</p>
+<blockquote>
+<p>追问链：① <code>RepaintBoundary</code> 能避免 rebuild 吗？—— 不能，build 是 Element 层，boundary 是 RenderObject 层。② 为什么 <code>ListView</code> 的 item boundary 是框架默认加而业务通常不用加？—— 列表的"item 内静止、item 间独立"是稳定假设，框架能安全代劳；通用组件不具备这个假设。</p>
+</blockquote>
+<h4 id="a-q05--双重-measure-的源码路径与单趟求解规避">A-Q05 · 双重 measure 的源码路径与"单趟求解"规避</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>LinearLayout#measureHorizontal
+  for each child: measureChildWithMargins（第 1 轮）
+  if (totalLength &lt; max &amp;&amp; weightSum &gt; 0 || useLargestChild):
+      remainingDelta = ... → 对 weight 子项 measureChildWithMargins（第 2 轮）
+
+RelativeLayout#onMeasure
+  sortChildren()（按依赖拓扑排序 mSortedHorizontalChildren / Vertical）
+  → 横向关系测量一遍 → 纵向关系测量一遍（子 View 可达 2 次）
+
+ViewRootImpl#measureHierarchy
+  host.measure(baseSize) → 若 MEASURED_STATE_TOO_SMALL/期望尺寸不符
+  → 调整 desiredWindowWidth/Height 再测（有界试探）
+
+ConstraintLayout#onMeasure（2.x）
+  收集子约束 → LinearSystem 建模 → solver.solve()
+  → 一次性得出所有子位置尺寸；optimizer 对 match_constraint/链做直接推导
+  → measure 阶段只把结果写回 child.measure（单趟，wrap_content 场景仍可能补测）
+</code></pre>
+<p><strong>性能模型</strong></p>
+<p>嵌套双测的放大系数是 (k^{d})（k≈2、d=嵌套层数）；5 层嵌套即 32 次叶子测量。ConstraintLayout 把"趟数 × 层级"换成"一次求解 × 约束数"，因此复杂度从随层级指数增长变成随约束数近线性。代价常量较大：简单三五个子项时，建表与求解比 LinearLayout 直接遍历更贵。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>布局</th>
+<th>叶子测量次数（示意）</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>LinearLayout（无 weight）</td>
+<td>1</td>
+<td>简单线性排列</td>
+</tr>
+<tr>
+<td>LinearLayout（weight）</td>
+<td>2</td>
+<td>需要比例分配</td>
+</tr>
+<tr>
+<td>RelativeLayout</td>
+<td>2</td>
+<td>历史代码，应避免</td>
+</tr>
+<tr>
+<td>嵌套 weight × 3 层</td>
+<td>8</td>
+<td>应重构</td>
+</tr>
+<tr>
+<td>ConstraintLayout</td>
+<td>1 + 求解</td>
+<td>复杂扁平布局</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>wrap_<wbr>content</code> + 比例约束</td>
+<td>ConstraintLayout 也可能补测</td>
+<td>求解器无法在"内容决定尺寸"时一次收敛</td>
+</tr>
+<tr>
+<td><code>Barrier</code>/<code>Guideline</code> 依赖链</td>
+<td>约束系统变大</td>
+<td>求解优势被常数吞掉</td>
+</tr>
+<tr>
+<td>测量中触发 <code>request<wbr>Layout</code></td>
+<td>跨帧追加 traversal</td>
+<td>与容器类型无关，是应用层 bug</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：ProbeView 计数 + Perfetto 的 measure 段；三套等价布局 A/B/C 对比 P95 帧耗时；用 Layout Inspector 看层级深度作为先行指标。</p>
+<p><strong>权衡与回滚</strong>：简单列表 item 用固定 extent 或 LinearLayout，复杂页用 ConstraintLayout；回滚时保留两套 XML 由配置切换，避免"求解器常数大"在简单页面造成负优化。</p>
+<blockquote>
+<p>追问链：① 为什么 <code>0dp + weight</code> 比 <code>wrap_content + weight</code> 少一次完整文本测量？—— 第一轮跳过内容排版，第二轮按剩余空间直接分配。② ConstraintLayout 的 chain 会不会退回双测？—— 链条在求解器里是约束关系，通常仍单趟；但 <code>wrap_content</code> 链头可能需要内容尺寸，产生补测。</p>
+</blockquote>
+<h4 id="a-q06--nestedscrolling一套消费数组协议">A-Q06 · NestedScrolling：一套"消费数组"协议</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>NestedScrollingChild3 → NestedScrollingParent3
+  startNestedScroll(axes, type)              // 声明要参与的轴，type=TOUCH/NON_TOUCH
+    → 父 onStartNestedScroll 返回是否接受 → onNestedScrollAccepted
+  dispatchNestedPreScroll(dx, dy, consumed, offsetInWindow, type)
+    → 父 onNestedPreScroll 可&quot;先吃&quot;一部分滚动（AppBar 折叠）
+    → consumed[0/1] 回填已消费量，子再用剩余量滚自己
+  dispatchNestedScroll(dxConsumed, dyConsumed, dxUnconsumed, dyUnconsumed, ...)
+    → 父 onNestedScroll 处理子滚完剩下的（如吸顶/联动）
+  dispatchNestedPreFling / dispatchNestedFling → fling 阶段的同构协议
+  stopNestedScroll(type)
+</code></pre>
+<ol>
+<li>协议的核心机制是 <code>consumed[]</code> <strong>回写数组</strong>：父子之间没有共享滚动状态，只靠"我吃了多少"的整数协商，天然支持多层嵌套（每一层都把消费量累加）。</li>
+<li><code>type</code> 区分触摸滚动与 fling（非触摸）很重要：CoordinatorLayout 可能在 fling 阶段做不同处理；漏传 <code>TYPE_NON_TOUCH</code> 会出现"手指滑动正常、惯性乱跳"。</li>
+<li><code>RecyclerView</code> 作为 Child，<code>CoordinatorLayout + AppBarLayout</code> 作为 Parent；<code>Behavior</code> 是 Parent 侧可插拔的滚动响应策略（<code>onNestedPreScroll</code> 里移动 AppBar）。</li>
+<li>与 iOS 对照：<code>UIScrollView</code> 嵌套靠 <code>gestureRecognizer(_:shouldRecognizeSimultaneouslyWith:)</code> 与 delegate 转发，没有统一的"消费量"协议，因此联动逻辑通常要自写状态机。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<p>嵌套滚动每次 move 事件都触发一轮 preScroll/scroll 分发，层数 L 时每帧事件成本 O(L)；若 Parent 在回调里改 LayoutParams 触发 <code>requestLayout</code>，则每帧多一次 traversal——这是"联动吸顶掉帧"的主因，正确做法是改 <code>translationY</code>/<code>offsetTopAndBottom</code>。</p>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>嵌套同向滚动（RecyclerView 套 RecyclerView）</td>
+<td>抢事件、内层不滚</td>
+<td>协议不解决"谁该滚"的语义冲突，需业务禁用内层 nestedScrolling</td>
+</tr>
+<tr>
+<td>fling 未分发</td>
+<td>手指松开后联动中断</td>
+<td>只实现 touch 分支</td>
+</tr>
+<tr>
+<td><code>offset<wbr>In<wbr>Window</code> 未处理</td>
+<td>父移动后子坐标计算错</td>
+<td>协议提供窗口偏移，消费方必须使用</td>
+</tr>
+<tr>
+<td>消费量计算错误</td>
+<td>滚动距离翻倍/抖动</td>
+<td>consumed 必须精确回写实际消费量</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：在 <code>onNestedPreScroll</code>/<code>dispatchNestedScroll</code> 打印 dx/dy/consumed；Systrace 看滚动期是否出现 traversal；用 <code>RecyclerView.setNestedScrollingEnabled(false)</code> 做 A/B 对照。</p>
+<p><strong>权衡与回滚</strong>：轻量联动用 <code>translationY</code> + 协议；复杂联动（多层折叠、视差）用自定义 Behavior 并集中管理状态；出问题时先关掉 fling 分发降级为"只在 touch 阶段联动"。</p>
+<blockquote>
+<p>追问链：① 为什么用 <code>consumed</code> 数组而不是返回值？—— 两个轴要同时回写，且需要跨多层累加，数组是最轻的可变出参。② <code>NestedScrollView</code> 与 <code>RecyclerView</code> 嵌套为什么常出问题？—— 两者都要测"无限/内容高度"，测量语义叠加容易让内层拿到错误高度，与滚动协议本身无关。</p>
+</blockquote>
+<h4 id="a-q07--constraintlayout-求解器约束数量-vs-嵌套深度">A-Q07 · ConstraintLayout 求解器：约束数量 vs 嵌套深度</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>onMeasure
+  → 每个子 View 的约束转成 LinearSystem 的 ArrayRow / SolverVariable
+  → 约束类型：直接的边约束、dimension ratio、chain、Guideline、Barrier
+  → solver.solve()（单纯形变体 + 目标/优化）
+  → optimizer 对可静态推导的 match_constraint / chain 直接赋值，减少需要求解的方程
+  → 把解写回 child 的 left/top/right/bottom，再 child.measure(EXACTLY…)
+</code></pre>
+<ol>
+<li>与 Cassowary 的差别：没有"优先级 + 贴近旧解"的动画目标，主要求一个满足硬约束的解；因此它优化的是<strong>测量趟数</strong>，不是"连续变化的平滑性"。</li>
+<li><code>Barrier</code>/<code>Guideline</code> 引入的是"虚拟变量"，会把多个子项耦合到同一个方程，约束数量增加但层级不变——这正是"扁平 + 多约束"优于"深层级"的机制依据。</li>
+<li><code>match_constraint(0dp)</code> 比 <code>wrap_content</code> 便宜：前者直接由约束解出尺寸，后者需要内容测量补一趟。</li>
+<li>优化器有边界：<code>wrap_content</code> 链、百分比 + barrier 组合、运行时动态增删约束，都可能让某些行退回通用求解。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>深层级 + 双测</th>
+<th>扁平 + 求解</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>叶子测量次数</td>
+<td>随深度指数放大</td>
+<td>1</td>
+</tr>
+<tr>
+<td>单次成本</td>
+<td>每节点轻量</td>
+<td>建表 + pivot，常数大</td>
+</tr>
+<tr>
+<td>交叉点</td>
+<td>层级浅、子项少时更快</td>
+<td>子项多、层级深时更快</td>
+</tr>
+</tbody>
+</table></div>
+<p>经验判据：子项 &lt; 5 且无复杂比例时 LinearLayout 仍占优；有链/比例/barrier 或嵌套 ≥ 2 层时 ConstraintLayout 占优。必须用实测确认，不能只按"官方推荐"。</p>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>wrap_<wbr>content</code> 根 + 比例链</td>
+<td>补测，单趟优势消失</td>
+<td>内容决定尺寸仍需协商</td>
+</tr>
+<tr>
+<td>运行时频繁增删约束</td>
+<td>每次重建 LinearSystem</td>
+<td>增量性弱于 UIKit 的 Cassowary</td>
+</tr>
+<tr>
+<td>数百个子项</td>
+<td>求解变量多，建表成为热点</td>
+<td>应考虑列表化/虚拟视图</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：Layout Inspector 看层级深度；ProbeView 测 <code>onMeasure</code> 次数；Perfetto 对比两套布局的 measure 段与 P95 帧耗时。</p>
+<p><strong>权衡与回滚</strong>：把"约束数量"和"嵌套深度"当作两类不同成本分别度量；保留两套 XML，用远程开关切换，线上按帧耗时数据决定默认实现。</p>
+<blockquote>
+<p>追问链：① 为什么 <code>0dp</code> 在 ConstraintLayout 里是"按约束"而不是"0 尺寸"？—— 它是 <code>MATCH_CONSTRAINT</code> 的写法，尺寸由求解器给出；与 LinearLayout 的 <code>0dp + weight</code> 只是语法相似，机制不同。② 求解器能替代 Flutter 的约束模型吗？—— 不能，Flutter 用单趟约束传递刻意避免了全局求解，取舍点是"布局可预测性"而非"表达力"。</p>
+</blockquote></div></details>
+<details class="q" id="a2-insets-与窗口机制高级q08q13"><summary><span class="qt">A.2 Insets 与窗口机制高级（Q08~Q13）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q08--api-35-强制-edge-to-edge迁移的代价清单">A-Q08 · API 35 强制 edge-to-edge：迁移的代价清单</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>targetSdk 35 + 非浮动窗口：
+  → 系统不再按 decorFitsSystemWindows 自动为内容让出系统栏空间
+  → 旧的 statusBarColor / navigationBarColor 定制被弱化/弃用
+  → WindowInsets 成为唯一的&quot;避让输入&quot;；应用必须自己做三件事：
+      ① 逐控件读 systemBars()/displayCutout()/systemGestures() 并加 padding
+      ② 用 WindowInsetsControllerCompat 控制系统的图标明暗
+      ③ 处理滚动内容的 clipToPadding 与窗口背景对比度
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>旧做法</th>
+<th>API 35 下的结果</th>
+<th>迁移</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>fits<wbr>System<wbr>Windows=true</code></td>
+<td>行为变化，部分容器不再自动避让</td>
+<td>换成显式 listener</td>
+</tr>
+<tr>
+<td>给状态栏设纯色背景 View（高度写死）</td>
+<td>与透明栏叠加、双份留白</td>
+<td>删除，改 insets padding</td>
+</tr>
+<tr>
+<td><code>android:<wbr>window<wbr>Light<wbr>Status<wbr>Bar</code> 静态配置</td>
+<td>暗色页图标不可见</td>
+<td>运行时按主题切 <code>is<wbr>Appearance<wbr>Light<wbr>Status<wbr>Bars</code></td>
+</tr>
+<tr>
+<td>依赖 <code>adjust<wbr>Resize</code> 处理底部</td>
+<td>与 e2e 组合后行为复杂</td>
+<td>键盘用 <code>ime()</code> insets 单独处理</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>性能模型</strong></p>
+<p>迁移成本主要不在运行期，而在<strong>页面覆盖面积</strong>：假设 N 个页面、每页 M 个需避让控件，逐页改是 O(N×M) 的人工成本；收敛到基类/统一布局组件后变成 O(1) 的框架改动 + 少量例外白名单。这是"适配中间件"存在的经济学依据。</p>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>弹窗/浮层用 <code>Display.<wbr>get<wbr>Real<wbr>Size</code> 定位</td>
+<td>在栏下偏移</td>
+<td>必须用当前 <code>Window<wbr>Metrics</code> 的 bounds + insets</td>
+</tr>
+<tr>
+<td>全屏视频页 + 隐藏系统栏</td>
+<td>用户一划恢复，布局跳变</td>
+<td>必须能无跳变响应 insets 变化</td>
+</tr>
+<tr>
+<td>三键/手势导航切换</td>
+<td>底部 insets 变化</td>
+<td>常量/缓存值失效</td>
+</tr>
+<tr>
+<td>第三方 SDK 页面</td>
+<td>无法改其布局</td>
+<td>通过 Activity 主题兼容或加容器包裹</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：建立"页面 × 形态"矩阵（亮/暗、三键/手势、横/竖、分屏、折叠）；自动化截图对比顶部/底部控件与栏的间距；<code>adb shell dumpsys window</code> 查看当前 insets 值。</p>
+<p><strong>权衡与回滚</strong>：短期可用 <code>WindowCompat.setDecorFitsSystemWindows(window, true)</code> 或 opt-out 行为（视平台最终策略而定）争取迁移窗口，但不能作为长期方案；回滚开关应做在"统一 insets 处理层"上，而不是逐页删代码。</p>
+<blockquote>
+<p>追问链：① 为什么平台要把避让责任交给应用？—— 全面屏、挖孔、折叠、动态手势区让"系统统一留白"无法同时满足沉浸与可达性，只有应用知道哪些内容能延伸。② 迁移时最容易被漏掉的控件是什么？—— 悬浮按钮、Toast/Snackbar 锚点、底部弹窗、WebView 内固定定位元素。</p>
+</blockquote>
+<h4 id="a-q09--键盘跟随完整机制边界与降级">A-Q09 · 键盘跟随：完整机制、边界与降级</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>注册：ViewCompat.setWindowInsetsAnimationCallback(view, Callback(DISPATCH_MODE_STOP))
+  onPrepare  → 记录初始 viewInsets / 起始位置
+  onStart    → onApplyWindowInsets 也会到达；确认最终 insets 边界
+  onProgress → 每帧插值快照：ime().bottom 从 0 → H
+                视图用 translationY = -f(ime) 跟随（不改布局）
+  onEnd      → translationY 归零，由 onApplyWindowInsets 的最终值接管布局
+主动控制：WindowInsetsAnimationControlListener
+  → onReady(controller, types) → controller.setInsetsAndAlpha(insets, alpha, fraction)
+  → controller.finish(shown) 释放控制权
+</code></pre>
+<ol>
+<li>跟手的关键不是"知道键盘最终高度"，而是<strong>每帧拿到插值高度</strong>；<code>onApplyWindowInsets</code> 只给状态，<code>onProgress</code> 才给过程。</li>
+<li><code>DISPATCH_MODE_STOP</code> 适合"整块页面跟随"；<code>CONTINUE_ON_SUBTREE</code> 适合多个子 View 各自响应，但可能出现多个回调同时改同一 View。</li>
+<li>与控制权冲突：应用申请了 controller（手势拉起键盘）时，系统的常规动画路径被接管；<code>finish()</code> 未调用会让键盘状态悬挂，表现为"键盘卡在半空"。</li>
+<li>边界：键盘高度含/不含导航栏、外接键盘（H≈0）、浮动键盘、横屏分栏键盘、输入法切换导致高度突变——这些场景没有"平滑动画"，只有 start→end 两帧。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<p><code>onProgress</code> 每帧一次回调，成本低（读 insets + 设属性）；真正的性能陷阱是在回调里 <code>requestLayout</code> 或改 <code>LayoutParams</code>，把 O(1) 的合成层位移升级成 O(树) 的 traversal。</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>实现</th>
+<th>每帧成本</th>
+<th>结束帧风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>translation<wbr>Y</code></td>
+<td>O(1)</td>
+<td>需归零，否则跳变</td>
+</tr>
+<tr>
+<td>改 padding</td>
+<td>O(树) traversal</td>
+<td>与 insets 最终值重复</td>
+</tr>
+<tr>
+<td>改高度/LayoutParams</td>
+<td>O(树) + measure</td>
+<td>最差</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>兜底</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>键盘动画被系统打断（切 App）</td>
+<td>收不到 <code>on<wbr>End</code></td>
+<td>在 <code>on<wbr>Apply<wbr>Window<wbr>Insets</code> 里做幂等收敛</td>
+</tr>
+<tr>
+<td>输入法高度突变（切换候选栏）</td>
+<td>界面抖一下</td>
+<td>对 <code>ime().<wbr>bottom</code> 做小幅平滑或限幅</td>
+</tr>
+<tr>
+<td>API &lt; 30</td>
+<td>无逐帧通道</td>
+<td>监听 <code>on<wbr>Apply<wbr>Window<wbr>Insets</code> + 估算时长插值（有误差）</td>
+</tr>
+<tr>
+<td>输入框在 WebView/Flutter 内</td>
+<td>两套 insets 体系</td>
+<td>由宿主统一下发"可用高度"给子系统</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：慢放录屏逐帧量输入框与键盘顶边距离（应恒等于设计间距）；<code>onEnd</code> 后检查 <code>translationY == 0</code>；在 API 29/30/34/35 各跑一遍。</p>
+<p><strong>权衡与回滚</strong>：聊天类页面用逐帧跟随；普通表单保留 <code>adjustResize</code>；回滚开关放在"跟随策略工厂"，一键切回"仅最终布局"。</p>
+<blockquote>
+<p>追问链：① 为什么 <code>onStart</code> 之后还要处理 <code>onApplyWindowInsets</code>？—— 后者给出动画结束后的权威最终值，用于收敛状态；前者只是边界声明。② 应用主动控制键盘动画为什么需要 IME 可见性配合？—— 控制权只在 IME 是目标窗口的动画中被授予，收起状态下申请会失败或立即结束。</p>
+</blockquote>
+<h4 id="a-q10--keyboardlayoutguide-vs-自定义-avoidance机制选择">A-Q10 · keyboardLayoutGuide vs 自定义 avoidance：机制选择</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>Guide 方案：
+  view.keyboardLayoutGuide.topAnchor 由系统逐帧更新
+  → 约束求解每帧重算 → 控件自动跟随
+  → 配置：usesBottomSafeArea、键盘收起时 Guide 的落点
+
+自定义方案：
+  keyboardWillChangeFrame 通知 → 坐标转换 + 交叠计算
+  → 自建 UIViewPropertyAnimator（duration/curve 从 userInfo 取）
+  → 改约束常量或 contentInset / transform
+  → 需要自己处理分屏坐标、外接键盘、inputAccessoryView 去重
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>Guide</th>
+<th>自定义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>动画同步</td>
+<td>系统逐帧</td>
+<td>需手工对齐 curve</td>
+</tr>
+<tr>
+<td>坐标系</td>
+<td>Guide 内部处理</td>
+<td>需 <code>convert</code> + 交叠</td>
+</tr>
+<tr>
+<td>手动 frame 布局</td>
+<td>不适用</td>
+<td>适用</td>
+</tr>
+<tr>
+<td>可定制性</td>
+<td>受约束表达限制</td>
+<td>可做任何联动（视差、多控件分级）</td>
+</tr>
+<tr>
+<td>维护成本</td>
+<td>低</td>
+<td>高（每个页面易写歪）</td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li>Guide 的机制优势来自"把键盘顶边变成一个约束变量"：系统在动画中更新它，布局引擎自然每帧求解，无需应用写动画代码。</li>
+<li>自定义的必要性场景：输入栏不在键盘正上方（如侧边工具条）、需要多个控件按不同速率位移、混合 frame 布局的老代码、需要根据键盘高度切换整套布局。</li>
+<li><code>inputAccessoryView</code> 是第三种方案：让系统把输入栏作为键盘的一部分管理，应用完全不参与避让；缺点是它随键盘一起出现/消失，无法常驻。</li>
+<li>混用是最大风险：Guide 与通知方案同时改同一个约束常量 → 双倍位移；与 <code>inputAccessoryView</code> 同时用 → 输入栏被顶两次。</li>
+</ol>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>兜底</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>iPad 浮动键盘</td>
+<td>Guide 与通知语义都变复杂</td>
+<td>用交叠判断或跟随 accessory</td>
+</tr>
+<tr>
+<td>外接键盘</td>
+<td>高度 0，但 toolbar 仍在</td>
+<td>以 <code>input<wbr>Accessory<wbr>View.<wbr>frame</code> 为准</td>
+</tr>
+<tr>
+<td>键盘在 Scene 之间切换</td>
+<td>通知坐标系错</td>
+<td>用当前 window 的坐标系</td>
+</tr>
+<tr>
+<td>转场中弹出键盘</td>
+<td>Guide 与转场动画竞争</td>
+<td>推迟到转场 completion 后处理</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：同一页面实现三套方案，慢放录屏对比"键盘顶边与输入栏底边间距"的方差；Instruments 看自定义方案的动画块是否与系统曲线同步。</p>
+<p><strong>权衡与回滚</strong>：默认 Guide；只在确有定制需求时抽出一个 <code>KeyboardAvoidance</code> 协议，保留 Guide 实现作为可回退基线。</p>
+<blockquote>
+<p>追问链：① <code>usesBottomSafeArea</code> 是布局语义还是动画语义？—— 布局语义，决定键盘收起后 Guide 落在 view 底边还是安全区底边。② 为什么通知方案在 iPad 分屏必须做坐标转换？—— 通知的 frame 是屏幕坐标，窗口只占其中一部分，直接用高度会把"窗口外的键盘部分"也算进来。</p>
+</blockquote>
+<h4 id="a-q11--折叠屏-posture--hinge一套新的几何输入">A-Q11 · 折叠屏 Posture / Hinge：一套新的几何输入</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>Jetpack WindowManager（FoldingFeature）
+  → state: FLAT / HALF_OPENED；orientation: HORIZONTAL / VERTICAL
+  → bounds: 铰链（或折叠线）矩形；occlusionType: NONE / FULL
+  → separationType / hinge angle（部分设备）
+  → 通过 WindowLayoutInfo 以 Flow/LiveData 持续下发（不是一次性查询）
+
+iOS 侧：没有铰链设备，等价输入是 UIScene 的窗口尺寸 + safe area 变化
+Flutter 侧：MediaQuery 的 displayFeatures（含 hinge bounds）
+</code></pre>
+<ol>
+<li>关键认知：折叠不是"尺寸变化"，而是<strong>新增了几何遮挡维度</strong>——<code>FULL</code> 遮挡的铰链区域会把屏幕物理分成两块，响应式断点看宽度完全无法发现。</li>
+<li>桌面模式（HALF_OPENED + HORIZONTAL 铰链）：上半屏展示、下半屏操作，是"布局按铰链切分"而非"按宽度分栏"；这与 <code>sw600dp</code> 断点正交。</li>
+<li><code>WindowLayoutInfo</code> 是<strong>流式</strong>的：折叠角度连续变化时会持续下发，UI 必须节流并按状态机处理（FLAT → HALF_OPENED → FLAT），不能每次都重建页面。</li>
+<li><code>WindowMetrics</code>（当前窗口）与 <code>WindowSizeClass</code>（紧凑/中等/展开）解决"栏数"，<code>FoldingFeature</code> 解决"哪里不能放内容"，二者组合才是完整的大屏布局输入。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<p>铰链状态变化频率可达每帧一次（缓慢折叠过程中），若每次触发整页 rebuild/relaunch 必然掉帧；正确模型是"状态机 + 局部重排"：只在 <code>state</code> 跨越离散档位时切换布局，角度变化只驱动动画。</p>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>铰链竖直（左右分屏）且 FULL</td>
+<td>中间内容被物理分割</td>
+<td>断点布局无能为力</td>
+</tr>
+<tr>
+<td>应用跨屏但窗口被系统限制在半屏</td>
+<td><code>Folding<wbr>Feature</code> 不再上报</td>
+<td>需要按窗口而非屏幕判断</td>
+</tr>
+<tr>
+<td>多窗口 + 折叠同时变化</td>
+<td>两组事件乱序到达</td>
+<td>需以最新 <code>Window<wbr>Layout<wbr>Info</code> 为准并做去重</td>
+</tr>
+<tr>
+<td>外接显示器</td>
+<td>内屏折叠状态与外屏无关</td>
+<td>按 Display/Window 上下文取</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：用可折叠模拟器/测试设备跑"折叠角度连续变化"，记录每秒 <code>WindowLayoutInfo</code> 事件数与 rebuild 次数；截图核对铰链区域是否有关键文字/按钮。</p>
+<p><strong>权衡与回滚</strong>：布局层同时消费 <code>WindowSizeClass</code>（栏数）与 <code>FoldingFeature</code>（避让区），把铰链避让做成可关闭的包装容器；老设备无 FoldingFeature 时自动退化为普通响应式布局。</p>
+<blockquote>
+<p>追问链：① 为什么不能只用 <code>sw600dp</code> 判断折叠展开？—— 展开改变可用宽度但 <code>smallestWidth</code> 可能不变，且它完全不表达铰链位置。② <code>occlusionType=FULL</code> 与 <code>NONE</code> 的适配差异？—— 前者必须避开铰链区并在两侧分别布局，后者只需避免关键控件跨越折叠线。</p>
+</blockquote>
+<h4 id="a-q12--多窗口自由窗口下-insets-的来源变化">A-Q12 · 多窗口/自由窗口下 insets 的来源变化</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>单窗口：WindowInsets 主要由 SystemUI 状态栏/导航栏 + cutout 决定
+多窗口/自由窗口：
+  → 新增 captionBar（自由窗口标题栏）、窗口边框/圆角、阴影区域
+  → 系统栏可能只属于其中一个窗口；状态栏高度不再等于&quot;屏幕顶部到内容&quot;
+  → insets 相对&quot;当前窗口&quot;而非&quot;物理屏幕&quot;
+  → WindowMetrics.currentWindowMetrics.bounds / WindowInsets 是唯一权威输入
+  → 窗口拖拽缩放时 insets 连续变化（流式）
+</code></pre>
+<ol>
+<li>机制根因：insets 是"窗口被系统 UI 遮挡的量"，多窗口下"系统 UI"从全屏 SystemUI 扩展到窗口装饰与分栏手柄；<code>Display.getRealSize()</code>/<code>UIScreen.main.bounds</code> 这类全局量因此失效。</li>
+<li>自由窗口里 <code>captionBar()</code> 与 <code>systemBars()</code> 可能同时非零；<code>systemGestures()</code> 还可能包含窗口边缘的拖拽区，交互控件避让要取并集。</li>
+<li>Android 的 <code>WindowMetricsCalculator</code>、iOS 的 <code>view.window?.bounds</code>、Flutter 的 <code>MediaQuery.fromView</code> 是三端"按窗口取几何"的正确入口。</li>
+<li>极端组合：PiP 小窗下系统栏 insets 通常为 0，但窗口圆角与拖拽区仍存在，布局需要"最小可用宽高"降级。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<p>分栏拖拽会在 1 秒内产生数十次窗口几何变化；每次变化若走 relaunch / 全量重建，成本 = 事件数 × 整页重建。正确路径是 <code>configChanges</code> 自处理 + 按 <code>WindowMetrics</code> 断点局部重排，成本 ≈ 事件数 × 局部 layout。</p>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>用屏幕尺寸算弹窗位置</td>
+<td>弹窗跑到窗口外</td>
+<td>全局量不描述窗口</td>
+</tr>
+<tr>
+<td>缓存 insets</td>
+<td>窗口缩放后错位</td>
+<td>insets 是流式输入</td>
+</tr>
+<tr>
+<td>分屏手柄区域放按钮</td>
+<td>点击被窗口拖拽抢走</td>
+<td><code>system<wbr>Gestures</code> 需参与避让</td>
+</tr>
+<tr>
+<td>同 App 两个窗口</td>
+<td>单例状态互相覆盖</td>
+<td>状态要按窗口/Scene 隔离</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：<code>adb shell dumpsys window windows</code> 看各窗口 frame 与 insets；拖拽分栏时打印 <code>WindowMetrics.bounds</code> 与 insets 的时间序列；iOS 双 Scene 分别打印 <code>view.bounds</code> 与 <code>safeAreaInsets</code>。</p>
+<p><strong>权衡与回滚</strong>：统一封装"窗口上下文"（尺寸 + insets + 尺寸档 + 折叠特征）下发给所有页面；旧代码若依赖全局量，用适配层映射到窗口上下文，出问题可关闭映射回退到单窗口行为。</p>
+<blockquote>
+<p>追问链：① 为什么 <code>captionBar</code> 要单独一个 insets 类型？—— 自由窗口的标题栏是窗口装饰而非系统栏，应用可能需要让背景延伸到其下、但不让控件进入。② PiP 下为什么还要保留一个"最小可用布局"？—— 窗口比例可极端到 1:3，常规断点区间不覆盖，需要单列极简兜底。</p>
+</blockquote>
+<h4 id="a-q13--挖孔瀑布屏cutout-与系统栏的协商">A-Q13 · 挖孔/瀑布屏：cutout 与系统栏的协商</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>WindowManager.LayoutParams.layoutInDisplayCutoutMode
+  → 决定窗口内容能否进入 cutout 区（DEFAULT / SHORT_EDGES / NEVER）
+WindowInsets.Type.displayCutout()
+  → safeInsetLeft/Top/Right/Bottom + boundingRects + waterfall insets
+WindowInsets.Type.systemBars() / statusBars()
+  → 系统栏绘制区（与 cutout 可能重合但不是同一事实）
+最终避让区 = 上述类型的并集（按业务决定是否让背景延伸）
+</code></pre>
+<ol>
+<li>协商的两层：<strong>窗口层</strong>（能不能画进去）与<strong>控件层</strong>（哪些内容必须避开）；只做第一层不做第二层，就是"沉浸视频页顶部按钮被孔挡住"的根因。</li>
+<li>瀑布屏的弯曲边缘不是 cutout rect 能表达的，由 <code>WaterfallInsets</code> 单独给出左右/上下"视觉与触控不可靠区"；横屏时这些量会换边。</li>
+<li>圆角屏幕（API 31+ <code>getRoundedCorner</code>）影响的是角落控件：安全区是矩形，屏幕却是圆角，贴角的图标可能被裁——需要额外的角落内缩。</li>
+<li>iOS 不提供模式开关，全部折叠进 safeAreaInsets；这意味着 iOS 侧"背景延伸到刘海下"要靠 <code>extendedLayoutIncludesOpaqueBars</code> 与自定义背景层配合，机制上比 Android 更受限。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<p>避让计算本身 O(1)（取几个 inset 的并集），风险来自"每种形态一套硬编码偏移"：机型数 × 形态数（横/竖/分屏/沉浸）组合爆炸，维护成本线性增长且难以回归。统一按 insets 计算是 O(1) 代码 + O(机型) 的真机验证。</p>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>双孔/药丸孔</td>
+<td>多个 boundingRects</td>
+<td>按 <code>safe<wbr>Inset*</code> 并集更稳</td>
+</tr>
+<tr>
+<td>横屏 <code>SHORT_<wbr>EDGES</code></td>
+<td>孔从顶部转到左右</td>
+<td>只测竖屏会漏</td>
+</tr>
+<tr>
+<td>沉浸模式隐藏系统栏</td>
+<td><code>system<wbr>Bars()</code> 归零但 cutout 仍在</td>
+<td>二者不能互相推导</td>
+</tr>
+<tr>
+<td>第三方 ROM 私有 cutout API</td>
+<td>与标准 insets 不一致</td>
+<td>以标准 API 为准，做兜底不依赖私有字段</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：开发者选项模拟不同刘海形状；旋转/分屏/沉浸各打印 <code>displayCutout</code> 与 <code>systemBars</code>；截图核对顶部与左右交互控件的可达性。</p>
+<p><strong>权衡与回滚</strong>：把"背景可延伸区"与"控件禁入区"分成两个容器，前者绑定窗口层模式，后者绑定 insets 并集；出现兼容性问题时只回滚窗口层模式，控件避让保持不变。</p>
+<blockquote>
+<p>追问链：① 为什么 <code>safeInsetTop</code> 有时小于状态栏高度？—— 二者来源不同：前者是物理孔边界，后者是系统栏绘制区；应按并集取。② 瀑布屏边缘为什么还要考虑触控？—— 弯曲区域的触控坐标映射与显示都有畸变，即使看得见也不该放精确操作控件。</p>
+</blockquote></div></details>
+<details class="q" id="a3-资源与主题高级q14q19"><summary><span class="qt">A.3 资源与主题高级（Q14~Q19）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q14--切主题不重建applyoverrideconfiguration-的边界">A-Q14 · "切主题不重建"：applyOverrideConfiguration 的边界</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>ContextThemeWrapper / Activity#applyOverrideConfiguration(override)
+  → 生成一份&quot;局部 Configuration&quot;（只改 uiMode / locale / fontScale 等指定字段）
+  → ResourcesManager 为该 Context 创建/复用带 override 的 ResourcesImpl
+  → 该 Context 下所有资源查找按新配置重解析
+  → 不触发 Activity relaunch，因此需要应用自己刷新已解析的值与 View
+</code></pre>
+<ol>
+<li>它解决的是"重建代价"：省掉 destroy/create、View 树 inflate、状态保存恢复；但需要补上重建本来替你做的三件事——<strong>重新解析资源、刷新缓存值、重新布局</strong>。</li>
+<li>危险区：全局 <code>Configuration</code> 与局部 override 并存时，<code>resources.configuration</code> 在不同 Context 下可能不同；把 Activity Context 的解析结果缓存到 Application 单例会造成"配置串味"。</li>
+<li><code>createConfigurationContext</code> 是更轻的变体：拿一份特定配置的 Context 做预览/测量（如应用内语言预览），不修改任何现有 Context。</li>
+<li>与 iOS/Flutter 对照：iOS 切外观根本不需要重建（trait + 动态色自动 resolve），Flutter 换 <code>ThemeData</code> 触发依赖子树 rebuild——三端"不重建"的实现成本依次降低，源于资源/主题绑定的松紧程度。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>首帧延迟</th>
+<th>状态风险</th>
+<th>长期维护</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>默认重建</td>
+<td>高（冷启动路径）</td>
+<td>依赖 onSaveInstanceState</td>
+<td>低</td>
+</tr>
+<tr>
+<td>configChanges + 全量刷新</td>
+<td>低</td>
+<td>低（状态自然保活）</td>
+<td>中（需统一刷新机制）</td>
+</tr>
+<tr>
+<td>applyOverrideConfiguration</td>
+<td>低</td>
+<td>低</td>
+<td><strong>高</strong>（配置作用域易错）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>缓存了颜色 int / Drawable</td>
+<td>局部颜色不刷新</td>
+<td>override 只影响"下一次解析"</td>
+</tr>
+<tr>
+<td>WebView/Flutter 混合页</td>
+<td>子系统主题不同步</td>
+<td>override 不跨渲染引擎</td>
+</tr>
+<tr>
+<td>多窗口</td>
+<td>两个窗口要求不同外观</td>
+<td>Activity 级 override 才安全，Application 级会串</td>
+</tr>
+<tr>
+<td>系统 subsequently 也改了 uiMode</td>
+<td>override 与系统配置冲突</td>
+<td>需要重算 override 并再次 apply</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：切换前后打印每个 Context 的 <code>resources.configuration.uiMode</code> 与 <code>TypedValue.data</code>；自动化截图对比"重建路径"与"不重建路径"的每页色值；检查 WebView/Flutter 页是否同步。</p>
+<p><strong>权衡与回滚</strong>：只在"主题切换频繁且状态昂贵"的页面（播放器、编辑器）使用；把 override 收敛到一个 BaseActivity，出问题一键回退到 <code>AppCompatDelegate.setDefaultNightMode</code> 的重建路径。</p>
+<blockquote>
+<p>追问链：① 为什么 override 不能放在 Application 上？—— Application Context 是进程级共享，多窗口/多任务下不同窗口可能需要不同配置，且它不持有 Activity 主题。② 局部 override 下 <code>Locale</code> 变化需要额外做什么？—— 字符串资源会重解析，但已 format 的日期/数字、已排版文本、第三方库缓存值都要刷新。</p>
+</blockquote>
+<h4 id="a-q15--uifontmetricsscaledvalue自建-dynamic-type-体系">A-Q15 · UIFontMetrics.scaledValue：自建 Dynamic Type 体系</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>UIFontMetrics(forTextStyle:).scaledValue(for: baseValue)
+  → 查当前 preferredContentSizeCategory 对应的度量表
+  → 返回按该 style 的缩放曲线映射后的数值（不是简单的 fontScale 乘法）
+UIFontMetrics.scaledFont(for: customFont, maximumPointSize:)
+  → 按同样曲线缩放自定义字体，可加上限防止超大字号撑爆
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>内容</th>
+<th>应走哪条路</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>正文字号</td>
+<td><code>preferred<wbr>Font(for<wbr>Text<wbr>Style:<wbr>)</code></td>
+</tr>
+<tr>
+<td>品牌字体字号</td>
+<td><code>scaled<wbr>Font(for:<wbr>)</code></td>
+</tr>
+<tr>
+<td>图标/间距/圆角</td>
+<td><code>scaled<wbr>Value(for:<wbr>)</code></td>
+</tr>
+<tr>
+<td>绝对几何（分割线、边框）</td>
+<td>不缩放，用固定 pt</td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li>关键机制：度量表按 textStyle 分档，各档曲线不同；因此"用 body 的缩放比例去放大 title 图标"是错的——不同 style 的曲线斜率不一致。</li>
+<li>自定义字体的接入点不是 <code>UIFont(name:size:)</code>，而是把字体作为"基准点"交给 UIFontMetrics 缩放；否则系统字号设置对它完全无效。</li>
+<li><code>maximumPointSize</code> 是工程兜底：无障碍超大档（AX 档）下，标题类文字允许封顶，但正文不应封顶，否则可读性反而下降。</li>
+<li>三端对照：Android 14 <code>FontScaleConverter</code> 的分段曲线、Flutter <code>TextScaler</code> 的线性/非线性实现，三者数值不同；跨端设计系统要各自校准，不能共享一套倍率常量。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<p><code>scaledValue</code> 是查表 O(1)，但触发时机影响成本：Dynamic Type 档位变化时，所有依赖文字尺寸的视图都要重排（文本排版 O(n)）；因此把缩放计算放在 <code>traitCollectionDidChange</code>/<code>viewDidLayoutSubviews</code> 并做幂等，比每个 cell 每次 layout 都算更省。</p>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>混用 pt 常量与 scaledValue</td>
+<td>大字号下图标相对文字变小</td>
+<td>缩放体系必须一致</td>
+</tr>
+<tr>
+<td>固定行高/cell 高度</td>
+<td>文字重叠</td>
+<td>度量表只管字号，不管容器</td>
+</tr>
+<tr>
+<td>自绘文本（CoreText）</td>
+<td>不自动更新</td>
+<td>需在 trait 回调重建字体并重排</td>
+</tr>
+<tr>
+<td>图片内嵌文字</td>
+<td>位图不随字号放大</td>
+<td>应改为文字层 + 图片层</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：Xcode Environment Overrides 遍历 xSmall~AX5，打印各 style 的 pointSize 与 <code>scaledValue(24)</code>；自动截图对比固定高度容器的截断情况。</p>
+<p><strong>权衡与回滚</strong>：把"字号/间距/图标尺寸"统一收口到一个 DesignToken 对象，回滚时只需把缩放曲线切回固定值；禁止业务代码直接创建 UIFont。</p>
+<blockquote>
+<p>追问链：① 为什么 <code>scaledValue</code> 也可以用于间距？—— 它返回的是"该 style 在当前档位下的缩放后数值"，与字体是否使用无关，只要语义上"应随可读性档位增长"就适用。② 超大档位能不能整体限制？—— 可以对标题/装饰限制，正文必须跟随，否则无障碍验收不通过。</p>
+</blockquote>
+<h4 id="a-q16--app-bundle-splits--pudd资源按需分发对适配的影响">A-Q16 · App Bundle splits / PUDD：资源按需分发对适配的影响</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>AAB → bundletool 按维度生成 split APK：
+  base + config.&lt;language&gt; + config.&lt;density&gt; + config.&lt;abi&gt; + …
+  → Google Play 按设备配置下发匹配的 splits（density/locale/abi）
+  → PackageManager/AssetManager 把已安装 splits 的 resources.arsc 合并成一份逻辑资源表
+  → 运行时按 Configuration 匹配（与单体 APK 相同的匹配算法）
+PUDD（Play Feature Delivery / 按需模块）
+  → 动态功能模块的资源在模块安装后才加入 AssetManager 的路径集
+</code></pre>
+<ol>
+<li>对适配的<strong>正面影响</strong>：不再需要在 APK 里塞所有密度桶，<code>-xxhdpi</code> 设备只下对应 density split；资源匹配算法不变，但"候选集合"变小了。</li>
+<li>风险一：<strong>动态 feature 的资源晚到</strong>。模块未安装时 <code>Resources.getIdentifier</code>/<code>?attr</code> 查不到资源；如果适配逻辑依赖"探测某个资源是否存在"来判断形态，会得到假阴性。</li>
+<li>风险二：<strong>语言 split 随系统语言变化</strong>。用户切换语言后系统可能补装新的 <code>config.&lt;locale&gt;</code> split，期间短暂缺资源 → 回落默认字符串；这与"应用内语言切换"叠加时尤其明显。</li>
+<li>风险三：density split 让"某台设备只有一套密度资源"，若代码里有 <code>inScaled=false</code> 或按文件尺寸假设的逻辑，在缺桶设备上行为不同。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<p>资源查找仍是 native 层 <code>FindEntry</code>，但 split 数量增加会让"候选包遍历"变多；splits 过多（语言 × 密度 × abi）会放大安装与合并成本。工程上应减少无意义的密度桶与语言目录组合。</p>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>侧载/共享 APK（非 Play 下发）</td>
+<td>缺 split → 资源回落或崩溃</td>
+<td>需提供 universal apk 或做缺资源兜底</td>
+</tr>
+<tr>
+<td>按需模块加载中切主题</td>
+<td>夜间资源还没到</td>
+<td>主题切换应等模块就绪</td>
+</tr>
+<tr>
+<td>应用内切换语言</td>
+<td>新 locale split 未安装</td>
+<td>需预下载或内置回退资源</td>
+</tr>
+<tr>
+<td>资源探测式适配</td>
+<td>把"资源存在"当形态判据</td>
+<td>分发机制改变了候选集合</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：<code>bundletool build-apks --connected-device</code> 检查下发 splits 列表；断网/清 Play 缓存后切换语言观察回落；用 <code>aapt2 dump resources</code> 对比 base 与 split 的资源表。</p>
+<p><strong>权衡与回滚</strong>：把"业务必需的适配资源"放进 base（关键图标、关键语言兜底），把"可替换的密度/语言大资源"放 splits；回滚路径是发布 universal 配置或把资源重新收进 base。</p>
+<blockquote>
+<p>追问链：① split 会改变限定符优先级吗？—— 不会，只是候选集合变小；匹配算法与单体 APK 一致。② 为什么 <code>res/values-night</code> 应放 base？—— 主题是高频切换能力，若放在按需 split，模块未就绪时深色体验会退化。</p>
+</blockquote>
+<h4 id="a-q17--display-p3渲染管线每一环都要对上">A-Q17 · Display P3：渲染管线每一环都要对上</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>资源（图片 profile / 颜色定义）
+  → 解析为色彩空间 + 色值（sRGB / Display P3 / extended range）
+  → 应用层：UIColor(displayP3Red:…) / Color(Int, colorSpace:) / Flutter Color（默认 sRGB）
+  → 绘图：Canvas/CGContext/Metal/Skia 的工作色彩空间
+  → 图层合成：Core Animation / RenderNode 按 layer 的 colorSpace 转换
+  → 显示：Window 的 colorMode / 屏幕 profile → 最终像素
+</code></pre>
+<ol>
+<li>广色域失效通常发生在<strong>某一环被钉成 sRGB</strong>：把 P3 图片按 sRGB 解码（过饱和）、把 P3 颜色写入 sRGB CGContext（被钳位）、Android 窗口未设 <code>COLOR_MODE_WIDE_COLOR_GAMUT</code>（整窗按 sRGB 输出）。</li>
+<li>关键区分："颜色值"与"色彩空间"是两件事；<code>#FF0000</code> 在 P3 里比 sRGB 更红，把数值直接搬到 sRGB 上下文会变淡/变艳，取决于方向。</li>
+<li>暗色模式叠加：P3 的高饱和色在深底上更容易"发飘"，对比度计算应在<strong>最终显示色彩空间</strong>做，而不是在定义时的数值上做。</li>
+<li>截图/回归的陷阱：多数截图工具把 P3 内容转换到 sRGB 保存，肉眼对比会误判"设计稿颜色不对"；验收要用支持广色域的取色工具。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<p>广色域主要增加<strong>带宽与转换成本</strong>：更多每像素位数（10-bit / extended range）、额外的色彩空间转换；对静态页面几乎无感，对视频/大面积渐变/高帧率动效会抬高 GPU 与内存带宽压力。低端机上的降级策略是按 <code>isWideColorGamut</code> 决定资源与渲染路径。</p>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>混合 sRGB/P3 图层</td>
+<td>同色在不同容器不一致</td>
+<td>合成器按 layer 空间转换，需统一</td>
+</tr>
+<tr>
+<td>自定义 OpenGL/Metal 绘制</td>
+<td>未设置输出色彩空间</td>
+<td>自己负责转换，框架不兜底</td>
+</tr>
+<tr>
+<td>截图/分享/上传</td>
+<td>颜色被转换</td>
+<td>需显式处理 profile</td>
+</tr>
+<tr>
+<td>WebView</td>
+<td>内部色彩空间独立于原生</td>
+<td>需单独验证</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：Xcode 的 Color Space 检查、Android <code>Display.isWideColorGamut()</code>、Mac 的 Digital Color Meter（P3 模式）取色；A/B 对比同一资源在 sRGB 窗口与 P3 窗口的截图。</p>
+<p><strong>权衡与回滚</strong>：默认 sRGB 资源 + 关键品牌色用 P3 定义；按设备能力开关广色域窗口，出问题一键退回 sRGB 全套资源（保留两套 token 值）。</p>
+<blockquote>
+<p>追问链：① 为什么"拿到 RGB 数值"就丢了广色域信息？—— 色值必须配色彩空间才有意义，单独三个数无法区分 sRGB 与 P3。② 为什么对比度要在最终空间算？—— WCAG 的亮度计算基于相对亮度，色彩空间转换会改变各通道的线性化结果。</p>
+</blockquote>
+<h4 id="a-q18--flutter-asset-变体与原生资源体系的差异">A-Q18 · Flutter Asset 变体：与原生资源体系的差异</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>pubspec.yaml: assets: - images/icon.png
+  目录约定：images/2.0x/icon.png、3.0x/…（按 devicePixelRatio 选）
+  → 构建期把所有变体打进 AssetBundle（AssetManifest.json 记录变体列表）
+  → 运行期 AssetBundle.load(key) → 按 MediaQuery.devicePixelRatio 选最接近变体
+  → Image.asset 把 scale 写进 ImageInfo，按逻辑像素绘制
+  → 主题/语言变体：Framework 没有原生等价机制，需业务自己按 Theme/Brightness/Locale 拼 key
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>Android</th>
+<th>iOS</th>
+<th>Flutter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>选择算法</td>
+<td>配置打分 + 密度就近</td>
+<td>scale/trait 查表</td>
+<td>按 DPR 选最接近变体</td>
+</tr>
+<tr>
+<td>候选来源</td>
+<td>resources.arsc + 目录</td>
+<td>Asset Catalog</td>
+<td>AssetManifest.json</td>
+</tr>
+<tr>
+<td>主题变体</td>
+<td><code>-<wbr>night</code> 资源</td>
+<td>Any/Dark appearance</td>
+<td>无内建，需业务拼 key</td>
+</tr>
+<tr>
+<td>语言变体</td>
+<td><code>-<wbr>en</code> 等</td>
+<td>本地化 catalog</td>
+<td>无内建（用 ARB + 业务逻辑）</td>
+</tr>
+<tr>
+<td>矢量</td>
+<td>VectorDrawable</td>
+<td>PDF/SF Symbols</td>
+<td><code>flutter_<wbr>svg</code>（三方）</td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li>最大的机制差异：Flutter 的变体解析是<strong>一维的（DPR）</strong>，原生是"多维 Configuration 打分"；因此"暗色图标自动切换"在原生是资源系统能力，在 Flutter 是 Widget 层责任。</li>
+<li><code>AssetManifest</code> 是构建期生成的清单，运行时才知道有哪些变体；<code>rootBundle.loadString('AssetManifest.json')</code> 可用于排查"为什么 3.0x 没生效"。</li>
+<li>缺失变体时按 DPR 比例缩放（与原生密度桶同构），所以"只放 2.0x"在 3.0x 设备上会放大 1.5 倍并模糊。</li>
+<li>多视图/外接显示器 DPR 可能不同：<code>MediaQuery.fromView</code> 取当前 view 的 DPR，用全局 <code>window.devicePixelRatio</code> 会选错变体。</li>
+</ol>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>目录名不是 <code>2.<wbr>0x</code> 格式</td>
+<td>变体不被识别</td>
+<td>约定严格，构建期无强校验</td>
+</tr>
+<tr>
+<td>按主题拼 key 但缓存了 ImageProvider</td>
+<td>切主题后图标不变</td>
+<td>缓存 key 必须含主题</td>
+</tr>
+<tr>
+<td>只做 DPR 变体</td>
+<td>暗色下白图标刺眼</td>
+<td>变体机制不覆盖主题</td>
+</tr>
+<tr>
+<td>外接显示器 DPR 变化</td>
+<td>图片模糊/尺寸跳</td>
+<td>需按当前 view 取 DPR</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：打印 <code>MediaQuery.devicePixelRatio</code> 与 <code>AssetManifest.json</code> 的变体列表；<code>Image.asset</code> 的 <code>ImageInfo.image</code> 像素宽高与 <code>scale</code> 对照；切换外观确认 key 是否变化。</p>
+<p><strong>权衡与回滚</strong>：把"暗色/语言变体"统一封装成 <code>AssetToken</code>（语义名 → 变体 key），底层仍用 DPR 变体；出问题时退回"单一资源 + tint 着色"，避免多套位图维护成本。</p>
+<blockquote>
+<p>追问链：① 为什么 Flutter 不做完整的多维资源系统？—— 它把资源适配放在 Widget/Theme 层（声明式、可组合），刻意让引擎保持轻量；代价是业务要自建语义层。② <code>AssetManifest</code> 能动态更新吗？—— 热更新资源包需要同步清单，否则 Framework 不知道新变体存在。</p>
+</blockquote>
+<h4 id="a-q19--资源混淆andresguard-等对适配的潜在破坏">A-Q19 · 资源混淆（AndResGuard 等）对适配的潜在破坏</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>正常：resources.arsc 中包名/类型/条目名 + res/ 目录结构
+  → aapt2 生成 R.id / 资源 id
+混淆：把 res/drawable-xhdpi/ic.png 重命名、改 resources.arsc 条目名、
+      压缩/合并资源路径，甚至重排 id
+  → 运行时按&quot;资源 id 数值&quot;查找一般不变，但按&quot;名字/路径&quot;查找的路径被破坏
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>使用方式</th>
+<th>是否受混淆影响</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>R.<wbr>drawable.<wbr>ic</code> / <code>get<wbr>Identifier("ic",.<wbr>.<wbr>.<wbr>)</code> 编译期常量</td>
+<td>基本不受影响</td>
+<td>按 id 查找</td>
+</tr>
+<tr>
+<td><code>get<wbr>Identifier(name, type, pkg)</code> 动态拼名</td>
+<td><strong>受影响</strong></td>
+<td>名字被改</td>
+</tr>
+<tr>
+<td><code>Resources.<wbr>open<wbr>Raw<wbr>Resource</code> / 按路径加载</td>
+<td>可能受影响</td>
+<td>目录/文件名变化</td>
+</tr>
+<tr>
+<td>第三方 SDK 用反射读资源名</td>
+<td>受影响</td>
+<td>名字映射丢失</td>
+</tr>
+<tr>
+<td>WebView <code>file:<wbr>/<wbr>/<wbr>/<wbr>android_<wbr>res/<wbr>.<wbr>.<wbr>.</code></td>
+<td><strong>受影响</strong></td>
+<td>依赖原路径</td>
+</tr>
+<tr>
+<td>限定符目录（<code>-<wbr>night</code>/<code>-<wbr>sw600dp</code>）</td>
+<td>若工具误合并则受影响</td>
+<td>配置维度丢失</td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li>对适配最隐蔽的破坏是<strong>限定符维度被合并/改写</strong>：某些优化工具会删除"看似重复"的资源目录，导致 <code>-night</code>/<code>-sw600dp</code> 候选消失，匹配算法拿不到正确资源。</li>
+<li>次隐蔽的是"探测式适配"：业务用 <code>getIdentifier("ic_" + formFactor, ...)</code> 按形态拼资源名，混淆后全部返回 0，表现为"大屏/暗色资源静默回退到默认"。</li>
+<li>加固/压缩工具还可能改变 9-patch 的 chunk、矢量 XML 的路径数据或 P3 图片的 profile，破坏的是<strong>渲染正确性</strong>而非查找。</li>
+<li>灰度与回滚：混淆后的资源问题通常只在特定配置组合下出现，必须按"配置矩阵 × 包类型（混淆/未混淆）"分别回归。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<p>混淆的收益是包体与 resources.arsc 体积下降；成本是"任何按名字/路径的间接查找"变成不可靠。工程判据：只要代码里存在 <code>getIdentifier</code> 或 <code>android_res</code> 路径，就必须在混淆白名单中保留对应资源与目录结构。</p>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>动态拼资源名</td>
+<td>静默回退默认资源</td>
+<td>混淆不报错</td>
+</tr>
+<tr>
+<td>WebView 引用 android_res</td>
+<td>图片 404</td>
+<td>路径契约被破坏</td>
+</tr>
+<tr>
+<td>按需模块（A-Q16）</td>
+<td>split 内资源名再被改</td>
+<td>两套映射叠加，排查困难</td>
+</tr>
+<tr>
+<td>崩溃后按资源名上报</td>
+<td>日志无法反查</td>
+<td>需保留 mapping 文件</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：对比混淆前后 <code>aapt2 dump resources</code> 的条目名与配置表；对 <code>-night</code>、<code>-sw600dp</code>、<code>-en</code> 各取一个字符串做自动化断言；WebView 页单独跑图片加载检查。</p>
+<p><strong>权衡与回滚</strong>：把"按名字查找"的资源与所有限定符目录加入白名单；发布前保留一份未混淆包作为对照基线，线上问题可用配置开关切回。</p>
+<blockquote>
+<p>追问链：① 为什么编译期 <code>R.xxx</code> 不受影响而 <code>getIdentifier</code> 受影响？—— 前者是常量 id，后者要按字符串在资源表里查条目名。② 资源混淆与代码混淆的映射文件为什么要一起留档？—— 线上崩溃栈与资源名日志都需要反混淆才能定位到具体配置维度。</p>
+</blockquote></div></details>
+<details class="q" id="a4-文本引擎高级q20q22"><summary><span class="qt">A.4 文本引擎高级（Q20~Q22）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q20--textkit-1--textkit-2布局模型换了什么">A-Q20 · TextKit 1 → TextKit 2：布局模型换了什么</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>TextKit 1：NSTextStorage → NSLayoutManager → NSTextContainer
+  · 单一布局管理器持有&quot;整篇文档&quot;的 glyph 与行片段
+  · ensureLayout / usedRect 触发全量或大范围布局
+  · 坐标以 textContainer 为基准，排除路径直接作用于行片段
+
+TextKit 2：NSTextContentManager（内容分段）
+        → NSTextLocation / NSTextRange（抽象位置，不再是 NSInteger index）
+        → NSTextLayoutManager（视口驱动、惰性）
+        → NSTextLayoutFragment（每段一个片段，可并行/缓存）
+        → 渲染由 NSTextViewportLayoutController 组织
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>TextKit 1</th>
+<th>TextKit 2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>位置类型</td>
+<td><code>NSUInteger</code> 字符索引</td>
+<td><code>NSText<wbr>Location/<wbr>NSText<wbr>Range</code> 抽象位置</td>
+</tr>
+<tr>
+<td>布局范围</td>
+<td>倾向全量</td>
+<td>视口/片段惰性</td>
+</tr>
+<tr>
+<td>大文本内存</td>
+<td>随全文线性</td>
+<td>随可见片段</td>
+</tr>
+<tr>
+<td>自定义排版</td>
+<td>重写 NSLayoutManager / glyph 相关 API</td>
+<td>重写 fragment / element provider</td>
+</tr>
+<tr>
+<td>测量语义</td>
+<td><code>used<wbr>Rect(for:<wbr>)</code> 全量</td>
+<td>按 viewport 增量</td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li>迁移中最容易踩的行为变化：把"字符 index"当位置用的代码（选区、光标、高亮、附件）需要改成 <code>NSTextRange</code>；<code>NSAttributedString</code> 的 index 与 range 不再能直接当布局位置。</li>
+<li>性能收益来自"惰性 + 分段"：一百万字文档只排版可见视口附近的片段，而不是全文；因此大文本测量与渲染的性能模型从 O(全文) 变成 O(可见范围 + 缓存片段)。</li>
+<li>行为差异还包括：行片段缓存失效条件、排除路径（exclusionPaths）作用范围、附件的布局时机、某些 <code>NSLayoutManagerDelegate</code> 回调没有一一对应的新 API。</li>
+<li>系统控件（UITextView、UILabel）在不同版本可能走不同引擎；同一段富文本在 iOS 15 之前/之后出现行高或截断差异，不一定是你的代码问题。</li>
+</ol>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>依赖 NSLayoutManager 的自定义绘制</td>
+<td>迁移后不生效/位置错</td>
+<td>新引擎没有等价的 glyph 级回调</td>
+</tr>
+<tr>
+<td>用 index 做光标定位</td>
+<td>emoji/组合字符处错位</td>
+<td>抽象位置与 UTF-16 index 不同</td>
+</tr>
+<tr>
+<td>全文 <code>bounding<wbr>Rect</code> 估算</td>
+<td>TextKit 2 下只覆盖视口</td>
+<td>惰性布局不保证全文结果</td>
+</tr>
+<tr>
+<td>回退 TextKit 1</td>
+<td>部分 API 在新版本被软弃用</td>
+<td>需显式选择实现并长期维护</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：Instruments 看 <code>NSTextLayoutManager</code> 相关符号与内存峰值；对 10 万字文档对比首屏耗时与滚动 P95；用 A/B 开关把 UITextView 切回 TextKit 1 对照行高截图。</p>
+<p><strong>权衡与回滚</strong>：新功能优先 TextKit 2；依赖深度定制 NSLayoutManager 的编辑器保留 TextKit 1 实现并做版本隔离；回滚开关放在"文本视图工厂"，按系统版本与业务场景选择引擎。</p>
+<blockquote>
+<p>追问链：① 为什么 TextKit 2 要引入抽象位置？—— 为了支持非连续/分段内容、附件与惰性布局，整数 index 无法表达"片段还没加载"。② TextKit 2 会让所有文本变快吗？—— 不会，短文本多了一层片段管理开销，收益只在长文档/视口滚动明显。</p>
+</blockquote>
+<h4 id="a-q21--shaping字符到字形不是一一映射">A-Q21 · shaping：字符到字形不是一一映射</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>字符序列（Unicode code points）
+  → ① 分段：按 script/font/language 切 run
+  → ② Bidi（UAX #9）确定段落与嵌入方向
+  → ③ HarfBuzz（Android/Skia/Flutter）或 CoreText（iOS）做 shaping
+       上下文变形（阿拉伯语首/中/尾/独立形）
+       连写 ligature（多个字符 → 一个 glyph）
+       重排 matra reordering（天城文元音附标）
+       ZWJ emoji 序列 → 单个组合 glyph
+  → ④ 定位 glyph advance/offset → 断行 → 栅格化
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>机制</th>
+<th>适配影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>阿拉伯语连写</td>
+<td>字形随上下文变化</td>
+<td>字符数 ≠ 宽度；截断不能按 char</td>
+</tr>
+<tr>
+<td>天城文 matra</td>
+<td>逻辑顺序与视觉顺序不同</td>
+<td>光标/选区映射要按 cluster</td>
+</tr>
+<tr>
+<td>emoji ZWJ（👨‍👩‍👧）</td>
+<td>多个 code point → 1 glyph</td>
+<td><code>substring</code> 截半会裂开</td>
+</tr>
+<tr>
+<td>数字在 RTL 中 LTR</td>
+<td>Bidi 规则</td>
+<td>混排数字位置需按 Bidi 判定</td>
+</tr>
+<tr>
+<td>组合重音</td>
+<td>base + combining mark → 1 cluster</td>
+<td>长度计算用 grapheme cluster</td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li>工程铁律：任何"截断、计数、高亮、游标"操作都必须以 <strong>grapheme cluster / glyph cluster</strong> 为单位（<code>BreakIterator</code>、<code>rangeOfComposedCharacterSequence</code>、Flutter 的 <code>characters</code> 包），不能用 UTF-16 <code>length</code>。</li>
+<li>断行与省略号同样由排版引擎在 shaping 之后完成；自己用 <code>measureText</code> + 字符数猜截断位置，在 RTL/复杂脚本下必然错。</li>
+<li>字体回退（font fallback）：一个字符在当前字体缺字形时引擎会换字体，导致同一行内 ascent/descent 不同 → 行高跳动（初级 A-Q24 的混排问题在此有完整解释）。</li>
+<li>自定义绘制（Canvas/CoreGraphics 画字）若跳过 shaping 引擎，阿拉伯语会显示为"独立形拼起来"而非连写——这是自绘文本最常见的国际 bug。</li>
+</ol>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>服务端按字符数截断文案</td>
+<td>端上 emoji 裂开</td>
+<td>截断必须在客户端/按 cluster</td>
+</tr>
+<tr>
+<td>用 <code>char<wbr>Index</code> 映射点击位置</td>
+<td>RTL 下高亮错位</td>
+<td>需要 glyph→char 的反向映射</td>
+</tr>
+<tr>
+<td>自绘省略号</td>
+<td>复杂脚本语法错误</td>
+<td>省略由排版引擎处理</td>
+</tr>
+<tr>
+<td>混合字体</td>
+<td>行高不一致</td>
+<td>行盒由最高/最深字形撑开</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：用阿语/天城文/emoji ZWJ/组合重音构造测试串，逐端截图对比；打印 <code>StaticLayout.getLineEnd</code> 与 <code>substring</code> 截断结果的差异；检查光标在 RTL 数字两侧的跳转顺序。</p>
+<p><strong>权衡与回滚</strong>：文案处理统一走平台排版 API；服务端下发完整文案与"最大行数"而非截好的字符串；老的自绘截断逻辑加白名单开关，出问题回退到"不截断 + 全文展示"。</p>
+<blockquote>
+<p>追问链：① 为什么 Bidi 算法让数字在阿语里仍从左往右？—— 数字被归为 LTR 的嵌入层级，段落方向不改变其内在方向。② <code>characters</code> 包解决的是哪一层？—— grapheme cluster 切分（用户感知字符），不包含 shaping 后的 glyph 映射；复杂脚本仍需排版引擎。</p>
+</blockquote>
+<h4 id="a-q22--大文本测量成本模型与三级缓存">A-Q22 · 大文本：测量成本模型与三级缓存</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>排版成本 ≈ O(字符数 × shaping 常数) + 断行/span 处理 + glyph 栅格化
+重复成本来源：
+  ① 每次 layout 都重新排版（TextView/静态文本）
+  ② 列表 cell 复用时高度缓存 key 不全
+  ③ 动态内容（时间/计数）导致整段文本失效
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>平台</th>
+<th>缓存/预排手段</th>
+<th>失效条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Android</td>
+<td><code>Precomputed<wbr>Text</code> 后台排版；<code>Static<wbr>Layout</code> 对象复用</td>
+<td>text/paint/width/locale/lineSpacing/maxLines 变</td>
+</tr>
+<tr>
+<td>iOS</td>
+<td>缓存 <code>bounding<wbr>Rect</code>（key 含 width+attributes）；TextKit 2 片段惰性</td>
+<td>文案/字体/宽度/档位变</td>
+</tr>
+<tr>
+<td>Flutter</td>
+<td><code>Text<wbr>Painter.<wbr>layout</code> 缓存；列表 <code>item<wbr>Extent</code>/原型 cell</td>
+<td>maxLines/width/textScaler/style 变</td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li>缓存收益的判据不是"能不能缓存"，而是<strong>命中率</strong>：如果 key 里漏了 <code>textScaleFactor</code>，用户改系统字号后所有缓存失效并可能复用错误高度（漏 key 更危险：拿到旧值）。</li>
+<li>列表优化三级：① 固定 <code>itemExtent</code>/原型 cell（完全跳过逐项测量）；② 后台预排版；③ 主线程按缓存取值。优先级从高到低，很多团队只做了 ②。</li>
+<li>阈值化策略：超长正文默认截断为 N 行 + "查看全文"，把 O(全文) 变成 O(N 行)；展开时才做全文排版，并考虑分页/分片。</li>
+<li>栅格化成本：大段文字重绘会占用 raster 线程；<code>RepaintBoundary</code>/<code>TextView</code> 的 RenderNode 缓存能让静止文本复用 display list（与 Q04 的边界机制呼应）。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<p>设列表 1000 条、每条 500 字、屏幕可见 10 条：无缓存滚动时每帧约排版 10×500 字；固定 extent + 预排版后，滚动期排版成本趋近 0，只剩栅格化与合成。收益可直接用 P95 帧耗时量化。</p>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>缓存 key 不完整</td>
+<td>大字号下文字重叠</td>
+<td>缓存比无缓存更危险</td>
+</tr>
+<tr>
+<td>富文本含动态 span</td>
+<td>每次 bind 都失效</td>
+<td>需拆分静态/动态片段</td>
+</tr>
+<tr>
+<td>超长全文展开</td>
+<td>首帧 O(全文) 卡顿</td>
+<td>需分片/分页</td>
+</tr>
+<tr>
+<td>频繁改 text（聊天流）</td>
+<td>预排版来不及</td>
+<td>用增量/异步策略</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：Systrace 的 <code>text layout</code> 段、Instruments 的 CoreText 符号、DevTools 的 Layout/Paint 段；A/B 开关 <code>itemExtent</code> 与 <code>PrecomputedText</code>，对比滚动 P95 与首帧耗时。</p>
+<p><strong>权衡与回滚</strong>：先做"固定 extent/原型 cell"（收益最大、风险最小），再上预排版；缓存层加版本号与自检（渲染高度与缓存高度不符时丢弃），出问题一键关闭缓存回到逐次排版。</p>
+<blockquote>
+<p>追问链：① 为什么 <code>itemExtent</code> 比缓存更快？—— 它让 Sliver 直接用几何公式算可见范围，连测量调用都不发生。② 预排版放后台线程有什么限制？—— 排版参数（Paint/TextPaint/字体）不能跨线程共享可变状态，且结果对象要在主线程一次性消费。</p>
+</blockquote></div></details>
+<details class="q" id="a5-配置极端场景q23q25"><summary><span class="qt">A.5 配置极端场景（Q23~Q25）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q23--android-1516kb-页对齐与强制策略的系统性影响">A-Q23 · Android 15：16KB 页对齐与强制策略的系统性影响</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>16KB page size（Android 15+ 设备可选）
+  → ELF 的 LOAD 段需按 16KB 对齐；未对齐的 .so 无法加载/发出警告
+  → mmap 粒度变大：小 so 的内存占用按页向上取整，页表项减少但浪费上升
+  → 影响：native 库、RN/Flutter 引擎、视频编解码库、加固壳
+edge-to-edge 强制（targetSdk 35）
+predictive back / 其他强制行为
+  → 共同趋势：平台把&quot;正确性责任&quot;交给应用，框架只提供机制不提供默认值
+</code></pre>
+<ol>
+<li>对适配体系的<strong>间接影响</strong>：低端机内存压力模型变了（更多小 so → 更多按页浪费），设备能力分级的阈值（可用内存、GC 频率、崩溃率）需要用新设备数据重新校准。</li>
+<li>直接影响集中在<strong>构建与分发</strong>：<code>zipalign -P 16</code>、NDK 重编、第三方 so 是否提供 16KB 版本；这与"资源适配"看似无关，但会表现为"同一套降级策略在某些设备上失效"。</li>
+<li>系统性结论：不能把平台强制策略当成"逐个打补丁"，必须收敛到三层中间件——<strong>insets 层</strong>（Q08）、<strong>资源/主题层</strong>（Q14、Q16）、<strong>文本/度量层</strong>（Q15、Q22），业务代码只消费统一上下文。</li>
+<li>治理机制：每年 I/O/WWDC 后扫描 deprecated 与行为变更，提前两个版本在"预演分支"跑一次全矩阵回归；用 targetSdk 升级 checklist 把迁移拆成可分批合入的小改动。</li>
+</ol>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>三方 SDK 只提供 4KB 对齐 so</td>
+<td>16KB 设备加载失败</td>
+<td>应用侧无法修复，只能推动升级</td>
+</tr>
+<tr>
+<td>能力分级阈值沿用旧机型数据</td>
+<td>高端机被误判为低端</td>
+<td>分级依据必须可远程校准</td>
+</tr>
+<tr>
+<td>逐页改 e2e</td>
+<td>第三方页面漏改</td>
+<td>需要统一 insets 中间件</td>
+</tr>
+<tr>
+<td>多策略同时升级</td>
+<td>归因困难</td>
+<td>一次只升一个强制项</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：<code>readelf -l &lt;so&gt;</code> 检查 LOAD 对齐；在 16KB 模拟器/真机跑冷启动与内存快照；建立"平台版本 × 强制策略 × 页面"的回归矩阵并统计适配类线上问题数。</p>
+<p><strong>权衡与回滚</strong>：能力分级结果由服务端下发、可远程覆盖；insets 处理层保留"系统默认避让"开关作为短期回滚；SDK 升级排期与 targetSdk 升级解耦，避免一次性风险叠加。</p>
+<blockquote>
+<p>追问链：① 为什么 16KB 页会让小 so 更浪费内存？—— 每个映射段按页取整，段越小、未用尾部占比越高。② "平台只给机制不给默认"对架构意味着什么？—— 适配逻辑必须从业务散点收敛到中间件，否则每次平台升级都是全量改动。</p>
+</blockquote>
+<h4 id="a-q24--pip--分屏--自由窗口几何链路的极端组合">A-Q24 · PiP / 分屏 / 自由窗口：几何链路的极端组合</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>窗口几何变化（流式）
+  → WindowMetrics 更新 + Configuration 尺寸类字段更新 + insets 更新
+  → 若未声明 configChanges → Activity relaunch（高频事件下不可用）
+  → onPictureInPictureModeChanged / onMultiWindowModeChanged 只给&quot;模式&quot;，
+    不给&quot;具体可用几何&quot;，几何仍需 WindowMetrics
+  → 响应式断点按可用宽高重新求值，状态必须全程保活
+</code></pre>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>极端</th>
+<th>机制挑战</th>
+<th>兜底</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>分屏拖拽</td>
+<td>每帧几何变化</td>
+<td><code>config<wbr>Changes</code> 自处理 + 节流重排</td>
+</tr>
+<tr>
+<td>PiP 骤变小窗</td>
+<td>断点区间落到"极小"</td>
+<td>单列极简布局、隐藏次要 UI</td>
+</tr>
+<tr>
+<td>1:3 竖条窗</td>
+<td>常规断点无覆盖</td>
+<td>定义"最小可用宽度"降级</td>
+</tr>
+<tr>
+<td>旋转 + 折叠 + 分屏叠加</td>
+<td>三组事件乱序</td>
+<td>以最新 WindowLayoutInfo/WindowMetrics 为准</td>
+</tr>
+<tr>
+<td>反复进出多窗口</td>
+<td>反复重建导致泄漏</td>
+<td>状态在 ViewModel，不依赖重建保存</td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li>PiP 的关键边界：小窗下系统可能限制触摸目标与交互能力，输入/菜单要主动降级；"关键操作入口可达"是验收项，不是体验优化。</li>
+<li>高频变化的正确处理是<strong>状态机 + 节流</strong>：几何值每帧更新，但布局档位只在跨过断点时切换；切换用动画或局部重排，不整页重建。</li>
+<li>验证方法"窗口几何 fuzz"：随机拖拽/缩放/旋转/折叠组合，记录 overflow、崩溃、内存增长与状态丢失；这比枚举固定机型更能覆盖组合空间。</li>
+<li>iOS 侧对应：iPad 多 Scene + Stage Manager 的窗口尺寸变化，用 <code>viewWillTransition</code> + size class；不重建 VC，但同样要处理"极窄窗口"的降级布局。</li>
+</ol>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>用设备类型判断布局</td>
+<td>小窗下仍用平板多栏</td>
+<td>断点必须按窗口</td>
+</tr>
+<tr>
+<td>每次几何变化重建</td>
+<td>拖拽卡死</td>
+<td>重建不适合流式变化</td>
+</tr>
+<tr>
+<td>小窗保留全部控件</td>
+<td>控件互相挤压</td>
+<td>需要"最小可用布局"</td>
+</tr>
+<tr>
+<td>状态依赖 onSaveInstanceState</td>
+<td>频繁重建时丢失</td>
+<td>用 ViewModel/持久化</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：自动化脚本模拟拖拽（数百次随机几何），采集每帧耗时、overflow 上报、内存曲线；PiP 下逐个核对关键操作可达性。</p>
+<p><strong>权衡与回滚</strong>：把"档位计算"与"页面渲染"解耦，档位层可被远程配置覆盖；线上出现极端窗口问题时先下发"强制紧凑档"作为止血，再修断点。</p>
+<blockquote>
+<p>追问链：① 为什么 <code>onMultiWindowModeChanged</code> 不能替代 WindowMetrics？—— 它只报模式布尔值，不报具体宽高与 insets。② fuzz 测试为什么比固定机型矩阵更有效？—— 组合空间（尺寸×方向×折叠×系统栏×键盘）太大，随机组合更容易撞到未覆盖区间。</p>
+</blockquote>
+<h4 id="a-q25--webview一套独立运作的适配体系">A-Q25 · WebView：一套独立运作的适配体系</h4>
+<p><strong>源码/机制锚点</strong></p>
+<pre><code>WebView 内部 = Blink 排版引擎 + 独立视口
+  viewport meta：width=device-width, initial-scale=1
+    → CSS 像素 ↔ 设备像素的映射（DPR）
+    → 默认 980px 兼容视口是移动端网页错乱的根源
+  主题：prefers-color-scheme + setAlgorithmicDarkeningAllowed
+        （旧的 forceDark 算法式变暗已废弃）
+  字号：WebSettings.textZoom 与系统 fontScale 独立
+  安全区：viewport-fit=cover + env(safe-area-inset-*) 由浏览器实现，
+          但原生 insets（自由窗口/折叠铰链）浏览器不知道
+</code></pre>
+<ol>
+<li>根本机制：WebView 的"屏幕"是它自己的 viewport，不是宿主窗口；宿主窗口的 insets、断点、主题变化不会自动映射到 CSS 环境，需要 JS 桥显式下发。</li>
+<li>主题对齐的两种路径：① 让网页自己用 <code>prefers-color-scheme</code>（需 WebView 正确传递系统/应用外观）；② 宿主注入 CSS 变量/类名。算法式变暗（forceDark）会把图片也变暗，视觉不可控，属于过渡方案。</li>
+<li>字号对齐的坑：<code>textZoom</code> 默认不跟系统 fontScale；即使跟了，网页用 px 写的布局也不会像原生 sp 那样伸缩，混合页面出现"原生文字放大、网页文字不变"。</li>
+<li>安全区对齐：标准 <code>env(safe-area-inset-*)</code> 只覆盖系统 UI；折叠铰链、自由窗口 captionBar、原生自定义顶栏这些"应用级遮挡"必须由桥层注入成 CSS 变量。</li>
+</ol>
+<p><strong>性能模型</strong></p>
+<p>每次宿主窗口几何变化若都通过 <code>evaluateJavascript</code> 下发，会带来跨进程/线程通信与网页重排；应对变化做节流与合并（按 RAF 或 100~200ms 量级窗口），并在网页侧用 CSS 变量而非重排整页。</p>
+<p><strong>极端场景与失效边界</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>表现</th>
+<th>边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>缺 viewport meta</td>
+<td>页面按 980px 排版、整体缩小</td>
+<td>浏览器兼容模式</td>
+</tr>
+<tr>
+<td>原生暗色 / 网页亮色</td>
+<td>混合页割裂</td>
+<td>主题需双向同步</td>
+</tr>
+<tr>
+<td>折叠屏铰链跨过 WebView</td>
+<td>网页内容被物理分割</td>
+<td><code>env()</code> 不知道铰链</td>
+</tr>
+<tr>
+<td>分屏时 DPR/视口组合变化</td>
+<td>布局错乱、字体突变</td>
+<td>需统一下发窗口上下文</td>
+</tr>
+<tr>
+<td>键盘弹出</td>
+<td>网页 <code>visual<wbr>Viewport</code> 与原生 insets 不同步</td>
+<td>需桥层同步</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>度量与验证</strong>：<code>chrome://inspect</code> 检查 <code>window.innerWidth</code>/<code>devicePixelRatio</code>/<code>matchMedia('(prefers-color-scheme: dark)')</code>；注入探针打印 CSS 变量；在横竖屏、分屏、暗色、大字号、折叠组合下截图对比。</p>
+<p><strong>权衡与回滚</strong>：把"窗口上下文"（尺寸档、insets、主题、字号倍率、折叠特征）序列化成一份 JSON，通过单一桥接口下发给所有网页；网页侧只消费 CSS 变量。出问题时可下发"固定上下文"（单窗口亮色默认档）作为止血。</p>
+<blockquote>
+<p>追问链：① 为什么 <code>viewport-fit=cover</code> 还不够？—— 它让网页能画到安全区外，但只提供系统级 insets，应用级遮挡仍需桥层。② <code>visualViewport</code> 与 <code>layoutViewport</code> 差在哪？—— 前者反映键盘/缩放后的可见区域，后者是布局基准；键盘适配必须看前者。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-b--边界判断题-16-道给现象给出机制度量与回滚"></a>附录 B · 边界判断题 16 道（给现象，给出机制、度量与回滚）</h2>
+<div class="md"><blockquote>
+<p>用法：每题先判断"是机制上限、方案选择错误，还是平台行为变化"，再给根因、边界、度量、回滚。只答"优化一下/加个开关"视为不合格。</p>
+</blockquote></div>
+<details class="q" id="b-q26-换成-constraintlayout-后简单列表反而更慢"><summary><span class="qt">B-Q26. 换成 ConstraintLayout 后简单列表反而更慢</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：把只有 3 个子 View 的 item 从 LinearLayout 换成 ConstraintLayout，滚动 P95 帧耗时上升。</p>
+<p><strong>机制根因</strong>：求解器建表与 pivot 的常数成本高于简单遍历（A-Q05、A-Q07），扁平收益在浅层级上不成立。</p>
+<p><strong>边界 / 度量</strong>：约束数量少、层级浅时 LinearLayout 更快；用 Perfetto 的 measure 段与 ProbeView 计数对照。</p>
+<p><strong>回滚</strong>：两套 XML 由远程开关切换，按实测帧耗时选择默认实现。</p></div></details>
+<details class="q" id="b-q27-加了-repaintboundary-之后-raster-线程更忙"><summary><span class="qt">B-Q27. 加了 RepaintBoundary 之后 raster 线程更忙</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：给列表里每个小组件都包 boundary，滚动掉帧更严重，显存上升。</p>
+<p><strong>机制根因</strong>：layer 数与合成成本随组件数线性增长，收益（局部重绘）小于代价（A-Q04）。</p>
+<p><strong>边界 / 度量</strong>：DevTools 分别看 UI/Raster 耗时与 layer 数；<code>debugDumpLayerTree()</code> 计数。</p>
+<p><strong>回滚</strong>：保留"列表 item 级"boundary，移除更细粒度的；由配置开关控制非必要边界。</p></div></details>
+<details class="q" id="b-q28-targetsdk-35-后-snackbar-贴着手势条"><summary><span class="qt">B-Q28. targetSdk 35 后 Snackbar 贴着手势条</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：升级后系统不再自动避让，Snackbar 与底部手势区重叠，点击偶发被系统手势抢走。</p>
+<p><strong>机制根因</strong>：强制 e2e 把避让责任交给应用（A-Q08）；旧代码依赖 <code>fitsSystemWindows</code> 与固定底部 margin。</p>
+<p><strong>边界 / 度量</strong>：e2e 只保证"内容可延伸到栏下"，不保证"应用已避让"；按 insets 逐控件打印 padding 检查。</p>
+<p><strong>回滚</strong>：统一 insets 中间件里给所有浮层加避让；短期可用兼容开关争取迁移窗口，但不能长期依赖。</p></div></details>
+<details class="q" id="b-q29-键盘跟随动画在切-app-回来后位置错乱"><summary><span class="qt">B-Q29. 键盘跟随动画在切 App 回来后位置错乱</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：动画过程中切后台再回来，输入框停在半空，<code>translationY</code> 没归零。</p>
+<p><strong>机制根因</strong>：动画被系统打断，收不到 <code>onEnd</code>；逐帧位移是临时状态，最终布局信号未到达（A-Q09）。</p>
+<p><strong>边界 / 度量</strong>：<code>onProgress</code> 不保证配对 <code>onEnd</code>；在 <code>onApplyWindowInsets</code> 里做幂等收敛并断言 <code>translationY == 0</code>。</p>
+<p><strong>回滚</strong>：一键切回"仅最终布局"（<code>adjustResize</code>），牺牲跟手换取确定性。</p></div></details>
+<details class="q" id="b-q30-折叠屏展开后列表中间一列文字被铰链切开"><summary><span class="qt">B-Q30. 折叠屏展开后列表中间一列文字被铰链切开</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：按宽度切成三栏，中间栏正落在铰链上，文字被物理分割。</p>
+<p><strong>机制根因</strong>：只消费了 <code>WindowSizeClass</code>，没有消费 <code>FoldingFeature.bounds/occlusionType</code>（A-Q11）。</p>
+<p><strong>边界 / 度量</strong>：尺寸断点不表达物理遮挡；订阅 <code>WindowLayoutInfo</code> 并打印 hinge bounds 与三栏 rect 的交集。</p>
+<p><strong>回滚</strong>：铰链避让包装容器可关闭，退化为普通双栏布局。</p></div></details>
+<details class="q" id="b-q31-应用内切语言后部分页面仍是旧语言"><summary><span class="qt">B-Q31. 应用内切语言后部分页面仍是旧语言</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：主流程切了，动态功能模块里的页面仍是旧文案，重装模块后恢复。</p>
+<p><strong>机制根因</strong>：语言 split 按需下发，且 <code>applyOverrideConfiguration</code> 只作用于当前 Context；动态模块的资源路径晚到（A-Q14、A-Q16）。</p>
+<p><strong>边界 / 度量</strong>：override 不跨 Context、不跨渲染引擎；打印各 Context 的 <code>configuration.locales</code> 与已安装 splits 列表。</p>
+<p><strong>回滚</strong>：关键语言资源内置 base，或切语言前等待模块就绪。</p></div></details>
+<details class="q" id="b-q32-混淆包里--night-资源静默失效"><summary><span class="qt">B-Q32. 混淆包里 -night 资源静默失效</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：debug 包深色正常，release 混淆包部分页面回落亮色资源。</p>
+<p><strong>机制根因</strong>：混淆/合并工具改写或删除了限定符目录，或业务用 <code>getIdentifier</code> 拼名查不到条目（A-Q19）。</p>
+<p><strong>边界 / 度量</strong>：按 id 查找不受影响，按名字/路径查找受影响；<code>aapt2 dump resources</code> 对比配置表。</p>
+<p><strong>回滚</strong>：把限定符目录与按名查找的资源加入白名单，并保留未混淆对照包。</p></div></details>
+<details class="q" id="b-q33-品牌色在部分设备与截图工具里都不一致"><summary><span class="qt">B-Q33. 品牌色在部分设备与截图工具里都不一致</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：P3 定义的品牌红，真机偏艳、截图偏淡、部分安卓机又偏灰。</p>
+<p><strong>机制根因</strong>：渲染管线某一环被钉成 sRGB（窗口 colorMode / CGContext / 截图 profile），色值脱离色彩空间无意义（A-Q17）。</p>
+<p><strong>边界 / 度量</strong>：用支持 P3 的取色工具在最终显示空间测量；核对每层 layer 的 colorSpace。</p>
+<p><strong>回滚</strong>：保留 sRGB 全套 token，按设备能力开关广色域路径。</p></div></details>
+<details class="q" id="b-q34-16kb-设备上某个第三方-sdk-一进页面就崩"><summary><span class="qt">B-Q34. 16KB 设备上某个第三方 SDK 一进页面就崩</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：同一 APK 在 4KB 设备正常，新设备加载 so 失败。</p>
+<p><strong>机制根因</strong>：第三方 so 的 ELF LOAD 段未按 16KB 对齐（A-Q23）。</p>
+<p><strong>边界 / 度量</strong>：应用侧无法修复二进制对齐，只能推动 SDK 升级；<code>readelf -l</code> 检查所有 so。</p>
+<p><strong>回滚</strong>：按设备能力屏蔽该 SDK 功能，下发降级开关；升级与 targetSdk 迁移分批解耦。</p></div></details>
+<details class="q" id="b-q35-pip-小窗下提交按钮找不到了"><summary><span class="qt">B-Q35. PiP 小窗下&quot;提交&quot;按钮找不到了</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：进入画中画后，表单底部操作区被隐藏，用户无法完成关键操作。</p>
+<p><strong>机制根因</strong>：小窗降级只按"隐藏次要 UI"实现，把关键入口也一起降级了（A-Q24）。</p>
+<p><strong>边界 / 度量</strong>：模式回调只给布尔值，不给几何；用 WindowMetrics 的最小可用宽高设计极简布局并把关键入口列为验收项。</p>
+<p><strong>回滚</strong>：远程下发"强制紧凑档"保留关键入口，再修断点与降级清单。</p></div></details>
+<details class="q" id="b-q36-webview-暗色页里图片被变暗得发灰"><summary><span class="qt">B-Q36. WebView 暗色页里图片被&quot;变暗&quot;得发灰</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：切深色后网页文字正常，图片整体发灰、Logo 失真。</p>
+<p><strong>机制根因</strong>：使用了算法式变暗（forceDark 类）而不是 <code>prefers-color-scheme</code> + 语义色（A-Q25）。</p>
+<p><strong>边界 / 度量</strong>：算法式变暗不理解内容语义；用 <code>matchMedia</code> 与注入的 CSS 变量核对网页实际主题来源。</p>
+<p><strong>回滚</strong>：关闭算法式变暗，回退到宿主注入主题标记的显式方案。</p></div></details>
+<details class="q" id="b-q37-阿语文案里的-emoji-被截成半个"><summary><span class="qt">B-Q37. 阿语文案里的 emoji 被截成半个</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：服务端按字符数截断后，客户端显示出现"裂开"的家庭 emoji 与孤立重音。</p>
+<p><strong>机制根因</strong>：字符数 ≠ 字形簇；ZWJ 序列与组合字符必须按 grapheme cluster 处理（A-Q21）。</p>
+<p><strong>边界 / 度量</strong>：截断应在客户端排版引擎或按 cluster API 做；用多脚本测试串逐端截图验证。</p>
+<p><strong>回滚</strong>：服务端改下发完整文案 + 最大行数，客户端用 <code>maxLines + ellipsize</code>。</p></div></details>
+<details class="q" id="b-q38-textkit-2-迁移后光标与选区在-emoji-处错位"><summary><span class="qt">B-Q38. TextKit 2 迁移后光标与选区在 emoji 处错位</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：点选表情附近时光标跳到相邻字符，高亮范围偏移。</p>
+<p><strong>机制根因</strong>：新引擎用 <code>NSTextLocation/NSTextRange</code> 抽象位置，代码仍把 UTF-16 index 当布局位置（A-Q20）。</p>
+<p><strong>边界 / 度量</strong>：抽象位置与字符索引不是同一坐标系；用 <code>NSTextLayoutManager</code> 的位置转换 API 做映射测试。</p>
+<p><strong>回滚</strong>：依赖深度定制 NSLayoutManager 的编辑器保留 TextKit 1 实现并按系统版本分流。</p></div></details>
+<details class="q" id="b-q39-预排版缓存上线后大字号用户出现文字重叠"><summary><span class="qt">B-Q39. 预排版缓存上线后大字号用户出现文字重叠</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：默认字号正常，系统字号调到最大后列表 item 文字互相压住。</p>
+<p><strong>机制根因</strong>：高度缓存 key 缺 <code>textScaleFactor</code>/字号档位，复用了旧高度（A-Q22）。</p>
+<p><strong>边界 / 度量</strong>：缓存比无缓存更危险——漏 key 会拿到错误值；渲染高度与缓存高度不符时应自检丢弃。</p>
+<p><strong>回滚</strong>：一键关闭缓存回到逐次排版；同时把缓存 key 版本号化，配置变化时全量失效。</p></div></details>
+<details class="q" id="b-q40-applyoverrideconfiguration-后-webview-主题没跟上"><summary><span class="qt">B-Q40. applyOverrideConfiguration 后 WebView 主题没跟上</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：原生页面已切暗色，内嵌网页仍是白底，冷启动时闪白。</p>
+<p><strong>机制根因</strong>：局部 override 只作用于该 Context 的 Resources，不跨 WebView 的 Blink 环境（A-Q14、A-Q25）。</p>
+<p><strong>边界 / 度量</strong>：主题变更必须通过桥层显式下发；检查 <code>prefers-color-scheme</code> 与宿主下发的主题标记。</p>
+<p><strong>回滚</strong>：主题切换回退到"重建 + 统一主题广播"路径，保证所有子系统同批刷新。</p></div></details>
+<details class="q" id="b-q41-分屏拖拽时页面状态被反复重置"><summary><span class="qt">B-Q41. 分屏拖拽时页面状态被反复重置</span><span class="chev"></span></summary><div class="qb md"><p><strong>现象</strong>：拖动分栏分隔线，滚动位置与输入草稿不断丢失。</p>
+<p><strong>机制根因</strong>：尺寸类配置变化走了 Activity relaunch，而拖拽是连续事件（A-Q12、A-Q24）。</p>
+<p><strong>边界 / 度量</strong>：重建适合低频变化；Systrace 统计拖拽期间的 relaunch 次数。</p>
+<p><strong>回滚</strong>：声明 configChanges + 响应式布局，状态放 ViewModel；档位层可由远程配置强制覆盖。</p></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-c--源码索引度量字典与平台升级手册"></a>附录 C · 源码索引、度量字典与平台升级手册</h2>
+<details class="q" id="c1-源码--api-锚点索引"><summary><span class="qt">C.1 源码 / API 锚点索引</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>主题</th>
+<th>Android / AOSP</th>
+<th>iOS / UIKit</th>
+<th>Flutter / Engine</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>traversal</td>
+<td><code>View<wbr>Root<wbr>Impl#perform<wbr>Traversals</code>、<code>measure<wbr>Hierarchy</code>、<code>relayout<wbr>Window</code></td>
+<td>CATransaction commit、layout pass</td>
+<td><code>Pipeline<wbr>Owner#flush<wbr>Layout/<wbr>flush<wbr>Paint</code></td>
+</tr>
+<tr>
+<td>测量规则</td>
+<td><code>View<wbr>Group#get<wbr>Child<wbr>Measure<wbr>Spec</code>、<code>resolve<wbr>Size<wbr>And<wbr>State</code></td>
+<td><code>intrinsic<wbr>Content<wbr>Size</code>、<code>system<wbr>Layout<wbr>Size<wbr>Fitting</code></td>
+<td><code>Box<wbr>Constraints#constrain/<wbr>enforce</code></td>
+</tr>
+<tr>
+<td>约束求解</td>
+<td><code>Constraint<wbr>Layout</code> 的 <code>Linear<wbr>System</code>、<code>Solver<wbr>Variable</code>、<code>Array<wbr>Row</code></td>
+<td><code>NSISEngine</code>（Cassowary）、<code>NSLayout<wbr>Constraint</code></td>
+<td>无全局求解</td>
+</tr>
+<tr>
+<td>脏标记</td>
+<td><code>PFLAG_<wbr>FORCE_<wbr>LAYOUT</code>、<code>m<wbr>Dirty</code>、<code>schedule<wbr>Traversals</code></td>
+<td><code>set<wbr>Needs<wbr>Layout</code>、<code>layout<wbr>If<wbr>Needed</code></td>
+<td><code>mark<wbr>Needs<wbr>Layout</code>、<code>mark<wbr>Needs<wbr>Paint</code></td>
+</tr>
+<tr>
+<td>insets</td>
+<td><code>Insets<wbr>State</code>、<code>Window<wbr>Insets.<wbr>Type</code>、<code>Window<wbr>Insets<wbr>Animation.<wbr>Callback</code></td>
+<td><code>safe<wbr>Area<wbr>Layout<wbr>Guide</code>、<code>additional<wbr>Safe<wbr>Area<wbr>Insets</code></td>
+<td><code>Media<wbr>Query<wbr>Data.<wbr>from<wbr>View</code>、<code>view<wbr>Padding/<wbr>view<wbr>Insets</code></td>
+</tr>
+<tr>
+<td>窗口几何</td>
+<td><code>Window<wbr>Metrics<wbr>Calculator</code>、<code>Window<wbr>Layout<wbr>Info</code>（FoldingFeature）</td>
+<td><code>UIWindow<wbr>Scene</code>、<code>view<wbr>Will<wbr>Transition</code></td>
+<td><code>Media<wbr>Query.<wbr>from<wbr>View</code>、<code>display<wbr>Features</code></td>
+</tr>
+<tr>
+<td>资源</td>
+<td><code>Asset<wbr>Manager2:<wbr>:<wbr>Find<wbr>Entry</code>、<code>Resources<wbr>Manager</code>、<code>resources.<wbr>arsc</code></td>
+<td><code>UIImage<wbr>Asset</code>、Asset Catalog、<code>UITrait<wbr>Collection</code></td>
+<td><code>Asset<wbr>Manifest.<wbr>json</code>、<code>Asset<wbr>Bundle</code></td>
+</tr>
+<tr>
+<td>主题</td>
+<td><code>Configuration.<wbr>ui<wbr>Mode</code>、<code>apply<wbr>Override<wbr>Configuration</code></td>
+<td>动态 <code>UIColor</code>、<code>register<wbr>For<wbr>Trait<wbr>Changes</code></td>
+<td><code>Theme</code>（InheritedWidget）、<code>Theme<wbr>Extension</code></td>
+</tr>
+<tr>
+<td>文本</td>
+<td><code>Static<wbr>Layout</code>、<code>Precomputed<wbr>Text</code>、HarfBuzz/Skia</td>
+<td>TextKit 1/2、<code>UIFont<wbr>Metrics</code>、CoreText</td>
+<td><code>Text<wbr>Painter</code>、<code>Text<wbr>Scaler</code>、<code>characters</code></td>
+</tr>
+<tr>
+<td>WebView</td>
+<td><code>Web<wbr>Settings</code>、<code>set<wbr>Algorithmic<wbr>Darkening<wbr>Allowed</code></td>
+<td><code>WKWeb<wbr>View</code> + CSS 环境</td>
+<td><code>webview_<wbr>flutter</code> + JS 桥</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-性能模型速查"><summary><span class="qt">C.2 性能模型速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>成本模型</th>
+<th>主要放大因素</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>traversal</td>
+<td>O(树节点) × 常数</td>
+<td>双重测量 × 嵌套深度（(k^d)）</td>
+</tr>
+<tr>
+<td>Cassowary 求解</td>
+<td>pivot 数随约束数增长</td>
+<td>约束图稠密、深层嵌套</td>
+</tr>
+<tr>
+<td>Auto Layout pass</td>
+<td>求解 + intrinsic 文本排版</td>
+<td>多行文本、self-sizing cell</td>
+</tr>
+<tr>
+<td>repaint boundary</td>
+<td>收益 = 局部重绘 × 次数；成本 = layer 显存 + 合成</td>
+<td>layer 数量、layer 尺寸</td>
+</tr>
+<tr>
+<td>insets 回调</td>
+<td>每帧 O(1)</td>
+<td>回调里改 LayoutParams → 升级成 O(树)</td>
+</tr>
+<tr>
+<td>文本排版</td>
+<td>O(字符数 × shaping 常数)</td>
+<td>重复测量、缓存失效</td>
+</tr>
+<tr>
+<td>资源匹配</td>
+<td>native 层候选遍历</td>
+<td>split 数、限定符组合数</td>
+</tr>
+<tr>
+<td>窗口几何事件</td>
+<td>O(事件数 × 局部重排)</td>
+<td>每次重建 → O(事件数 × 整页)</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c3-度量指标字典"><summary><span class="qt">C.3 度量指标字典</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>采集方式</th>
+<th>参考判定</th>
+<th>口径说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P95 帧耗时</td>
+<td>Perfetto / Instruments / DevTools</td>
+<td>&lt; 16.7ms（60Hz）或 &lt; 8.3ms（120Hz）</td>
+<td>含 layout + paint + raster</td>
+</tr>
+<tr>
+<td>每帧 <code>on<wbr>Measure</code> 次数</td>
+<td>自定义 View 打点</td>
+<td>叶子 ≤ 2</td>
+<td>嵌套 weight 会指数放大</td>
+</tr>
+<tr>
+<td>layer 数</td>
+<td><code>debug<wbr>Dump<wbr>Layer<wbr>Tree</code> / GPU 面板</td>
+<td>与可见 item 数同量级</td>
+<td>过多说明 boundary 滥用</td>
+</tr>
+<tr>
+<td>insets 动画结束跳变</td>
+<td>慢放录屏</td>
+<td>0 px</td>
+<td>位移与布局是否双份处理</td>
+</tr>
+<tr>
+<td>rebuild 范围</td>
+<td>Track widget rebuilds</td>
+<td>键盘期仅局部高亮</td>
+<td>依赖注册粒度</td>
+</tr>
+<tr>
+<td>文本排版耗时</td>
+<td>Systrace <code>text layout</code> / CoreText 符号</td>
+<td>不出现在滚动热路径</td>
+<td>命中率比缓存大小更重要</td>
+</tr>
+<tr>
+<td>缓存命中率</td>
+<td>业务打点</td>
+<td>建议 &gt; 90%</td>
+<td>key 必须含全部排版参数</td>
+</tr>
+<tr>
+<td>适配类线上问题数</td>
+<td>崩溃/反馈归因</td>
+<td>升级后不回升</td>
+<td>按平台版本 × 形态分桶</td>
+</tr>
+<tr>
+<td>回滚开关覆盖率</td>
+<td>代码审计</td>
+<td>100% 强制策略有开关</td>
+<td>开关在中间件层而非业务页</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c4-平台升级-checklist每年-io--wwdc-后"><summary><span class="qt">C.4 平台升级 checklist（每年 I/O / WWDC 后）</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 扫描：deprecated API、targetSdk 行为变更、强制策略（e2e / 16KB / predictive back…）
+② 归类：影响 insets 层 / 资源主题层 / 文本度量层 / 构建分发层的哪一项
+③ 预演：在&quot;预演分支&quot;提前两个版本升级 targetSdk，跑全矩阵回归
+④ 矩阵：亮暗 × 字号 × 语言(RTL) × 三键/手势 × 横竖 × 折叠 × 分屏/PiP × WebView
+⑤ 度量：记录 P95 帧耗时、适配类问题数、回滚开关可用性
+⑥ 分批：一次只升级一个强制项，归因清晰、可单独回滚
+⑦ 沉淀：把新增&quot;平台机制&quot;写入统一窗口上下文，业务只消费上下文
+</code></pre></div></details>
+<details class="q" id="c5-故障演练脚本可自动化"><summary><span class="qt">C.5 故障演练脚本（可自动化）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>演练</th>
+<th>操作序列</th>
+<th>观察点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>几何 fuzz</td>
+<td>随机拖拽分栏/缩放自由窗口/旋转/PiP 切换数百次</td>
+<td>overflow、崩溃、内存曲线、状态丢失</td>
+</tr>
+<tr>
+<td>折叠 fuzz</td>
+<td>连续改变折叠角度（FLAT ↔ HALF_OPENED）</td>
+<td>每秒事件数、rebuild 次数、铰链区内容</td>
+</tr>
+<tr>
+<td>主题风暴</td>
+<td>快速切亮暗 × 冷启动 × 进出页面</td>
+<td>闪白帧、局部不刷新、WebView 不同步</td>
+</tr>
+<tr>
+<td>键盘打断</td>
+<td>动画中切后台/切输入法/外接键盘</td>
+<td><code>on<wbr>End</code> 缺失、位移残留、高度 0</td>
+</tr>
+<tr>
+<td>字号遍历</td>
+<td>xSmall → AX5 全档位 + 多语言长文案</td>
+<td>截断、重叠、缓存 key 失效</td>
+</tr>
+<tr>
+<td>资源分发</td>
+<td>断网切语言 / 动态模块加载中切主题</td>
+<td>资源回落、split 晚到</td>
+</tr>
+<tr>
+<td>混淆对照</td>
+<td>release 混淆包 vs 未混淆包同矩阵</td>
+<td>限定符资源缺失、按名查找返回 0</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c6-机制决策与回滚模板"><summary><span class="qt">C.6 机制决策与回滚模板</span><span class="chev"></span></summary><div class="qb md"><pre><code>## 机制：&lt;名称&gt;
+- 输入 / 产物 / 结算时机：
+- 保证边界：能保证……，不能保证……
+- 代价模型：……（复杂度、显存、维护成本）
+- 度量：指标 = ……，采集 = ……，判据 = ……
+- 方案取舍：选 A 因为……；不选 B 因为……
+- 失效场景表：条件 / 表现 / 可观测信号
+- 回滚：开关位置（中间件层）、回退到哪套基线、止血时长
+- 验证：最小实验 + 对照实验 + 线上灰度指标
+</code></pre></div></details>
+<details class="q" id="c7-术语索引"><summary><span class="qt">C.7 术语索引</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>一句话机制解释</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>measure<wbr>Hierarchy</code></td>
+<td>窗口尺寸协商阶段的有界试探测量</td>
+</tr>
+<tr>
+<td><code>Linear<wbr>System</code></td>
+<td>ConstraintLayout 的约束方程求解体</td>
+</tr>
+<tr>
+<td>Cassowary / dual simplex</td>
+<td>增量式线性约束求解与其 pivot 策略</td>
+</tr>
+<tr>
+<td>relayout / repaint boundary</td>
+<td>分别截断脏布局、脏绘制传播</td>
+</tr>
+<tr>
+<td><code>Nested<wbr>Scrolling</code></td>
+<td>靠 consumed 数组协商滚动消费量的协议</td>
+</tr>
+<tr>
+<td><code>Folding<wbr>Feature</code></td>
+<td>铰链位置/遮挡/形态的流式几何输入</td>
+</tr>
+<tr>
+<td><code>Window<wbr>Metrics</code></td>
+<td>当前窗口（而非屏幕）的权威几何</td>
+</tr>
+<tr>
+<td><code>apply<wbr>Override<wbr>Configuration</code></td>
+<td>局部配置副本，避免 Activity 重建</td>
+</tr>
+<tr>
+<td><code>UIFont<wbr>Metrics</code></td>
+<td>按 textStyle 分档的字号/尺寸缩放曲线</td>
+</tr>
+<tr>
+<td>splits / PUDD</td>
+<td>按配置下发资源与按需模块分发</td>
+</tr>
+<tr>
+<td>wide color gamut</td>
+<td>色值 + 色彩空间共同决定最终像素</td>
+</tr>
+<tr>
+<td>shaping / grapheme cluster</td>
+<td>字符→字形变换与用户感知字符单位</td>
+</tr>
+<tr>
+<td>TextKit 2 fragment</td>
+<td>视口驱动的惰性文本布局片段</td>
+</tr>
+<tr>
+<td><code>visual<wbr>Viewport</code></td>
+<td>WebView 中反映键盘/缩放后可见区域</td>
+</tr>
+<tr>
+<td>统一窗口上下文</td>
+<td>尺寸档 + insets + 主题 + 折叠特征的下发契约</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-d--二刷路径与-l3-工程论证手册"></a>附录 D · 二刷路径与 L3 工程论证手册</h2>
+<details class="q" id="d1-三轮复习路径"><summary><span class="qt">D.1 三轮复习路径</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>轮次</th>
+<th>任务</th>
+<th>达标判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首刷（90 min）</td>
+<td>正文 25 题，按"源码 → 极端场景 → 权衡"口述</td>
+<td>25 题答对 18 题（72%）</td>
+</tr>
+<tr>
+<td>二刷（180 min）</td>
+<td>附录 A 逐题，重点写<strong>代价模型、度量方式、回滚路径</strong></td>
+<td>每题能给出至少 1 个指标与 1 个回滚开关位置</td>
+</tr>
+<tr>
+<td>三刷（60 min）</td>
+<td>附录 B 判断题先归因再给兜底</td>
+<td>16 题能区分机制上限 / 方案选错 / 平台行为变化</td>
+</tr>
+<tr>
+<td>面试前一小时</td>
+<td>C.1 源码索引、C.2 性能模型、C.6 决策模板</td>
+<td>白板上 5 分钟讲清一个机制的取舍与回滚</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d2-l3-五段式答题模板"><summary><span class="qt">D.2 L3 五段式答题模板</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 源码锚点：给出类/函数级位置，说明&quot;哪一阶段、输入是什么&quot;
+② 代价模型：给复杂度或量级，指出放大因素
+③ 边界与极端：主动列&quot;抽掉哪个前提会失效&quot;，给失效场景表
+④ 度量与验证：指标 + 采集工具 + 判据 + 对照实验
+⑤ 权衡与回滚：为什么不选另一方案、开关放在哪、回退到哪套基线
+</code></pre>
+<p><strong>示例开头（Q09 键盘跟随）</strong></p>
+<blockquote>
+<p>"它的源码入口是 <code>WindowInsetsAnimation.Callback.onProgress</code>，每帧给插值后的 <code>ime().bottom</code>；代价是 O(1) 的属性更新，但如果回调里改 LayoutParams 就升级成整树 traversal。它的边界是 <code>onEnd</code> 不保证到达……度量用慢放录屏看末帧跳变与 P95 帧耗时……回滚开关放在跟随策略工厂，一键切回 <code>adjustResize</code>。"</p>
+</blockquote></div></details>
+<details class="q" id="d3-白板表达模板系统设计题"><summary><span class="qt">D.3 白板表达模板（系统设计题）</span><span class="chev"></span></summary><div class="qb md"><pre><code>[输入层] 平台事件：WindowMetrics / insets / trait / configuration / folding
+    ↓
+[中间层] 统一窗口上下文（尺寸档 + 避让 + 主题 + 字号 + 折叠特征）
+    ↓                ↓ 可观测：指标 / 日志 / 溢出上报
+[消费层] 页面布局 / 资源选择 / 文本度量 / WebView 桥
+    ↓
+[治理层] 远程档位覆盖 / 回滚开关 / 平台升级 checklist / 回归矩阵
+</code></pre>
+<p>配三张小表：<strong>代价表</strong>（方案 × 成本）、<strong>失效场景表</strong>（条件/表现/信号）、<strong>回滚表</strong>（开关/基线/止血时长）。</p></div></details>
+<details class="q" id="d4-高级常见失分点"><summary><span class="qt">D.4 高级常见失分点</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>失分表现</th>
+<th>补什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>只说"用 XX 优化"</td>
+<td>补代价模型、适用边界与不选另一方案的理由</td>
+</tr>
+<tr>
+<td>只给结论不给度量</td>
+<td>补指标、采集工具、判据阈值与校准方式</td>
+</tr>
+<tr>
+<td>把平台强制策略当逐个补丁</td>
+<td>补"收敛到三层中间件"的架构结论</td>
+</tr>
+<tr>
+<td>忽略回滚</td>
+<td>补开关位置、回退基线、灰度与止血</td>
+</tr>
+<tr>
+<td>只谈单端</td>
+<td>补三端机制差异与版本差异</td>
+</tr>
+<tr>
+<td>不区分"机制上限"与"使用错误"</td>
+<td>用附录 B 的三类归因法先分类</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d5-达标判据"><summary><span class="qt">D.5 达标判据</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>任取一题，能给出<strong>源码锚点 + 代价 + 边界 + 度量 + 回滚</strong>五段。</li>
+<li>能明确说出"这个机制保证不了什么"，并举出极端场景。</li>
+<li>能设计一组对照实验与线上指标，证明优化确实有效。</li>
+<li>能在白板上画出统一窗口上下文中间件，并说明升级一个新平台策略时改哪一层。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q07</td>
+<td>布局引擎源码与极端场景</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q08~Q13</td>
+<td>Insets 与窗口机制高级</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q14~Q19</td>
+<td>资源与主题高级</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q20~Q22</td>
+<td>文本引擎高级</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q23~Q25</td>
+<td>配置极端场景</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A</td>
+<td>25 题源码级深挖 / 代价模型 / 度量 / 回滚</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B</td>
+<td>16 道边界判断题（机制上限/方案选错/平台变化）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C</td>
+<td>源码索引、性能模型、度量字典、平台升级 checklist</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 D</td>
+<td>二刷路径与 L3 五段式论证模板</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s1-d15-f01.html">基础题库适配</a> ｜ <a href="s2-dx-f00.html">机制题库总纲</a> ｜ <a href="s2-d15-f01-2.html">综合卷</a></p></div>
+</section>
+<nav class="pager"><a href="s2-d15-f02.html"><i>上一篇</i><b>适配 中级</b></a><a class="home" href="../s2/index.html">目录</a><a href="s2-d16-f01.html" class="nx"><i>下一篇</i><b>存储网络 初级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

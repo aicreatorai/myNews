@@ -1,0 +1,2372 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>可观测性与数据体系 面试题库 · 机制 · L2 中级（2 ~ 5 年） · 机制题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s2/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">可观测性 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s2-d12-f01.html">可观测性_初级</a><a href="s2-d12-f01-2.html">可观测性_综合</a><a href="s2-d12-f03.html">可观测性_高级</a></div>
+<h1 class="pt">可观测性与数据体系 面试题库 · 机制 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">机制题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 目标岗位：中高级客户端 / 稳定性与数据方向主力开发<br>
+<strong>考察重点：</strong> 双缓冲与写线程模型、上报管道的重试/断点/优先级机制、Context 传播机制、数据质量校验管道、预聚合与看板查询层、告警基线与配置下发协议<br>
+<strong>附录：</strong> A 逐题时序链路（30 题） ｜ B 补充机制题（20 题） ｜ C 协议字段速查与验证观测<br>
+<strong>配套：</strong> <a href="s2-d12-f01.html">L1 初级</a> ｜ <a href="s2-d12-f03.html">L3 高级</a> ｜ <a href="s1-d12-f01.html">基础题库可观测性</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 11 节 / 60 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、日志缓冲与写入的深入机制</span><i>4</i></a><a href="#s3"><span>二、上报管道的进阶机制</span><i>5</i></a><a href="#s4"><span>三、追踪机制的进阶实现</span><i>4</i></a><a href="#s5"><span>四、数据质量机制</span><i>5</i></a><a href="#s6"><span>五、服务端聚合与看板机制</span><i>5</i></a><a href="#s7"><span>六、告警与配置机制</span><i>7</i></a><a href="#s8"><span>附录 A · 逐题时序链路（对应 Q01~Q30）</span><i>6</i></a><a href="#s9"><span>附录 B · 补充机制题 20 道（L2 并发与协议语义专项）</span><i>20</i></a><a href="#s10"><span>附录 C · 协议字段速查与验证观测清单</span><i>4</i></a><a href="#s11"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档的核心判据是<strong>能讲清机制链路</strong>：不只是"该怎么做"，而是"这样做的机制是什么、参数怎么定、失效会怎样"</li>
+<li>与 L1 的分工：L1 讲"主流实现的第一层"，本档讲"第二层——并发模型、协议语义、边界处理"</li>
+<li>与基础题库的分工：基础题库问"埋点 SDK 架构怎么设计"，本档问"批量上报的 checkpoint 与乱序重排是怎么实现的"</li>
+<li>通过线：30 题答对 21 题（70%），且 Q01、Q09、Q12、Q26 至少 2 题能画出机制图</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一日志缓冲与写入的深入机制"></a>一、日志缓冲与写入的深入机制</h2>
+<details class="q" id="双缓冲swap-buffer机制是怎么工作的比单队列强在哪"><summary><span class="qn">Q01</span><span class="qt">双缓冲（swap buffer）机制是怎么工作的？比单队列强在哪？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>基本模型</strong>：调用方写"前台缓冲"，写线程定期把前后台指针<strong>原子交换</strong>（swap），然后慢慢把旧缓冲刷盘——写与刷在两块独立内存上进行，互不持锁</li>
+<li><strong>对比单队列 + 锁</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>单队列+锁</th>
+<th>双缓冲 swap</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>调用方开销</td>
+<td>每条加锁</td>
+<td>无锁（或极轻）</td>
+</tr>
+<tr>
+<td>写线程开销</td>
+<td>逐条/小批取出</td>
+<td>整块拷贝/直接换指针</td>
+</tr>
+<tr>
+<td>竞争点</td>
+<td>每条竞争一次</td>
+<td>仅交换瞬间</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="3">
+<li><strong>交换瞬间的正确性</strong>：swap 必须是原子的（指针交换或 CAS）；交换后调用方继续写新缓冲，写线程独占旧缓冲，不存在同时读写</li>
+<li><strong>丢失窗口</strong>：swap 周期内（如 1s）崩溃会丢当前缓冲——配合 mmap 或定期 fsync 把窗口压到秒级</li>
+<li><strong>触发时机</strong>：定时（1s/5s）+ 条数阈值（如 512 条）+ 关键级别立即触发（Error/Fatal 不等 swap 周期）</li>
+<li><strong>坑</strong>：swap 后旧缓冲刷盘期间，新缓冲可能又满了——必须有"刷盘慢于生产"的背压策略（丢弃低级别或合并）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Error 级别不能等 swap 周期？—— swap 周期（秒级）内崩溃，整块前台缓冲都没落盘；Error/Fatal 直接同步触发 flush，用极小概率的性能损失换关键数据确定性。</p>
+</blockquote></div></details>
+<details class="q" id="写线程的背压与分级丢弃机制怎么设计"><summary><span class="qn">Q02</span><span class="qt">写线程的背压与分级丢弃机制怎么设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>背压的本质</strong>：生产速率 &gt; 消费速率时，必须有确定性的策略，而不是让内存无限增长或随机崩溃</li>
+<li><strong>三级缓冲水位</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>水位</th>
+<th>动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>&lt; 60%</td>
+<td>全量接收</td>
+</tr>
+<tr>
+<td>60%~90%</td>
+<td>丢弃 Debug/Verbose，合并重复条目</td>
+</tr>
+<tr>
+<td>&gt; 90%</td>
+<td>丢弃 Info，Warn 聚合采样，Error 仍保留</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="3">
+<li><strong>丢弃必须可观测</strong>：每次丢弃累加计数器，定期上报"丢弃计数"——否则你看板上的量掉了一半都不知道是"业务变少"还是"被丢了"</li>
+<li><strong>丢谁先</strong>：按"恢复成本"排序——Debug 可复现 &gt; Info 可推断 &gt; Warn 可恢复 &gt; Error 难恢复 &gt; Fatal 不可丢；高频重复内容（循环日志）优先合并而不是逐条保留</li>
+<li><strong>风暴熔断</strong>：同一指纹 1 秒内超过 N 条 → 触发"该指纹静默窗口"，只保留首条 + 静默计数</li>
+<li><strong>恢复机制</strong>：水位回落到安全线以下后，逐级恢复接收（避免抖动导致策略来回切换），恢复过程也要记录</li>
+</ol>
+<blockquote>
+<p>追问：为什么"丢弃计数"本身也要上报？—— 丢弃是可观测性系统最隐蔽的失效模式：数据"看起来正常但少了一块"，只有把丢弃行为自身变成指标，才能区分"业务异动"与"采集异动"。</p>
+</blockquote></div></details>
+<details class="q" id="压缩块文件格式分块压缩--校验怎么设计"><summary><span class="qn">Q03</span><span class="qt">压缩块文件格式（分块压缩 + 校验）怎么设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>为什么不能整文件压缩</strong>：日志是持续追加的，整文件压缩要"停止写入 → 全量压缩 → 重命名"，窗口期数据无家可归</li>
+<li>
+<p><strong>分块压缩格式</strong><br>
+<code>[FileHeader] magic | version | block_size | total_blocks
+   [Block N]    crc32 | compressed_len | raw_len | zstd/gzip data</code></p>
+</li>
+<li>
+<p><strong>块大小取舍</strong>：太小（&lt; 8KB）压缩率差、块数多；太大（&gt; 256KB）丢一块损失大、恢复粒度粗；常用 64~128KB</p>
+</li>
+<li><strong>校验与恢复</strong>：每块独立 CRC，读取时逐块校验，坏块跳过并记录偏移——损坏隔离在块级，不会整体报废</li>
+<li><strong>追加语义</strong>：写满一块才压缩落盘；最后一块"未封口"时崩溃 → 读取端按 CRC/长度判断封口失败，只恢复已封口部分</li>
+<li><strong>压缩算法选择</strong>：gzip 兼容性最好；zstd 压缩比/速度双优但需要引入库；日志这种重复文本通常能压 5~10 倍</li>
+</ol>
+<blockquote>
+<p>追问：为什么"最后一块未封口"必须能被识别？—— 崩溃可能发生在"块数据已写、CRC 未写"的中间态；没有封口标记，恢复端会把残缺块当合法数据解析出垃圾内容，污染下游。</p>
+</blockquote></div></details>
+<details class="q" id="崩溃后的半页损坏与-mmap-恢复逻辑怎么做"><summary><span class="qn">Q04</span><span class="qt">崩溃后的半页损坏与 mmap 恢复逻辑怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>损坏来源</strong>：mmap 追加写在页边界上的中间态——最后一条记录可能只写了一半（半条记录/半个长度字段）</li>
+<li><strong>恢复协议（读取端）</strong><ol>
+<li>读文件头 magic + version，不匹配 → 整文件判死（可尝试跳头重试）</li>
+<li>顺序扫描记录：<code>[len][payload][crc]</code> 结构，len 越界或 CRC 不匹配 → 停止，认为后面全是损坏区</li>
+<li>记录"有效长度"并截断文件，下一轮写入从有效长度继续</li>
+</ol>
+</li>
+<li><strong>写入端配合</strong>：每条记录自描述（长度前缀 + 尾部 CRC），绝不依赖"记录边界对齐"；页内未写满区域补零</li>
+<li><strong>防循环损坏</strong>：恢复后的"截断点"要写入文件头——否则下次启动又从原文件尾读，反复解析损坏区</li>
+<li><strong>监控</strong>：恢复事件本身要上报（恢复次数、丢失字节数），损坏率突增说明写入端有 bug</li>
+</ol>
+<blockquote>
+<p>追问：为什么恢复要"从头顺序扫描"而不是"从文件头记录的写入位置继续"？—— 因为崩溃可能发生在"位置标记更新之前、数据已写入之后"；顺序扫描 + CRC 是唯一不依赖额外元数据可信度的方案。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二上报管道的进阶机制"></a>二、上报管道的进阶机制</h2>
+<details class="q" id="批内序号与乱序重排机制怎么实现"><summary><span class="qn">Q05</span><span class="qt">批内序号与乱序重排机制怎么实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>问题</strong>：多通道/多批次并行上报时，批次到达服务端的顺序与产生顺序不一致；漏掉中间批会导致时间线错乱</li>
+<li><strong>机制</strong>：每条事件带全局单调递增 <code>seq</code>（端侧持久化的计数器），每批带 <code>batch_id</code> + <code>first_seq</code> + <code>last_seq</code></li>
+<li><strong>服务端乱序处理</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>做法</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>按 seq 排序落库</td>
+<td>清洗层按 seq 重排窗口（如 5 分钟）</td>
+<td>强顺序需求</td>
+</tr>
+<tr>
+<td>落库带 seq</td>
+<td>不重排，查询层按 seq 排序</td>
+<td>通用</td>
+</tr>
+<tr>
+<td>仅标记乱序</td>
+<td>记录乱序率做监控</td>
+<td>顺序不敏感</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="4">
+<li><strong>缺口检测</strong>：服务端按 <code>seq 连续性</code> 判断丢批——<code>seq 100~200</code> 到了、<code>101~150</code> 的批次没到 → 生成"缺口事件"触发补传请求</li>
+<li><strong>补传协议</strong>：服务端下发"缺 seq 区间"，端上从磁盘队列按区间捞数据重发；重发批次标记 <code>is_resend</code>，避免重复计算</li>
+<li><strong>seq 持久化</strong>：计数器必须与数据同批落盘（放文件头），否则崩溃重启后 seq 回退，服务端会误判乱序</li>
+</ol>
+<blockquote>
+<p>追问：为什么 seq 重排窗口不能设太大？—— 窗口越大，服务端内存占用越高、延迟越差；而且"迟到超过窗口"的数据照样乱序，窗口只是把"大概率乱序"变成"小概率乱序"，兜底还是靠查询层带 seq。</p>
+</blockquote></div></details>
+<details class="q" id="断点续传与磁盘队列的-checkpoint-机制怎么做"><summary><span class="qn">Q06</span><span class="qt">断点续传与磁盘队列的 checkpoint 机制怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>磁盘队列模型</strong>：数据追加到文件（多个 segment），内存维护"读取位点"（checkpoint）</li>
+<li><strong>checkpoint 内容</strong>：segment 文件名 + 文件内偏移；上报成功的位置推进 checkpoint，未确认的位置不动</li>
+<li><strong>关键规则</strong><ul>
+<li><strong>先发送 → 后推进</strong>：收到服务端 ack 才推进 checkpoint，中途崩溃重启后从 checkpoint 重读（可能重发，靠幂等去重）</li>
+<li><strong>定期持久化 checkpoint</strong>：内存位点和磁盘位点同步（写 checkpoint 文件 + fsync），否则重启后回退到上次位点，重复窗口变大</li>
+</ul>
+</li>
+<li><strong>segment 清理</strong>：checkpoint 之前的 segment 才可删除——清理条件是"位点 ≥ segment 结束"，不能按时间删（可能删掉未上报数据）</li>
+<li><strong>多通道 checkpoint</strong>：不同上报通道（实时/批量/高优）各有独立位点，同一个 segment 可能同时被多个通道消费（共享读、独立推进）</li>
+<li><strong>极端保护</strong>：checkpoint 卡死不动（磁盘坏/ack 永远不来）→ 队列无限增长 → 需要总量上限 + 满时按优先级丢弃</li>
+</ol>
+<blockquote>
+<p>追问：为什么"按时间删旧文件"在磁盘队列里是错的？—— 上报可能落后数天（弱网/后台受限）；按时间删会把还没上报成功的数据删掉，造成静默丢失；只有"位点确认过的数据"才有资格被删。</p>
+</blockquote></div></details>
+<details class="q" id="上报通道的优先级与配额隔离怎么实现"><summary><span class="qn">Q07</span><span class="qt">上报通道的优先级与配额隔离怎么实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>通道分级</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>通道</th>
+<th>内容</th>
+<th>特点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>高优</td>
+<td>崩溃、Fatal、支付失败</td>
+<td>立即发、独立域名、重试激进</td>
+</tr>
+<tr>
+<td>常规</td>
+<td>页面/点击/性能</td>
+<td>批量定时发</td>
+</tr>
+<tr>
+<td>低优</td>
+<td>曝光聚合、调试日志</td>
+<td>攒大批、WiFi-only、可丢</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>物理隔离 vs 逻辑隔离</strong>：高优与常规共用通道时，大促流量会把高优挤掉（限流按通道配额分不到）；<strong>独立域名 + 独立限流</strong>才是真隔离</li>
+<li><strong>配额机制</strong>：每通道独立的速率限制（如高优 10 QPS 保底）、独立的重试预算、独立的队列——互不借用</li>
+<li><strong>降级顺序</strong>：全局降量时从低优开始：停低优 → 压常规批量 → 高优保底不限</li>
+<li><strong>实现细节</strong>：通道间不共享连接池上限；高优通道的心跳保活（连接预热）避免冷启动 DNS/TCP 延迟</li>
+</ol>
+<blockquote>
+<p>追问：为什么"高优通道"必须独立域名而不是只加优先级标记？—— 服务端限流通常按域名/QPS 整体计算，同一域名下高优请求与海量低优请求竞争同一配额，标记无法保证资源；域名级隔离让限流、容量、故障域全部独立。</p>
+</blockquote></div></details>
+<details class="q" id="指数退避--抖动jitter的重试机制怎么做"><summary><span class="qn">Q08</span><span class="qt">指数退避 + 抖动（jitter）的重试机制怎么做？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>基础公式</strong>：<code>delay = min(base × 2^attempt, max_delay) ± jitter</code></li>
+<li><strong>为什么要 jitter</strong>：大量客户端同时失败会同时重试（重试风暴，thundering herd），服务端刚恢复就被二次打垮；jitter 把重试时间打散</li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>jitter 方式</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>full jitter</td>
+<td>delay 在 [0, base×2^n] 随机</td>
+</tr>
+<tr>
+<td>equal jitter</td>
+<td>base×2^n/2 + 随机一半</td>
+</tr>
+<tr>
+<td>decorrelated</td>
+<td>基于上次 delay 随机放大</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="3">
+<li><strong>重试预算</strong>：总重试次数上限 + 总时间上限（如 10 次或 1 小时），耗尽后落回磁盘队列等下次窗口</li>
+<li><strong>错误分类驱动</strong><ul>
+<li>429/5xx → 可重试，退避</li>
+<li>网络不可达 → 等"网络恢复事件"再试（不空转）</li>
+<li>400/校验失败 → 不可重试，丢弃或标记（重试也一样失败）</li>
+</ul>
+</li>
+<li><strong>全局退避</strong>：同一域名下所有批次共享退避状态（服务端挂了，别每批独立重试把请求翻倍）</li>
+<li><strong>可观测</strong>：重试次数、最终失败率、退避总耗时都是指标——重试率突增本身是服务端故障的前兆信号</li>
+</ol>
+<blockquote>
+<p>追问：为什么"400 校验失败"不能进重试队列？—— 重试解决的是"暂时性失败"，400 是确定性失败——重发一万次结果相同，只会消耗流量与队列空间；正确动作是丢弃 + 上报拒因，让人修数据。</p>
+</blockquote></div></details>
+<details class="q" id="sdk-的上报成功率自监控机制怎么设计"><summary><span class="qn">Q09</span><span class="qt">SDK 的上报成功率自监控机制怎么设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>自监控的指标集</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>回答的问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>入队量 / 落盘量</td>
+<td>事件产生后有没有进队列</td>
+</tr>
+<tr>
+<td>发送量 / ack 量</td>
+<td>发出去的有没有被确认</td>
+</tr>
+<tr>
+<td>丢弃量（按原因）</td>
+<td>被谁、为什么丢</td>
+</tr>
+<tr>
+<td>队列积压量 / 最老数据年龄</td>
+<td>管道是否堵了</td>
+</tr>
+<tr>
+<td>端到端延迟 P90</td>
+<td>产生到落库多久</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>递归问题</strong>：自监控指标自己也要上报——用<strong>独立的最小通道</strong>（极小批量、独立开关），避免"上报挂了连'上报挂了'这件事都不知道"</li>
+<li><strong>心跳机制</strong>：SDK 定期发心跳（如每 10 分钟一条），服务端按"设备-心跳时间"算出"失联设备占比"——这是最粗粒度但最可靠的管道健康信号</li>
+<li><strong>对账口径</strong>：<code>落盘量 - 丢弃量 - 积压增量 ≈ ack 量</code>，等式不成立说明有未解释的丢失</li>
+<li><strong>阈值告警</strong>：上报成功率 &lt; 95%、积压最老年龄 &gt; 1h、心跳失联率 &gt; 5% 分别告警</li>
+<li><strong>版本维度</strong>：自监控指标必须带 SDK 版本——往往是"某个新版本 SDK 的 bug"导致单一版本数据塌陷</li>
+</ol>
+<blockquote>
+<p>追问：为什么"数据量下跌"不能直接说明业务出了问题？—— 量下跌有三种完全不同的原因：业务真变少、采集被丢、管道堵塞；只有 SDK 自监控（丢弃/积压/心跳）才能把三者拆开。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三追踪机制的进阶实现"></a>三、追踪机制的进阶实现</h2>
+<details class="q" id="头部采样与尾部采样的机制差异是什么"><summary><span class="qn">Q10</span><span class="qt">头部采样与尾部采样的机制差异是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>头部采样</strong>：在 trace 起点（入口 Span 创建时）决定"采不采"，决策写入 <code>traceparent</code> 的 flags 位，全链路一致<ul>
+<li>优点：零额外成本、链路完整一致</li>
+<li>缺点：决策时不知道结果——慢请求/异常请求可能恰好没被采到</li>
+</ul>
+</li>
+<li><strong>尾部采样</strong>：全链路 Span 收集完成后（服务端收集器）再决策<ul>
+<li>决策规则：错误全留、耗时 &gt; P95 全留、其余按比例丢</li>
+<li>优点：精准保留"有价值"链路</li>
+<li>代价：收集器要缓存全量链路（内存/延迟成本）、客户端无法参与决策</li>
+</ul>
+</li>
+<li><strong>混合策略（主流）</strong>：端上头部采样 10% + 异常强制 100% 标记；服务端对已采链路做尾部精筛</li>
+<li><strong>一致性约束</strong>：头部采样决策必须沿链路传播（flags 位），任何一环"自己重新决定"都会造成半条链路</li>
+<li><strong>客户端的特殊性</strong>：端上"trace"常是用户操作级（一次下单），尾部采样的"收集完成"时机不明确——所以端上通常只用头部采样 + 异常提升</li>
+</ol>
+<blockquote>
+<p>追问：为什么异常强制采样会破坏采样统计的无偏性？—— 全量保留错误样本、按比例丢弃正常样本后，总体的成功率分布不再是随机抽样，直接算均值会有偏；统计口径要"按采样层拆分计算"再还原。</p>
+</blockquote></div></details>
+<details class="q" id="context-跨线程协程跨进程的传递机制综合-q04-融入"><summary><span class="qn">Q11</span><span class="qt">Context 跨线程/协程/跨进程的传递机制（综合 Q04 融入）</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D02</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>四个传递场景与载体</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>载体机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>同线程同步</td>
+<td>直接读全局/ThreadLocal</td>
+</tr>
+<tr>
+<td>跨线程/线程池</td>
+<td>任务包装：提交时快照 Context，执行时还原</td>
+</tr>
+<tr>
+<td>协程</td>
+<td>Kotlin <code>Coroutine<wbr>Context</code>/<code>as<wbr>Context<wbr>Element</code>；Dart <code>Zone</code>；Swift <code>Task<wbr>Local</code></td>
+</tr>
+<tr>
+<td>跨进程/跨容器</td>
+<td>WebView URL 参数 + JS 注入；小程序启动参数；MethodChannel/JSBridge 参数</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>快照原则</strong>：Context 在<strong>任务提交时</strong>快照，不是执行时读取——提交与执行之间可能已切换页面，读到的会是新 trace</li>
+<li><strong>显式传递 vs 隐式传递</strong>：隐式（ThreadLocal）在异步场景会丢（线程池复用线程不清理）；可靠方案是显式包装任务对象（<code>Runnable</code> 持有 context）</li>
+<li><strong>生命周期对齐</strong>：Span 的 start/end 必须配对——包装类在任务 finally 中自动 end，防止"忘调 end"导致悬空 Span</li>
+<li><strong>并行子任务</strong>：同一 trace 下并行子任务各自建子 Span（共享 traceId、各自 spanId），禁止共用一个 Span 叠加时长</li>
+<li><strong>异步持久化任务</strong>：延迟任务/消息队列场景，Context 要随任务序列化持久化，恢复执行时还原</li>
+</ol>
+<blockquote>
+<p>追问：为什么"线程池包装"是必须的而不是可选优化？—— 线程池线程是复用的，ThreadLocal 里残留上一个任务的 Context，新任务会挂到错误的 trace 上——这不是"丢了数据"，是"数据错到别的链路"，比丢更难排查。</p>
+</blockquote></div></details>
+<details class="q" id="跨进程webview多进程的-traceid-透传机制"><summary><span class="qn">Q12</span><span class="qt">跨进程（WebView/多进程）的 traceId 透传机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D11</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>Native → WebView</strong>：加载 URL 时追加参数（<code>?traceId=xxx</code>）或通过 JSBridge 注入全局变量（<code>window.__traceId</code>）；WebView 内 JS SDK 读到后随请求带 <code>traceparent</code> 头</li>
+<li><strong>WebView → Native</strong>：JSBridge 调用（如支付、登录）时参数里带 traceId，Native 侧继续沿用同一 trace</li>
+<li><strong>多进程 App</strong>：推送/插件进程与主进程独立 → 通过 Intent extra / ContentProvider / 共享文件传递；注意时序（进程启动早于写入方时要重读）</li>
+<li><strong>小程序容器</strong>：启动参数带 traceId；小程序→H5→Native 的跳转链每跳都要"续传而不是新建"</li>
+<li><strong>断链兜底</strong>：任何环节拿不到 traceId → 生成新 trace 并标记 <code>parent_missing=true</code>——保证不断链且可统计断链率</li>
+<li><strong>时钟问题</strong>：跨进程 Span 时间来自不同进程的单调时钟 → 各自上报相对时长，服务端按接收时间拼树，不做跨进程绝对时间合并</li>
+</ol>
+<blockquote>
+<p>追问：为什么 WebView 的 trace 起点要从"Native 发起跳转"算起？—— 用户感知的白屏时间包含 Native 准备 WebView + 内核初始化 + H5 加载全过程；从 H5 内部开始计时会漏掉前置阶段，口径天然偏短。</p>
+</blockquote></div></details>
+<details class="q" id="服务端如何把散落的-span-拼成完整-trace-树"><summary><span class="qn">Q13</span><span class="qt">服务端如何把散落的 Span 拼成完整 Trace 树？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>拼树依据</strong>：每条 Span 带 <code>traceId + spanId + parentSpanId + 各自时钟的时间/时长</code></li>
+<li><strong>收集窗口</strong>：Span 分散到达（客户端实时、服务端异步）→ 收集器按 traceId 聚合，等待窗口（如 30s~5min）后强制封口</li>
+<li><strong>拼树算法</strong>：<code>spanId → parentSpanId</code> 建索引，从 rootSpan（无父）开始 DFS 构树；孤儿 Span 挂到 <code>orphan</code> 虚拟节点并计数</li>
+<li><strong>时间轴还原</strong>：各 Span 时长用<strong>各自单调时钟</strong>，绝对时刻用"接收时间 - 时长"近似回推；客户端 Span 的时间偏移用校准 offset 修正</li>
+<li><strong>不完整 trace 的处理</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>情况</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>缺 root</td>
+<td>用最早到达的 Span 当虚拟 root，标记 incomplete</td>
+</tr>
+<tr>
+<td>缺子节点</td>
+<td>保留已有部分，统计"Span 数低于该类型 trace 中位数"的 trace</td>
+</tr>
+<tr>
+<td>超时未齐</td>
+<td>封口时标记 <code>partial=true</code>，参与完整性统计</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="6">
+<li><strong>完整性指标</strong>：trace 完整率（Span 数/期望数）、孤儿率、封口超时率——这三个指标直接反映"链路埋点质量"</li>
+</ol>
+<blockquote>
+<p>追问：为什么不能等"所有 Span 到齐"再拼树？—— 无法定义"所有"（不知道该有多少个 Span，且丢失/迟到永远可能发生）；只能用时间窗口 + 完整性标记逼近，把"等齐"这个不可判定问题变成"窗口 + 统计"这个可运营问题。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四数据质量机制"></a>四、数据质量机制</h2>
+<details class="q" id="埋点校验的-ci-管道机制怎么搭"><summary><span class="qn">Q14</span><span class="qt">埋点校验的 CI 管道机制怎么搭？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D16</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>校验层次</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层次</th>
+<th>校验内容</th>
+<th>时机</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>编译期</td>
+<td>事件常量来自生成代码（禁止手写字符串）</td>
+<td>编译报错</td>
+</tr>
+<tr>
+<td>静态检查</td>
+<td>Lint 扫描 track 调用的参数类型/枚举</td>
+<td>MR 卡口</td>
+</tr>
+<tr>
+<td>运行时（测试）</td>
+<td>Debug 模式实时打印 + 白名单比对</td>
+<td>测试阶段</td>
+</tr>
+<tr>
+<td>服务端</td>
+<td>未注册事件拒绝 + 返回拒因</td>
+<td>接入网关</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>元数据驱动的代码生成</strong>：平台录入事件定义 → 生成端上常量/类型 → 埋点代码引用常量 → 拼写错误在编译期暴露</li>
+<li><strong>服务端拒因回传</strong>：网关拒绝时返回结构化拒因（<code>unknown_event</code> / <code>missing_param:item_id</code> / <code>type_mismatch</code>），端上在 Debug 包 toast/日志展示——测试期就能闭环</li>
+<li><strong>CI 卡口</strong>：MR 中新增 track 调用但元数据平台无对应记录 → 卡住 MR（注释豁免需记录）</li>
+<li><strong>灰度对账</strong>：新事件上线后对比"元数据预期触发条件"与"实际量级分布"，偏差 &gt; 30% 打回</li>
+</ol>
+<blockquote>
+<p>追问：为什么校验要"分层"而不是只靠服务端拒？—— 只靠服务端拒，问题在上线后才暴露（用户流量已经报了几天的垃圾数据）；编译期把错误左移到写代码的瞬间，修复成本差一个数量级。</p>
+</blockquote></div></details>
+<details class="q" id="心跳与实时对账机制综合-q05-融入"><summary><span class="qn">Q15</span><span class="qt">心跳与实时对账机制（综合 Q05 融入）</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>三层实时质量监控</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>机制</th>
+<th>发现的问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>事件量环比</td>
+<td>关键事件分钟级计数，环比跌 &gt; 30% 告警</td>
+<td>埋点失效/管道断</td>
+</tr>
+<tr>
+<td>心跳</td>
+<td>设备定期心跳，统计"活跃设备心跳缺失率"</td>
+<td>SDK 崩溃/静默失败</td>
+</tr>
+<tr>
+<td>对账</td>
+<td>端上报的关键业务数 vs 服务端权威数</td>
+<td>漏报/重复/口径漂移</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>对账实现</strong>：共同键（orderId/traceId）join 两端明细 → 双向差集 → 差异率阈值（如 1%）外告警；差异样本落明细表供人工核查</li>
+<li><strong>实时对账的窗口问题</strong>：端上报延迟分钟级、服务端落库秒级 → 用滚动窗口 + "延迟容忍"（只对账 2 小时前的数据）</li>
+<li><strong>量环比的基线问题</strong>：不同时段天然量不同 → 对比"同期上周同时段"而不是简单环比，大促/节假日加标记</li>
+<li><strong>自动化处置</strong>：连续 N 个窗口异常 → 自动降采样/暂停该事件上报（止血），并创建工单</li>
+</ol>
+<blockquote>
+<p>追问：为什么"实时对账"只能对关键业务事件？—— 对账需要两端共同键 + 权威数据源，只有支付/订单这类事件两端都有业务 ID 与落库记录；普通点击行为没有"服务端真相"，对账无从谈起，只能靠量环比。</p>
+</blockquote></div></details>
+<details class="q" id="布隆过滤器在端侧去重中的用法与误判率"><summary><span class="qn">Q16</span><span class="qt">布隆过滤器在端侧去重中的用法与误判率？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>原理</strong>：位数组 + k 个哈希函数；插入置位 k 个位，查询全 1 判"可能存在"，有 0 判"一定不存在"</li>
+<li><strong>特性关键点</strong>：<strong>可能误判存在，绝不误判不存在</strong>——用于去重时表现为"少量合法事件被误丢"，不会重复</li>
+<li><strong>端侧用法</strong>：上报成功的事件 ID 插入布隆 → 重启后加载 → 重发批次过滤已确认事件</li>
+<li><strong>误判率控制</strong>：<code>p ≈ (1 - e^(-kn/m))^k</code>；n 是元素数、m 是位数、k 是哈希数——元素数增长后误判率飙升，必须预估容量</li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>容量</th>
+<th>10KB 位数组</th>
+<th>误判率</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 万条</td>
+<td>足够</td>
+<td>&lt; 1%</td>
+</tr>
+<tr>
+<td>10 万条</td>
+<td>溢出</td>
+<td>&gt; 10%</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="5">
+<li><strong>容量与重置</strong>：定期重建（只保留最近 N 天 eventId）；或用 Counting Bloom 支持删除</li>
+<li><strong>替代方案</strong>：精确去重用"已确认 ID 集合"（内存大）；布隆是"省内存换 1% 误杀"的折中——关键业务（支付）不能用布隆过滤，必须精确</li>
+</ol>
+<blockquote>
+<p>追问：为什么"误杀 1%"在曝光场景可接受、在支付场景不可接受？—— 曝光量巨大且单条价值低，1% 损失不影响结论；支付每条都参与对账与资金链路，任何一条丢失都无法解释——按数据价值选数据结构。</p>
+</blockquote></div></details>
+<details class="q" id="迟到数据的回填窗口机制"><summary><span class="qn">Q17</span><span class="qt">迟到数据的回填窗口机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>迟到来源</strong>：弱网补传（延迟数小时~数天）、断点续传重发、时钟偏移</li>
+<li><strong>窗口设计</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>窗口类型</th>
+<th>典型值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>实时指标窗口</td>
+<td>5~15 分钟</td>
+<td>只收实时流，迟到走补数</td>
+</tr>
+<tr>
+<td>明细入库窗口</td>
+<td>7 天</td>
+<td>迟到数据仍进明细，标 <code>late=true</code></td>
+</tr>
+<tr>
+<td>聚合重算窗口</td>
+<td>3 天</td>
+<td>3 天内的聚合表接受重算覆盖</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="3">
+<li><strong>机制</strong>：聚合任务支持"重算"——同分区幂等覆盖（upsert）；重算触发条件：该分区收到迟到数据量 &gt; 阈值</li>
+<li><strong>late 标记的用途</strong>：区分"数据不准"与"业务异动"——某天指标异常但 late 占比 20%，先查补传</li>
+<li><strong>硬边界</strong>：超过明细窗口的迟到数据直接丢弃并计数（不能无限保留原始数据）；丢弃率本身要监控</li>
+<li><strong>补传风暴防护</strong>：大批量补传限速（避免打爆管道），按最老数据优先补</li>
+</ol>
+<blockquote>
+<p>追问：为什么聚合重算要"幂等覆盖"而不是"增量合并"？—— 增量合并会把同一条迟到数据算两次（原分区已含它或不含取决于时序）；以"迟到清单"为准做全量重算覆盖，结果与"数据都准时"时完全一致，才可解释。</p>
+</blockquote></div></details>
+<details class="q" id="维度基数爆炸的防护机制"><summary><span class="qn">Q18</span><span class="qt">维度基数爆炸的防护机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>问题</strong>：userId、商品 ID、URL 全量等高基数维度进看板 → 聚合结果几十万行，存储与查询都爆炸</li>
+<li><strong>防护层次</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>手段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>采集端</td>
+<td>高 ID 字段白名单（默认不采自由文本）；枚举字段校验取值域</td>
+</tr>
+<tr>
+<td>清洗端</td>
+<td>基数监控（单维度 distinct 数突增告警）；超限维度值归并为 <code>other</code></td>
+</tr>
+<tr>
+<td>存储端</td>
+<td>高基数明细与低基数聚合分表；聚合表禁止高基数维度</td>
+</tr>
+<tr>
+<td>查询端</td>
+<td>看板维度下拉只给枚举；明细查询走独立链路 + 行数上限</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="3">
+<li><strong>归一化先于采集</strong>：机型归一化到档位、URL 归一化到页面模板（去掉 id 部分）、错误信息归一化到错误码</li>
+<li><strong>基数预算</strong>：每个聚合表声明"维度组合基数上限"（如 ≤ 10 万行/天），CI 校验新看板引用的维度组合</li>
+<li><strong><code>other</code> 的代价</strong>：归并不可逆（明细里仍可查），看板出现 <code>other</code> 占比 &gt; 10% 时提示"维度设计不合理"</li>
+</ol>
+<blockquote>
+<p>追问：为什么"错误信息"这种字段最危险？—— 它看似枚举、实际含变量（"timeout: 37ms"），distinct 数随流量无限增长；必须归一化成错误码 + 把变量放独立参数字段，否则一张错误分布表就能拖垮整个集群。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="五服务端聚合与看板机制"></a>五、服务端聚合与看板机制</h2>
+<details class="q" id="指纹聚类的参数调优机制误合并误分裂治理"><summary><span class="qn">Q19</span><span class="qt">指纹聚类的参数调优机制（误合并/误分裂治理）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>聚类参数</strong>：相似度阈值（如 Top 3 帧完全一致）、归一化规则（地址/行号/泛型签名是否参与指纹）、分组维度（版本/机型是否拆分）</li>
+<li><strong>两种错误的代价相反</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>错误</th>
+<th>表现</th>
+<th>危害</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>误分裂（太细）</td>
+<td>同一 bug 拆成几百条</td>
+<td>看不出影响面，治理无从下手</td>
+</tr>
+<tr>
+<td>误合并（太粗）</td>
+<td>不同 bug 归成一类</td>
+<td>修复"一个"修不好，崩溃率不降</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="3">
+<li><strong>调优机制</strong>：人工标注样本集（定期从 Top 聚类抽 100 条人工判"该不该同堆"）→ 计算误合并率/误分裂率 → 调整规则 → 回归验证</li>
+<li><strong>归一化的渐进策略</strong>：默认严格（Top 3 帧 + 行号），发现误分裂趋势后再放宽到"方法级"；放宽操作要回溯历史数据重聚类</li>
+<li><strong>机器辅助</strong>：相似堆栈的语义合并（函数名 token 相似度）做"建议合并"，人工确认后落库——合并关系持久化，聚类算法升级不影响人工结论</li>
+<li><strong>度量</strong>：聚类后 Top 10 类的影响用户占比、人工标注一致率、聚类数趋势（异常膨胀=误分裂信号）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"误合并"比"误分裂"更危险？—— 误分裂只是把一个 bug 看成多个（多花排查时间）；误合并会让团队"修了三天崩溃率纹丝不动"，损耗的是信任与人力，且可能把无关修复的功劳/责任算错。</p>
+</blockquote></div></details>
+<details class="q" id="预聚合物化层的构建机制"><summary><span class="qn">Q20</span><span class="qt">预聚合物化层的构建机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>为什么预聚合</strong>：明细表亿行级，看板每次实时聚合要扫全量（秒级~分钟级）；物化层把"常用维度 × 常用指标"提前算好，查询毫秒级</li>
+<li>
+<p><strong>物化层设计</strong><br>
+<code>DWD 明细（保留 30 天） → [流式/批式聚合] → DWS 物化表
+   维度：app_version × platform × page × network × experiment
+   指标：pv, uv(HLL), err_cnt, p50/p90/p99(histogram), duration_sum
+   粒度：分钟/小时/天 三层</code></p>
+</li>
+<li>
+<p><strong>构建方式</strong>：流式增量（Flink 实时写，分钟表）+ 批式重算（T+1 覆盖，权威）；两者对账</p>
+</li>
+<li><strong>物化表的管理</strong><ul>
+<li>每张表登记"维度组合 + 更新频率 + 消费看板清单"</li>
+<li>90 天无消费 → 停止构建（成本治理）</li>
+<li>新增维度 = 新表或扩展表，走评审（防止维度爆炸）</li>
+</ul>
+</li>
+<li><strong>UV 的特殊性</strong>：精确去重不可加（两小时的 UV ≠ 各自 UV 相加）→ 用 HyperLogLog（可合并、误差 ~1%）或按天固定口径</li>
+</ol>
+<blockquote>
+<p>追问：为什么物化层必须"可重算"而不是"只增不改"？—— 迟到数据、口径修正、清洗 bug 修复后都需要重算历史；不可重算的物化层一旦算错，错误会被永久固化进所有看板。</p>
+</blockquote></div></details>
+<details class="q" id="下钻查询的路由机制综合-q06-融入"><summary><span class="qn">Q21</span><span class="qt">下钻查询的路由机制（综合 Q06 融入）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>查询路由模型</strong>：<code>看板数字 → 物化表（快）→ 明细（慢，按需）</code>，按查询特征自动路由</li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>查询特征</th>
+<th>路由</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>固定维度 + 时间范围小</td>
+<td>物化表</td>
+</tr>
+<tr>
+<td>新维度组合 / 长时间范围</td>
+<td>明细表（限流）</td>
+</tr>
+<tr>
+<td>单用户/单设备追踪</td>
+<td>明细表精确查</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>下钻语义</strong>：看板上"崩溃率 1.2%"点击 → 按"机型/版本/地域"拆出构成——下钻维度必须是物化表已覆盖的维度，否则提示"该维度未预聚合，走明细查询（慢）"</li>
+<li><strong>明细查询保护</strong>：扫描行数上限、超时上限、并发上限；超限返回"请缩小范围"而不是打爆集群</li>
+<li><strong>缓存层</strong>：相同查询（口径 + 维度 + 时间窗）短 TTL 缓存；看板自动刷新间隔与缓存 TTL 对齐</li>
+<li><strong>口径一致性</strong>：下钻结果与上层总数必须可对齐（构成之和 = 总量），对不齐说明物化与明细口径漂移——对齐检查本身是数据质量指标</li>
+</ol>
+<blockquote>
+<p>追问：为什么"下钻对不齐"是严重信号？—— 说明物化表与明细表用了不同的过滤/去重规则（比如一边去了重一边没去），上层结论与下钻归因会互相矛盾，整个看板可信度崩塌；对齐是口径一致性的自动验证。</p>
+</blockquote></div></details>
+<details class="q" id="数据分层存储热温冷机制"><summary><span class="qn">Q22</span><span class="qt">数据分层存储（热/温/冷）机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>分层模型</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>介质</th>
+<th>保留期</th>
+<th>查询特征</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>热</td>
+<td>SSD/内存列存</td>
+<td>7~30 天</td>
+<td>高频看板/下钻</td>
+</tr>
+<tr>
+<td>温</td>
+<td>对象存储 + 索引</td>
+<td>90 天</td>
+<td>低频回溯</td>
+</tr>
+<tr>
+<td>冷</td>
+<td>归档压缩</td>
+<td>1 年+</td>
+<td>审计/合规</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>迁移机制</strong>：定时任务把过期分区的数据"导出 → 压缩（列式+字典编码，压缩比 5~10x）→ 上传对象存储 → 删热数据"；迁移幂等（以分区为单位）</li>
+<li><strong>温层查询</strong>：不是"能用就行"——建轻量索引（分区裁剪 + 事件类型），冷查询分钟级可接受，但不能查不了</li>
+<li><strong>保留期差异</strong>：崩溃明细 90 天（问题回溯周期长）、曝光明细 7 天（聚合后无价值）、聚合指标 1 年以上（趋势分析）</li>
+<li><strong>合规对齐</strong>：保留期同时受隐私合规约束（个人信息最小保留）——"业务想留"与"合规允许留"取交集，到期自动删除是硬要求</li>
+<li><strong>成本可视化</strong>：每层数据量 × 单价 = 月成本，按团队/事件域分摊，让"多保留一天明细"的成本可见</li>
+</ol>
+<blockquote>
+<p>追问：为什么"保留期"要按事件类型分别定而不是全局一刀切？—— 各类数据的"分析价值衰减速度"不同：曝光数据 7 天后几乎无分析价值，崩溃数据三个月内仍要回溯复盘；一刀切要么浪费（保留低价值数据）要么丢信息（过早删高价值数据）。</p>
+</blockquote></div></details>
+<details class="q" id="版本对比看板的口径机制"><summary><span class="qn">Q23</span><span class="qt">版本对比看板的口径机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>对比的三种基准</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>基准</th>
+<th>做法</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>同期对比</td>
+<td>新版本 vs 未升级用户（同时段）</td>
+<td>人群自选择偏差（愿意升级的用户更活跃）</td>
+</tr>
+<tr>
+<td>历史对比</td>
+<td>新版本 vs 旧版本历史数据</td>
+<td>时间混杂（节假日/运营活动）</td>
+</tr>
+<tr>
+<td>AB 对比</td>
+<td>强制随机分组</td>
+<td>最可靠，成本高</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>同期对比的修正机制</strong>：按"升级意愿"分层（新版本用户 vs 未升级用户在升级前的行为基线应一致，不一致要标注偏差）</li>
+<li><strong>口径锁定</strong>：对比看板的指标定义在版本发布前固化并快照——发布后修改口径 = 对比失效；修改必须有"重算双版本历史"的能力</li>
+<li><strong>发布事件标注</strong>：看板自动在"版本放量比例曲线"上叠加指标曲线，放量节奏（1%→10%→100%）肉眼可见</li>
+<li><strong>分机型强制</strong>：新版本常集中在"能升级的新机型"，不分机型的版本对比会被机型结构差异污染（辛普森悖论）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"版本对比"首选同期对比而不是历史对比？—— 历史对比里"时间"和"版本"两个变量同时变化（上个版本发布时可能有运营活动）；同期对比里时间相同，唯一差异是版本，归因更干净——但要用升级前基线修正自选择偏差。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="六告警与配置机制"></a>六、告警与配置机制</h2>
+<details class="q" id="告警基线的自动学习机制"><summary><span class="qn">Q24</span><span class="qt">告警基线的自动学习机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>固定阈值失效的原因</strong>：流量有周期（工作日/周末/时段）、有趋势（增长）、有事件（大促）——静态阈值必然误报或漏报</li>
+<li><strong>基线模型（由简到繁）</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>模型</th>
+<th>做法</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>同期基线</td>
+<td>上周同时刻 ± k·σ</td>
+<td>有明显日/周周期</td>
+</tr>
+<tr>
+<td>滑动基线</td>
+<td>最近 N 天同时段分位数</td>
+<td>平稳趋势</td>
+</tr>
+<tr>
+<td>同环比双条件</td>
+<td>同比与环比同时越限</td>
+<td>大促期抗扰动</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="3">
+<li><strong>学习机制</strong>：每日凌晨用最近 28 天数据重算基线参数（剔除已知异常日）；基线变化本身记录审计</li>
+<li><strong>异常日剔除</strong>：大促、发布日、已知故障日从训练集剔除——否则异常会被"学进"基线，告警永久失效</li>
+<li><strong>冷启动</strong>：新指标无历史 → 先用固定阈值 + 人工值守 2 周，攒够数据自动切换</li>
+<li><strong>告警判定</strong>：连续 N 个窗口（如 3 × 5min）越限才触发（去毛刺）；触发后携带"基线值/实际值/偏离度"三要素</li>
+</ol>
+<blockquote>
+<p>追问：为什么基线要"剔除异常日"而不是全量学习？—— 全量学习会把大促峰值当成"正常水平"，之后每次大促都不告警；基线的目的刻画"正常"，必须先把"不正常"标注出来排除掉。</p>
+</blockquote></div></details>
+<details class="q" id="静默登记与抑制的匹配机制"><summary><span class="qn">Q25</span><span class="qt">静默登记与抑制的匹配机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>三种降噪操作的语义区分</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>操作</th>
+<th>语义</th>
+<th>机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>静默（Silence）</td>
+<td>已知问题，暂时不通知</td>
+<td>时间窗口 + 匹配规则，到期自动解除</td>
+</tr>
+<tr>
+<td>抑制（Inhibit）</td>
+<td>上游故障时压制下游告警</td>
+<td>依赖关系：DB 挂 → 压制所有依赖 DB 的告警</td>
+</tr>
+<tr>
+<td>聚合（Group）</td>
+<td>同根因合并成一条通知</td>
+<td>分组键（服务/指纹/版本）</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>静默的匹配规则</strong>：标签选择器（<code>alert=crash_rate AND version=1.7.5</code>）——必须精确到"这条已知问题"，不能全量静默</li>
+<li><strong>静默的生命周期</strong>：登记（原因 + Owner + 到期时间）→ 生效 → 到期自动解除 → 解除后若告警仍在触发则正常通知；<strong>禁止无到期时间的静默</strong></li>
+<li><strong>审计</strong>：每次静默登记/解除留痕（谁、为什么、多久）——"静默了忘了解除"是最常见的漏报根因</li>
+<li><strong>抑制规则维护</strong>：依赖关系图（服务依赖 DB/网关）需要随架构更新，定期 review 抑制规则命中率</li>
+</ol>
+<blockquote>
+<p>追问：为什么静默必须强制"到期时间 + Owner"？—— 无限期的静默等于"变相关闭告警"，等已知问题修好后，新问题会在同一告警通道里被静默吞掉；强制到期把静默变成"需要主动续期的显式决策"。</p>
+</blockquote></div></details>
+<details class="q" id="配置下发的通道机制推送-vs-拉取--ack-回执"><summary><span class="qn">Q26</span><span class="qt">配置下发的通道机制（推送 vs 拉取 + ack 回执）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D02</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>双通道模型</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>通道</th>
+<th>时效</th>
+<th>可靠性</th>
+<th>成本</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>长连接推送</td>
+<td>秒级</td>
+<td>可能丢（连接断）</td>
+<td>保活成本</td>
+</tr>
+<tr>
+<td>轮询拉取</td>
+<td>分钟级</td>
+<td>可靠兜底</td>
+<td>请求量</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="2">
+<li><strong>机制设计</strong>：推送只做"通知失效"（通知客户端立即拉取），<strong>拉取才是配置真源</strong>——推送丢了一条只影响时效不影响正确性</li>
+<li><strong>版本号 + 增量</strong>：配置带全局版本号，客户端拉取时带上本地版本 → 服务端返回"已是最新"或增量 diff；全量配置过大时避免每次拉全量</li>
+<li><strong>ack 回执</strong>：客户端生效后上报"配置版本 + 生效时间" → 服务端统计"各版本覆盖率/生效延迟分布"——没有 ack，你不知道下发是否真的生效</li>
+<li><strong>兜底顺序</strong>：拉取失败 → 本地缓存 → 打包内置默认值；任何一层都不能让"配置服务故障"传导成"App 功能故障"</li>
+<li><strong>灰度生效</strong>：配置变更按"配置版本 × 设备分组"灰度放量，先 1% 观察上报指标再全量</li>
+</ol>
+<blockquote>
+<p>追问：为什么"推送直发配置内容"不如"推送通知 + 客户端拉取"？—— 推送通道（长连接）不可靠且内容有大小限制，直发会出现"部分设备新配置、部分旧配置"的长期分裂；通知+拉取让配置真源唯一，最终一致性有保障。</p>
+</blockquote></div></details>
+<details class="q" id="灰度配置的端侧生效机制"><summary><span class="qn">Q27</span><span class="qt">灰度配置的端侧生效机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>分组判定在端侧</strong>：配置里带"实验/灰度规则"（hash(bucket) ∈ [a, b)），端上本地计算分组——离线可用、结果稳定</li>
+<li><strong>生效时机</strong></li>
+</ol>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>时机</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>立即生效</td>
+<td>开关类（崩溃止血），收到即切换</td>
+</tr>
+<tr>
+<td>下次启动生效</td>
+<td>结构类（首页布局），避免运行中热切换的状态错乱</td>
+</tr>
+<tr>
+<td>生命周期生效</td>
+<td>实验类（进实验时固化分组，本次会话不变）</td>
+</tr>
+</tbody>
+</table></div>
+<ol start="3">
+<li><strong>状态一致性</strong>：立即生效的配置切换要处理"旧状态清理"（如旧方案注册的监听要解绑）</li>
+<li><strong>分组固化与上报</strong>：分组结果本地持久化（同设备稳定），且随所有事件上报（<code>experiment_id + variant</code>）——没上报分组的实验数据无法分析</li>
+<li><strong>冲突处理</strong>：同一模块被两个配置同时控制 → 配置中心声明优先级/互斥关系，端上按序应用，冲突要上报</li>
+<li><strong>回滚</strong>：配置回滚 = 下发"旧版本号 + 恢复默认"，端上校验版本回退合法（防配置版本倒跳引发状态混乱）</li>
+</ol>
+<blockquote>
+<p>追问：为什么实验分组要"生命周期内固化"？—— 会话中途换组，用户行为一半 A 一半 B，两组样本都被污染；固化保证"一个用户在一次实验期内始终属于一组"，中途登录等身份变化要重新评估并记录切换。</p>
+</blockquote></div></details>
+<details class="q" id="采样率的远程动态调整协议怎么设计"><summary><span class="qn">Q28</span><span class="qt">采样率的远程动态调整协议怎么设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>调整粒度</strong>：按事件类型（崩溃 100%、曝光 5%）+ 按设备维度（低端机提采样）+ 全局紧急降量开关</li>
+<li>
+<p><strong>协议字段</strong><br>
+<code>json
+   { "version": 42,
+     "rules": [
+       { "event": "expose", "rate": 0.05, "scope": "all" },
+       { "event": "page_perf", "rate": 0.3, "scope": "low_end_device" },
+       { "global_overflow_switch": false } ],
+     "effective_at": "..." }</code></p>
+</li>
+<li>
+<p><strong>端上执行</strong>：哈希采样用"稳定前缀哈希"（<code>hash(uid) &lt; rate × MAX</code>）——采样率从 5% 调到 10% 时，原 5% 用户仍被采（前缀包含），数据连续性可解释</p>
+</li>
+<li><strong>变更记录</strong>：每次下发记录"版本 + 规则 + 生效时间"，服务端入库——采样率变更时间点是解释指标异动的关键依据</li>
+<li><strong>降量协议</strong>：紧急止血用"全局溢出开关"（stop-the-world 降量到只报崩溃），秒级生效；恢复时逐步回升（防回弹风暴）</li>
+<li><strong>验证</strong>：下发后通过 ack 回执统计"新采样率覆盖率"，覆盖率 &lt; 90% 时告警（说明下发通道有问题）</li>
+</ol>
+<blockquote>
+<p>追问：为什么采样率调整要用"前缀包含哈希"而不是重新随机？—— 重新随机会让"今天被采的 5% 和昨天完全不重叠"，趋势曲线断裂；前缀包含保证"调高采样率时老样本仍是子集"，聚合结果可平滑解释。</p>
+</blockquote></div></details>
+<details class="q" id="指标的预聚合与查询层的缓存机制怎么配合"><summary><span class="qn">Q29</span><span class="qt">指标的预聚合与查询层的缓存机制怎么配合？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>
+<p><strong>三层查询路径</strong><br>
+<code>看板请求 → 查询服务缓存（TTL 与刷新间隔对齐）
+           → 物化表（预聚合，毫秒级）
+           → 明细表（仅长尾查询，限流）</code></p>
+</li>
+<li>
+<p><strong>缓存键设计</strong>：<code>指标 ID + 维度组合 + 时间窗 + 口径版本</code>——口径版本进键，口径变更后旧缓存自然失效</p>
+</li>
+<li><strong>失效策略</strong>：数据分区产出完成 → 主动失效该分区相关缓存（事件驱动）；而非纯 TTL 等过期（避免"T+1 出数后看板还显示旧值 5 分钟"）</li>
+<li><strong>看板刷新语义</strong>：显示"数据截止时间 + 上次刷新时间"——用户必须知道看到的是几点的数据</li>
+<li><strong>缓存穿透保护</strong>：查询不存在的维度组合 → 空结果也缓存（短 TTL），防止恶意/异常查询反复打明细</li>
+<li><strong>一致性</strong>：同一看板多个图来自不同缓存时间 → 顶部统一标注"本页数据截止时间"，避免图与图之间互相矛盾被当成"数据 bug"</li>
+</ol>
+<blockquote>
+<p>追问：为什么"数据截止时间"必须整页统一？—— 各图缓存时间不同时，用户会把"时间差造成的数字差"当成"业务问题"来问，浪费排查；统一标注把时间语义显式化，是对使用者最基本的诚实。</p>
+</blockquote></div></details>
+<details class="q" id="端侧看板数据预计算端上聚合报表的机制"><summary><span class="qn">Q30</span><span class="qt">端侧看板数据预计算（端上聚合报表）的机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>D02</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><strong>场景</strong>：部分指标不需要回服务端算——设备本地行为统计（本机崩溃次数、缓存命中率）直接在端上算好展示</li>
+<li><strong>机制</strong>：端上维护聚合结构（计数器/直方图），事件产生时增量更新，UI 直接读聚合值——零上报成本</li>
+<li><strong>边界</strong>：端上聚合只服务"本机视角"展示；跨用户分析必须走服务端聚合，<strong>禁止端上算完再上报"聚合结果"参与全局统计</strong>（分位数不可加、去重不可加）</li>
+<li><strong>持久化</strong>：聚合值随天粒度快照落盘（每天一份），支持"最近 30 天本机趋势"</li>
+<li><strong>一致性陷阱</strong>：端上聚合与上报明细对不上时（端上算的"崩溃 3 次"，服务端只见 2 条）→ 优先怀疑上报链路丢失，端上聚合值可作为"丢失量"的估计</li>
+<li><strong>清理</strong>：聚合快照随环形淘汰（保留 30 天），与日志文件同策略</li>
+</ol>
+<blockquote>
+<p>追问：为什么"端上聚合结果参与全局统计"是错的？—— 全局统计的数学基础是"原始明细可重算"；端上聚合已经丢失了明细（分桶、去重后不可还原），多个设备的聚合结果无法合并出正确分位数/UV——聚合只能发生在"拥有全量明细"的那一层。</p>
+</blockquote>
+<h1 id="附录--时序链路协议语义与验证观测">附录 · 时序链路、协议语义与验证观测</h1>
+<blockquote>
+<p><strong>本附录的定位</strong>：正文 30 题要求"能讲清机制链路"，附录把链路<strong>画成时序、写成数据结构、量出边界</strong>。<br>
+每题固定四段：<strong>时序图 → 关键数据结构与协议字段 → 失效边界 → 验证观测</strong>；<code>T-Qxx</code> 与正文 <code>Qxx</code> 一一对应。<br>
+与 <a href="s2-d12-f01.html">L1 初级</a> 的分工：L1 讲"默认发生了什么"，本附录讲"并发下每一步的状态迁移与协议语义"。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-a--逐题时序链路对应-q01q30"></a>附录 A · 逐题时序链路（对应 Q01~Q30）</h2>
+<details class="q" id="a1-日志缓冲与写入的深入机制q01q04"><summary><span class="qt">A.1 日志缓冲与写入的深入机制（Q01~Q04）</span><span class="chev"></span></summary><div class="qb md"><h4 id="t-q01--双缓冲-swap一次交换前后的状态迁移">T-Q01 · 双缓冲 swap：一次交换前后的状态迁移</h4>
+<p><strong>时序图</strong></p>
+<pre><code>t0  active=A(空), flushing=null, 写线程 wait
+t1  调用线程①..N：并发追加到 A（每线程局部 offset，atomic_fetch_add 预留长度）
+t2  触发条件命中（定时 1s / 条数 512 / Error 立即）
+t3  swap：atomic_exchange(&amp;active, B)   // 返回 A，A 从此刻起对生产者不可见
+t4  调用线程继续写 B（新缓冲），完全不阻塞
+t5  写线程独占 A：批量序列化 → write(fd) → 可选 msync
+t6  写线程清空 A 的长度计数，把 A 挂到 free_list
+t7  下次 swap 从 free_list 取 A（或新建，若 free_list 空）
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>AtomicPointer active</code>：唯一被生产者共享的状态；交换本身是单条原子指令，这是"仅交换瞬间竞争"的根据。</li>
+<li><code>Buffer{char* base; atomic&lt;uint32_t&gt; len; uint32_t cap;}</code>：<code>len</code> 用 <code>fetch_add(len, record_len)</code> 预留区间再 <code>memcpy</code>，避免多线程互相覆盖。</li>
+<li><code>free_list</code>：缓冲复用池；空池时动态新建，但要设上限，否则"刷盘慢于生产"会不断分配新缓冲直到 OOM。</li>
+<li><code>swap_generation</code>：每次交换自增，随批一起落盘；服务端可据此判断是否有整块缓冲丢失。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>交换后 A 尚未刷完、B 又满了 → 需要第三块缓冲或直接触发背压；两缓冲在"生产 &gt; 消费"时并不够用。</li>
+<li>swap 周期内崩溃 → 整块 A 丢失；Error/Fatal 必须绕开 swap 直接同步 flush。</li>
+<li><code>fetch_add</code> 预留了长度但线程在 <code>memcpy</code> 前被杀 → A 里出现"长度已占、内容为零"的空洞，恢复端要靠每条记录的 CRC 跳过。</li>
+<li>ABA 问题：A 被复用后，仍持有旧 A 指针的迟到生产者会写进"正在被刷"的缓冲 → 需要 generation 校验或指针永不复用。</li>
+<li>缓冲大小固定时，单条超长记录（堆栈/响应体）会溢出 → 必须截断或走独立大记录通道。</li>
+</ol>
+<p><strong>验证观测</strong>：在 swap 前后各打 <code>os_signpost</code>/<code>Trace.beginSection</code>，量"交换耗时 P99"（应接近原子指令量级）与"刷盘耗时 P99"；压测 10 倍生产速率，观察 <code>free_list</code> 是否耗尽、<code>drop_count</code> 何时开始上升。</p>
+<blockquote>
+<p>追问链：① 为什么 <code>len</code> 预留要用原子加而不是互斥锁？—— 预留是一次 O(1) 原子操作，锁会把每条日志的串行点放大。② 为什么 swap_generation 要落盘？—— 它是判断"服务端收到的批是否连续"的唯一线索。</p>
+</blockquote>
+<h4 id="t-q02--背压水位的状态机与迟滞恢复">T-Q02 · 背压水位的状态机与迟滞恢复</h4>
+<p><strong>时序图</strong></p>
+<pre><code>水位 w = used / capacity
+  w &lt; 0.6        → NORMAL：全量接收
+  w ∈ [0.6,0.9)  → DEGRADE_1：丢 Debug/Verbose、同指纹合并
+  w ≥ 0.9        → DEGRADE_2：丢 Info、Warn 按 1/N 采样、Error 全留
+  w ≥ 1.0        → OVERLOAD：拒绝入队，只记 dropped_by_level 计数
+恢复：w &lt; 0.5 且持续 5s → 退回 DEGRADE_1；w &lt; 0.3 且持续 5s → NORMAL
+       （恢复阈值低于进入阈值 = 迟滞，避免抖动）
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>atomic&lt;uint32_t&gt; used/capacity</code>：水位读取必须廉价，不能每次遍历队列。</li>
+<li><code>dropped_by_level[level]</code>：分级丢弃计数，随下一个上报批一起带出；字段 <code>drop_window_start/end</code> 标明统计区间。</li>
+<li><code>fingerprint_silence_until[hash]</code>：风暴熔断表，同一指纹 1 秒内超 N 条则静默窗口内只保留首条 + 计数。</li>
+<li><code>state + entered_at</code>：状态机当前档与进入时间，恢复判定依赖"持续时间"而不是瞬时水位。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>只丢不报：数据量看板掉一半，但没有任何信号能区分"业务变少"与"被丢了"。</li>
+<li>恢复无迟滞：水位在 0.6 附近抖动会导致策略来回切换，日志时有时无，排障时更难解释。</li>
+<li>熔断表本身无限增长：按指纹做静默却不做 LRU/TTL 淘汰，长跑后内存膨胀。</li>
+<li>把 Error 也纳入采样：不可再生的关键数据被丢弃，且不会有任何报错。</li>
+<li>丢弃发生在序列化之后：CPU 已经花掉，只省了 IO。</li>
+</ol>
+<p><strong>验证观测</strong>：注入 10 倍洪峰，画出"水位 / 当前档位 / 各级别 drop_count"三条时间序列；核对恢复是否严格发生在低阈值且持续满足之后；确认 <code>dropped_count</code> 能随批到达服务端看板。</p>
+<blockquote>
+<p>追问链：① 为什么恢复阈值要低于进入阈值？—— 迟滞防止状态在临界点来回抖动。② 为什么同指纹熔断优先于按级别丢弃？—— 洪峰通常由单一循环日志造成，静默它能以最小代价保住其他所有日志。</p>
+</blockquote>
+<h4 id="t-q03--压缩块文件的封口协议">T-Q03 · 压缩块文件的封口协议</h4>
+<p><strong>时序图</strong></p>
+<pre><code>写线程累计明文到 block_buf
+  if (block_buf.len &gt;= 64KB):
+    ① compressed = zstd_compress(block_buf)
+    ② header = {magic=0xB10C, seq, raw_len, comp_len, crc32(compressed)}
+    ③ write(fd, header)         // 先写头
+    ④ write(fd, compressed)     // 再写体
+    ⑤ write(fd, footer=0xEND)   // 封口标记，最后写
+    ⑥ block_buf.reset()
+崩溃点分析：
+  - 崩在 ③ 之前：无影响
+  - 崩在 ④ 中间：header 存在但 comp_len 不足 → 读取端判为未封口
+  - 崩在 ⑤ 之前：footer 缺失 → 同样判为未封口
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<pre><code>FileHeader : magic(4) | version(2) | block_size(4) | created_at(8) | device_id
+Block      : magic(4) | seq(8) | raw_len(4) | comp_len(4) | crc32(4)
+             | compressed_data[comp_len] | footer(4)
+</code></pre>
+<ul>
+<li><code>seq</code> 单调递增：读取端可检测块缺口；<code>crc32</code> 覆盖压缩后数据（也可额外存 raw_crc 用于解压后二次校验）。</li>
+<li><code>block_size</code> 写进文件头：版本升级时读取端能按当时的配置解析，而不是猜。</li>
+<li>footer 是"两阶段提交"的 commit 标记：只有它存在，该块才被视为已封口。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>边写边压（流式压缩）：崩溃时压缩流状态不完整，整块无法解压；且小块压缩率显著下降。</li>
+<li>只靠 <code>comp_len</code> 判断完整性：磁盘可能已写入部分数据但长度字段是完整值（写缓冲乱序），必须靠 CRC + footer 双校验。</li>
+<li>坏块不跳过：解压抛异常后整个读取任务失败，一天的日志全部报废；正确做法是跳过坏块并记录偏移继续。</li>
+<li>压缩库版本不兼容：读端没有 zstd 支持时整文件不可读，文件头 <code>codec</code> 字段要显式记录。</li>
+<li>块太大（&gt;256KB）：丢一块损失大、恢复粒度粗；太小（&lt;8KB）压缩率差、块数多。</li>
+</ol>
+<p><strong>验证观测</strong>：写成 100 个块后在第 50 块的 ④ 中途 <code>kill -9</code>，重启用读取工具扫描，核对"恢复出 49 个完整块 + 1 个未封口块被跳过 + 后续可继续追加"；把某块 CRC 改错，验证只跳过该块。</p>
+<blockquote>
+<p>追问链：① 为什么 header 要先于 body 写？—— 崩溃在 body 中间时，读取端能凭 header 的长度与 CRC 判定未封口。② 为什么 CRC 要对压缩后数据算？—— 解压前的字节才是实际落盘内容，能同时检出传输/存储损坏。</p>
+</blockquote>
+<h4 id="t-q04--mmap-半页损坏的恢复扫描协议">T-Q04 · mmap 半页损坏的恢复扫描协议</h4>
+<p><strong>时序图</strong></p>
+<pre><code>启动 → open + mmap 旧文件
+  ① 读 FileHeader：magic/version 不符 → 整文件隔离，另建新文件
+  ② cursor = sizeof(FileHeader)
+  ③ 循环：读 [len(4)][payload(len)][crc(4)]
+        len 越界 / cursor+len+8 &gt; file_size / crc 不匹配 → break
+        cursor += 8 + len
+  ④ valid_length = cursor
+  ⑤ 把 valid_length 写回文件头，并把 cursor 之后的区域清零
+  ⑥ 下次追加从 valid_length 开始
+  ⑦ 上报 recovery 事件{lost_bytes, reason, file_id}
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li>记录必须<strong>自描述</strong>：<code>[len][payload][crc]</code>，不依赖页对齐或记录边界。</li>
+<li><code>FileHeader.valid_length</code> 只是加速用的缓存，<strong>不能作为唯一真相</strong>；每次启动仍要顺序扫描校验。</li>
+<li><code>lost_bytes = file_size - valid_length</code>：恢复事件的核心量化字段。</li>
+<li><code>recovery_count</code> 按版本/机型聚合：突增即说明写入端有并发 bug 或某 ROM 的页回写异常。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>只信任文件头 <code>write_offset</code>：崩溃可能发生在"数据已写、offset 未更新"或"offset 已更新、数据未写完"两种中间态，前者丢数据、后者读出垃圾。</li>
+<li>扫描到损坏就整体删文件：把损坏区之前的有效日志一起丢了。</li>
+<li>截断后不回写有效长度：下次启动又从原文件尾开始解析，反复处理同一损坏区。</li>
+<li>页内未写满区域未补零：残留旧数据被当成新记录解析出"幽灵日志"。</li>
+<li>多进程共享同一 mmap 文件各自维护 cursor：互相覆盖，损坏率飙升。</li>
+</ol>
+<p><strong>验证观测</strong>：构造"最后一条只写了一半 len 字段""payload 写全但 crc 缺失""页尾残留旧数据"三种样本，逐一跑恢复工具，核对 <code>valid_length</code> 是否精确停在最后一条完整记录之后；再统计线上恢复率按机型分布。</p>
+<blockquote>
+<p>追问链：① 为什么扫描是 O(文件) 但仍可接受？—— 只在启动时对上一活跃分片做一次，且分片被限制在 MB 级。② 为什么 recovery 事件必须上报？—— 它是"采集自身损坏"的唯一可观测信号，不报就等于静默丢数据。</p>
+</blockquote></div></details>
+<details class="q" id="a2-上报管道的进阶机制q05q09"><summary><span class="qt">A.2 上报管道的进阶机制（Q05~Q09）</span><span class="chev"></span></summary><div class="qb md"><h4 id="t-q05--批内-seq-与服务端乱序重排窗口">T-Q05 · 批内 seq 与服务端乱序重排窗口</h4>
+<p><strong>时序图</strong></p>
+<pre><code>端侧：seq 计数器与数据同批落盘（文件头 last_seq）
+  batch_1{first=100,last=149,is_resend=false} ──网络A──┐
+  batch_2{first=150,last=199}                ──网络B──┤→ 接入层（到达序 2,1,3）
+  batch_3{first=200,last=249}                ──网络A──┘
+服务端：
+  t0 收到 batch_2 → 放入 reorder_buffer[150..199]，暂不落库
+  t1 收到 batch_1 → 窗口内 100..199 连续 → 按 seq 排序整体落库
+  t2 收到 batch_3 → 200..249 连续 → 落库
+  t3 定时器发现 [150..199] 等待超窗（5min）仍未补齐 → 按&quot;带 seq 落库&quot;降级，
+     同时生成 gap 事件{device, missing:[100..149]} 下发补传指令
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>seq</code>：全局单调递增，<strong>与数据同批落盘</strong>；否则崩溃重启后 seq 回退会被误判为乱序/重放。</li>
+<li><code>batch{id, first_seq, last_seq, created_at, is_resend}</code>：<code>is_resend</code> 让服务端跳过"新事件"计数但保留明细校验。</li>
+<li><code>reorder_buffer</code>：按设备分区的有序区间集合，内存占用 ∝ 窗口长度 × 设备数，这就是窗口不能设太大的原因。</li>
+<li><code>gap</code> 补传指令：下发缺失区间，端上从磁盘队列按区间捞取重发；超过磁盘保留期的缺口只能标记 <code>permanent_loss</code>。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>把 seq 存内存：重启后回退，服务端把新事件当成旧事件去重掉，造成静默丢数。</li>
+<li>重排窗口无限大：内存与延迟失控；且迟到超过窗口的数据照样乱序，窗口只是降低概率。</li>
+<li>只重排不落 seq：查询层无法再排序，一旦缓冲降级就永久乱序。</li>
+<li>把 gap 当成"丢数据"直接补造：补传必须用原始数据，不能用估算值填充。</li>
+<li>多设备共用 seq 空间：设备间 seq 冲突导致误判缺口。</li>
+</ol>
+<p><strong>验证观测</strong>：让两批走不同网络延迟（人为 sleep 一批），核对服务端最终落库顺序与 <code>out_of_order_rate</code>；把窗口从 5min 缩到 10s，观察降级次数与内存占用的变化。</p>
+<blockquote>
+<p>追问链：① 为什么"按 seq 排序落库"与"落库带 seq"要同时具备？—— 前者保证强顺序场景，后者是窗口失效后的兜底。② 为什么 gap 补传要带 <code>is_resend</code>？—— 避免补传批次被当成新增事件计入指标。</p>
+</blockquote>
+<h4 id="t-q06--磁盘队列-checkpoint-的推进协议">T-Q06 · 磁盘队列 checkpoint 的推进协议</h4>
+<p><strong>时序图</strong></p>
+<pre><code>磁盘队列：segment_001 [acked_offset=0, sent_offset=0, write_offset=1200]
+  t1 发送 [0..500)      → sent_offset=500（持久化），数据仍在磁盘
+  t2 ack(batch=b1)      → acked_offset=500（持久化）
+  t3 发送 [500..1000)   → sent_offset=1000
+  t4 超时无响应         → 不推进 acked_offset；重发时从 acked_offset 重新取
+  t5 ack(b2)            → acked_offset=1000
+  t6 acked_offset == segment 末尾 → 整个 segment 可删除
+崩溃恢复：读 checkpoint → 从 acked_offset 重新发送（可能重复，由幂等兜底）
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>checkpoint{segment_id, acked_offset, sent_offset, write_offset}</code> 三个偏移各有语义：<strong>已确认 / 已发出未确认 / 已写入</strong>。</li>
+<li>checkpoint 文件用双副本 + 序号（<code>ckpt.a</code>/<code>ckpt.b</code>，带 generation + crc）避免"写 checkpoint 本身崩溃"导致元数据全损。</li>
+<li><code>batch_id → [start,end)</code> 映射：ack 到达时能定位要推进哪个区间；乱序 ack 要支持"空洞"（acked_offset 只能推进到连续已确认处）。</li>
+<li>淘汰判据是 <code>acked_offset == write_offset</code>，<strong>不是 mtime</strong>；弱网设备可能落后数天，按时间删会把未上报数据删掉。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>只记一个 offset 且发送后立即推进：超时/失败时数据永久丢失。</li>
+<li>checkpoint 写入不是原子：写到一半崩溃，恢复时读到半截 JSON，整个队列被判损坏。</li>
+<li>按"文件创建时间"淘汰：补传/回放会改写 mtime，最旧数据反而被留下、新数据被删。</li>
+<li>磁盘配额耗尽时直接拒绝写入高优崩溃数据：应为崩溃预留独立配额。</li>
+<li>乱序 ack 下简单取 max：中间有未确认区间却被跳过，等于确认了没确认的数据。</li>
+</ol>
+<p><strong>验证观测</strong>：制造"发出但无响应""ack 乱序到达""checkpoint 写到一半 kill -9"三种场景，核对恢复后重发的数据区间是否与预期完全一致、且库中无重复记录。</p>
+<blockquote>
+<p>追问链：① 为什么 acked_offset 只能推进到连续已确认处？—— 中间空洞表示数据可能根本没落库。② 为什么双副本 checkpoint 要带 generation？—— 才能判断哪一份更新，避免读到旧副本回滚进度。</p>
+</blockquote>
+<h4 id="t-q07--优先级通道与配额隔离">T-Q07 · 优先级通道与配额隔离</h4>
+<p><strong>时序图</strong></p>
+<pre><code>事件分类 → 三条独立队列：
+  HIGH   : 崩溃 / 支付 / 关键错误   → high.api.example.com（独立限流）
+  NORMAL : 常规埋点                 → api.example.com
+  BULK   : 日志归档 / 大体积明细    → 仅 WiFi + 充电触发
+每条队列各有：token_bucket{rate, burst} + 独立磁盘配额 + 独立重试预算
+调度器：HIGH 有数据即抢占；NORMAL 按窗口；BULK 仅在资源空闲且门禁满足时启动
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li>独立<strong>域名/接入点</strong>而不只是"优先级字段"：服务端限流通常按域名 + QPS 整体计算，同一域名下优先级标记在拥塞时保护不了高优请求。</li>
+<li><code>token_bucket</code>：防止单队列打满上行带宽；HIGH 的 burst 要足够容纳一次崩溃包。</li>
+<li>配额按队列隔离：<code>disk_quota / daily_request_quota</code> 各自独立，避免 BULK 归档把崩溃队列的配额吃光。</li>
+<li>上报头里带 <code>channel</code> 与 <code>priority</code>，服务端接入层据此做分级限流与监控。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>只有逻辑优先级、共用连接与限流：拥塞时高优请求排在队尾，等同没有优先级。</li>
+<li>高优通道被业务滥用（把曝光标成 HIGH）：隔离迅速失效，需要服务端校验白名单。</li>
+<li>BULK 在前台蜂窝网络触发：流量与电量投诉，且挤占业务请求。</li>
+<li>三条队列共用同一个 <code>in_flight</code> 标志：一个慢请求卡住全部通道。</li>
+<li>高优通道无限重试：设备故障时产生请求风暴，反而打爆接入层。</li>
+</ol>
+<p><strong>验证观测</strong>：把 NORMAL 打到限流阈值，同时注入一条崩溃，测量崩溃包的到达延迟是否仍 &lt; 1s；再断开 high 域名解析，验证本地队列不丢且不会阻塞另外两条。</p>
+<blockquote>
+<p>追问链：① 为什么要独立域名？—— 服务端限流按域名整体计算，同域名下的优先级标记不提供隔离。② 为什么 BULK 要加"充电 + WiFi"门禁？—— 大体积上传必须落在用户无感的资源窗口。</p>
+</blockquote>
+<h4 id="t-q08--指数退避--抖动的时序与参数">T-Q08 · 指数退避 + 抖动的时序与参数</h4>
+<p><strong>时序图</strong></p>
+<pre><code>attempt=1 失败 → delay = min(base × 2^1, cap) = 2s
+attempt=2 失败 → 4s；attempt=3 → 8s；... cap=300s
+每次实际 delay = random(0.5 × d, 1.0 × d)   // equal jitter / full jitter
+分类决策（在进重试队列之前）：
+  400/401/403/422 → 确定性失败 → 直接进死信区，不重试
+  408/429/5xx     → 暂时性失败 → 进重试队列，429 尊重 Retry-After
+  网络不可达      → 挂起等待网络恢复事件，不消耗重试次数
+达到 max_attempts 或超过 max_age → 死信（保留本地 + 上报失败指标）
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>retry{attempt, next_at(单调时钟), last_error_class, batch_id}</code>：持久化，重启后继续退避。</li>
+<li><code>Retry-After</code> 优先于本地计算；服务端在熔断时应显式下发退避时长。</li>
+<li><code>jitter</code> 是"去同步化"：同一时刻大面积失败的设备若按相同节奏重试，会形成周期性惊群。</li>
+<li><code>dead_letter</code> 区：明确区分"暂时失败"与"永久失败"，前者保留可补传，后者供人工/离线分析且不占重试预算。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>无抖动固定间隔重试：万台设备在整点同时重发，把刚恢复的服务再次打挂。</li>
+<li>把 400 放进重试：确定性失败重发一万次结果一样，纯粹浪费配额（正文追问已点出，此处是协议落点）。</li>
+<li>用墙钟算 <code>next_at</code>：用户改时间会让重试立即触发或永远不触发。</li>
+<li>无 <code>max_age</code>：一批数据在几天后仍被重发，早已超过服务端回填窗口，成为噪音。</li>
+<li>退避期间不合并新数据：恢复后把堆积的几十个批一次性全发，形成二次冲击。</li>
+</ol>
+<p><strong>验证观测</strong>：模拟 1000 台设备同时失败，画出"重试请求数/秒"曲线，对比加/不加 jitter 的峰值；再注入 400 与 503 混合响应，核对死信区与重试区的条数。</p>
+<blockquote>
+<p>追问链：① 为什么 full jitter 比 equal jitter 更能削峰？—— 分散区间更宽，重叠概率更低。② 为什么 429 要读 <code>Retry-After</code>？—— 服务端比客户端更清楚自己的恢复时间。</p>
+</blockquote>
+<h4 id="t-q09--sdk-上报成功率的自监控闭环">T-Q09 · SDK 上报成功率的自监控闭环</h4>
+<p><strong>时序图</strong></p>
+<pre><code>① 端侧按小时聚合：sent / ack / failed_by_class / dropped_by_stage / queue_depth
+② 每批上报时附带&quot;上一小时的自监控摘要&quot;（随包捎带，不额外发请求）
+③ 服务端同时统计：接入层 QPS、落库行数、按版本/渠道的到达率
+④ 端侧定时发 heartbeat（与业务无关的固定事件）
+⑤ 对账：heartbeat 期望量 vs 实收量 → 得出&quot;采集到达率&quot;
+⑥ 数据断崖判定：业务量跌 + heartbeat 正常 → 业务变化
+                业务量跌 + heartbeat 同跌 → 采集/管道故障
+⑦ 自监控指标本身要有独立告警（防止&quot;监控系统坏了没人知道&quot;）
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>self_metrics{sdk_version, app_version, hour, sent, ack, drop_enqueue, drop_disk, retry, dead_letter}</code>：按阶段拆分丢弃，才能定位是哪一级丢的。</li>
+<li><code>heartbeat{deviceId, sessionId, mono_seq, interval}</code>：纯机制信号，不随业务波动。</li>
+<li><code>arrival_rate = 实收 heartbeat / 期望 heartbeat</code>：期望量由活跃设备数 × 周期推算，需排除离线设备。</li>
+<li><code>sdk_version</code> 维度是定位关键：新 SDK 版本的到达率单独看，才能在灰度期立刻发现回归。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>用同一条通道上报自监控：通道坏了，自监控也一起丢，形成"静默失败"。</li>
+<li>只看"发送数"不看"ack 数"：请求发出但服务端拒收，成功率仍显示 100%。</li>
+<li>用业务事件量替代心跳：活动结束会被误判成采集故障，误报率高。</li>
+<li>丢弃计数不分级：只知道"丢了 1000 条"，不知道是入队丢弃还是磁盘淘汰。</li>
+<li>自监控数据不按版本切分：灰度 SDK 的 bug 被全量平均值稀释，发现时间延后几天。</li>
+</ol>
+<p><strong>验证观测</strong>：在灰度版本把上报开关关掉 1 小时，检查"按版本到达率"是否单独告警、且总量曲线不受影响；再人为让接入层返回 503，核对 <code>ack/sent</code> 比值是否如实下降。</p>
+<blockquote>
+<p>追问链：① 为什么自监控要走独立通道？—— 与被监控对象共用故障时，监控必然一起失效。② 为什么"数据量下跌"不能直接说明业务出了问题？—— 三种原因（业务变少、采集被丢、管道故障）需要靠自监控指标区分。</p>
+</blockquote></div></details>
+<details class="q" id="a3-追踪机制的进阶实现q10q13"><summary><span class="qt">A.3 追踪机制的进阶实现（Q10~Q13）</span><span class="chev"></span></summary><div class="qb md"><h4 id="t-q10--头部采样与尾部采样的时序差异">T-Q10 · 头部采样与尾部采样的时序差异</h4>
+<p><strong>时序图</strong></p>
+<pre><code>【头部采样 head-based】
+  t0 链路起点：hash(traceId) &lt; p → decision=sampled
+  t1 traceparent.flags 带上 decision，随每一跳传播
+  t2 各节点读到 flags：sampled=true 才记录/上报 Span
+  t3 链路结束：直接可用，无额外等待
+  ✗ 缺点：起点时不知道这条链路会不会出错/变慢，异常链路也可能被丢
+
+【尾部采样 tail-based】
+  t0~tn 所有节点无条件把 Span 送进 collector 的 per-trace 缓冲
+  t(n+1) 判定窗口到期（收到 root end 或超时）
+       → 看完整链路：是否 error / 延迟 &gt; P99 / 是否命中关键业务
+       → 决定保留 or 丢弃整条 trace
+  t(n+2) 保留的 trace 才写入存储
+  ✗ 缺点：collector 内存与流量是全量；端侧流量无法节省
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>sampled</code> 位：头部采样的决定载体；<code>p_at_decision</code> / <code>sampling_rate</code> 随 Span 保存，供统计按 (1/p) 还原。</li>
+<li><code>tail_buffer{traceId → Span[], first_seen, root_end_seen, deadline}</code>：尾部采样的核心结构，按 traceId 分区。</li>
+<li><code>policy{error→keep, latency_ms&gt;x→keep, baseline_rate}</code>：判定规则要有兜底比例，否则正常链路永远看不到。</li>
+<li><code>consistent_hash</code>：端与服务端必须用同一哈希键与 salt，否则"端上采样、服务端不认"。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>混合两套决策：端上头部采样丢了 trace，服务端尾部采样等不到 root，产生大量"孤儿缓冲"直到超时。</li>
+<li>异常强制采样不留权重：全留错误、按比例丢正常，成功率/错误率估计系统性偏高。</li>
+<li>尾部缓冲无上限：流量高峰时 collector OOM；必须设 <code>max_traces</code> + 早淘汰。</li>
+<li>判定窗口无限等"所有 Span 到齐"：不知道该有多少个 Span，且丢失/迟到永远可能发生，只能靠超时。</li>
+<li>采样率调整重新随机：新旧样本不重叠，趋势出现假断崖（L1 M-Q18）。</li>
+</ol>
+<p><strong>验证观测</strong>：分别构造"慢但成功""快但失败"两条链路，核对头部采样下前者可能丢失、尾部采样下两者都被保留；测 collector 在 10 倍 Span 量下的缓冲占用与判定延迟。</p>
+<blockquote>
+<p>追问链：① 为什么端侧几乎只能用头部采样？—— 端上没有全链路视图，且尾部采样省不了端侧上行流量。② 为什么异常强制采样要单独标权重？—— 否则它破坏了采样统计的无偏性。</p>
+</blockquote>
+<h4 id="t-q11--context-跨线程--协程--回调的传递时序">T-Q11 · Context 跨线程 / 协程 / 回调的传递时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>主线程：Context = SpanA（ThreadLocal / CoroutineContext / Zone）
+  ├─ 同步调用：自动继承（同一调用栈/同一 Zone）
+  ├─ 提交线程池：
+  │    executor.submit(wrap(Context.snapshot(), Runnable {
+  │        withContext(snapshot) { ...SpanB.parent = SpanA... }
+  │        finally { restore(previous) }        // 必须恢复，防线程复用污染
+  │    }))
+  ├─ 协程：CoroutineContext + asContextElement，挂起恢复时自动携带
+  └─ 注册回调：
+       val captured = Context.current           // 注册时捕获
+       callback = { withContext(captured) { ... } }   // 执行时激活
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>Context.snapshot()</code>：不可变快照（traceId、当前 spanId、baggage、sampled），<strong>不能捕获可变 Span 对象</strong>（并发下属性互相覆盖）。</li>
+<li><code>Scope/withContext</code>：进入时设置、退出时恢复；<code>finally</code> 是强制项。</li>
+<li><code>ThreadLocal</code> 在线程池里的残留：复用线程时若上一个任务没 restore，下一个任务会错误继承其 Context。</li>
+<li><code>baggage</code>：跨跳透传的键值，长度要限（512B~2KB），且不可塞用户信息。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>线程池不包装：Context 丢失，服务端出现大量孤儿 Span / root 缺失。</li>
+<li>捕获可变 Span 而非快照：并行分支互相覆盖 <code>end</code>/attrs，时间线乱套。</li>
+<li>异步回调在执行时才取 <code>Context.current</code>：此刻通常是空或无关上下文，父子关系错乱。</li>
+<li>忘 <code>restore</code>：线程复用导致"张冠李戴"，且很难复现。</li>
+<li>协程里用 ThreadLocal 存 Context：挂起恢复可能换线程，值丢失；必须用 CoroutineContext/TaskLocal。</li>
+</ol>
+<p><strong>验证观测</strong>：构造"主线程 → 线程池 A → 协程 → 回调 → 线程池 B"五跳链路，核对 Tree 的父子关系与时长；再故意漏一次 restore，检查后续任务是否误继承。</p>
+<blockquote>
+<p>追问链：① 为什么线程池包装是必须而不是可选优化？—— 线程复用会残留上一个任务的 Context。② 为什么快照必须不可变？—— 可变 Span 在并行分支下会被多个任务同时修改。</p>
+</blockquote>
+<h4 id="t-q12--跨进程webview--多进程traceid-透传">T-Q12 · 跨进程（WebView / 多进程）traceId 透传</h4>
+<p><strong>时序图</strong></p>
+<pre><code>Native 发起跳转（trace 起点 T0 = 用户点击时刻）
+  → ① 创建 root Span「open_web」，traceId=X
+  → ② 三种注入方式（按可靠性排序）：
+       a) URL query: ?__trace=X&amp;__span=Y&amp;__sampled=1&amp;__t0=...
+       b) JS Bridge: 页面加载前 evaluateJavascript 注入 window.__traceCtx
+       c) Cookie/UA：不推荐（污染请求、长度受限、跨域丢失）
+  → ③ H5 SDK 启动时读 __traceCtx，续用 X，新建子 Span，parentId=Y
+  → ④ H5 内所有请求带同一 traceparent；Native 拦截器识别自家域名
+  → ⑤ 跨进程（Android :remote / iOS Extension）：
+       通过 Intent extras / App Group 共享文件 / Binder 参数传递快照
+  → ⑥ 各进程独立上报 Span，服务端按 traceId 拼树
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>traceCtx{traceId, parentSpanId, sampled, t0, baggage}</code>：URL 参数要短且 URL 编码；含时间戳才能把"Native 准备 + 内核初始化 + 首屏渲染"算进用户感知耗时。</li>
+<li><code>t0</code> 必须是 Native 侧发起时刻：WebView 白屏时间包含内核初始化，若 trace 从 H5 JS 开始，这段会凭空消失。</li>
+<li>跨进程共享文件要带 <code>pid + generation + crc</code>，避免读到上一个进程的残留。</li>
+<li>采样决定随 Context 一起透传，H5 不得重新决策。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>URL 参数在 302 重定向 / 前端路由重写时丢失 → 链路断在入口。</li>
+<li>第三方页面注入内部 traceId：信息外泄；必须按域名白名单注入。</li>
+<li>H5 加载早于 JS 注入：早期请求拿不到 Context → 出现一批无 trace 的孤儿请求。</li>
+<li>跨进程用内存单例共享：不同进程地址空间独立，值根本读不到。</li>
+<li>子进程自己生成新 traceId：链路被切成两段，用户感知耗时无法合并。</li>
+</ol>
+<p><strong>验证观测</strong>：抓一次 H5 页面全部请求，核对最早的资源请求是否也带 traceparent；量 <code>t0 → 首屏可交互</code> 的端到端耗时与 Native 侧埋点是否一致；再测一次 302 重定向后 Context 是否保留。</p>
+<blockquote>
+<p>追问链：① 为什么 trace 起点要从"Native 发起跳转"算起？—— 用户感知的白屏包含 Native 准备与内核初始化。② 为什么 Cookie 传 Context 不推荐？—— 会随所有请求外发、长度受限、跨域丢失且污染服务端日志。</p>
+</blockquote>
+<h4 id="t-q13--服务端把散落-span-拼成-trace-树">T-Q13 · 服务端把散落 Span 拼成 Trace 树</h4>
+<p><strong>时序图</strong></p>
+<pre><code>Span 到达（乱序、迟到、可能缺失）→ 按 traceId 哈希分区到同一 worker
+  → trace_builder{traceId → Map&lt;spanId, Span&gt;, parent_index}
+  → 收到每个 Span：
+       ① 落 Map；② 若 parentId 已存在 → 建立父子边
+       ③ 若 parentId 不存在 → 挂到 orphan_list，等待父 Span
+  → 判定建成（不能等&quot;所有到齐&quot;）：
+       root(end 时间 + 宽限窗口 W) 到达 或 超时 T
+  → 超时后：
+       缺失父节点的子树标 incomplete，挂到虚拟 root
+       unmatched_children 计数上报（衡量采集完整度）
+  → 输出 Trace 树：按 start 排序、计算 critical path、标 error/slow Span
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>trace_builder</code> 按 traceId 分区：保证同一链路的 Span 落在同一 worker，避免跨节点合并。</li>
+<li><code>orphan_list</code> + <code>deadline</code>：处理"子 Span 先到"的常态；deadline 由 root end 或 first_seen + T 决定。</li>
+<li><code>incomplete_reason{parent_missing, root_missing, timeout}</code>：拼树质量的核心监控维度。</li>
+<li><code>critical_path</code>：由 Span 的起止时间算出最长路径，用于定位真正决定端到端耗时的那一跳。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>等待"所有 Span 到齐"：无法定义"所有"，且丢失/迟到永远可能，系统永远不产出结果。</li>
+<li>按到达顺序建树：乱序时父子关系错乱，出现环或负时长。</li>
+<li>不做 incomplete 标记：把残缺树当完整树展示，耗时被低估、根因被掩盖。</li>
+<li>宽限窗口过长：Trace 查询延迟高、builder 内存占用大；过短则 incomplete 率飙升。</li>
+<li>分区键用错（如按 spanId）：父子 Span 落在不同 worker，永远拼不起来。</li>
+</ol>
+<p><strong>验证观测</strong>：注入"子 Span 提前 3s 到达""root 缺失""某中间 Span 迟到 2min"三种样本，核对树的完整度与 <code>incomplete_rate</code>；调宽限窗口 W，画出"完整度 vs 查询延迟"曲线。</p>
+<blockquote>
+<p>追问链：① 为什么不能等所有 Span 到齐？—— Span 总数未知，丢失与迟到无法穷尽。② 为什么按 traceId 分区？—— 保证父子 Span 在同一 worker，否则需要跨节点二次合并。</p>
+</blockquote></div></details>
+<details class="q" id="a4-数据质量机制q14q18"><summary><span class="qt">A.4 数据质量机制（Q14~Q18）</span><span class="chev"></span></summary><div class="qb md"><h4 id="t-q14--埋点校验-ci-管道的三层闸门">T-Q14 · 埋点校验 CI 管道的三层闸门</h4>
+<p><strong>时序图</strong></p>
+<pre><code>【提交前 · 静态层】
+  git diff → 解析 track()/log() 调用点 → 校验：
+    事件名在 registry 白名单内、必填参数齐全、类型匹配、
+    维度字段不是高基数（url/uid/错误信息）、脱敏标注正确
+  → 不通过则阻断 MR
+【构建期 · 编译层】
+  代码生成：由 schema(事件注册表) 生成强类型埋点 API
+  → 写错事件名/参数类型直接编译失败
+【联调期 · 运行时层】
+  测试环境上报 → 校验服务按 schema 逐字段校验 → 结果回写到 MR 检查项
+  → 只有&quot;实测上报通过&quot;才允许合入
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>event_registry{event_name, owner, required_fields, field_types, cardinality_tag, pii_tag, version}</code>：单一事实源，代码生成与服务端校验共用。</li>
+<li><code>schema_version</code>：字段变更必须升版本，服务端同时兼容新旧两个版本直到旧版本流量归零。</li>
+<li><code>pii_tag</code>：标记需脱敏字段，静态检查可发现"把手机号塞进非脱敏字段"。</li>
+<li><code>cardinality_tag</code>：在提交阶段就禁止把 <code>error_message</code>/<code>url</code> 当维度，避免上线后基数爆炸。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>只靠服务端拒收：问题在上线后才暴露，用户流量已错报几天，历史数据无法补。</li>
+<li>白名单用正则模糊匹配：新增错别字事件名照样放行。</li>
+<li>schema 与代码生成不同源：两边漂移，强类型 API 反而给出虚假安全感。</li>
+<li>运行时校验只查"能收到"不查"字段值合法"：<code>uid=""</code>、<code>ts=0</code> 全部通过。</li>
+<li>测试环境数据与生产混流：验收结论失真。</li>
+</ol>
+<p><strong>验证观测</strong>：故意提交一个"事件名拼错 + 少一个必填参数 + 把 uid 放成维度"的 MR，核对三层分别在哪一步拦截；统计上线后"被服务端拒收的事件数"是否趋近 0。</p>
+<blockquote>
+<p>追问链：① 为什么校验要分层？—— 越早发现成本越低，服务端拒收时错数据已产生。② 为什么事件注册表要单一事实源？—— 文档/代码/校验三处不一致时，看板口径必然对不上。</p>
+</blockquote>
+<h4 id="t-q15--心跳与实时对账机制的链路">T-Q15 · 心跳与实时对账机制的链路</h4>
+<p><strong>时序图</strong></p>
+<pre><code>端侧：每 N 分钟发 heartbeat{deviceId, sessionId, mono_seq, sdk_ver}
+      关键业务事件（支付/订单）额外发一份&quot;权威副本&quot;
+服务端：
+  ① 按 (deviceId, window) 统计期望心跳数 = 活跃时长 / N
+  ② 实收心跳数 / 期望数 → 采集到达率
+  ③ 关键业务事件：端上 sent 计数 vs 服务端权威流水 → 逐笔对账
+  ④ 差异 &gt; 阈值 → 生成 discrepancy{window, event, delta, dimensions}
+  ⑤ 差异按版本/渠道/机型下钻，定位丢失集中在哪一层
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>heartbeat</code> 与业务事件分离：前者是纯机制信号，不随活动/节假日波动。</li>
+<li><code>authoritative_source</code>：对账需要两端共同键 + 权威数据（订单库、支付流水），只有这类事件才具备对账条件。</li>
+<li><code>expected_count</code> 的推算要排除离线时段，否则"设备没联网"会被算成"采集丢了"。</li>
+<li><code>discrepancy</code> 必须可按维度下钻，否则只知道"少了 3%"无法定位。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>对所有事件做实时对账：绝大多数事件没有权威副本，成本极高且无真值可比。</li>
+<li>把业务事件量下跌直接当故障：活动结束、节假日都会造成真实下跌。</li>
+<li>期望数不排除离线：大量离线设备拉低到达率，产生常驻误报。</li>
+<li>对账用聚合值比对：两边各自去重/过滤规则不同，差异无法解释。</li>
+<li>对账结果不落库：事后无法证明"某天数据少了多少"，回填缺依据。</li>
+</ol>
+<p><strong>验证观测</strong>：在灰度关掉 5% 设备的上报，检查到达率是否精确下降 5% 且下钻能定位到该批次；再人为让设备离线 2 小时，确认期望数被正确扣减、未产生误报。</p>
+<blockquote>
+<p>追问链：① 为什么实时对账只能对关键业务事件？—— 需要两端共同键与权威数据源。② 为什么心跳比业务量更适合做采集监控？—— 纯机制信号，波动来源单一。</p>
+</blockquote>
+<h4 id="t-q16--布隆过滤器在端侧去重的参数与误判">T-Q16 · 布隆过滤器在端侧去重的参数与误判</h4>
+<p><strong>时序图</strong></p>
+<pre><code>初始化：m bits, k 个 hash（由 n 与 p 反推）
+  m = -n·ln(p) / (ln2)²      k = (m/n)·ln2
+写入 event_id：
+  for i in 0..k: bits[h_i(event_id) % m] = 1
+判重：
+  if 任意 bit == 0 → 一定没出现过（无假阴性）
+  if 全 1         → 可能出现过（有假阳性，概率 ≈ p）
+按窗口滚动：每 T 时间换一个新过滤器，保留前 1~2 个做重叠期
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>n</code>（预计元素数）、<code>p</code>（可接受误判率）、<code>m</code>（位数）、<code>k</code>（hash 数）四者绑定；给定 p=1%、n=100 万时 m≈1.2MB、k≈7。</li>
+<li>无假阴性是布隆过滤器的核心价值：<strong>判"没见过"一定准</strong>，判"见过"可能误杀。</li>
+<li>滚动窗口用"双过滤器 + 重叠期"避免边界上"昨天见过、今天判没见过"的跳变。</li>
+<li>端侧只用它做"低成本初筛"，最终正确性仍由服务端精确集合/唯一索引保证。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>实际 n 远超预估：位数组被填满，误判率迅速逼近 100%，新事件全被误杀。</li>
+<li>把它当精确去重：曝光场景 1% 误杀可接受，支付/订单场景不可接受。</li>
+<li>不支持删除：标准布隆过滤器无法移除元素，需要 Counting Bloom 或滚动窗口。</li>
+<li>hash 函数相关性太强：实际 k 个位置重叠，误判率高于理论值。</li>
+<li>端侧误杀后无任何补偿：被误杀的事件不会重发，服务端永远不知道它存在过。</li>
+</ol>
+<p><strong>验证观测</strong>：按 n=10 万 / p=1% 建过滤器，插入 10 万再查询 10 万未见过的 id，统计误判率是否 ≈1%；把插入量提到 100 万，观察误判率如何崩溃。</p>
+<blockquote>
+<p>追问链：① 为什么"误杀 1%"在曝光可接受、支付不可接受？—— 前者量大、单条价值低，后者是资金口径。② 为什么滚动要重叠期？—— 单个窗口切换会在边界产生重复判定跳变。</p>
+</blockquote>
+<h4 id="t-q17--迟到数据的回填窗口与幂等重算">T-Q17 · 迟到数据的回填窗口与幂等重算</h4>
+<p><strong>时序图</strong></p>
+<pre><code>t0 事件产生（离线设备未上报）
+t1 常规窗口关闭 → 生成 partition(D) 的聚合结果
+t2 设备恢复 → 补传，event_time 落在 D
+t3 接入层判断 lateness = arrival_time - event_time
+     lateness ≤ W(回填窗口) → 进入回填队列
+     lateness &gt;  W          → 进 late_archive，标记 out_of_window
+t4 回填任务：重算 partition(D) 的**整个分区**（幂等覆盖）
+t5 级联：partition(D) → 日聚合 → 周聚合 → 物化视图 → 查询缓存失效
+t6 血缘系统记录 lineage{partition, reason=late_backfill, run_id}
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>watermark</code>：标记"该分区之前的数据已基本到齐"；窗口 W 由此推进，而非简单按墙钟。</li>
+<li><code>lineage</code> / <code>upsert</code>：重算必须按分区整体覆盖，不能增量合并（否则同一条迟到数据会算两次）。</li>
+<li><code>late_archive</code>：超窗数据不直接丢弃，单独留存供人工判断或离线补算。</li>
+<li><code>cache_invalidation</code>：回填后必须失效下游查询缓存，否则"明细修好了、看板还是旧的"。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>只回填明细不回填聚合：明细与看板长期分裂，Numbers 对不上。</li>
+<li>增量合并：原分区可能已包含该数据（重发），加一次就翻倍。</li>
+<li>回填不级联下游：日/周/物化层仍是旧值。</li>
+<li>W 设得太短：弱网用户补传全被拒；太长：分区反复重算、成本高且看板数字长期不稳定。</li>
+<li>回填期间未冻结查询：用户读到"重算一半"的中间态，数字抖动。</li>
+</ol>
+<p><strong>验证观测</strong>：让设备离线 12 小时后补传，核对 D 分区聚合值是否精确增加、日/周聚合是否同步、查询缓存是否失效；再对同一批执行两次回填，验证结果不随次数变化。</p>
+<blockquote>
+<p>追问链：① 为什么回填必须级联下游？—— 只改明细会造成"明细对了、看板错了"的分裂态。② 为什么用覆盖而不是增量？—— 增量无法区分"这条迟到数据原分区是否已含"。</p>
+</blockquote>
+<h4 id="t-q18--维度基数爆炸的防护机制">T-Q18 · 维度基数爆炸的防护机制</h4>
+<p><strong>时序图</strong></p>
+<pre><code>① 端侧：埋点字段带 dimension_tag，禁止把 url/uid/error_message 设为维度
+② 接入层：统计每个维度字段的 distinct 估算（HLL）
+     distinct(字段) &gt; threshold → 触发告警 + 自动降级为&quot;其他&quot;
+③ 字典层：维度值走白名单枚举；新值需登记（或按 TopN + __other__ 归并）
+④ 存储层：物化表按维度组合预聚合，组合数 = ∏ distinct(每个维度)
+     超过上限 → 拒绝该组合的预聚合，查询降级走明细 + 限流
+⑤ 展示层：下钻时对高基数字段默认折叠，只允许搜索取值
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>dimension_tag{enum | bounded | unbounded}</code>：在 schema 层就把字段分类，unbounded 字段不得进 group by。</li>
+<li><code>distinct_estimate</code> 用 HLL 持续监控，成本低且可按天对比趋势。</li>
+<li><code>TopN + __other__</code>：保留头部取值、其余归并，是看板可用性最常用的兜底。</li>
+<li>预聚合行数上界 = 时间桶数 × 维度组合数，这是"加一个维度成本可能翻百倍"的根据。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>把"错误信息"当维度：看似枚举、实际含变量（<code>timeout: 37ms</code>），distinct 随流量无限增长。</li>
+<li>只在展示层折叠：存储层已按全量组合物化，成本早已产生。</li>
+<li>高基数字段参与告警分组键：收敛失效，一次故障产生上万条告警。</li>
+<li>白名单长期不维护：新版本引入新取值被静默归到 <code>__other__</code>，看板看起来"少了东西"。</li>
+<li>用户 ID 进维度：不仅成本爆炸，还引入隐私风险。</li>
+</ol>
+<p><strong>验证观测</strong>：构造一个含随机 error_message 的维度，观察 distinct 曲线与物化行数；把阈值调低后核对自动降级是否生效、看板是否仍可用。</p>
+<blockquote>
+<p>追问链：① 为什么"错误信息"最危险？—— 看似枚举实则含变量，distinct 随流量无限增长。② 为什么只在展示层兜底不够？—— 物化层的组合爆炸已经发生，成本不可逆。</p>
+</blockquote></div></details>
+<details class="q" id="a5-服务端聚合与看板机制q19q23"><summary><span class="qt">A.5 服务端聚合与看板机制（Q19~Q23）</span><span class="chev"></span></summary><div class="qb md"><h4 id="t-q19--指纹聚类的参数调优与双跑验证">T-Q19 · 指纹聚类的参数调优与双跑验证</h4>
+<p><strong>时序图</strong></p>
+<pre><code>输入：符号化栈序列 S
+  ① 归一化：去系统帧、去行号、变量占位符替换
+  ② 取前 N 帧 → 拼接 → hash → fingerprint_v{k}
+  ③ 二次聚类：对帧集合算 Jaccard 相似度，θ 以上合并
+  ④ 人工纠错：merge(A,B) / split(A→A1,A2) 写入 correction 表
+  ⑤ 输出分组时：先算原始指纹，再叠加 correction 关系（关系叠加，不覆盖结果）
+调参流程：
+  标注集（人工已分组的 1000 条）→ 网格搜索 (N, θ) → 算 purity / 分组数
+  → 选候选参数 → 新旧算法双跑 1 天 → 对比分组变化 → 灰度切换
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>fingerprint_algo_version</code>：算法/参数版本，写进每条记录；不带它则趋势会随算法升级断裂。</li>
+<li><code>correction{from, to, op=merge|split, operator, reason, created_at}</code>：存"关系"而不是直接改聚类结果，算法升级后人工劳动不会白费。</li>
+<li><code>purity</code> / <code>group_count</code>：调参的目标函数；误合并会拉低 purity 且危害更大。</li>
+<li><code>similarity</code> 用帧集合而非字符串编辑距离：栈顺序变化不应影响同类判定。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>直接改聚类结果：算法一升级就被冲掉，人工标注反复重做。</li>
+<li>参数只看"分组数变少"：误合并也会让分组数变少，却掩盖了多个根因。</li>
+<li>符号化器升级：内联帧处理变化导致帧序列改变，指纹整体漂移。</li>
+<li>不做双跑直接切换：新旧分组不一致，崩溃率趋势出现假断崖。</li>
+<li>相似度阈值全局统一：不同模块栈深差异大，需要按模块分档。</li>
+</ol>
+<p><strong>验证观测</strong>：用标注集对比 (N=3,θ=0.8) 与 (N=8,θ=0.9) 的 purity 与误合并数；双跑一天后输出"分组变化 Top20"，逐条人工确认是否有误合并。</p>
+<blockquote>
+<p>追问链：① 为什么误合并比误分裂更危险？—— 误合并让团队以为只有一个小问题。② 为什么存"关系"而不是结果？—— 关系可跨算法版本复用，覆盖式修改不可。</p>
+</blockquote>
+<h4 id="t-q20--预聚合物化层的构建与重算">T-Q20 · 预聚合物化层的构建与重算</h4>
+<p><strong>时序图</strong></p>
+<pre><code>明细表 events(分区按 event_date)
+  → ① 按 (time_bucket, dims...) group by 计算
+       count / sum / bucket_counts / hll_sketch / min / max
+  → ② 写入 rollup_1m → 再向上卷 rollup_5m / 1h / 1d
+  → ③ 每级记录 build_id + source_watermark（可追溯）
+  → ④ 迟到数据/口径修正 → 按受影响分区**重算覆盖**该分区
+  → ⑤ 级联失效下游缓存与上层卷
+  → ⑥ 校验：rollup 与明细抽样对账（下钻对不齐即报警）
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>hll_sketch</code>：物化层里存可合并的草图，而不是已算完的 UV 数字，才能向上卷。</li>
+<li><code>bucket_counts[]</code>：直方图桶计数，同样可加，向上卷时按桶相加。</li>
+<li><code>source_watermark</code>：标记该版本物化结果基于哪些明细，回填时据此判断要重算哪些分区。</li>
+<li><code>build_id</code>：同分区多次构建可幂等覆盖，重复跑不产生重复行。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>物化层只增不改：迟到数据、口径修正、清洗 bug 修复后无法重算历史。</li>
+<li>物化层直接存 UV 数字：向上卷时不能相加，周 UV 必然错。</li>
+<li>明细与物化用不同过滤/去重规则：下钻对不齐，所有基于它的结论都不可信。</li>
+<li>回填不级联上层卷：分钟表对了、日表还是旧的。</li>
+<li>无对账校验：口径漂移几周后才被业务方发现，历史全错。</li>
+</ol>
+<p><strong>验证观测</strong>：故意在明细里改一条事件后重算，核对 rollup_1m/1h/1d 三级是否同步变化；再对同一分区跑两次构建，验证行数与数值不变（幂等）。</p>
+<blockquote>
+<p>追问链：① 为什么物化层必须可重算？—— 迟到数据与口径修正是常态，不可重算等于历史永久错。② 为什么 UV 要存 sketch 而不是数字？—— 数字不可加，无法向上卷。</p>
+</blockquote>
+<h4 id="t-q21--下钻查询的路由机制">T-Q21 · 下钻查询的路由机制</h4>
+<p><strong>时序图</strong></p>
+<pre><code>用户点击异常点 (ts=t, dims={version, channel})
+  → ① 生成下钻查询：GROUP BY 新增维度 + 过滤条件
+  → ② 路由判定：
+       该维度组合是否在 rollup 里预聚合过？
+         是 → 命中 rollup（毫秒级）
+         否 → 降级查明细：强制带分区过滤 + 扫描上限 + 超时 + 排队
+  → ③ 口径一致性校验：下钻各行求和 == 上层该点的值（允许草图误差）
+       不一致 → 标记 mismatch，触发口径排查
+  → ④ 缓存：key = (query_hash + watermark)，同看板多用户共享
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>rollup_coverage{metric, dims_set, granularity}</code>：路由表，声明哪些维度组合被预聚合。</li>
+<li><code>watermark</code>：数据截止时间，既做缓存键也做口径说明；整页统一。</li>
+<li><code>mismatch</code> 事件：下钻总量对不齐是严重信号，应作为数据质量事故处理。</li>
+<li><code>query_quota</code>：明细查询的扫描行数/分区数上限，防止自助查询拖垮集群。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>所有下钻都查明细：并发一上来集群就满，看板不可用。</li>
+<li>下钻与上层用不同去重规则：数字对不上但没人发现。</li>
+<li>缓存键里带 userId：同一看板 100 人看就跑 100 次相同查询。</li>
+<li>各图 watermark 不同：用户把时间差造成的数字差当业务问题。</li>
+<li>降级无限制：一条无时间范围的 SQL 扫全表。</li>
+</ol>
+<p><strong>验证观测</strong>：点开一个高基维度下钻，抓查询日志确认是否走明细降级与配额；人为让 rollup 与明细去重规则不一致，检查 mismatch 是否自动告警。</p>
+<blockquote>
+<p>追问链：① 为什么"下钻对不齐"是严重信号？—— 说明物化与明细过滤/去重规则不同，基于它的结论全不可信。② 为什么缓存键要去掉用户维度？—— 同看板的查询与"谁看"无关，按用户缓存是成本黑洞。</p>
+</blockquote>
+<h4 id="t-q22--热--温--冷分层存储">T-Q22 · 热 / 温 / 冷分层存储</h4>
+<p><strong>时序图</strong></p>
+<pre><code>接入 → 热层（近 1~3 天，SSD / 列存，明细可查，分钟级）
+      ↓ 到龄 + 聚合完成
+温层（3~30 天，压缩列存，只保留 rollup + 抽样明细，小时级）
+      ↓ 到龄
+冷层（30 天+，对象存储，Parquet/ORC，按需解冻，分钟~小时级）
+删除/归档：按 retention policy，保留前先确认无下游依赖（血缘）
+查询路由：按时间范围自动拼&quot;热 + 温 + 冷&quot;三段结果并合并
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>retention{event_type, hot_days, warm_days, cold_days}</code>：不同事件价值衰减速度不同，不能全局一刀切。</li>
+<li>冷层文件格式用列存 + 分区裁剪：即使解冻也能只扫需要的列与分区。</li>
+<li><code>lineage</code>：删除前确认该分区没有被物化层/实验报表/合规留存依赖。</li>
+<li><code>downsampling</code>：温/冷层只保留更粗粒度（1min → 1h），见 L3 Q13。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>全局统一保留期：曝光明细 7 天够用，崩溃/支付明细需要数月，一刀切不是浪费就是缺证据。</li>
+<li>冷层不做降采样：存储成本随时间线性增长，查询也变慢。</li>
+<li>删除前不查血缘：某个实验报表还在读该分区，删除后报表永久缺数。</li>
+<li>跨层查询不做结果合并：用户看到的时间范围被静默截断。</li>
+<li>解冻无配额：一次"查两年"的请求把对象存储账单拉爆。</li>
+</ol>
+<p><strong>验证观测</strong>：对跨 45 天的查询抓执行计划，确认三段路由与结果拼接正确；检查冷层分区删除时血缘校验是否阻断"仍被引用"的删除。</p>
+<blockquote>
+<p>追问链：① 为什么保留期要按事件类型分别定？—— 分析价值衰减速度差异极大。② 为什么降采样能省成本又不失分位数？—— 直方图桶计数与 HLL 草图都可加。</p>
+</blockquote>
+<h4 id="t-q23--版本对比看板的口径机制">T-Q23 · 版本对比看板的口径机制</h4>
+<p><strong>时序图</strong></p>
+<pre><code>① 选定对比方式：
+     A 同期对比（同一时间段，version=A vs version=B）← 首选
+     B 历史对比（version B 发布后 vs 发布前）        ← 变量混合
+② 对齐维度：渠道、机型档位、系统版本、用户分层、灰度批次
+③ 对齐分母：活跃设备数 / 会话数（指标定义稳定）
+④ 排除混杂：发布日、活动日、节假日、其他配置变更
+⑤ 置信度：样本量 + 置信区间；样本不足不显示结论
+⑥ 标注放量比例：崩溃率随灰度放量变化可能只是分母结构变化
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>exposure_ratio</code>（灰度放量比例）：必须作为时间轴上的注解，否则"崩溃率上升"可能被误读为质量劣化。</li>
+<li><code>cohort</code>：按"首次升级到该版本"的用户分组，避免新旧版本用户结构差异。</li>
+<li><code>metric_version</code>：口径变更要标注，否则历史不可比。</li>
+<li><code>change_events[]</code>：发布/配置/活动竖线，看板上直接标注。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>用历史对比当因果证据：时间和版本两个变量同时变，结论不可归因。</li>
+<li>不看灰度曲线只看发布日期：版本是逐步放量的，"发布日"不是分界点（L3 Q08）。</li>
+<li>不对齐机型/渠道：新版本恰好更多低端机，性能差异被误判为版本劣化。</li>
+<li>分母定义随版本变化：活跃定义改了，曲线断裂却未被标注。</li>
+<li>小样本下结论：灰度初期几百台设备，波动被当成显著变化。</li>
+</ol>
+<p><strong>验证观测</strong>：构造"新版本只在低端机放量"的数据，核对同期对比按机型分层后是否仍能得出正确结论；再对比历史对比结论的差异。</p>
+<blockquote>
+<p>追问链：① 为什么版本对比首选同期对比？—— 历史对比里时间与版本两个变量同时变化。② 为什么归因要用灰度曲线？—— 放量比例变化会改变分母结构，制造虚假趋势。</p>
+</blockquote></div></details>
+<details class="q" id="a6-告警与配置机制q24q30"><summary><span class="qt">A.6 告警与配置机制（Q24~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="t-q24--告警基线的自动学习">T-Q24 · 告警基线的自动学习</h4>
+<p><strong>时序图</strong></p>
+<pre><code>① 取过去 4~8 周同一&quot;星期几 + 时段&quot;的指标值序列
+② 剔除异常日（大促、故障、发布日），用 MAD/分位数做鲁棒统计
+     median = median(x), mad = median(|x - median|)
+     upper = median + k·1.4826·mad, lower = median - k·1.4826·mad
+③ 按业务周期分档（工作日/周末/大促）分别建基线
+④ 每日增量更新，新旧基线切换前双跑对比
+⑤ 规则判定：当前值超出 [lower, upper] 且持续 N 周期 → Firing
+⑥ 反馈：人工标记误报 → 回写训练集，下一轮自动调整
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>baseline{metric, dims, dow, hour_bucket, median, mad, version, trained_at}</code>：分时段建模，才能表达"周末流量天然低"。</li>
+<li><code>excluded_days[]</code>：异常日清单，来自故障记录/发布日历；不剔除会把大促学成正常水平。</li>
+<li><code>k</code>：灵敏度系数，按指标重要性分档；核心指标更保守。</li>
+<li><code>baseline_version</code>：切换时保留旧版本做对照，防止模型更新造成告警抖动。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>全量学习不剔除异常日：大促峰值抬高基线，之后每次大促都不告警、平时反而误报。</li>
+<li>用均值 ± 标准差：故障尖峰会显著拉偏均值与方差，MAD 更鲁棒。</li>
+<li>基线不按周期分档：每周一早高峰必报警。</li>
+<li>模型更新即切换：新旧基线差异造成一批无解释的告警。</li>
+<li>误报不回流：模型永远学不会，误报率稳定不降。</li>
+</ol>
+<p><strong>验证观测</strong>：注入一次持续故障日，检查下一轮训练是否自动剔除它；对比 MAD 与均值±3σ 在含尖峰数据上的上下界差异；核对误报标记回写后基线是否调整。</p>
+<blockquote>
+<p>追问链：① 为什么基线要剔除异常日？—— 否则把故障学成正常水平，真实故障反而被吞。② 为什么用 MAD 不用标准差？—— 均值与方差都会被异常值带偏。</p>
+</blockquote>
+<h4 id="t-q25--静默登记与抑制的匹配语义">T-Q25 · 静默登记与抑制的匹配语义</h4>
+<p><strong>时序图</strong></p>
+<pre><code>告警实例生成 → 按序匹配：
+  ① silence：matchers{service=pay, severity=P1} + until + owner
+       命中 → 不通知，状态标 suppressed_by=silence:&lt;id&gt;，仍落库
+  ② inhibition：source 告警 Firing 且 target 匹配
+       例：source=网关不可用 → target=所有下游接口成功率
+       命中 → 不通知，记录 suppressed_by=inhibition:&lt;source_id&gt;
+  ③ group：按 group_key 归并到已有实例，只更新计数
+  ④ 都未命中 → 进入通知路由
+到期：silence 到期自动失效（无需人工）；source 恢复后抑制自动解除
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>matcher</code>：标签的精确/正则匹配集合，必须支持"等于/不等于/正则"三类。</li>
+<li><code>until + owner + reason</code>：静默登记的必填三项，缺一即不允许创建。</li>
+<li><code>suppressed_by</code>：必须落库，否则复盘时看不到被吞掉的告警与完整影响面。</li>
+<li><code>group_key</code>：不含高基数字段（userId/error_message），否则收敛失效。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>无限期静默：等于变相关闭告警，已知问题修好后新问题也被吞。</li>
+<li>静默范围写成"全部规则"：把发布期最该看的全局崩溃率一起静默掉。</li>
+<li>抑制关系靠人记得开关：源告警恢复后抑制未解除，后续故障全被吞。</li>
+<li>被抑制的告警不落库：影响面无法还原，复盘失去证据。</li>
+<li>匹配器用子串模糊匹配：<code>pay</code> 误匹配到 <code>payment_gateway</code> 之外的一堆服务。</li>
+</ol>
+<p><strong>验证观测</strong>：创建带 until 的静默，核对到期后自动恢复通知；模拟网关故障触发抑制，检查 20 条下游告警是否被吞且均可在详情中查到。</p>
+<blockquote>
+<p>追问链：① 为什么静默必须强制到期时间与 Owner？—— 无限期静默是变相关闭告警。② 为什么"发布静默"不能覆盖全局指标？—— 发布期全局异常正是核心风险。</p>
+</blockquote>
+<h4 id="t-q26--配置下发的通道与-ack-回执">T-Q26 · 配置下发的通道与 ack 回执</h4>
+<p><strong>时序图</strong></p>
+<pre><code>配置中心变更 → 生成 config{version, payload_hash, ttl, gray_rules}
+  → ① 推送一条&quot;配置有更新&quot;通知（长连接，仅带 version，不带内容）
+  → ② 端侧收到通知 / 定时轮询 / 启动拉取 → 主动 GET /config?device=...
+  → ③ 校验签名 + version 单调（拒绝回滚）+ 灰度规则命中
+  → ④ 原子替换内存配置 + 持久化（防断网回退）
+  → ⑤ 上报 ack{version, effective_at, config_hash}
+  → ⑥ 控制台按 ack 计算覆盖率；未覆盖设备可单独重推
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>version</code> 单调递增 + 签名：防旧配置覆盖新配置、防篡改。</li>
+<li><code>payload_hash</code>：ack 带回，控制台可确认"端上生效的是这一版"而不只是"收到了通知"。</li>
+<li><code>ttl</code>：配置自动过期回落，尤其对"开 Debug 日志"这类放大型配置。</li>
+<li><code>gray_rules</code>：按 deviceId/uidHash/版本/渠道/百分比，服务端下发前先算好命中集合。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>推送通道直发配置内容：长连接不可靠、内容有大小限制、离线设备收不到且无补发机制。</li>
+<li>无 version 校验：设备重启加载本地旧配置覆盖新配置。</li>
+<li>无 ack：无法区分"没到达"与"到达但没生效"，排障时全靠猜。</li>
+<li>配置体积过大：一次下发几百 KB，弱网设备拉取失败后反复重试。</li>
+<li>灰度规则在端上算：各端实现不一致，实际命中集合与控制台预期不符。</li>
+</ol>
+<p><strong>验证观测</strong>：下发一版配置给 100 台灰度设备，核对控制台 ack 覆盖率与端上 <code>payload_hash</code> 一致；断网重启一台设备，检查是否仍使用已持久化的新配置。</p>
+<blockquote>
+<p>追问链：① 为什么"推送通知 + 客户端拉取"优于推送直发内容？—— 拉取可重试、可校验、无大小限制。② 为什么 ack 要带 hash？—— 确认生效的是哪一版，而不只是"收到了"。</p>
+</blockquote>
+<h4 id="t-q27--灰度配置的端侧生效">T-Q27 · 灰度配置的端侧生效</h4>
+<p><strong>时序图</strong></p>
+<pre><code>① 分组判定：bucket = hash(stable_key) % 10000  （stable_key = 设备/账号）
+② 规则命中：bucket ∈ [start,end) &amp;&amp; 版本/渠道/系统满足条件
+③ 会话固化：判定结果写入会话上下文，整个生命周期不再重算
+④ 生效点：新会话/新实验读数时读快照；正在执行的任务沿用旧值
+⑤ 退出灰度：清空本地实验标记，但不回滚已产生的行为数据
+⑥ 上报：每条事件带 experiment_id + variant，供服务端分组统计
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>stable_key</code>：不可用随机数或会话 ID，否则同一用户每次启动换组。</li>
+<li><code>experiment_snapshot</code>：会话级不可变快照，避免执行中途值变化。</li>
+<li><code>variant</code>：随事件上报，服务端才能按组算指标；不带则分组数据无法还原。</li>
+<li><code>assignment_log</code>：分组时刻、原因、版本，用于 SRM（样本比例失配）排查。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>会话中途换组：用户行为一半 A 一半 B，两组样本都被污染。</li>
+<li>用 <code>Random()</code> 分组：重启后换组，长期指标无法归因。</li>
+<li>生效点放在"每次读取"：一个页面里前后两次读到不同配置，行为割裂。</li>
+<li>事件不带 variant：服务端无法分组，实验白跑。</li>
+<li>多实验共用同一 bucket 区间：实验互相干扰，需要分层（layer）隔离。</li>
+</ol>
+<p><strong>验证观测</strong>：固定设备重复启动 100 次，核对分组恒定；构造中途配置变更，检查正在执行的任务是否仍用旧快照；核对上报事件的 variant 覆盖率是否 100%。</p>
+<blockquote>
+<p>追问链：① 为什么实验分组要生命周期内固化？—— 中途换组会同时污染两组样本。② 为什么 SRM 是实验可信度第一道闸？—— 分流比例不符意味着分流 bug 或埋点丢失。</p>
+</blockquote>
+<h4 id="t-q28--采样率的远程动态调整协议">T-Q28 · 采样率的远程动态调整协议</h4>
+<p><strong>时序图</strong></p>
+<pre><code>配置中心下发 sampling{metric_family, rate=0.02, salt, epoch=7, effective_at}
+  → ① 端侧校验 epoch 单调 + 签名
+  → ② 判定仍用同一 hash：hash(salt, deviceId) &lt; rate
+  → ③ 保证前缀包含：rate 单调提高时旧样本 ⊆ 新样本
+        rate 下调时同样成立（新样本 ⊆ 旧样本）
+  → ④ 事件里带 {sampled, rate_at_decision, epoch}
+  → ⑤ 服务端还原：每条样本权重 = 1 / rate_at_decision
+  → ⑥ 切换期双写：新旧 rate 各保留一段，验证还原后量级连续
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>salt</code> 按指标族固定且不随 rate 改变：这是"前缀包含"成立的前提。</li>
+<li><code>epoch</code>：采样协议版本，切换哈希算法时递增；不同 epoch 的样本不可混算。</li>
+<li><code>rate_at_decision</code>：必须随每条事件保存，否则历史数据无法按真实采样率还原。</li>
+<li><code>effective_at</code>：端上生效时刻，服务端按它切分统计口径。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>调整 rate 时重新随机：新旧样本不重叠，趋势出现假断崖。</li>
+<li>事件不带 rate：只能按当前 rate 还原历史，切换点前后数字全错。</li>
+<li>端与服务端 salt/哈希不一致：采样决定对不上，出现"半条链路"。</li>
+<li>不做重叠期双跑：无法验证还原后的量级是否连续。</li>
+<li>把采样率下发的生效时刻当作"数据分界"：设备离线期间仍用旧 rate，需按 <code>rate_at_decision</code> 而非服务端时间区分。</li>
+</ol>
+<p><strong>验证观测</strong>：把 rate 从 1% 调到 2%，验证所有旧样本仍在新集合内；按两条不同 rate 的样本各自加权还原总量，核对与全量真值偏差在置信区间内。</p>
+<blockquote>
+<p>追问链：① 为什么要用前缀包含哈希而不是重新随机？—— 保证样本集合的包含关系，趋势才连续。② 为什么 <code>epoch</code> 不可省？—— 哈希算法变更时，新旧样本不可混算。</p>
+</blockquote>
+<h4 id="t-q29--预聚合与查询层缓存的配合">T-Q29 · 预聚合与查询层缓存的配合</h4>
+<p><strong>时序图</strong></p>
+<pre><code>查询 Q(metric, dims, [t0,t1), granularity)
+  → ① 归一化查询（排序维度、对齐时间桶）→ query_hash
+  → ② 取全局 watermark W（数据截止时间，整页统一）
+  → ③ cache_key = hash(query_hash, W, metric_version)
+       命中 → 直接返回
+  → ④ 未命中 → 查 rollup（按 granularity 选表）→ 结果写缓存
+  → ⑤ 回填/重算发生 → 按受影响 (partition, metric) 精确失效缓存
+       （不是全量清空）
+  → ⑥ 缓存 TTL 与 watermark 双约束，避免&quot;数据已更新但缓存还旧&quot;
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>watermark</code>：整页统一的数据截止时间；既防"各图时间差被误读"，也是缓存键的一部分。</li>
+<li><code>metric_version</code>：口径变更必须改变缓存键，否则新口径查到旧结果。</li>
+<li><code>invalidation_index{partition → cache_keys[]}</code>：回填后能精确失效，不必清空整个缓存。</li>
+<li>缓存<strong>不含用户信息</strong>：同看板多人共享（L3 Q23 展开成本）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>缓存键带 userId：100 人看同一看板就跑 100 次查询。</li>
+<li>回填后不失效缓存：明细修好了，看板还是旧数字。</li>
+<li>失效策略是全量清空：一次小回填让所有看板冷启动，瞬时压垮存储。</li>
+<li>各图 watermark 不同：用户把时间差造成的数字差当业务问题。</li>
+<li>口径变更不改缓存键：新定义查到旧数字，且很难被发现。</li>
+</ol>
+<p><strong>验证观测</strong>：两人打开同看板，抓查询日志确认第二次命中缓存；触发一次分区回填，核对只有相关 cache_key 被失效；人为让两张图 watermark 差 1 小时，观察展示差异。</p>
+<blockquote>
+<p>追问链：① 为什么缓存键要去掉用户维度？—— 查询结果与"谁看"无关，按用户缓存是成本黑洞。② 为什么失效要按分区精确做？—— 全量清空会把一次小回填放大成全站冷启动。</p>
+</blockquote>
+<h4 id="t-q30--端侧看板数据预计算的边界">T-Q30 · 端侧看板数据预计算的边界</h4>
+<p><strong>时序图</strong></p>
+<pre><code>端上本地聚合（仅用于&quot;本机自查/调试面板&quot;）：
+  ① 按本地事件算 count / 简单耗时直方图 / 最近错误列表
+  ② 结果只写本地 UI，不进全局统计通道
+  ③ 明确标注&quot;仅本机样本&quot;，避免与服务端看板对比
+服务端全局统计：
+  ④ 基于原始明细（或可加草图）重算 UV / 分位数 / 漏斗
+  ⑤ 端上聚合结果不参与其中
+</code></pre>
+<p><strong>关键数据结构与协议字段</strong></p>
+<ul>
+<li><code>scope=local_only</code> 标记：本地报表的输出必须带范围标识，防止被误当全局数据。</li>
+<li>可加性判据：<code>count/sum/bucket_counts/hll_sketch</code> 可跨设备合并；<code>UV 精确集合</code>、<code>P99</code>、<code>去重漏斗</code> 不可由端上预计算结果合并得出。</li>
+<li>端上聚合的适用面：本机调试、性能面板、问题复现时的现场快照。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>端上聚合结果参与全局统计：已丢失明细，多个设备的聚合结果无法合并出正确分位数/UV。</li>
+<li>把"本机 P99"与"全局 P99"直接对比：口径完全不同，结论无意义。</li>
+<li>本地报表不带范围标记：使用者误以为是全量数据。</li>
+<li>端上把去重后的集合上传代替明细：服务端无法重算历史。</li>
+<li>端上预计算逻辑与服务端口径不一致：两边数字对不上，排查代价极高。</li>
+</ol>
+<p><strong>验证观测</strong>：造 100 台设备各 100 条耗时，分别用"端上各自算 P99 再平均"与"合并桶计数后算 P99"对比真值；检查本地面板是否都带 <code>local_only</code> 标识。</p>
+<blockquote>
+<p>追问链：① 为什么端上聚合结果不能参与全局统计？—— 全局统计的数学基础是原始明细可重算。② 为什么直方图/HLL 反而可以端上算？—— 桶计数与草图是可加的，能跨设备合并。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-b--补充机制题-20-道l2-并发与协议语义专项"></a>附录 B · 补充机制题 20 道（L2 并发与协议语义专项）</h2>
+<div class="md"><blockquote>
+<p>用法：盖住"要点"自答。这 20 题专攻"<strong>并发下的状态迁移、协议字段、边界处理</strong>"，是 L2 面试区分度最高的一层。</p>
+</blockquote></div>
+<details class="q" id="b-q01-双缓冲在生产--消费时为什么两块不够"><summary><span class="qt">B-Q01. 双缓冲在&quot;生产 &gt; 消费&quot;时为什么两块不够？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 交换后旧缓冲仍在刷盘，新缓冲可能又满；② 需要第三块或 free_list + 上限；③ 无上限会不断分配直到 OOM；④ 稳态判据是"刷盘速率 ≥ 生产速率"；⑤ 此时必须触发背压降级而不是扩容。</p>
+<blockquote>
+<p>追问：为什么扩容不是解法？—— 只推迟 OOM，不改变速率差。</p>
+</blockquote></div></details>
+<details class="q" id="b-q02-fetch_add-预留长度后线程被杀会留下什么"><summary><span class="qt">B-Q02. fetch_add 预留长度后线程被杀会留下什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 缓冲里出现"长度已占、内容全零"的空洞；② 恢复端要靠每条记录 CRC 跳过；③ 因此记录必须自描述；④ 不能靠"总长度"判断完整性；⑤ 空洞计数应上报为恢复事件。</p>
+<blockquote>
+<p>追问：为什么这不算严重故障？—— 丢失被隔离到单条记录，且可被检测与量化。</p>
+</blockquote></div></details>
+<details class="q" id="b-q03-背压恢复为什么必须带迟滞"><summary><span class="qt">B-Q03. 背压恢复为什么必须带迟滞？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 水位在阈值附近抖动会让策略来回切换；② 日志时有时无比稳定降级更难排查；③ 恢复阈值低于进入阈值；④ 还要加"持续时间"条件；⑤ 每次档位变化都应记录时间与原因。</p>
+<blockquote>
+<p>追问：为什么只加持续时间不够？—— 阈值相同仍会在临界点反复进出。</p>
+</blockquote></div></details>
+<details class="q" id="b-q04-压缩块的-footer-为什么不可省"><summary><span class="qt">B-Q04. 压缩块的 footer 为什么不可省？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 它是"两阶段提交"的 commit 标记；② 崩溃可能发生在"数据已写、CRC 未写"之间；③ 只靠 comp_len 无法区分半截块；④ footer + CRC 双校验才能安全跳过；⑤ 坏块要跳并记录偏移，不能整体报废。</p>
+<blockquote>
+<p>追问：为什么 header 先于 body 写？—— 崩溃在 body 中间时仍有长度与校验依据可判未封口。</p>
+</blockquote></div></details>
+<details class="q" id="b-q05-恢复扫描为什么不信任文件头的-write_offset"><summary><span class="qt">B-Q05. 恢复扫描为什么不信任文件头的 write_offset？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 崩溃可发生在"数据已写、offset 未更新"或反向；② offset 自身也可能写了一半；③ 顺序扫描 <code>[len][payload][crc]</code> 不依赖元数据可信度；④ 扫出的有效长度要回写头部防重复解析；⑤ 页内未写满区要清零。</p>
+<blockquote>
+<p>追问：为什么扫描开销可接受？—— 只在启动时对上一活跃分片做一次，分片被限制在 MB 级。</p>
+</blockquote></div></details>
+<details class="q" id="b-q06-seq-为什么要与数据同批落盘"><summary><span class="qt">B-Q06. seq 为什么要与数据同批落盘？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 只存内存时重启会回退；② 服务端把新事件误判为旧事件去重掉，静默丢数；③ seq 与数据必须在同一次持久化里；④ 多设备各自维护独立 seq 空间；⑤ <code>is_resend</code> 标记补传批次。</p>
+<blockquote>
+<p>追问：为什么 seq 由端上生成而不是服务端？—— 离线也要能产生连续序号，服务端不可达时无编号可用。</p>
+</blockquote></div></details>
+<details class="q" id="b-q07-checkpoint-的三个-offset-分别是什么"><summary><span class="qt">B-Q07. checkpoint 的三个 offset 分别是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① <code>acked_offset</code> 已确认；② <code>sent_offset</code> 已发出未确认；③ <code>write_offset</code> 已写入磁盘；④ 重发从 acked_offset 开始；⑤ 乱序 ack 时只能推进到连续已确认处。</p>
+<blockquote>
+<p>追问：为什么 checkpoint 要双副本 + generation？—— 写元数据本身崩溃时，才能判断哪一份更新。</p>
+</blockquote></div></details>
+<details class="q" id="b-q08-磁盘队列为什么不能按-mtime-淘汰"><summary><span class="qt">B-Q08. 磁盘队列为什么不能按 mtime 淘汰？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 弱网设备可能落后数天；② 补传/回放会改写 mtime，最旧反而被留下；③ 正确判据是 <code>acked_offset == write_offset</code>；④ 崩溃数据要有独立配额；⑤ 淘汰动作本身要记日志。</p>
+<blockquote>
+<p>追问：为什么"保留最近 7 天"是危险的默认值？—— 7 天没联网的用户数据会被直接删掉。</p>
+</blockquote></div></details>
+<details class="q" id="b-q09-高优通道为什么必须独立域名"><summary><span class="qt">B-Q09. 高优通道为什么必须独立域名？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 服务端限流按域名 + QPS 整体计算；② 同域名下的优先级标记在拥塞时保护不了高优；③ 还要独立磁盘配额与重试预算；④ 各队列独立 <code>in_flight</code> 标志；⑤ 服务端按 channel 白名单防止业务滥用高优。</p>
+<blockquote>
+<p>追问：为什么 BULK 要加"充电 + WiFi"门禁？—— 大体积上传必须落在用户无感窗口。</p>
+</blockquote></div></details>
+<details class="q" id="b-q10-jitter-为什么能削掉重试惊群"><summary><span class="qt">B-Q10. jitter 为什么能削掉重试惊群？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 万台设备同时失败时固定间隔会同步重发；② full jitter 把 delay 均匀分散到 [0,d)；③ 峰值请求数显著下降；④ 429 要优先读 <code>Retry-After</code>；⑤ 还需 <code>max_age</code> 防几天后仍重发。</p>
+<blockquote>
+<p>追问：为什么 full jitter 比 equal jitter 更削峰？—— 分散区间更宽，重叠概率更低。</p>
+</blockquote></div></details>
+<details class="q" id="b-q11-400-为什么不能进重试队列"><summary><span class="qt">B-Q11. 400 为什么不能进重试队列？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 400 是确定性失败，重发结果一样；② 重试只解决暂时性失败（5xx/408/429/网络）；③ 400 应进死信区并上报校验失败指标；④ 死信不占重试预算；⑤ 分类要在进队列之前完成。</p>
+<blockquote>
+<p>追问：为什么死信区数据仍要保留？—— 供离线分析与"是否 schema 漂移"判断，不是直接丢弃。</p>
+</blockquote></div></details>
+<details class="q" id="b-q12-自监控指标为什么要走独立通道"><summary><span class="qt">B-Q12. 自监控指标为什么要走独立通道？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 与被监控对象共用通道时，通道坏了监控一起丢；② 形成"静默失败"；③ 自监控要按阶段拆丢弃计数；④ 必须按 sdk_version 切分才能发现灰度回归；⑤ 自监控自身也要有告警。</p>
+<blockquote>
+<p>追问：为什么只看 sent 不看 ack 是错的？—— 请求发出但被拒收时，成功率仍显示 100%。</p>
+</blockquote></div></details>
+<details class="q" id="b-q13-尾部采样的成本主要在哪"><summary><span class="qt">B-Q13. 尾部采样的成本主要在哪？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 所有 Span 都要进 collector 缓冲，端侧流量一点没省；② 内存 ∝ 并发 trace 数 × 每链路 Span 数；③ 需要 <code>max_traces</code> 与早淘汰；④ 判定窗口只能靠 root end 或超时；⑤ 端侧几乎只能用头部采样。</p>
+<blockquote>
+<p>追问：为什么尾部采样更准？—— 能看到完整链路是否出错/变慢，起点时这些信息还不存在。</p>
+</blockquote></div></details>
+<details class="q" id="b-q14-线程池为什么必须包装-runnable"><summary><span class="qt">B-Q14. 线程池为什么必须包装 Runnable？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① ThreadLocal 不自动跨线程继承；② 线程复用会残留上一个任务的 Context；③ 包装时传不可变快照；④ 执行完必须 restore；⑤ 协程要用 CoroutineContext/TaskLocal 而非 ThreadLocal。</p>
+<blockquote>
+<p>追问：为什么快照要不可变？—— 并行分支共享可变 Span 会互相覆盖 end 与 attrs。</p>
+</blockquote></div></details>
+<details class="q" id="b-q15-webview-的-trace-起点为什么在-native"><summary><span class="qt">B-Q15. WebView 的 trace 起点为什么在 Native？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 用户感知白屏包含 Native 准备 + 内核初始化；② 从 H5 JS 开始会让这段凭空消失；③ URL/JS Bridge 传 <code>traceCtx{traceId,parentSpanId,t0}</code>；④ 采样决定随 Context 透传；⑤ 302 重定向易丢参数需兜底。</p>
+<blockquote>
+<p>追问：为什么 Cookie 不推荐？—— 随所有请求外发、长度受限、跨域丢失且污染日志。</p>
+</blockquote></div></details>
+<details class="q" id="b-q16-拼树为什么不能等所有-span-到齐"><summary><span class="qt">B-Q16. 拼树为什么不能等&quot;所有 Span 到齐&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① Span 总数未知；② 丢失与迟到永远可能发生；③ 只能靠 root end + 宽限窗口或超时判定；④ 缺失父节点挂虚拟 root 并标 incomplete；⑤ <code>incomplete_rate</code> 是拼树质量核心指标。</p>
+<blockquote>
+<p>追问：为什么要按 traceId 分区？—— 保证父子 Span 落在同一 worker，否则无法合并。</p>
+</blockquote></div></details>
+<details class="q" id="b-q17-埋点校验为什么要分层"><summary><span class="qt">B-Q17. 埋点校验为什么要分层？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 静态层（MR 检查）成本最低；② 编译层（schema 生成强类型 API）让错误写不出来；③ 运行时层（测试环境实测上报）验收真实链路；④ 服务端拒收时错数据已产生好几天；⑤ 三层共用同一事件注册表。</p>
+<blockquote>
+<p>追问：为什么注册表要单一事实源？—— 文档/代码/校验不一致时，看板口径必然对不上。</p>
+</blockquote></div></details>
+<details class="q" id="b-q18-布隆过滤器为什么无假阴性"><summary><span class="qt">B-Q18. 布隆过滤器为什么无假阴性？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 只要有一个 bit 为 0，该元素必然没插入过；② 全 1 才可能误判（假阳性）；③ m/k 由 n 与 p 反推；④ 实际 n 超预估会让误判率迅速崩溃；⑤ 标准版不支持删除，需 Counting Bloom 或滚动窗口。</p>
+<blockquote>
+<p>追问：为什么支付场景不能用？—— 即使 1% 误杀也是资金口径错误，必须用精确集合/唯一索引。</p>
+</blockquote></div></details>
+<details class="q" id="b-q19-回填为什么用覆盖而不是增量合并"><summary><span class="qt">B-Q19. 回填为什么用覆盖而不是增量合并？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① 增量无法判断"这条迟到数据原分区是否已含"；② 重发场景下会算两次；③ 覆盖按整个分区重算，天然幂等；④ 必须级联日/周/物化层与缓存失效；⑤ 血缘记录 run_id 便于追溯。</p>
+<blockquote>
+<p>追问：为什么回填要自动级联下游？—— 只改明细会造成"明细对了、看板错了"的分裂态。</p>
+</blockquote></div></details>
+<details class="q" id="b-q20-物化层为什么要存-sketch-而不是最终数字"><summary><span class="qt">B-Q20. 物化层为什么要存 sketch 而不是最终数字？</span><span class="chev"></span></summary><div class="qb md"><p><code>D09</code> <code>L2</code> <strong>要点</strong>：① UV 数字不可加，周 UV 会算错；② HLL sketch 可按桶合并；③ 直方图 bucket_counts 可按桶相加；④ 二者都能向上卷与降采样；⑤ 存最终数字等于把聚合结果钉死，无法重算。</p>
+<blockquote>
+<p>追问：为什么物化层要可重算？—— 迟到数据、口径修正、清洗 bug 修复都需要重算历史。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-c--协议字段速查与验证观测清单"></a>附录 C · 协议字段速查与验证观测清单</h2>
+<details class="q" id="c1-协议字段速查"><summary><span class="qt">C.1 协议字段速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>关键字段</th>
+<th>缺失后果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>双缓冲</td>
+<td><code>active</code> 原子指针 + <code>swap_<wbr>generation</code></td>
+<td>无法判断整块丢失</td>
+</tr>
+<tr>
+<td>背压</td>
+<td><code>dropped_<wbr>by_<wbr>level[]</code> + <code>fingerprint_<wbr>silence_<wbr>until</code></td>
+<td>数据量下跌无法自证</td>
+</tr>
+<tr>
+<td>压缩块</td>
+<td><code>magic/<wbr>seq/<wbr>raw_<wbr>len/<wbr>comp_<wbr>len/<wbr>crc/<wbr>footer</code></td>
+<td>半截块被当合法数据</td>
+</tr>
+<tr>
+<td>mmap 恢复</td>
+<td><code>[len][payload][crc]</code> + <code>valid_<wbr>length</code></td>
+<td>反复解析损坏区</td>
+</tr>
+<tr>
+<td>批序号</td>
+<td><code>seq/<wbr>batch_<wbr>id/<wbr>first_<wbr>seq/<wbr>last_<wbr>seq/<wbr>is_<wbr>resend</code></td>
+<td>乱序与缺口无法识别</td>
+</tr>
+<tr>
+<td>checkpoint</td>
+<td><code>acked/<wbr>sent/<wbr>write_<wbr>offset</code> + generation</td>
+<td>重发区间错误、丢数</td>
+</tr>
+<tr>
+<td>重试</td>
+<td><code>attempt/<wbr>next_<wbr>at/<wbr>last_<wbr>error_<wbr>class/<wbr>batch_<wbr>id</code></td>
+<td>惊群、确定性失败反复重发</td>
+</tr>
+<tr>
+<td>自监控</td>
+<td><code>sent/<wbr>ack/<wbr>drop_<wbr>* /<wbr>retry/<wbr>dead_<wbr>letter/<wbr>sdk_<wbr>version</code></td>
+<td>静默失败</td>
+</tr>
+<tr>
+<td>采样</td>
+<td><code>sampled/<wbr>rate_<wbr>at_<wbr>decision/<wbr>epoch/<wbr>salt</code></td>
+<td>历史量级无法还原</td>
+</tr>
+<tr>
+<td>Context</td>
+<td><code>trace<wbr>Id/<wbr>span<wbr>Id/<wbr>parent<wbr>Id/<wbr>baggage/<wbr>sampled</code></td>
+<td>父子关系错乱</td>
+</tr>
+<tr>
+<td>跨进程</td>
+<td><code>trace<wbr>Ctx{trace<wbr>Id,parent<wbr>Span<wbr>Id,t0}</code></td>
+<td>链路被切两段</td>
+</tr>
+<tr>
+<td>拼树</td>
+<td><code>orphan_<wbr>list/<wbr>incomplete_<wbr>reason/<wbr>deadline</code></td>
+<td>残缺树被当完整树</td>
+</tr>
+<tr>
+<td>去重</td>
+<td><code>event_<wbr>id/<wbr>batch_<wbr>id/<wbr>唯一索引</code></td>
+<td>重复入库</td>
+</tr>
+<tr>
+<td>布隆</td>
+<td><code>n/<wbr>p/<wbr>m/<wbr>k</code> + 滚动重叠期</td>
+<td>误判率失控</td>
+</tr>
+<tr>
+<td>回填</td>
+<td><code>watermark/<wbr>lineage/<wbr>build_<wbr>id</code></td>
+<td>重算范围与下游失效不明</td>
+</tr>
+<tr>
+<td>物化</td>
+<td><code>hll_<wbr>sketch/<wbr>bucket_<wbr>counts/<wbr>source_<wbr>watermark</code></td>
+<td>无法向上卷、无法重算</td>
+</tr>
+<tr>
+<td>缓存</td>
+<td><code>query_<wbr>hash + watermark + metric_<wbr>version</code></td>
+<td>口径变更查到旧结果</td>
+</tr>
+<tr>
+<td>配置</td>
+<td><code>version/<wbr>payload_<wbr>hash/<wbr>ttl/<wbr>gray_<wbr>rules/<wbr>ack</code></td>
+<td>旧配置覆盖、覆盖率未知</td>
+</tr>
+<tr>
+<td>灰度</td>
+<td><code>stable_<wbr>key/<wbr>experiment_<wbr>snapshot/<wbr>variant</code></td>
+<td>分组漂移、无法统计</td>
+</tr>
+<tr>
+<td>静默</td>
+<td><code>matchers/<wbr>until/<wbr>owner/<wbr>suppressed_<wbr>by</code></td>
+<td>变相关闭告警</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-失效边界速查先说边界再说机制是-l2-的答题模板"><summary><span class="qt">C.2 失效边界速查（先说边界，再说机制，是 L2 的答题模板）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>最容易被追问的边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>双缓冲</td>
+<td>生产 &gt; 消费、swap 周期内崩溃、ABA</td>
+</tr>
+<tr>
+<td>背压</td>
+<td>只丢不报、无迟滞恢复、熔断表膨胀</td>
+</tr>
+<tr>
+<td>压缩块</td>
+<td>未封口、坏块不跳过、codec 不兼容</td>
+</tr>
+<tr>
+<td>mmap 恢复</td>
+<td>信任 write_offset、页尾残留旧数据</td>
+</tr>
+<tr>
+<td>乱序重排</td>
+<td>窗口无限大、seq 未持久化、gap 补造数据</td>
+</tr>
+<tr>
+<td>checkpoint</td>
+<td>单 offset、非原子写、按 mtime 淘汰</td>
+</tr>
+<tr>
+<td>通道隔离</td>
+<td>共用域名限流、共用 in_flight</td>
+</tr>
+<tr>
+<td>重试</td>
+<td>无 jitter、400 进重试、无 max_age</td>
+</tr>
+<tr>
+<td>自监控</td>
+<td>共用通道、只看 sent、不按版本切分</td>
+</tr>
+<tr>
+<td>采样</td>
+<td>异常强制采样无权重、rate 变更重新随机</td>
+</tr>
+<tr>
+<td>Context</td>
+<td>线程池残留、回调取错时刻、协程用 ThreadLocal</td>
+</tr>
+<tr>
+<td>拼树</td>
+<td>等待"所有到齐"、不做 incomplete 标记</td>
+</tr>
+<tr>
+<td>数据质量</td>
+<td>只靠服务端拒收、对账无权威源、基数进物化</td>
+</tr>
+<tr>
+<td>回填</td>
+<td>增量合并、不级联、不清缓存</td>
+</tr>
+<tr>
+<td>看板</td>
+<td>下钻对不齐、各图 watermark 不同、缓存带用户</td>
+</tr>
+<tr>
+<td>配置</td>
+<td>推送直发内容、无 version/ack、无 ttl</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c3-验证观测清单"><summary><span class="qt">C.3 验证观测清单</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># 1) 双缓冲：在 swap 前后打点，量交换耗时与刷盘耗时 P99
+# 2) 洪峰：注入 10 倍速率，画&quot;水位 / 档位 / drop_count&quot;三条曲线
+# 3) 块文件：第 50 块写一半时 kill -9，验证只跳过 1 块且可继续追加
+# 4) mmap 恢复：构造半条记录 / 缺 CRC / 页尾残留三类样本，核对 valid_length
+# 5) 乱序：让两批走不同延迟，核对落库顺序与 out_of_order_rate
+# 6) checkpoint：制造&quot;发出无响应 / ack 乱序 / 元数据写一半崩溃&quot;，核对重发区间
+# 7) 重试：模拟 1000 台同时失败，对比加/不加 jitter 的重试峰值
+# 8) 自监控：灰度关掉 5% 设备上报，核对按版本到达率是否精确下降
+# 9) Context：五跳链路（主线程/线程池/协程/回调/线程池）核对父子关系
+# 10) 拼树：注入子 Span 先到、root 缺失、迟到 2min，核对 incomplete_rate
+# 11) 布隆：插入量超预估 10 倍，观察误判率崩溃曲线
+# 12) 回填：同批执行两次，验证结果不随次数变化、下游三级同步
+# 13) 缓存：两人开同看板确认第二次命中；分区回填后仅相关 key 失效
+</code></pre></div></details>
+<details class="q" id="c4-二刷路径"><summary><span class="qt">C.4 二刷路径</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>正文 30 题先自答，重点画 <code>Q01</code>（双缓冲状态迁移）、<code>Q09</code>（自监控闭环）、<code>Q12</code>（Context 跨进程）、<code>Q26</code>（配置下发）四张时序图。</li>
+<li>附录 A 的 <code>T-Qxx</code> 按"时序 → 协议字段 → 失效边界 → 验证观测"逐题复盘；<code>T-Q06</code>、<code>T-Q11</code>、<code>T-Q17</code>、<code>T-Q28</code> 是最高频的四题。</li>
+<li>附录 B 20 题限时 25 分钟，答不出的回正文与附录 A 找对应状态迁移。</li>
+<li>附录 C.1 遮住右列复述每个字段的作用；C.2 逐行口述"边界在哪"；C.3 至少亲手跑 3 条。</li>
+<li>达标后进入 <a href="s2-d12-f03.html">机制 L3 高级</a>，把"机制怎么实现"升级成"极限在哪、失效了怎么办"。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q04</td>
+<td>双缓冲、背压丢弃、块压缩、mmap 恢复</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q05~Q09</td>
+<td>乱序重排、checkpoint、通道隔离、退避、自监控</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q10~Q13</td>
+<td>采样机制、Context 传播、跨进程透传、拼树</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q14~Q18</td>
+<td>CI 校验、对账、布隆、迟到窗口、基数防护</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q19~Q23</td>
+<td>聚类调优、物化层、下钻路由、分层存储、版本对比</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q24~Q30</td>
+<td>告警基线、静默抑制、配置下发、灰度生效、采样协议、缓存、端侧聚合</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A</td>
+<td>逐题时序链路 T-Q01~T-Q30</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B</td>
+<td>补充机制题 B-Q01~B-Q20</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C</td>
+<td>协议字段速查与验证观测</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>下一步：</strong> 达标后进入 <a href="s2-d12-f03.html">L3 高级</a>。</p>
+<p><strong>配套：</strong> <a href="s1-d12-f01.html">基础题库可观测性</a> ｜ <a href="s2-dx-f00.html">机制题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s2-d12-f01-2.html"><i>上一篇</i><b>可观测性 综合</b></a><a class="home" href="../s2/index.html">目录</a><a href="s2-d12-f03.html" class="nx"><i>下一篇</i><b>可观测性 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

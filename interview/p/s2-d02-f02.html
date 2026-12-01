@@ -1,0 +1,1767 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>Android 面试题库 · 机制 · L2 中级（2 ~ 5 年） · 机制题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s2/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">Android 中级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s2-d02-f01.html">初级</a><a href="s2-d02-f03.html">高级</a></div>
+<h1 class="pt">Android 面试题库 · 机制 · L2 中级（2 ~ 5 年）</h1>
+<div class="meta">机制题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 目标岗位：Android 中级 / 高级开发<br>
+<strong>考察重点：</strong> Compose 运行时、注解处理与代码生成、协程与数据流、主流框架的内部取舍<br>
+<strong>配套：</strong> <a href="s2-d02-f01.html">L1 初级</a> ｜ <a href="s2-d02-f03.html">L3 高级</a> ｜ <a href="s1-d02-f02.html">基础题库 Android</a><br>
+<strong>附录：</strong> A 逐题时序拆解（30 题） ｜ B 补充机制题（20 题） ｜ C 时序速查与验证工具箱</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 9 节 / 57 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>一、Compose 运行时</span><i>8</i></a><a href="#s3"><span>二、依赖注入与代码生成</span><i>6</i></a><a href="#s4"><span>三、协程与数据流</span><i>8</i></a><a href="#s5"><span>四、框架运行时</span><i>8</i></a><a href="#s6"><span>附录 A · 逐题时序链路（对应 Q01~Q30）</span><i>4</i></a><a href="#s7"><span>附录 B · 补充机制题 20 道（L2 时序专项）</span><i>20</i></a><a href="#s8"><span>附录 C · 时序速查与验证工具箱</span><i>3</i></a><a href="#s9"><span>自查表</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本档看<strong>机制与代价</strong>：能说清"框架为什么这么设计、换一种会怎样"就达标</li>
+<li>与基础题库的分工：基础题库问"<code>StateFlow</code> 和 <code>LiveData</code> 怎么选"，本档问"<code>stateIn</code> 的 <code>SharingStarted</code> 三种模式分别发生了什么"</li>
+<li>通过线：30 题答对 21 题（70%），Q03、Q09、Q12、Q17 必须能画出时序</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="一compose-运行时"></a>一、Compose 运行时</h2>
+<details class="q" id="compose-的副作用-api-有什么区别怎么选"><summary><span class="qn">Q01</span><span class="qt">Compose 的副作用 API 有什么区别？怎么选？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>LaunchedEffect(key)</code>：进入 composition 启动协程，key 变化取消重启，离开时取消——<strong>挂起/异步</strong>首选</li>
+<li><code>DisposableEffect(key)</code>：需要 <code>onDispose</code> 清理（注册监听、绑定生命周期）时用；必须有 <code>onDispose</code></li>
+<li><code>SideEffect</code>：<strong>每次</strong>成功重组后同步执行，用于把状态同步给非 Compose 世界（如 <code>view.tag</code>）</li>
+<li><code>rememberCoroutineScope</code>：拿到与 composition 同生命周期的 scope，用于<strong>事件回调</strong>里启动协程</li>
+<li><code>produceState</code>/<code>snapshotFlow</code>：前者把非 Compose 数据源转 State；后者把 State 转 Flow（配合 <code>collect</code> 做防抖）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>SideEffect</code> 里不能启动协程？—— 它是同步执行且每次重组都跑，重启协程不受 key 管理，容易泄漏；异步任务应交给 <code>LaunchedEffect</code>。</p>
+</blockquote></div></details>
+<details class="q" id="自定义-layout-与-subcomposelayout-分别适合什么场景"><summary><span class="qn">Q02</span><span class="qt">自定义 Layout 与 SubcomposeLayout 分别适合什么场景？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>Layout(content) { measurables, constraints -&gt; ... }</code>：先测量再放置，content 只会组合一次</li>
+<li>适合：流式布局、等分、按比例、需要"先量后算"的自定义排布</li>
+<li><code>SubcomposeLayout</code>：可以在<strong>测量阶段</strong>根据约束再组合子内容（如 <code>LazyColumn</code> 只组合可见项）</li>
+<li>代价：子项组合被推迟到测量，<strong>不能跳过已测量的组合</strong>；滥用会导致重复组合、滚动卡顿</li>
+<li>选择：布局逻辑不依赖"可用空间大小"→ <code>Layout</code>；需要"按空间决定要不要/怎么组合"→ <code>SubcomposeLayout</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>LazyColumn</code> 必须用 Subcompose？—— 它要先知道视口高度才能决定组合几个 item；普通 <code>Layout</code> 在测量前 content 已全部组合，做不到按需。</p>
+</blockquote></div></details>
+<details class="q" id="compose-的快照snapshot系统是怎么做到改状态就重组的"><summary><span class="qn">Q03</span><span class="qt">Compose 的快照（Snapshot）系统是怎么做到&quot;改状态就重组&quot;的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>每个 <code>mutableStateOf</code> 的值存在 <code>StateRecord</code> 链表中，读时记录到当前 <code>Snapshot</code> 的读观察集</li>
+<li>写操作发生在某个 <code>Snapshot</code>（<code>global</code> 或 <code>takeSnapshot</code>）中；<code>apply()</code> 时把新记录合并进全局快照</li>
+<li>合并时对比新旧值，收集"受影响的对象"，通知 <code>SnapshotObserver</code>（Compose 用它把 scope 标脏）</li>
+<li><code>Recomposer</code> 在下一帧 <code>withFrameNanos</code> 时处理脏 scope → 重组</li>
+<li>所以状态修改<strong>不是立即重组</strong>，而是"下一帧批量重组"；同一帧多次写只重组一次</li>
+</ol>
+<blockquote>
+<p>追问：为什么在非主线程改 <code>mutableStateOf</code> 通常不崩？—— 快照系统用版本号 + 原子表做并发控制，写会创建新记录；但 Android 视图操作仍必须在主线程，重组本身也在主线程帧回调里执行。</p>
+</blockquote></div></details>
+<details class="q" id="snapshotstatelist-为什么能只重组用到的那一项"><summary><span class="qn">Q04</span><span class="qt">SnapshotStateList 为什么能只重组&quot;用到的那一项&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>SnapshotStateList</code> 的读取是<strong>细粒度</strong>的：<code>list[i]</code> 只记录该索引的读依赖，遍历才记录整体</li>
+<li><code>add/remove</code> 会修改结构状态，触发读取"列表结构"的作用域失效（如 <code>items()</code>）</li>
+<li>若用 <code>list.toList()</code> 转普通 list，就退化为整体依赖，任一元素变化都重组整表</li>
+<li>配合 <code>key</code> 与 item 级 <code>remember</code>，才能把重组范围收敛到单个 item</li>
+<li>注意：元素本身若不是 State，改元素内部字段<strong>不会</strong>触发任何重组（对象引用没变）</li>
+</ol>
+<blockquote>
+<p>追问：为什么"修改 list 里 data class 的字段"界面不刷新？—— <code>SnapshotStateList</code> 只观测列表结构与元素引用；元素是不可变对象时，改字段必须 <code>list[i] = newItem</code> 才会触发。</p>
+</blockquote></div></details>
+<details class="q" id="launchedeffect-与-disposableeffect-的生命周期绑定在哪一层"><summary><span class="qn">Q05</span><span class="qt">LaunchedEffect 与 DisposableEffect 的生命周期绑定在哪一层？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>两者都绑定在<strong>所在 Composable 的 group</strong>（<code>remember</code> 的同一层），离开 composition 即取消/清理</li>
+<li>在 <code>LazyColumn</code> 中，item 滚出视口被回收 → 对应 effect 被取消（不要在里面做"必须完成"的持久任务）</li>
+<li>key 变化等价于"先 dispose 旧的，再启动新的"；key 用 <code>Unit</code> 表示只跑一次</li>
+<li><code>DisposableEffect</code> 的 <code>onDispose</code> 在<strong>主线程</strong>执行，适合反注册监听/解绑</li>
+<li>需要跨重组存活的资源，应放在 <code>remember</code> 里（如 <code>remember { Engine() }</code> + <code>DisposableEffect</code> 关闭）</li>
+</ol>
+<blockquote>
+<p>追问：为什么在 <code>LazyColumn</code> item 里用 <code>LaunchedEffect</code> 上报曝光会漏数据？—— item 被回收时协程被取消，未完成的延迟上报（如停留 500ms 后上报）直接丢失；曝光应交给可感知滚动停止的宿主层处理。</p>
+</blockquote></div></details>
+<details class="q" id="compositionlocal-的值变化时谁会重组"><summary><span class="qn">Q06</span><span class="qt">CompositionLocal 的值变化时，谁会重组？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>compositionLocalOf</code> 会<strong>追踪读取者</strong>：只有调用 <code>.current</code> 的 Composable 被标记失效</li>
+<li><code>staticCompositionLocalOf</code> <strong>不追踪</strong>：值变化时整个 Provider 子树重组（省去读取记录开销）</li>
+<li>默认值只在没有 Provider 时生效；<code>provides</code> 可嵌套，就近覆盖</li>
+<li><code>ProvidableCompositionLocal</code> 用 <code>default</code> 与 <code>provides</code> 两个工厂区分</li>
+<li>风险：把高频变化的值放进 CompositionLocal（如滚动偏移），会导致大量读取者重组</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>LocalContext</code> 在 Activity 重建后可能拿到旧值？—— 它由 <code>AndroidComposeView</code> 在 attach 时提供；若 Composable 被缓存/复用到新宿主而未重新 Provide，读到的仍是旧 Context。</p>
+</blockquote></div></details>
+<details class="q" id="androidcomposeview-是怎么和-view-体系互操作的"><summary><span class="qn">Q07</span><span class="qt">AndroidComposeView 是怎么和 View 体系互操作的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Compose 内容挂在一个 <code>AndroidComposeView</code>（继承 <code>ViewGroup</code>）里，由它承担测量/绘制/触摸/焦点</li>
+<li>测量：<code>AndroidComposeView.measure</code> 把约束传给 <code>LayoutNode</code>，走 Compose 自己的测量策略</li>
+<li>绘制：<code>onDraw</code> 遍历 <code>LayoutNode</code> 的 <code>DrawNode</code> 树，直接画到 <code>Canvas</code>（不生成子 View）</li>
+<li>触摸：<code>dispatchTouchEvent</code> 先给 <code>AndroidComposeView</code> 的 <code>pointerInput</code> 处理，未消费再交给父 View</li>
+<li><code>ComposeView</code>/<code>AbstractComposeView</code> 是给 View 体系嵌 Compose 用的入口；<code>AndroidView</code> 是 Compose 嵌 View</li>
+</ol>
+<blockquote>
+<p>追问：为什么在 <code>AndroidView</code> 里放可滚动 View 会和 Compose 滚动冲突？—— 触摸事件先到 <code>AndroidComposeView</code> 的 pointerInput，嵌套滚动需要显式用 <code>NestedScrollConnection</code> 桥接，否则两边各算各的。</p>
+</blockquote></div></details>
+<details class="q" id="compose-编译器生成的-group--key-有什么用"><summary><span class="qn">Q08</span><span class="qt">Compose 编译器生成的 group / key 有什么用？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>每个 Composable 调用在 SlotTable 里占一个 <strong>group</strong>，用编译期生成的 key（含调用位置 hash）标识</li>
+<li>重组时按 key 匹配旧 group，才能复用 <code>remember</code> 的槽位；key 不匹配 = 丢弃重建</li>
+<li>循环里必须用 <code>key(...)</code> 提供稳定标识，否则按调用顺序匹配，顺序一变状态错位</li>
+<li><code>$composer.startRestartGroup/endRestartGroup</code> 标记"可重启范围"，决定失效传播的边界</li>
+<li><code>changed()</code> 检查参数是否变化，决定是否跳过整个 group</li>
+</ol>
+<blockquote>
+<p>追问：为什么在 <code>if/else</code> 两个分支里写同一个 Composable，切换时 <code>remember</code> 会重置？—— 两个分支的 group key 不同（调用位置不同），切换被视为不同 group，旧槽位被丢弃。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="二依赖注入与代码生成"></a>二、依赖注入与代码生成</h2>
+<details class="q" id="多模块项目里-hilt-的作用域怎么设计"><summary><span class="qn">Q09</span><span class="qt">多模块项目里 Hilt 的作用域怎么设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>内置组件层级：<code>SingletonComponent</code>（Application）→ <code>ActivityRetainedComponent</code> → <code>ActivityComponent</code> → <code>FragmentComponent</code> → <code>ViewComponent</code></li>
+<li>作用域决定<strong>实例存活边界</strong>：<code>@Singleton</code> 全局一个；<code>@ActivityScoped</code> 随 Activity；<code>@ViewModelScoped</code> 随 ViewModel</li>
+<li>原则：<strong>作用域尽量小</strong>、依赖方向单向（feature 依赖 core，core 不依赖 feature）</li>
+<li>跨模块提供依赖用 <code>@InstallIn(SingletonComponent::class)</code> + <code>@Provides</code> 的 module，放在 <code>:core-di</code> 供各 feature 复用</li>
+<li>常见错误：把 <code>Activity</code> 作用域的依赖注入 <code>Singleton</code> → 编译报错（Hilt 有作用域校验）；或误用 <code>@Singleton</code> 持有 Context 导致泄漏</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>@ActivityRetainedComponent</code> 存在？—— 它跨配置变更存活（旋转不重建），适合放"需要跨旋转但不想全局"的对象（如 <code>ViewModel</code> 的依赖、网络请求协调器）。</p>
+</blockquote></div></details>
+<details class="q" id="binds-与-provides-的区别是什么生成代码有何不同"><summary><span class="qn">Q10</span><span class="qt">@Binds 与 @Provides 的区别是什么？生成代码有何不同？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>@Binds</code>：抽象方法，<strong>只做接口到实现的绑定</strong>，实现类必须自己能构造（有 <code>@Inject</code> 构造）</li>
+<li><code>@Provides</code>：具体方法，<strong>手动 new</strong> 或调用工厂，可写任意逻辑（条件、第三方类）</li>
+<li><code>@Binds</code> 生成更轻的代码（直接引用实现类的 Provider），<code>@Provides</code> 生成一个工厂函数调用</li>
+<li><code>@Binds</code> 必须放在 <code>abstract class</code>/<code>interface</code> 的 module 里；<code>@Provides</code> 可放 <code>object</code>/普通类</li>
+<li>选择：能 <code>@Inject</code> 构造就用 <code>@Binds</code>（少写代码、Dagger 能做更多优化）；三方类/需配置的用 <code>@Provides</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>@Binds</code> 不能绑定到"没有 <code>@Inject</code> 构造"的类？—— 它只是把接口映射到实现，实例从哪来仍需 Dagger 知道；实现类必须有可注入的构造或另一个 <code>@Provides</code>。</p>
+</blockquote></div></details>
+<details class="q" id="hilt-的-installin-与-component-层级是怎么组织的"><summary><span class="qn">Q11</span><span class="qt">Hilt 的 @InstallIn 与 Component 层级是怎么组织的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>@InstallIn(X::class)</code> 表示这个 module 的绑定进入哪个组件；组件有父子关系，子组件可见父组件的绑定</li>
+<li><code>SingletonComponent</code> 是最顶层，<code>ActivityComponent</code> 在其下，逐层继承可见性</li>
+<li>生成的代码是<strong>每个组件一个 <code>_HiltComponents_X</code> 实现类</strong> + <code>Hilt_X</code> 基类（Activity/Fragment 继承）</li>
+<li>编译期完成依赖图校验（缺绑定直接报错），运行时只有查表与构造，无反射</li>
+<li>多模块：每个模块生成自己的 module 实现，最终在 <code>SingletonComponent</code> 聚合</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Hilt 要求 <code>@AndroidEntryPoint</code> 的类必须直接继承 <code>Hilt_</code> 前缀基类？—— 注入发生在 <code>super.onCreate</code> 之前，基类负责创建组件并调用 <code>inject()</code>；用组合/代理无法插入这个时机。</p>
+</blockquote></div></details>
+<details class="q" id="ksp-与-kapt-的处理流程有什么本质区别"><summary><span class="qn">Q12</span><span class="qt">KSP 与 KAPT 的处理流程有什么本质区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D17</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>KAPT 走 <strong>注解存根（stub）</strong>：先生成 Java stub，再让 javac 跑注解处理器，最后映射回 Kotlin——慢且不精确</li>
+<li>KSP 直接读 <strong>Kotlin 编译器前端</strong>的符号（<code>KSClassDeclaration</code>），不生成 stub，速度快 2~5 倍</li>
+<li>KSP 支持<strong>增量处理</strong>（按依赖文件粒度），KAPT 增量能力弱（大量改动时全量）</li>
+<li>KSP 只能看到 Kotlin 语法树，不能改字节码；需要改字节码/生成 Java 源码的场景仍要靠 KAPT 或字节码工具</li>
+<li>迁移：Room/Glide/Moshi/ Hilt（KSP 支持）都已适配，改造点主要是 <code>kapt</code> → <code>ksp</code> 与依赖替换</li>
+</ol>
+<blockquote>
+<p>追问：为什么 KSP 生成的代码不能引用"本次编译中还没生成"的符号？—— 处理器按轮次（round）执行，跨轮依赖要靠 <code>Resolver</code> 重新查询；直接引用未生成符号会编译失败。</p>
+</blockquote></div></details>
+<details class="q" id="room-的注解处理器到底生成了什么"><summary><span class="qn">Q13</span><span class="qt">Room 的注解处理器到底生成了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>@Dao</code> 生成 <code>XxxDao_Impl</code>：把接口方法翻译为 <code>RoomSQLiteQuery</code> + <code>Cursor</code> 读写</li>
+<li><code>@Database</code> 生成 <code>XxxDatabase_Impl</code>：<code>createOpenHelper</code>（版本、迁移）、<code>createInvalidationTracker</code></li>
+<li>实体字段映射：生成 <code>EntityAdapter</code>（列名 ↔ 字段，含类型转换器）</li>
+<li>编译期校验 SQL：表名/列名/返回类型不匹配直接编译报错（Room 最大的价值）</li>
+<li><code>@Transaction</code> 生成 <code>beginTransaction/endTransaction</code> 包裹；协程方法生成 <code>CoroutinesRoom.execute</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么 Room 的查询默认不能在主线程执行？—— 它在生成的 <code>_Impl</code> 里调 <code>assertNotMainThread()</code>（除非 <code>allowMainThreadQueries</code>），因为 SQLite 读也可能因锁/IO 阻塞，直接在 UI 线程会造成掉帧。</p>
+</blockquote></div></details>
+<details class="q" id="kotlinxserialization-的编译器插件生成了什么"><summary><span class="qn">Q14</span><span class="qt">kotlinx.serialization 的编译器插件生成了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>为每个 <code>@Serializable</code> 类生成 <code>KSerializer</code> 实现（<code>serialize</code>/<code>deserialize</code>/<code>descriptor</code>）</li>
+<li>序列化代码是<strong>直接字段访问</strong>，无反射；比 Gson（反射 + 字段扫描）快且对混淆友好</li>
+<li>支持 <code>@SerialName</code> 改名、<code>@Transient</code> 跳过、默认值（<code>encodeDefaults</code> 控制是否写入）</li>
+<li>多态用 <code>@Serializable</code> + <code>sealed</code>/<code>@Polymorphic</code>，需要注册 <code>SerializersModule</code></li>
+<li>代价：编译期生成代码，包体积增加；对 Java 类/动态 JSON 支持弱</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Gson 在 R8 下经常需要 <code>@Keep</code>？—— Gson 通过反射读字段名，混淆后字段名变成 <code>a</code>，与 JSON key 对不上；kotlinx.serialization 在编译期生成代码，不依赖字段名，天然免疫。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="三协程与数据流"></a>三、协程与数据流</h2>
+<details class="q" id="协程的作用域与异常传播viewmodelscope-为什么要用-supervisorjob未捕获异常会怎样"><summary><span class="qn">Q15</span><span class="qt">协程的作用域与异常传播：viewModelScope 为什么要用 SupervisorJob？未捕获异常会怎样？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>viewModelScope</code> 的上下文是 <code>SupervisorJob() + Dispatchers.Main.immediate</code>，子协程失败<strong>不会</strong>取消兄弟协程</li>
+<li><code>SupervisorJob</code> 只切断"子 → 兄弟"的向下传播；异常仍会向上交给 <code>CoroutineExceptionHandler</code></li>
+<li><strong>没有 handler 时，未捕获异常会走 <code>Thread.uncaughtExceptionHandler</code>，在 Android 上就是崩溃</strong>——<code>viewModelScope</code> 并不吞异常，这点常被误解</li>
+<li><code>async</code> 的异常存进 <code>Deferred</code>，只在 <code>await()</code> 时抛出；不 <code>await</code> 且父是 <code>SupervisorJob</code> 时会被静默丢弃（最危险的"看不见的失败"）</li>
+<li>正确做法：顶层装 <code>CoroutineExceptionHandler</code> 上报 + 关键路径 <code>try/catch</code>；<code>async</code> 必须 <code>await</code> 或 <code>invokeOnCompletion</code> 消费异常</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>launch</code> 的异常能被全局 handler 捕获，而 <code>async</code> 的不行？—— <code>async</code> 把异常作为结果的一部分（<code>Deferred</code>），设计上由调用方处理；只有 <code>await</code> 才会重新抛出，全局 handler 不参与。</p>
+</blockquote></div></details>
+<details class="q" id="结构化并发与-supervisorjob-的边界在哪"><summary><span class="qn">Q16</span><span class="qt">结构化并发与 SupervisorJob 的边界在哪？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>结构化并发：父作用域等待所有子协程结束；子协程失败 → 父作用域取消其余子协程（默认 <code>Job</code>）</li>
+<li><code>SupervisorJob</code> 切断"子失败 → 兄弟取消"，但<strong>父仍会等子结束</strong></li>
+<li><code>coroutineScope { }</code> 失败会向外抛；<code>supervisorScope { }</code> 不会因单个子失败而取消整体</li>
+<li><code>Job</code> 与 <code>SupervisorJob</code> 的差异只影响<strong>向下传播</strong>，不影响向上（父仍会因自身失败取消子）</li>
+<li>典型组合：<code>SupervisorJob + CoroutineExceptionHandler</code> 用于"相互独立的任务"（如并行请求多个接口）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>viewModelScope.launch</code> 里两个并行请求，一个失败另一个还能继续？—— <code>viewModelScope</code> 本身就是 <code>SupervisorJob</code>，兄弟协程互不取消；若换成 <code>coroutineScope</code> 包裹，则任一失败都会取消整体。</p>
+</blockquote></div></details>
+<details class="q" id="flow-的-statein-与-sharein-有什么本质差异"><summary><span class="qn">Q17</span><span class="qt">Flow 的 stateIn 与 shareIn 有什么本质差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>两者都把<strong>冷流</strong>转成<strong>热流</strong>（共享上游，只收集一次）</li>
+<li><code>stateIn</code> 返回 <code>StateFlow</code>：<strong>必须有初始值</strong>、只保留最新值、<code>value</code> 可同步读、自动去重（<code>equals</code> 相同不发射）</li>
+<li><code>shareIn</code> 返回 <code>SharedFlow</code>：可配置 <code>replay</code>/<code>extraBufferCapacity</code>/<code>onBufferOverflow</code>，能保留多个历史值，适合事件</li>
+<li><code>SharingStarted</code>：<code>Eagerly</code>（立即启动）、<code>Lazily</code>（首个订阅者启动）、<code>WhileSubscribed(5s)</code>（无订阅者 5s 后停）</li>
+<li>UI 层推荐 <code>WhileSubscribed(5000)</code>：旋转屏幕的短暂空窗不重启上游</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>stateIn</code> 的 <code>WhileSubscribed</code> 在旋转时会重新请求？—— 若超时设为 0，旧订阅者一断就停止上游；5s 的缓冲正好覆盖配置变更的重建时间。反过来，若上游是一次性网络请求，重订阅会重复请求。</p>
+</blockquote></div></details>
+<details class="q" id="channel-的缓冲与背压是怎么处理的"><summary><span class="qn">Q18</span><span class="qt">Channel 的缓冲与背压是怎么处理的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>Channel(capacity)</code>：<code>RENDEZVOUS</code>(0)、<code>BUFFERED</code>(64)、<code>CONFLATED</code>(只留最新)、<code>UNLIMITED</code></li>
+<li><code>send</code> 在缓冲满时<strong>挂起</strong>（<code>UNLIMITED</code> 除外），<code>receive</code> 在空时挂起——天然背压</li>
+<li><code>onBufferOverflow</code> 可配 <code>SUSPEND</code>/<code>DROP_OLDEST</code>/<code>DROP_LATEST</code>，只有非 <code>SUSPEND</code> 时才能与 <code>CONFLATED</code> 组合</li>
+<li><code>produce</code>/<code>actor</code> 是 <code>Channel</code> 的协程构建器；<code>produceIn</code>/<code>consumeAsFlow</code> 做 Flow 转换</li>
+<li>与 <code>SharedFlow</code> 的差别：<code>Channel</code> 是<strong>点对点</strong>（一个元素只被一个消费者拿到），<code>SharedFlow</code> 是<strong>广播</strong></li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>Channel</code> 在"多个消费者"时不保证顺序？—— 多个 <code>receive</code> 竞争同一个队列，谁先被调度谁先拿；需要顺序就单消费者，或用 <code>SharedFlow</code> 广播语义。</p>
+</blockquote></div></details>
+<details class="q" id="mutexsemaphore-与-synchronized-有什么不同"><summary><span class="qn">Q19</span><span class="qt">Mutex、Semaphore 与 synchronized 有什么不同？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>synchronized</code> 是 JVM 内置锁：<strong>阻塞线程</strong>，不可取消，不能跨挂起点使用</li>
+<li><code>Mutex</code> 是协程友好锁：<code>withLock</code> 在拿不到锁时<strong>挂起</strong>（不阻塞线程），可取消</li>
+<li><code>Semaphore</code> 允许 N 个并发许可，适合限流（如限制同时 3 个请求）；<code>Mutex</code> 等价于许可为 1</li>
+<li><strong>不能在 <code>synchronized</code> 里调用挂起函数</strong>（会编译报错或阻塞线程），反之 <code>Mutex</code> 里可以</li>
+<li>选择：纯 CPU 临界区用 <code>synchronized</code>（更快）；涉及挂起/IO 用 <code>Mutex</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么在 <code>Mutex</code> 保护区内执行长任务仍会拖慢并发？—— 它只保证互斥，不提供并行；临界区越短越好，长 IO 应放在锁外，用状态标记 + 双重检查。</p>
+</blockquote></div></details>
+<details class="q" id="dispatchersmain-是怎么把协程派发到主线程的"><summary><span class="qn">Q20</span><span class="qt">Dispatchers.Main 是怎么把协程派发到主线程的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>Android 上 <code>Dispatchers.Main</code> 是 <code>HandlerContext</code>，内部持有一个主线程 <code>Handler</code></li>
+<li><code>dispatch</code> 就是把 <code>Runnable</code> 通过 <code>handler.post()</code> 投进主线程消息队列</li>
+<li><code>Main.immediate</code> 会先判断 <code>Looper.myLooper() == mainLooper</code>，是则<strong>直接执行</strong>（不排队），否则 post</li>
+<li>所以在主线程调用 <code>launch(Dispatchers.Main)</code> 默认会<strong>排队到下一个消息</strong>，用 <code>immediate</code> 可以同步执行</li>
+<li>协程的 <code>resume</code> 也是一次 <code>dispatch</code>，因此"切回主线程"本质是"投递一条消息"</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>lifecycleScope.launch</code> 默认就在主线程？—— <code>lifecycleScope</code> 使用 <code>Dispatchers.Main.immediate</code>，且 <code>launch</code> 未指定 dispatcher 时继承 scope 的上下文。</p>
+</blockquote></div></details>
+<details class="q" id="flow-的-catchretryflowon-分别作用在哪一段"><summary><span class="qn">Q21</span><span class="qt">Flow 的 catch、retry、flowOn 分别作用在哪一段？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>flowOn(dispatcher)</code> 改变<strong>上游</strong>（它之前的所有操作符与 <code>flow{}</code> 发射）的执行上下文</li>
+<li><code>catch { }</code> 捕获<strong>上游</strong>异常（自身下游抛的异常捕不到），可 <code>emit</code> 兜底值</li>
+<li><code>retry(n)</code>/<code>retryWhen</code> 在异常时重新订阅上游，重试次数与延迟由参数控制</li>
+<li>三者都是<strong>上游操作符</strong>：写在下游的位置只影响其上方链路</li>
+<li>注意：<code>flowOn</code> 不影响 <code>collect</code> 所在上下文；<code>catch</code> 不能捕获 <code>collect</code> 内部抛出的异常</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>flowOn</code> 要写在 <code>map</code> 之前才能让 <code>map</code> 跑在 IO？—— 它只改变<strong>上游</strong>上下文；写在 <code>map</code> 之后，<code>map</code> 已在 collector 的上下文里执行，不受影响。</p>
+</blockquote></div></details>
+<details class="q" id="viewmodelscope-与-creationextras-分别解决什么问题"><summary><span class="qn">Q22</span><span class="qt">viewModelScope 与 CreationExtras 分别解决什么问题？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>viewModelScope</code>：绑定 <code>ViewModel</code> 生命周期，<code>onCleared</code> 时自动取消，避免手写 <code>Job</code> 管理</li>
+<li>它是 <code>ViewModel</code> 的扩展属性，首次访问时创建并存入 <code>ViewModel</code> 的 bagOfTags，<code>clear()</code> 时关闭</li>
+<li><code>CreationExtras</code>（<code>ViewModelProvider.Factory</code> 新 API）用于在<strong>没有 Activity 引用</strong>时传参（如 <code>Application</code>、<code>SavedStateHandle</code>）</li>
+<li><code>AbstractSavedStateViewModelFactory</code> 已过时，改用 <code>viewModelFactory { initializer { ... } }</code></li>
+<li>好处：ViewModel 不再强依赖 <code>Application</code> 构造，可测试性更好，也支持 Compose 的 <code>viewModel()</code></li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>viewModelScope</code> 默认用 <code>Dispatchers.Main.immediate</code>？—— ViewModel 的状态最终要驱动 UI，主线程上下文省去切线程；耗时任务应显式 <code>withContext(IO)</code>，而不是换 scope。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="四框架运行时"></a>四、框架运行时</h2>
+<details class="q" id="paging3-的三层结构是什么remotemediator-解决什么问题"><summary><span class="qn">Q23</span><span class="qt">Paging3 的三层结构是什么？RemoteMediator 解决什么问题？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>三层：<code>PagingSource</code>（数据源，按 key 加载一页）→ <code>Pager</code>（配置 <code>pageSize</code>/<code>prefetchDistance</code>/<code>enablePlaceholders</code>）→ <code>PagingData</code>（给 UI 消费）</li>
+<li><code>PagingSource.load</code> 返回 <code>LoadResult.Page</code>（前后 key）或 <code>Error</code>/<code>Invalid</code></li>
+<li><code>RemoteMediator</code> 处理<strong>网络 + 本地数据库</strong>的双数据源：网络成功后写入 DB，UI 只观察 DB</li>
+<li>它把"网络分页"与"本地分页"解耦：<code>load(LoadType.REFRESH/APPEND/PREPEND)</code> 返回 <code>MediatorResult</code></li>
+<li>纯网络场景不需要它；需要离线缓存、去重、跨页合并时才用</li>
+</ol>
+<blockquote>
+<p>追问：为什么用 <code>RemoteMediator</code> 后 UI 不该再直接观察网络结果？—— 双数据源会导致闪烁与重复项；统一以 DB 为单一数据源（SSOT），网络只负责写库，分页与去重交给 Paging。</p>
+</blockquote></div></details>
+<details class="q" id="workmanager-的-workerfactory-与-coroutineworker-各解决什么"><summary><span class="qn">Q24</span><span class="qt">WorkManager 的 WorkerFactory 与 CoroutineWorker 各解决什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>WorkerFactory</code> 用于<strong>自定义 Worker 构造</strong>（注入依赖），替代默认反射构造</li>
+<li>Hilt 提供 <code>HiltWorkerFactory</code>，配合 <code>Configuration.Provider</code> 在 <code>Application</code> 里替换</li>
+<li><code>CoroutineWorker.doWork()</code> 是 <code>suspend</code>，可直接用协程；返回 <code>Result.success/retry/failure</code></li>
+<li><code>retry</code> 会按 <code>BackoffPolicy</code>（线性/指数）重试，<code>failure</code> 终止，<code>success</code> 结束</li>
+<li><code>setForeground</code> 可提升为前台服务（长任务），需通知渠道；Android 12+ 有前台服务启动限制</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>Worker</code> 里不能持有 Activity/View 引用？—— Worker 可能在进程重启后由系统重建，作用域与 UI 无关；持有 UI 引用既会泄漏，也会在重建后指向失效对象。</p>
+</blockquote></div></details>
+<details class="q" id="lifecycleregistry-是怎么把状态同步给观察者的"><summary><span class="qn">Q25</span><span class="qt">LifecycleRegistry 是怎么把状态同步给观察者的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>LifecycleRegistry</code> 维护当前 <code>State</code> 与观察者列表，<code>handleLifecycleEvent</code> 推进状态</li>
+<li>状态机：<code>INITIALIZED → CREATED → STARTED → RESUMED</code>，回退时反向</li>
+<li><code>addObserver</code> 时<strong>立即</strong>把观察者同步到当前状态（补发 <code>ON_CREATE</code> 等事件），保证不会漏</li>
+<li><code>LifecycleEventObserver</code> 收到 <code>ON_CREATE/ON_START/ON_RESUME/ON_PAUSE/ON_STOP/ON_DESTROY</code></li>
+<li><code>LifecycleOwner</code> 由 <code>ComponentActivity</code>/<code>Fragment</code> 实现，内部用 <code>ReportFragment</code> 或 <code>LifecycleCallbacks</code> 驱动</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>Fragment</code> 的 viewLifecycleOwner 与 fragment 生命周期不同？—— Fragment 实例可能比它的 View 活得久（在返回栈中），View 的生命周期随 <code>onCreateView</code>/<code>onDestroyView</code>，观察 View 相关资源必须用 <code>viewLifecycleOwner</code>。</p>
+</blockquote></div></details>
+<details class="q" id="asynclistdiffer-是怎么做到后台-diff-的"><summary><span class="qn">Q26</span><span class="qt">AsyncListDiffer 是怎么做到后台 diff 的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>submitList</code> 把新列表丢到<strong>后台线程</strong>，用 <code>DiffUtil.calculateDiff</code> 计算差异（需要 <code>areItemsTheSame</code>/<code>areContentsTheSame</code>）</li>
+<li>计算完成后回主线程，把 <code>DiffResult</code> 分发给 <code>Adapter</code>（<code>notifyItemInserted/Removed/Changed/Moved</code>）</li>
+<li>内部用一个<strong>版本号</strong>丢弃过期结果：新列表提交后，旧的 diff 结果不再应用</li>
+<li><code>ListAdapter</code> 是 <code>AsyncListDiffer</code> 的封装，业务只需实现 <code>DiffUtil.ItemCallback</code></li>
+<li>注意：<code>areContentsTheSame</code> 要对<strong>所有影响 UI 的字段</strong>比较，否则界面不刷新</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>submitList</code> 传同一个 List 实例不会触发刷新？—— <code>AsyncListDiffer</code> 先做 <code>newList === oldList</code> 的引用判断，相同直接返回；改内容必须传新实例（不可变列表）。</p>
+</blockquote></div></details>
+<details class="q" id="okhttp-的-connectionpool-是怎么复用连接的"><summary><span class="qn">Q27</span><span class="qt">OkHttp 的 ConnectionPool 是怎么复用连接的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li>连接池按 <code>Address</code>（host/port/proxy/TLS 配置）复用 <code>RealConnection</code></li>
+<li>复用条件：HTTP/1.1 连接空闲且可用；HTTP/2 可多路复用，一个连接承载多个请求</li>
+<li>空闲连接由 <code>ConnectionPool</code> 的清理线程回收（默认 5 个空闲、5 分钟）</li>
+<li><code>Connection: close</code> 或服务端关闭会标记不可复用；<code>noNewExchanges</code> 后不再分配新请求</li>
+<li>收益：省去 DNS/TCP/TLS 握手（HTTPS 首请求可省 100~300ms）</li>
+</ol>
+<blockquote>
+<p>追问：为什么 HTTP/2 下"并发数"不再受连接数限制？—— 同一连接上用 stream 多路复用，<code>Dispatcher.maxRequestsPerHost</code> 仍然限制请求数，但不再需要为每个请求建连接。</p>
+</blockquote></div></details>
+<details class="q" id="okhttp-的-dispatcher-如何控制并发"><summary><span class="qn">Q28</span><span class="qt">OkHttp 的 Dispatcher 如何控制并发？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>maxRequests</code>（默认 64）限制<strong>全局</strong>并发；<code>maxRequestsPerHost</code>（默认 5）限制单 host 并发</li>
+<li>超限的 <code>AsyncCall</code> 进入 <code>readyAsyncCalls</code> 队列，有空位时提升为 <code>runningAsyncCalls</code></li>
+<li>同步请求（<code>execute</code>）不经过队列，直接执行（但仍受连接与线程限制）</li>
+<li><code>Dispatcher</code> 用 <code>ExecutorService</code>（默认无上限线程池）执行异步请求</li>
+<li>调优：图片/日志等不同业务可用独立 <code>OkHttpClient</code> 隔离，避免互相挤占</li>
+</ol>
+<blockquote>
+<p>追问：为什么把 <code>maxRequestsPerHost</code> 调很大不一定更快？—— 单 host 并发过高会导致服务端限流、连接排队、TLS 握手竞争；移动网络下 5~8 通常已接近收益上限。</p>
+</blockquote></div></details>
+<details class="q" id="retrofit-的-calladapter-与-converter-分别扩展什么"><summary><span class="qn">Q29</span><span class="qt">Retrofit 的 CallAdapter 与 Converter 分别扩展什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>Converter.Factory</code>：负责 <code>@Body</code> 序列化与 <code>ResponseBody</code> 反序列化（Gson/Moshi/kotlinx.serialization）</li>
+<li><code>CallAdapter.Factory</code>：负责把 <code>Call&lt;T&gt;</code> 转成返回类型（<code>Observable</code>/<code>Flow</code>/<code>Deferred</code>/<code>Call</code>)</li>
+<li>解析顺序：先找能处理该返回类型的 <code>CallAdapter</code>，再找能处理该类型的 <code>Converter</code></li>
+<li>自定义 <code>CallAdapter</code> 可实现统一线程切换、错误包装、重试</li>
+<li><code>suspend</code> 函数由内置 <code>SuspendForBody</code> 适配器处理，不需要额外依赖</li>
+</ol>
+<blockquote>
+<p>追问：为什么 <code>suspend</code> 接口方法不需要 <code>Call</code>？—— Retrofit 内置了对 <code>suspend</code> 的识别，生成 <code>SuspendForBody</code> 适配器，把回调转成 <code>Continuation</code>，挂起等待响应后恢复。</p>
+</blockquote></div></details>
+<details class="q" id="glide-的-engine-与-activeresources-是什么关系"><summary><span class="qn">Q30</span><span class="qt">Glide 的 Engine 与 ActiveResources 是什么关系？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code></p>
+<p><strong>参考要点</strong></p>
+<ol>
+<li><code>ActiveResources</code>：保存<strong>正在被使用</strong>的资源（弱引用 + 引用计数），防止正在显示的图片被回收</li>
+<li><code>MemoryCache</code>（LruResourceCache）：保存<strong>空闲</strong>的已解码资源，按 LRU 淘汰</li>
+<li>取图顺序：<code>ActiveResources</code> → <code>MemoryCache</code> → 磁盘缓存 → 源</li>
+<li>资源释放时从 <code>ActiveResources</code> 移到 <code>MemoryCache</code>（<code>onResourceReleased</code>）</li>
+<li><code>Engine</code> 负责调度：查缓存、合并相同请求（<code>Jobs</code>）、解码、转换</li>
+</ol>
+<blockquote>
+<p>追问：为什么 Glide 要用"弱引用 + 引用计数"两套机制？—— 弱引用让 GC 能回收不再使用的图片；引用计数保证正在显示的图片不会被 LRU 淘汰掉（<code>ActiveResources</code> 优先级最高）。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="附录-a--逐题时序链路对应-q01q30"></a>附录 A · 逐题时序链路（对应 Q01~Q30）</h2>
+<details class="q" id="a1-compose-运行时q01q08"><summary><span class="qt">A.1 Compose 运行时（Q01~Q08）</span><span class="chev"></span></summary><div class="qb md"><h4 id="t-q01--副作用-api-的一次完整执行时序">T-Q01 · 副作用 API 的一次完整执行时序</h4>
+<p><strong>时序图（首次进入 composition → key 变化 → 离开）</strong></p>
+<pre><code>组合阶段（Composition 首次执行 Composable）
+  ├─ LaunchedEffect(key)   → remember 一个 key 对象 → 启动协程（在 Recomposer 的 Main context）
+  ├─ DisposableEffect(key) → 记住 key → 执行 effect block → 必须返回 onDispose
+  ├─ SideEffect            → 仅登记，本次组合成功后同步调用
+  └─ rememberCoroutineScope → 拿到绑定本组合的 scope（不自动启动任何任务）
+
+key 变化（重组进入同 group，remembered key 不等）
+  ├─ 旧 LaunchedEffect 协程 cancel()（挂起点抛 CancellationException）
+  ├─ 旧 DisposableEffect.onDispose() 同步执行
+  └─ 新 effect 重新启动
+
+离开 composition
+  ├─ LaunchedEffect 协程取消；正在跑的同步代码不打断（协作式）
+  ├─ onDispose 逆序执行（后注册的先清理）
+  └─ SideEffect 不再执行（只在&quot;成功组合&quot;后跑）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>三者的执行时机分属不同阶段：<code>LaunchedEffect</code>/<code>DisposableEffect</code> 是"进入组合时"，<code>SideEffect</code> 是"提交成功后"（commit），<code>rememberCoroutineScope</code> 只发 scope 不跑任务。</li>
+<li>key 变化 = 旧的先完全清理再重建，等价于"dispose → recreate"，不是原地更新。</li>
+<li><code>produceState</code> 内部就是 <code>LaunchedEffect + mutableStateOf</code> 的封装；<code>snapshotFlow</code> 把 State 读依赖转成 Flow，每次 emit 都经过快照观察。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>在 <code>SideEffect</code> 里 launch 协程 → 无 key 管理，每次重组叠加任务，泄漏。</li>
+<li><code>DisposableEffect</code> 忘写 <code>onDispose</code> → 编译不过（类型要求），写成 <code>Unit</code> 仍等于没清理。</li>
+<li><code>LaunchedEffect(true)</code> 里做"必须完成"的上报 → 离开组合即取消，数据丢失。</li>
+<li><code>rememberCoroutineScope</code> 在事件回调里 launch 长任务 → 组合销毁后 scope 取消，任务静默死亡。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">// 在各 effect 中打 Log，配合旋转 / 返回 / key 变化观察顺序
+DisposableEffect(Unit) { Log.d(&quot;T&quot;, &quot;disposable start&quot;); onDispose { Log.d(&quot;T&quot;, &quot;dispose&quot;) } }
+LaunchedEffect(Unit)    { Log.d(&quot;T&quot;, &quot;launched start&quot;); }
+SideEffect              { Log.d(&quot;T&quot;, &quot;side (commit)&quot;) }
+// 期望顺序：disposable start → launched start → side →（离开时）dispose
+</code></pre>
+<blockquote>
+<p>追问链：① <code>SideEffect</code> 为什么设计成"提交后"？—— 保证它读到的是已提交的快照状态，同步给 View 世界不会撕裂。② <code>LaunchedEffect</code> 与 <code>remember { scope.launch }</code> 差在哪？—— 前者有 key 管理与组合绑定，后者要手动取消且跟随组合销毁。</p>
+</blockquote>
+<h4 id="t-q02--自定义-layout-的一次测量-放置时序">T-Q02 · 自定义 Layout 的一次测量-放置时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>父约束传入 AndroidComposeView.measure
+  └─ LayoutNode.measure(constraints)
+       ├─ Layout(content)：
+       │    ① content 已在组合阶段全部组合（子 measurables 齐了）
+       │    ② measurePolicy: 对每个 measurable.measure(constraints)（可多次、可不同约束）
+       │    ③ 返回MeasureResult（尺寸 + placement lambda）
+       │    ④ 布局阶段回调 placement → 每个 placeable.place(x, y)
+       └─ SubcomposeLayout：
+            ① 先算可用空间/父约束
+            ② 在测量中调用 subcompose(slotId) { ... } —— 此时才组合子内容
+            ③ 组合产物再 measure，尺寸又可能影响&quot;还要组合什么&quot;（迭代）
+            ④ 最终 MeasureResult
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li><code>Layout</code> 的 content 组合发生在 measure <strong>之前</strong>；<code>SubcomposeLayout</code> 把组合推迟进 measure，是"测量决定组合"的唯一正规入口。</li>
+<li>子 measurable 可以测多次，但<strong>放置只能一次</strong>（repeatable measurement，不可重复 placement）。</li>
+<li><code>LazyColumn</code> 依赖 Subcompose：先测 viewport 高度 → 决定组合哪几个 item → 只测这几项。</li>
+<li>intrinsics（<code>minIntrinsicWidth</code> 等）走的是另一条递归测量路径，成本更高。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>在 measure lambda 里读取 State → 测量阶段被标脏，可能引发"测量→重组→再测量"循环。</li>
+<li><code>SubcomposeLayout</code> 里 slotId 复用不当 → 子内容反复重建、状态丢失。</li>
+<li>子项依赖父尺寸做动画 → 每帧触发全量重测，用 <code>Modifier.layout</code> 局部化更便宜。</li>
+<li>把"按可用宽度决定列数"的需求用 <code>Layout</code> 写 → content 已组合完，数量减不下来。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">Layout(content = content) { measurables, constraints -&gt;
+    Log.d(&quot;T&quot;, &quot;measure: ${measurables.size}&quot;)   // 对比 SubcomposeLayout：组合数在测量时才增长
+    ...
+}
+// Layout Inspector → Composition Counts 看组合次数差异
+</code></pre>
+<blockquote>
+<p>追问链：① <code>Modifier.layout</code> 与 <code>Layout</code> 组件的分工？—— 前者修饰单个元素的自测自放，后者管理父子多子排布。② 为什么放置不可重复？—— placement 写入 LayoutNode 坐标并触发绘制失效，重复放置会让失效传播无法收敛。</p>
+</blockquote>
+<h4 id="t-q03--一次状态写入到下一帧重组的全链路">T-Q03 · 一次状态写入到下一帧重组的全链路</h4>
+<p><strong>时序图（快照系统）</strong></p>
+<pre><code>@Composable 里 counter.value++（主线程，global snapshot）
+  ① MutableState.setValue → StateRecord 链表 append 新记录（记录当前 snapshot id）
+  ② global snapshot 被标记 dirty，记录&quot;被写对象&quot;
+  ③ 帧回调 withFrameNanos：Recomposer 处理失效集
+  ④ Snapshot.apply：新记录合并、对比旧值 → SnapshotObserver 通知
+  ⑤ 观察者把&quot;读了该 State 的 scope&quot;标脏（INVALID）
+  ⑥ Recomposer 逐个执行失效 scope 的重组函数（跳过 changed()==false 的参数）
+  ⑦ 重组合成新 SlotTable → 提交 → 绘制
+</code></pre>
+<p><strong>关键数据结构与运行时符号</strong></p>
+<ul>
+<li><code>MutableState</code> 实现是 <code>SnapshotMutableStateImpl</code>：值存 <code>StateRecord</code> 链表（版本化的历史值），读时按 snapshot 取可见版本。</li>
+<li><code>Snapshot</code> 分 global 与 <code>takeMutableSnapshot</code> 的局部快照；<code>Snapshot.withMutableSnapshot</code> 提供原子写段。</li>
+<li>读取观察靠 <code>snapshotFlow</code>/组合阶段的 <code>Observer</code>：<code>policy.readObserver</code> 把读到的 state 记入 <code>ObserverHandle</code>。</li>
+<li><code>Recomposer</code> 在 <code>MonotonicFrameClock</code>（Choreographer 帧）回调里跑失效工作，同帧合并。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>同一帧写 10 次 → 只重组 1 次（帧级合并），但值只剩最后写入（中间态永远不可见）。</li>
+<li>在 <code>Snapshot.sendApplyNotifications()</code>/非帧上下文立即通知 → 观察者提前触发，行为不同于默认。</li>
+<li>后台线程写 State → 快照并发控制允许，但<strong>该线程看不到未 apply 的其他写</strong>；UI 读写都在主线程快照里。</li>
+<li><code>mutableStateOf</code> 的 policy 用错了 equals（如对象默认引用比较）→ 每次赋值都失效，重组风暴。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">val s = mutableStateOf(0)
+// 打开编译器 metrics 或用以下实验验证&quot;帧合并&quot;
+var n = 0
+LaunchedEffect(Unit) { // 同帧连写
+    while (n &lt; 3) { s.value = n++; withFrameNanos { } }
+}
+// Recomposer 组合处断点/打点，一帧内多次写只进入一次重组
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么说"Compose 是声明式 + 事务式"？—— apply 是一次提交，观察者收到的差量保证原子。② 快照嵌套（<code>takeSnapshot</code> 内再写）怎么判定冲突？—— apply 时按版本对比，冲突走 <code>Snapshot.writeConflict</code> 策略抛异常或合并失败。</p>
+</blockquote>
+<h4 id="t-q04--snapshotstatelist-的一次读-写-重组路径">T-Q04 · SnapshotStateList 的一次读-写-重组路径</h4>
+<p><strong>时序图</strong></p>
+<pre><code>读取路径（决定&quot;谁被标脏&quot;）
+  list[2]        → 只记录&quot;索引 2&quot;的读依赖 → set(2, x) 只失效读它的人
+  list.forEach   → 记录&quot;整个列表结构&quot;依赖 → 任何 add/remove 都失效
+  list.toList()  → 快照读出普通 List，之后它与快照系统无关（退化）
+
+写入路径
+  list[i] = v    → 结构不变，替换元素引用 → 失效读 i 的作用域
+  list.add(v)    → 结构变化（size 改变）→ 失效所有&quot;读结构&quot;的作用域（items()、size 使用者）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li><code>SnapshotStateList</code> 内部是 <code>SnapshotStateListKt</code> 包装的 <code>PersistentVector</code>（持久化数据结构），写 = 新结构 + 快照记录，读 = 细粒度观察。</li>
+<li>"元素字段变了不刷新"的根因：列表只观测<strong>引用</strong>；不可变元素换新对象赋回列表才会失效。</li>
+<li><code>items(list)</code> 的 <code>key</code> 参数对应 T-Q08 的 group key；item 级 <code>remember</code> 依赖 key 收敛重组范围。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li><code>list.sort()</code> / <code>shuffle()</code>：结构变化，全表失效（即使结果只差一处）。</li>
+<li>遍历时做 <code>map</code> 到普通 List 再渲染 → 整体依赖 + 每次重组重建中间集合。</li>
+<li><code>contains</code>/<code>indexOf</code> 是结构读 → 失效粒度等同遍历。</li>
+<li>元素是可变类并直接改字段 → 引用没变，快照系统完全无感知。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">val list = mutableStateListOf(&quot;a&quot;, &quot;b&quot;, &quot;c&quot;)
+@Composable fun Row() { Text(&quot;${list[1]}&quot;) }   // 改 list[1] 只重组这个 Row
+// 用 Compose Tracer / Layout Inspector 看：改 list[0] 时 Row(读索引1) 不重组
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么不直接用 <code>ObservableList</code>？—— 它是粗粒度回调，没有快照事务与细粒度失效。② 和 <code>deriveStateOf</code> 怎么配合？—— 复杂计算用 <code>derivedStateOf</code> 包住读依赖，进一步收敛失效面。</p>
+</blockquote>
+<h4 id="t-q05--effect-绑定层与-lazycolumn-回收的时序">T-Q05 · effect 绑定层与 LazyColumn 回收的时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>LazyColumn 滚动
+  ├─ item 进入视口 → 组合该 item 的 content（group 创建）
+  │     └─ LaunchedEffect/DisposableEffect 在此启动
+  ├─ item 滚出 + 缓存区外 → 该 item 的 group 从 SlotTable 移除
+  │     ├─ LaunchedEffect 协程 cancel（挂起点抛 CancellationException）
+  │     └─ DisposableEffect.onDispose 同步执行
+  └─ item 重新滚回 → 完全重新组合（remember 重置，状态从 rememberSaveable 恢复）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>effect 绑定的是<strong>组合内的 group</strong>，不是 Activity/Fragment 生命周期；两者只在"整个页面退出"时重合。</li>
+<li><code>remember</code>（非 Saveable）跟随 group 存亡；<code>rememberSaveable</code> 把值写入 SavedStateRegistry，滚回后恢复。</li>
+<li>key 变化 = 先 dispose 旧 effect 再创建新的；<code>Unit</code> key 表示与 group 同生命周期只跑一次。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>在 item 的 <code>LaunchedEffect</code> 里做延迟上报/持久写 → 回收即丢。</li>
+<li>把"页面进入"的副作用写在 item 里 → 每次滚动进出重复执行。</li>
+<li><code>onDispose</code> 里假设"页面在退出" → 实际只是滚出视口，不该做不可逆清理。</li>
+<li>跨 item 的共享状态放 item 内 <code>remember</code> → 滚回后重置，应上提到宿主或 VM。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">// item 内：
+LaunchedEffect(Unit) { Log.d(&quot;T&quot;, &quot;enter $item&quot;) }
+DisposableEffect(Unit) { onDispose { Log.d(&quot;T&quot;, &quot;leave $item&quot;) } }
+// 快速滚动日志：enter/leave 成对出现，与 Activity onPause/onResume 无关
+</code></pre>
+<blockquote>
+<p>追问链：① 曝光统计正确姿势？—— 用 <code>LazyListState</code> 观测滚动停止 + 可见项计算，在宿主层统一上报。② <code>key</code> 参数和 effect key 什么关系？—— 前者是 item 身份（复用槽位），后者是 effect 重启条件，两者独立。</p>
+</blockquote>
+<h4 id="t-q06--compositionlocal-值变化的失效传播">T-Q06 · CompositionLocal 值变化的失效传播</h4>
+<p><strong>时序图</strong></p>
+<pre><code>compositionLocalOf（动态，追踪读取者）
+  Provider(value = newV) { Child() }
+    Child 里 readLocals 记录了该 Local
+  value 变化 → 只 Child（及读了它的子树）标脏重组
+  子孙没读它的 → 不受影响
+
+staticCompositionLocalOf（静态，不追踪）
+  value 变化 → 整个 Provider 子树全部标脏
+  省读取记录开销，适合&quot;几乎不变&quot;的值（如 LocalContext）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li><code>CompositionLocal</code> 的值存在 SlotTable 的 Provider 槽里；<code>.current</code> 读取被 <code>Provide</code> 捕获。</li>
+<li>默认值仅在无 Provider 时生效；<code>provides</code> 可嵌套，读取走最近 Provider。</li>
+<li>读取记录保存在当前 composition 的 <code>CompositionContext</code>；<code>staticCompositionLocalOf</code> 跳过记录。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>高频值（滚动偏移、动画进度）放 CompositionLocal → 大量读取者帧帧重组；应参数传递或用 State 下行。</li>
+<li><code>staticCompositionLocalOf</code> 放常变的值 → 子树全量重组，比动态版更糟。</li>
+<li><code>LocalContext</code> 在 Activity 重建后残留旧值 → Provider 未随新宿主重建时读到旧 Context。</li>
+<li>跨页面传递业务对象用 CompositionLocal → 隐式依赖不可追踪，维护成本高。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">val L = compositionLocalOf { 0 }
+val LS = staticCompositionLocalOf { 0 }
+// Composition Tracer（compiler 插件参数）或打点重组：改 L.value 与 LS.value，对比重组范围
+</code></pre>
+<blockquote>
+<p>追问链：① 与参数传递怎么选？—— 小范围、低频、横切关注（主题/Context）用 Local；业务数据走参数/VM。② <code>DisposableEffect</code> 里读 <code>.current</code> 会追踪吗？—— 会，effect block 也在组合追踪范围内，值变化会重启该 effect（取决于读取时机）。</p>
+</blockquote>
+<h4 id="t-q07--androidcomposeview-与-view-体系的一次触摸事件流">T-Q07 · AndroidComposeView 与 View 体系的一次触摸事件流</h4>
+<p><strong>时序图</strong></p>
+<pre><code>Activity 的 DecorView.dispatchTouchEvent
+  └─ ... → ComposeView（ViewGroup）→ AndroidComposeView
+       ① onInterceptTouchEvent/dispatchTouchEvent 进入 Compose 的 PointerInput 系统
+       ② Compose 按命中测试拿到的节点链派发 PointerEvent（pointerInput Modifier）
+       ③ tap/scroll 等手势检测器消费事件（consume）
+       ④ 未消费 → 返回 false，事件继续走 View 体系子 View
+绘制时序
+  invalidate/State 变化 → AndroidComposeView.invalidate → View 体系 onDraw
+  └─ Compose 绘制：遍历 LayoutNode 的 DrawModifier 画到 Canvas（无子 View）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li><code>AndroidComposeView</code> 是 Compose 与 View 的桥梁：测量/布局/绘制/触摸/焦点都由它翻译。</li>
+<li><code>AndroidView</code>（Compose 嵌 View）与 <code>ComposeView</code>（View 嵌 Compose）方向相反，桥的两面。</li>
+<li>嵌套滚动：Compose 用 <code>NestedScrollConnection</code> 与 View 的 <code>NestedScrollingParent</code> 协议桥接，不接就是"各滚各的"。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>在 <code>AndroidView</code> 内放可滚动 View 不做嵌套滚动桥接 → 手势冲突、半途卡住。</li>
+<li>焦点/IME：Compose 自己管理 IME，与 View 焦点混用时可能出现"键盘不弹/收起错乱"。</li>
+<li><code>AndroidComposeView</code> 上层再套 <code>requestDisallowInterceptTouchEvent</code> 逻辑 → 与 Compose 手势判定重叠，行为难预测。</li>
+<li>在非主线程操作 View / 调用 Compose API → View 体系崩溃；Compose 状态写虽允许，但 UI 读仍在主线程。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-bash"># 开发者选项 → Pointer location 观察事件路径
+# 或在 dispatchTouchEvent / pointerInput 打点对比顺序
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Compose 不复用 View 的绘制缓存？—— 它有自己的 LayoutNode/绘制失效粒度，走 View 缓存会破坏事务一致性。② <code>AndroidView</code> 的 <code>update</code> 何时执行？—— 读取的 State 变化触发重组时。</p>
+</blockquote>
+<h4 id="t-q08--编译器-groupkey-与-remember-槽位匹配的时序">T-Q08 · 编译器 group/key 与 remember 槽位匹配的时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>编译期
+  @Composable fun A(x: Int) { Text(&quot;$x&quot;) }
+  → 生成：startRestartGroup(key=位置hash+函数hash)
+    → changed(x) 判断 → 未变可 skip
+    → endRestartGroup
+  条件分支：if (c) T1() else T2()  → 两组 group key 不同（调用位置不同）
+  循环体：for (i in list) { T(i) } → 编译器插入隐式 key=索引；不稳定 → 需显式 key(i.id){}
+
+运行期（重组）
+  ① 失效 scope 执行 → startGroup 用 key 匹配 SlotTable 旧 group
+  ② 匹配成功 → remember 槽位复用（状态保留）
+  ③ key 不匹配（分支切换/顺序变化）→ 旧 group 丢弃、新 group 创建 → remember 重置
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>group key = 位置信息（源码 hash）+ 代码结构，编译器合成；<code>key()</code> 是手动覆盖。</li>
+<li><code>remember</code> 的值存在 SlotTable 的对应 group 槽内，group 亡则值亡。</li>
+<li><code>changed()</code> 只影响<strong>跳过</strong>（skip），不影响 group 匹配；参数是 unstable 类型时无法 skip（除非 @Stable/@Immutable）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li><code>if/else</code> 两分支同一 Composable → 切换即重置 remember；要么统一调用点 + 参数区分，要么接受重置。</li>
+<li>循环不用 <code>key(item.id)</code> → 列表增删/排序时槽位错位、状态串位。</li>
+<li><code>LaunchedEffect</code> key 用了不稳定对象（data class 未 equals 重写）→ 每次重组都重启。</li>
+<li><code>@Stable</code> 乱标 → changed() 误判跳过，UI 显示旧值。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">// Kotlin 编译器参数加 -P plugin:androidx.compose.compiler.plugins.kotlin:sourceInformation=true
+// 反编译或用 Compose Compiler Metrics 看 restartable/skippable 标记
+</code></pre>
+<blockquote>
+<p>追问链：① <code>rememberSaveable</code> 存哪？—— SavedStateRegistry（跨进程重建也保），与 group 解耦。② 为什么 mutableStateOf 不需要 remember 也能活？—— 不，它也需要 remember 持有引用；直接写在组合里每次重组合成新 State。</p>
+</blockquote></div></details>
+<details class="q" id="a2-依赖注入与代码生成q09q14"><summary><span class="qt">A.2 依赖注入与代码生成（Q09~Q14）</span><span class="chev"></span></summary><div class="qb md"><h4 id="t-q09--hilt-组件层级与注入时序">T-Q09 · Hilt 组件层级与注入时序</h4>
+<p><strong>时序图（一次 Activity 注入全链路）</strong></p>
+<pre><code>Application.onCreate
+  └─ Hilt_XxxApp.onCreate → 创建 SingletonComponent（持有 Application）
+       └─ 聚合所有 @InstallIn(SingletonComponent::class) 的 module
+
+Activity 生命周期
+  onCreate 之前（Hilt_MainActivity.attach 时机）
+  ├─ 创建 ActivityComponent（父 = SingletonComponent）
+  ├─ 按需创建依赖树：@Inject 字段逐个从组件图查/构造
+  └─ super.onCreate 执行业务 onCreate
+  onDestroy → ActivityComponent 销毁（@ActivityScoped 实例释放）
+
+配置变更（旋转）
+  └─ Activity 重建 → 新 ActivityComponent
+      但 ActivityRetainedComponent 未销毁（跨重建）→ @ActivityRetainedScoped 与 ViewModel 依赖存活
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>组件父子决定可见性：子组件能看到父的所有绑定；父看不到子。</li>
+<li>作用域校验在编译期：把无作用域依赖注入有作用域组件、跨级注入都会直接编译错。</li>
+<li><code>@AndroidEntryPoint</code> 生成的 <code>Hilt_</code> 基类在生命周期<strong>最早期</strong>创建组件并 inject，这就是"必须继承 Hilt_ 前缀"的原因。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li><code>@Singleton</code> 持有 Activity Context → 泄漏 + 重建后指向死对象；用 <code>@ApplicationContext</code>。</li>
+<li>在 <code>Application.onCreate</code> 之前访问 <code>@Inject</code> 字段（如自定义 View 构造）→ 组件未就绪。</li>
+<li>同一类型两个 module 都绑定 → 编译期 DuplicateBindings，必须 <code>@Qualifier</code> 区分。</li>
+<li>把 feature 模块绑定装进 SingletonComponent 但依赖 core-di 没装 → 缺绑定编译错。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-bash"># 看生成产物
+find app/build/generated -path &quot;*hilt*&quot; -name &quot;*_HiltModules*&quot; | head
+# 关键类：Hilt_XxxApp / Hilt_MainActivity / DaggerSingletonComponent（kapt）或 KSP 产物
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么不用 ServiceLocator？—— 编译期图校验 + 作用域安全是 Dagger 系的核心价值。② <code>@ViewModelScoped</code> 与 <code>@ActivityRetainedScoped</code> 差别？—— 前者随 ViewModel 清除，后者跨旋转但随真销毁释放。</p>
+</blockquote>
+<h4 id="t-q10--binds-与-provides-的生成产物对比">T-Q10 · @Binds 与 @Provides 的生成产物对比</h4>
+<p><strong>时序图</strong></p>
+<pre><code>@Binds abstract fun bindRepo(impl: RepoImpl): Repo     // RepoImpl 有 @Inject 构造
+生成（概念）：
+  Repo → 直接拿 RepoImpl_Factory.get()，一层转发，零额外对象
+
+@Provides fun provideRepo(api: Api): Repo = RepoImpl(api)
+生成：
+  XxxModule_ProvideRepoFactory → 每个方法一个 Factory 类
+  调用时执行方法体（可含任意逻辑）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li><code>@Binds</code> 是纯映射，Dagger 可内联转发；<code>@Provides</code> 是方法调用，参数又各自解析。</li>
+<li>两者不能混在同一 object/abstract class 的错误组合里（@Binds 需要 abstract module）。</li>
+<li><code>@Reusable</code> 作用域：不严格保证单例，组件重置时可复用——介于无作用域与真单例之间的折衷。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li><code>@Provides</code> 方法里做昂贵初始化且无作用域 → 每次 inject 都重复执行。</li>
+<li><code>@Binds</code> 目标类依赖未声明 → 缺绑定报错在编译期（这是好事）。</li>
+<li>接口多实现只绑一个 → 其他注入点缺绑定；多绑定用 <code>@IntoSet</code>/<code>@IntoMap</code>。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">// 看 Dagger/ Aggregator 生成类：
+// build/generated/source/kapt/debug/&lt;pkg&gt;/DaggerAppComponent.kt 里 grep 类名
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Hilt 推荐 @Binds 优先？—— 生成代码更少、可优化空间更大。② <code>@Provides</code> 静态方法能更快吗？—— 能，<code>@Provides static</code>（Java）/<code>@JvmStatic</code>（Kotlin object）减少实例方法开销。</p>
+</blockquote>
+<h4 id="t-q11--installin-与多模块聚合的编译时序">T-Q11 · @InstallIn 与多模块聚合的编译时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>编译期（每个模块独立编译）
+  :core-di  → 生成 XxxModule 的模块级产物（绑定描述）
+  :feature-a → 生成 @InstallIn(...) 的 module 产物 + @Inject 构造工厂
+  :app      → 聚合所有模块产物 → 生成完整组件图（DaggerXXX / KSP Aggregator）
+       └─ 缺绑定 / 循环依赖 / 作用域冲突 在此全图校验并报错
+
+运行期
+  Hilt_Application → 创建 SingletonComponent，把聚合的 module 逐个 install
+  子组件按需创建，查表构造
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>Hilt 生成的 <code>_HiltComponents</code> 类把组件层级与 module 安装关系写成 Java 代码，可读性差但结构清晰。</li>
+<li>编译期全图校验 = "缺绑定提前到编译"；运行时只有查表与构造，无反射。</li>
+<li>KSP 模式下聚合仍发生在 :app 模块，跨模块图的完整校验依赖各模块产物正确。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>feature 模块单独编译通过、:app 聚合才报错 → 图错误被推迟到聚合模块；可在 CI 上全量跑。</li>
+<li>动态 feature 模块需要额外聚合配置，漏配导致运行时缺绑定。</li>
+<li>混用 kapt/ksp 处理同一模块 → 生成产物冲突，统一处理器。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-bash">./gradlew :app:hiltAggregateDebug --dry-run   # 或直接编译 :app 看聚合报错
+grep -r &quot;InstallIn&quot; app/build/generated --include=*.kt -l | head
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么编译期校验是双刃剑？—— 提前发现错误，但图大后编译变慢、报错可读性差。② 运行时还能换绑定吗？—— 不能（无反射），这是与 ServiceLocator/运行时容器的本质区别。</p>
+</blockquote>
+<h4 id="t-q12--kapt-与-ksp-的处理轮次时序">T-Q12 · KAPT 与 KSP 的处理轮次时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>KAPT（Java stub 路线）
+  ① Kotlin 编译前端解析 → 生成 Java stub（.java 影子文件）
+  ② javac 跑注解处理器（如 Room），处理器读 stub
+  ③ 生成 Java 源码 → 与 Kotlin 一起编译
+  ④ stub 与真实 Kotlin 语义可能不一致（如默认参数、扩展）→ 类型误差
+
+KSP（编译器前端路线）
+  ① 直接接 Kotlin 编译器前端符号（KSClassDeclaration/KSFunctionDeclaration）
+  ② 多轮 round：处理器在每轮 resolve 新生成的符号（延迟引用在此满足）
+  ③ 生成 Kotlin/Java 源码 → 参与同一次编译
+  ④ 支持按文件粒度的增量处理（脏文件集 → 只重处理受影响者）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>KAPT 的 stub 是性能大头：多一次完整解析 + stub 写盘。</li>
+<li>KSP 的 round 机制：处理器声明"需要再一轮"即可看到后续生成符号；直接引用未生成符号会失败。</li>
+<li>KSP 不提供修改字节码能力；字节码级织入（如 ARouter 类似物）仍需 KAPT/Transform/字节码工具。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>KAPT + Kotlin 默认参数 → stub 生成的重载行为与真实不同，偶现"编译过运行崩"。</li>
+<li>KSP 处理器里假设"第一轮看到全部符号" → 跨轮依赖漏处理。</li>
+<li>增量处理的 <code>origin</code> 标记错误 → 脏传播漏，产物过期不重生成（诡异编译错，clean 才好）。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-bash"># 对比耗时
+./gradlew :app:kaptDebugKotlin --profile
+./gradlew :app:kspDebugKotlin --profile
+# 看生成目录：build/generated/source/kapt vs build/generated/ksp
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 KSP 不能完全取代 KAPT？—— 生态兼容期长 + 字节码操作类需求仍在。② 增量失效的判据？—— 输入文件的所属文件/依赖集变化，<code>origin</code>/<code>inheritsFrom</code> 声明决定脏集传播。</p>
+</blockquote>
+<h4 id="t-q13--room-一次查询的生成代码执行时序">T-Q13 · Room 一次查询的生成代码执行时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>dao.getUser(id)   // suspend
+  └─ UserDao_Impl.getUser 生成代码
+       ├─ RoomSQLiteQuery.acquire(sql, argCount)（语句复用池）
+       ├─ 绑定参数（EntityAdapter/类型转换器写 bind）
+       ├─ CoroutinesRoom.execute(db, readOnly=true) { query }
+       │    ├─ 切到查询执行器（IO 池）→ assertNotMainThread
+       │    ├─ Cursor 遍历 → 逐行用生成的 adapter 读列 → 构造 User
+       │    └─ 回主上下文 resume
+       └─ InvalidationTracker 注册表观察（返回 Flow 时）：
+            表变更 → tracker 轮询/触发 → 重新查询 → emit
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>生成物核心三类：<code>Dao_Impl</code>（SQL + Cursor 映射）、<code>Database_Impl</code>（openHelper + migration + tracker）、<code>EntityAdapter</code>（列↔字段，含 converter）。</li>
+<li><code>@Query</code> 的 SQL 在编译期解析（表名列名校验）；运行时 SQL 只是字符串拼接进 RoomSQLiteQuery。</li>
+<li>InvalidationTracker 用触发器（INSERT/UPDATE/DELETE 后写变更表）+ 轮询比对实现表级失效。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li><code>allowMainThreadQueries</code> 绕过检查 → 主线程卡顿依旧发生，只是不被拦。</li>
+<li>Flow 查询的表失效粒度是<strong>表级</strong>：任一行变更都重查整条 SQL，大表高频写会放大。</li>
+<li>迁移缺失 + <code>fallbackToDestructiveMigration</code> → 升级即清库，用户数据蒸发。</li>
+<li><code>@Transaction</code> 只在方法体全包住才原子；手写 begin/end 漏分支会破坏一致性。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-bash"># 看生成代码
+find app/build/generated -name &quot;UserDao_Impl.java&quot;
+# 查询语句与 adapter 逻辑都在其中
+adb shell dumpsys dbinfo &lt;pkg&gt;   # 观察 SQL 执行次数与耗时
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 suspend 查询不占线程池太多？—— Room 用独立查询执行器 + 协程挂起，不阻塞调用线程。② <code>@Upsert</code> 与手动 insert+update 的差别？—— 生成的 SQL 用 INSERT OR REPLACE 语义分派，减少两次往返。</p>
+</blockquote>
+<h4 id="t-q14--kotlinxserialization-一次-json-往返的生成代码路径">T-Q14 · kotlinx.serialization 一次 JSON 往返的生成代码路径</h4>
+<p><strong>时序图</strong></p>
+<pre><code>Json.decodeFromString&lt;User&gt;(json)
+  └─ User.Companion.serializer()（编译器插件生成的 $serializer）
+       ├─ descriptor（SerialDescriptor：字段名/索引/可空性/默认值标记）
+       ├─ decodeStructure → 逐 index 读：
+       │    ├─ 未出现的字段 → 若有默认值用默认；否则缺失字段异常
+       │    └─ 类型适配（自定义 KSerializer）递归
+       └─ 构造对象：直接字段赋值（无反射）
+
+Json.encodeToString(user)
+  └─ serialize：按 descriptor 逐字段写；encodeDefaults=false 时默认值字段跳过
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>插件为 <code>@Serializable</code> 类生成 <code>serializer()</code> + <code>write$Self</code>/构造逻辑；多态需要 <code>SerializersModule</code> 注册（否则运行时才知道丢哪个分支）。</li>
+<li>与 Gson 反射路线的差别：字段名/类型在编译期固化，R8 混淆不影响。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li><code>encodeDefaults=false</code>（默认）+ 服务端依赖默认值字段 → 请求体缺字段；调 true 或明确默认策略。</li>
+<li>Java 类/第三方类没有 <code>@Serializable</code> → 需要手写 KSerializer 或换库。</li>
+<li>多态未注册 module → 运行时 SerializationException，不是编译期。</li>
+<li><code>@Transient</code> 字段没有默认值 → 编译期报错（插件要求可恢复构造）。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">// 看插件产物（反编译或 build/tmp/kotlin-classes 里 javap）：
+// User$Companion.serializer / User$$serializer.write$Self
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么它对混淆天然免疫？—— 不读运行时字段名，descriptor 在编译期写死。② 默认值反序列化语义与 Gson 差在哪？—— 缺字段走 Kotlin 默认值；Gson 绕过构造器留下 null，埋 NPE 雷。</p>
+</blockquote></div></details>
+<details class="q" id="a3-协程与数据流q15q22"><summary><span class="qt">A.3 协程与数据流（Q15~Q22）</span><span class="chev"></span></summary><div class="qb md"><h4 id="t-q15--一场未捕获异常的完整传播时序">T-Q15 · 一场"未捕获异常"的完整传播时序</h4>
+<p><strong>时序图（viewModelScope 场景）</strong></p>
+<pre><code>viewModelScope.launch { api.call() }   // scope = SupervisorJob + Main.immediate
+  ├─ api.call() 抛 IOException
+  ├─ launch 子协程：异常未 catch → 子协程进入 Cancelling
+  ├─ 向上传播：parent = SupervisorJob → 不影响兄弟 launch
+  │    但 SupervisorJob 本身也要&quot;向上报&quot;：
+  ├─ CoroutineExceptionHandler 查找链：协程上下文里没有 →
+  │    沿 Job 树找 handler（仅根节点生效）→ 没有 →
+  ├─ Thread.defaultUncaughtExceptionHandler → Android 崩溃
+  └─ 结论：viewModelScope 不吞异常，没 handler 就是 crash
+
+async 场景
+  val d = scope.async { throw E }      // 异常先存进 Deferred
+  scope.launch { delay(1000) }         // async 未 await 时异常先&quot;静默&quot;
+  └─ 直到 await() 才抛；父是 SupervisorJob 且从不 await → 异常彻底丢失
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li><code>SupervisorJob</code> 只改变"子失败 → 兄弟取消"的规则；向上传播仍要走 handler 链。</li>
+<li>handler 只在<strong>根协程</strong>（其 parent 已安装 handler 或为根）生效；子协程装 handler 不拦截。</li>
+<li><code>async</code> 的异常语义："结果的一部分"；<code>await</code> 是消费点，<code>invokeOnCompletion</code> 是替代监听。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>"viewModelScope 有异常保护"是误解 → 崩溃照旧，必须 handler + try/catch。</li>
+<li>在子协程上下文装 <code>CoroutineExceptionHandler</code> → 不生效，只在根协程装。</li>
+<li><code>async</code> + 不 await + SupervisorJob → 失败静默，埋"看不见的 bug"。</li>
+<li>catch 里吞了 <code>CancellationException</code> → 破坏结构化取消（外部 cancel 被吃掉）。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">val scope = CoroutineScope(SupervisorJob() + CoroutineExceptionHandler { _, e -&gt;
+    Log.e(&quot;T&quot;, &quot;handled: $e&quot;)
+})
+scope.launch { throw RuntimeException(&quot;a&quot;) }   // handler 接住
+scope.launch { delay(500); Log.d(&quot;T&quot;, &quot;brother alive&quot;) }  // 兄弟不受影响
+// 对照：CoroutineScope(Job()) 里一个失败 → 兄弟全被取消
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么设计成"异常向上、取消也向上"？—— 统一模型：失败即取消传播，handler 是最后一道闸。② <code>supervisorScope</code> 里 async 呢？—— 失败不传染兄弟，但仍要在 await/conpletion 消费。</p>
+</blockquote>
+<h4 id="t-q16--coroutinescope-与-supervisorscope-的一组对照时序">T-Q16 · coroutineScope 与 supervisorScope 的一组对照时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>coroutineScope {
+    launch { apiA() }   // 抛异常
+    launch { apiB() }   // 进行中
+}
+  → apiA 失败 → scope 取消 apiB → scope 本身抛出 apiA 的异常 → 调用方感知
+
+supervisorScope {
+    launch { apiA() }   // 抛异常
+    launch { apiB() }   // 继续
+}
+  → apiA 失败只影响自己（若 launch 的异常没 handler → 同 T-Q15 逻辑）
+  → scope 正常结束（等 apiB 跑完）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>两者都是"挂起等所有子结束"的作用域函数，差别只在失败传播规则。</li>
+<li><code>Job</code> 与 <code>SupervisorJob</code> 差异只在<strong>向下</strong>传播；父自身失败/取消仍然会取消所有子。</li>
+<li>常见组合：并行请求用 <code>coroutineScope { async; async }</code>（要全成功）或 <code>supervisorScope</code>（相互独立）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>用 <code>coroutineScope</code> 并行 3 个请求，1 个失败全取消 → 已完成的响应也被扔；需要"能拿多少拿多少"用 supervisorScope + Result 收集。</li>
+<li><code>supervisorScope</code> 里的 launch 没 handler → 异常走全局 handler 崩溃（不是静默）。</li>
+<li>在 scope 外 launch 后不 join → 非结构化，泄漏与取消都不受管。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">runBlocking {
+    try {
+        coroutineScope {
+            launch { delay(100); throw RuntimeException(&quot;A&quot;) }
+            launch { delay(500); println(&quot;B done&quot;) }  // 打不出：被取消
+        }
+    } catch (e: Exception) { println(&quot;caught: ${e.message}&quot;) }
+    // 输出：caught: A（B done 不出现）
+}
+</code></pre>
+<blockquote>
+<p>追问链：① <code>coroutineScope</code> 与 <code>runBlocking</code> 差别？—— 前者挂起当前协程不阻塞线程，后者阻塞线程。② 为什么 <code>GlobalScope</code> 不推荐？—— 非结构化：不随页面/VM 取消，生命周期失控。</p>
+</blockquote>
+<h4 id="t-q17--statein-whilesubscribed5s-的一次完整时序">T-Q17 · stateIn WhileSubscribed(5s) 的一次完整时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>VM: val uiState = repo.flow
+      .map { ... }
+      .stateIn(scope, SharingStarted.WhileSubscribed(5000), initial)
+
+UI collectAsState / collect：
+  ① 首个订阅者到来 → 上游（repo.flow）开始收集 → 网络请求启动
+  ② StateFlow 缓存最新值 → 新订阅者立即拿到（含 initial）
+  ③ 旋转屏幕：UI 销毁 → 订阅数归零 → 启动 5s 倒计时
+  ④ 5s 内新 UI 订阅 → 倒计时取消，上游不重启（无重新请求）
+  ⑤ 超过 5s 无订阅 → stop 上游收集 → 资源释放（连接/观察者关闭）
+  ⑥ 再次订阅 → 上游重新启动
+
+对照：Lazily —— 首订阅启动后永不停止；Eagerly —— stateIn 调用即启动
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li><code>SharingStarted</code> 决定"上游何时被 collect"；<code>WhileSubscribed</code> 是 UI 驱动的启停策略。</li>
+<li><code>stateIn</code> 与 <code>shareIn</code> 的差异：前者 StateFlow（单值、去重、value 可读），后者 SharedFlow（replay/buffer 可配）。</li>
+<li>去重发生在 StateFlow 层：<code>equals</code> 相同不发射，<code>data class</code> UI State 收益明显。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li><code>WhileSubscribed(0)</code> → 旋转即重启上游，重复请求；5000 覆盖重建空窗。</li>
+<li>上游是一次性命令式请求 → 重订阅重放（若上游是 flow{api} 每次订阅都新请求），需 <code>stateIn</code> 之外的缓存层。</li>
+<li>在 <code>Application</code> scope 用 <code>Eagerly</code> 转热 → 进程存活期常驻收集，注意资源。</li>
+<li><code>replay&gt;0</code> 的 SharedFlow 用于 UI 状态 → 新订阅者回放旧事件（如 Toast 重播），事件与状态要分开建模。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">// 上游加 onStart { Log.d(&quot;T&quot;,&quot;upstream start&quot;) } / onCompletion { Log.d(&quot;T&quot;,&quot;stop $it&quot;) }
+// 旋转手机：5s 内回来 → 无 start/stop 日志；超过 5s → stop 出现，回来 → start 出现
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 5000 不是 10000？—— 经验值：覆盖旋转/主题切换等重建空窗，又不至于资源久挂。② UI 事件（一次性）怎么发？—— SharedFlow replay=0 + extraBuffer 或 Channel，与 StateFlow 状态分离。</p>
+</blockquote>
+<h4 id="t-q18--channel-一次-sendreceive-的背压时序">T-Q18 · Channel 一次 send/receive 的背压时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>Channel(capacity = BUFFERED)   // 64
+生产者                          消费者
+  send(a) → 入队，立即返回
+  send(b) ... 入队 ...
+  ...队列满（64 个）...
+  send(x) → 挂起！              receive() 取出队头
+           ← 恢复 send(x) 入队   receive() ...
+  （这就是&quot;天然背压&quot;：满则停，不丢不崩）
+
+容量档位
+  RENDEZVOUS(0)：必须收发两端同时在场（无缓冲握手）
+  BUFFERED(64)：默认缓冲
+  CONFLATED(1)：只留最新，新值覆盖旧值
+  UNLIMITED：不挂起（内存风险）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>Channel 的挂起 send/receive 就是背压本体；<code>onBufferOverflow</code>（配 SharedFlow/<code>Channel(BUFFERED, overflow)</code>）在满时改行为。</li>
+<li>点对点：一个元素只被一个消费者 receive；广播用 SharedFlow。</li>
+<li><code>consumeAsFlow</code> 与 <code>receiveAsFlow</code>：前者绑定单消费者（取消即关通道），后者可多消费者但仍是点对点竞争。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>UNLIMITED + 生产快消费慢 → 内存增长无界。</li>
+<li>CONFLATED 用于事件队列 → 中间事件丢失（适合"状态"不适合"命令"）。</li>
+<li>多消费者按调度顺序竞争 → 不保证轮转，要顺序处理就单消费者。</li>
+<li>通道忘了 close → 消费者 <code>consumeAsFlow</code> 永不完成。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">val ch = Channel&lt;Int&gt;(2)
+launch { repeat(5) { ch.send(it); Log.d(&quot;T&quot;, &quot;sent $it&quot;) } }   // 观察第 3 个 send 挂起
+launch { repeat(5) { delay(100); ch.receive() } }
+// 日志节奏：sent 0..2 连发，之后每 100ms 一条 —— 背压生效
+</code></pre>
+<blockquote>
+<p>追问链：① Channel 与 BlockingQueue 差别？—— 挂起不阻塞线程 + 取消协作。② 生产者-消费者几对几？—— 多对一、一对多都行；一对多仍是"争抢"不是分发。</p>
+</blockquote>
+<h4 id="t-q19--mutex-与-synchronized-的对照时序">T-Q19 · Mutex 与 synchronized 的对照时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>synchronized(lock) { ... }      // JVM 内置
+  ├─ 抢锁失败 → 线程阻塞（BLOCKED，调度器管理）
+  ├─ 锁内调用挂起函数 → 不允许（编译错/或阻塞线程占死）
+  └─ 不可取消、不可超时
+
+mutex.withLock { ... }          // kotlinx Mutex
+  ├─ 抢锁失败 → 挂起（线程被释放去跑别的协程）
+  ├─ 锁内可以调用挂起函数（互斥贯穿多个挂起点）
+  ├─ 支持取消：协程取消时不再排队
+  └─ 公平性：默认公平排队
+
+Semaphore(permits)              // N 并发许可
+  acquire() / release() / withPermit { }
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li><code>Mutex</code> 互斥贯穿挂起点：临界区内的挂起恢复后仍持锁，这是 synchronized 给不了的语义。</li>
+<li><code>Semaphore</code> 是"限流器"不是"互斥器"；<code>Mutex ≈ Semaphore(1)</code>。</li>
+<li>JVM 锁在纯 CPU 短临界区更快（无挂起调度开销）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li><code>synchronized</code> 里调 <code>withContext(IO)</code> → 线程被锁占着又切走，并发塌方。</li>
+<li><code>Mutex</code> 临界区里做长 IO → 其他协程全排队；IO 放锁外，锁只护状态读写。</li>
+<li>忘 release（手写 acquire/release 漏分支）→ 死锁；用 <code>withLock</code>/<code>withPermit</code>。</li>
+<li>嵌套锁顺序不一致 → 协程死锁（挂起型，表现为"永远不继续"）。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">val m = Mutex()
+repeat(3) { i -&gt;
+    launch {
+        m.withLock { Log.d(&quot;T&quot;, &quot;enter $i ${System.nanoTime()}&quot;); delay(100) }
+        Log.d(&quot;T&quot;, &quot;exit $i&quot;)
+    }
+}
+// 观察：enter 严格串行、exit 与下一个 enter 之间无线程阻塞
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么不推荐在协程里用 synchronized？—— 阻塞协作线程池的线程，且锁内挂起是禁忌。② <code>Mutex</code> 的公平性是绝对的吗？—— 排队顺序上近似公平，但恢复时机仍受调度影响。</p>
+</blockquote>
+<h4 id="t-q20--dispatchersmain-派发与-resume-的时序">T-Q20 · Dispatchers.Main 派发与 resume 的时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>launch(Dispatchers.Main) { body() }
+  ├─ start：CoroutineStart 默认 DISPATCH → 调 dispatcher.dispatch(block)
+  ├─ Android 实现 HandlerContext：handler.post(block) → 主线程 Looper 消息队列
+  ├─ 主线程 Looper 取消息 → 执行 body
+  └─ body 内挂起（如 withContext(IO)）：
+       ① IO 线程跑完 → 结果通过 Continuation.resumeWith(value)
+       ② resume 本质又是一次 dispatch：投递回 Main → 主线程恢复执行后续
+       （若当前已在主线程：Dispatchers.Main 仍排队；Main.immediate 直接执行）
+
+Dispatchers.Main.immediate 判定
+  isDispatchNeeded = Looper.myLooper() != mainLooper
+  → 主线程内 launch(Dispatchers.Main.immediate) 立即同步执行，不排队
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>"协程切线程" = "continuation resume + dispatcher 派发"，Android 上就是 Handler 消息。</li>
+<li><code>Dispatchers.Main</code> 与 <code>Main.immediate</code> 差别只在"是否跳过已在目标线程时的排队"。</li>
+<li><code>lifecycleScope</code>/<code>viewModelScope</code> 默认 <code>Main.immediate</code>：launch 体同步开始（在主线程调用时）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>主线程 launch(Dispatchers.Main) 以为同步 → 实际下一条消息；依赖顺序的初始化会踩空。</li>
+<li>用 immediate 做重任务 → 直接卡当帧。</li>
+<li><code>withContext(Main)</code> 里再 <code>withContext(Main)</code> → 有 isDispatchNeeded 判断，通常不重复排队（immediate 版本）。</li>
+<li>单元测试没有 Looper → 需要 <code>Dispatchers.setMain(testDispatcher)</code>。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">Log.d(&quot;T&quot;, &quot;before&quot;)
+lifecycleScope.launch(Dispatchers.Main) { Log.d(&quot;T&quot;, &quot;queued: ${Looper.myLooper()==mainLooper}&quot;) }
+Log.d(&quot;T&quot;, &quot;after&quot;)
+// 输出顺序：before → after → queued（排队生效）
+// 换 Dispatchers.Main.immediate：before → queued → after（同步执行）
+</code></pre>
+<blockquote>
+<p>追问链：① <code>Dispatchers.IO</code> 的线程池多大？—— max(64, 核数)，与 Default 共享（可创建的线程数按需）。② 为什么 resume 也是消息？—— 恢复点必须回到指定 dispatcher，等价于一次派发。</p>
+</blockquote>
+<h4 id="t-q21--flowon--catch--retry-的作用段时序">T-Q21 · flowOn / catch / retry 的作用段时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>flow { emit(a) }              ← 上游
+  .map { t(it) }
+  .flowOn(Dispatchers.IO)     ← 分界线：之前（含 flow{} 与 map）都在 IO
+  .onEach { ui(it) }
+  .catch { emit(fallback) }   ← 捕获&quot;它之上&quot;的异常（flow/map/onEach）
+  .collect { }                ← 在收集者上下文（如 Main）
+
+执行时序（collect 触发）
+  ① collect 在 Main 请求第一个值 → 沿渠道向下传 → flowOn 之下切到 IO
+  ② IO 线程：flow{} emit → map → 送到渠道 → 渠道回 Main → onEach → collect
+  ③ IO 段抛异常 → 渠道传递 → catch 接住 → emit 兜底值 → collect 继续收
+  ④ collect{} 自身抛异常 → catch 捕不到（它在 catch 之下）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li><code>flowOn</code> 是"上下文分界"操作符：只影响上游；渠道（ChannelFlow）完成线程桥接。</li>
+<li><code>catch</code> 是位置敏感的上游异常处理；<code>retry</code>/<code>retryWhen</code> 是"上游异常时重新订阅上游"。</li>
+<li><code>emit</code> 在下游上下文校验（flow{} 里切线程发射会崩）是 <code>flowOn</code> 存在的理由。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li><code>catch</code> 写在 <code>collect</code> 之前但当异常来自 collect 本体 → 捕不到；collect 用 try/catch。</li>
+<li><code>flowOn</code> 放在 map 之后 → map 仍在收集者上下文，"想让 map 跑 IO"落空。</li>
+<li><code>retry</code> 无限重试网络 → 上游状态破坏；配 <code>retryWhen</code> + 次数/退避。</li>
+<li><code>catch</code> 里再 <code>throw</code> → 异常继续向下游抛，最终在 collect 处爆。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">flow { Log.d(&quot;T&quot;,&quot;emit ${Thread.currentThread().name}&quot;); emit(1) }
+  .map { Log.d(&quot;T&quot;,&quot;map ${Thread.currentThread().name}&quot;); it }
+  .flowOn(Dispatchers.IO)
+  .onEach { Log.d(&quot;T&quot;,&quot;each ${Thread.currentThread().name}&quot;) }
+  .collect { }
+// 输出：emit/map 在 DefaultDispatcher-worker，each/collect 在 main
+</code></pre>
+<blockquote>
+<p>追问链：① 冷流为什么需要 flowOn？—— 执行上下文跟着收集者走，上游想固定上下文只能显式声明。② <code>buffer</code>/<code>conflate</code> 与渠道关系？—— 都是渠道参数的包装，影响上下游合流速度。</p>
+</blockquote>
+<h4 id="t-q22--viewmodelscope-与-creationextras-的生命周期时序">T-Q22 · viewModelScope 与 CreationExtras 的生命周期时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>viewModelScope
+  ① 首次访问 viewModelScope → 闭包创建 CoroutineScope(SupervisorJob() + Main.immediate)
+  ② 存入 ViewModel 的 bagOfTags（CloseableCoroutineScope）
+  ③ ViewModel.clear() → 取出所有 Closeable → close → Job cancel
+
+CreationExtras（新工厂 API）
+  Activity.onCreate → ViewModelProvider(this, factory)
+  └─ factory.create(Model::class, extras)
+       extras 含：APPLICATION_KEY（Application）、
+                 SavedStateHandleSupport（DEFAULT_ARGS_KEY / SAVED_STATE_REGISTRY_OWNER_KEY）
+       initializer { XxxVM(app = this[APPLICATION_KEY], handle = createSavedStateHandle()) }
+  └─ 无需在 VM 构造函数引用 Activity
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li><code>viewModelScope</code> 是扩展属性 + bagOfTags 实现：ViewModel 自带"标签袋"，clear 时统一关闭。</li>
+<li><code>CreationExtras</code> 把"创建时上下文"参数化，替代 <code>AbstractSavedStateVMFactory</code> 的反射式老路。</li>
+<li><code>viewModelFactory { initializer { ... } }</code> 声明式工厂，可按类型分支（<code>initializer(key)</code>）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>在 <code>onCleared</code> 后访问 viewModelScope → 已取消，launch 静默不跑。</li>
+<li>自己 new 一个 scope 存 VM 字段 → 忘绑 clear 就泄漏；用 viewModelScope 或 <code>closeWith</code>。</li>
+<li>工厂里拿 Activity → 又回到耦合；extras 只有 Application/SavedState。</li>
+<li><code>SavedStateHandle</code> 在进程恢复时才"有货"；正常旋转走同一机制，不要双份初始化。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">// 观察 onCleared 与 scope 取消
+class Tvm : ViewModel() {
+    val s = viewModelScope.launch { while (true) { delay(500); Log.d(&quot;T&quot;,&quot;alive&quot;) } }
+    override fun onCleared() { Log.d(&quot;T&quot;, &quot;cleared&quot;) }
+}
+// 退出页面：cleared 打印后 &quot;alive&quot; 不再出现
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 scope 用 Main.immediate？—— VM 状态驱动 UI，默认主线程；IO 显式切换。② <code>bagOfTags</code> 还能装什么？—— 任意 Closeable（如 DisposableHandle），clear 时统一释放。</p>
+</blockquote></div></details>
+<details class="q" id="a4-框架运行时q23q30"><summary><span class="qt">A.4 框架运行时（Q23~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="t-q23--paging3-一次滚动到预取线的加载时序">T-Q23 · Paging3 一次"滚动到预取线"的加载时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>UI 绑定：pager.flow.cachedIn(vmScope) → LazyPagingItems
+  ① 初始：PagingSource.load(LoadType.REFRESH) → 第一页 → LoadResult.Page(data, prevKey=null, nextKey=1)
+  ② 滚动接近 prefetchDistance（默认 pageSize）：
+       → 触发 load(APPEND, key=nextKey)（在固定加载器线程池）
+  ③ 结果合并进 PagingData → 增量 Diff → LazyColumn 局部更新
+  ④ 上拉刷新 / 数据源失效（Room 表变更通知）→ 走 REFRESH → 新一代（Generation）替换旧列表
+  ⑤ RemoteMediator 模式：
+       load(APPEND) 先走 mediator → 网络取数据 → 写入 Room →
+       Room 失效触发 PagingSource 重载 → UI 只读 DB（SSOT）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>三层：<code>PagingSource</code>（单页加载 + key 推进）、<code>Pager</code>（配置与调度）、<code>PagingData</code>（冷流，UI 侧 <code>collectAsLazyPagingItems</code>）。</li>
+<li><code>cachedIn(scope)</code> 是必配：不缓存则每次重组重开加载流。</li>
+<li>Generation 机制：REFRESH 产生新代，旧代的加载结果丢弃，避免新旧页交错。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>忘 <code>cachedIn</code> → 配置变更/重组重新加载全量。</li>
+<li><code>PagingSource.getRefreshKey</code> 实现错 → 刷新后跳到错误位置。</li>
+<li>RemoteMediator 返回 <code>MediatorResult.Error</code> 不区分"重试"与"终结" → UI 状态机混乱。</li>
+<li>页内去重靠 key（<code>areItemsTheSame</code>）+ 服务端稳定 id；本地生成 id 会闪。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">// PagingSource.load 打点：type + key + 耗时
+// adb logcat 观察：滚动到边界前 ~pageSize 就出现 APPEND（prefetch 生效）
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Room + RemoteMediator 是推荐组合？—— DB 是 SSOT，失效/去重/离线都免费。② placeholders 的代价？—— <code>enablePlaceholders=true</code> 需要总条数，代价是额外 count 查询与空 item 闪烁风险。</p>
+</blockquote>
+<h4 id="t-q24--coroutineworker-一次执行与重试时序">T-Q24 · CoroutineWorker 一次执行与重试时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>enqueue(OneTimeWorkRequest)
+  ① WorkManager 持久化 WorkSpec 到 Room（进程被杀也能恢复）
+  ② 满足约束（网络/充电/空闲）→ 调度器安排（JobScheduler/AlarmManager/前台）
+  ③ WorkerFactory.createWorker() → 默认反射构造；HiltWorkerFactory 走注入
+  ④ doWork()（suspend）在 WM 的 Executor 上跑
+       返回 retry → 按 BackoffPolicy（LINEAR/EXPONENTIAL）延迟重新入队
+       返回 failure → 链终止；success → 通知后续链
+  ⑤ setForeground(ForegroundInfo) → 升级为前台服务（长任务通知）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>持久化是 WorkManager 的本质差异：WorkSpec 落库，进程死亡/重启后恢复执行。</li>
+<li><code>WorkerFactory</code> 解决"Worker 构造需要依赖"；Hilt 集成 = <code>@HiltWorker</code> + <code>HiltWorkerFactory</code> + <code>Configuration.Provider</code>。</li>
+<li>约束（NetworkType/Charging/BatteryNotLow）由系统调度器代为监听，不耗 App 轮询。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>Worker 持 Activity/View 引用 → 重建后失效对象 + 泄漏；用注入的 Repository。</li>
+<li><code>Result.retry()</code> 无 <code>setBackoffCriteria</code> → 用默认策略，重试节奏不可控。</li>
+<li>长任务不加 setForeground → Doze/后台限制下被推迟或中断。</li>
+<li>唯一性没配 <code>ExistingWorkPolicy</code> → 重复入队产生并行 Worker。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-bash">adb shell dumpsys jobscheduler | grep -A5 &lt;pkg&gt;   # JobScheduler 视角
+# WorkManager debug: adb shell am broadcast -a androidx.work.diagnostics.REQUEST_DIAGNOSTICS -p &lt;pkg&gt;
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么不直接用协程？—— 跨进程死亡持久化与约束调度是核心差异。② 与 AlarmManager 分工？—— 精确定时用 Alarm，可延迟的持久后台用 WM。</p>
+</blockquote>
+<h4 id="t-q25--lifecycleregistry-一次-addobserver-的补发时序">T-Q25 · LifecycleRegistry 一次 addObserver 的补发时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>lifecycle.addObserver(observer)   // 此时 Activity 已 STARTED
+  ├─ 观察者包装（ObserverWithEvent），按目标 State 排序插入
+  ├─ 目标 State = 当前 State（STARTED）
+  ├─ 立即&quot;补发&quot;：把观察者状态从 INITIALIZED 逐级推进到 STARTED
+  │    → 先回调 ON_CREATE，再回调 ON_START（即使事件早已发生过）
+  └─ 保证&quot;新观察者不漏已发生的状态&quot;（粘性语义）
+
+事件推进（正向）
+  ON_CREATE → ON_START → ON_RESUME：逐个 handleLifecycleEvent → moveToState
+回退（反向，如 onPause）
+  状态机反向，事件逐个下发
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>状态机：<code>INITIALIZED → CREATED → STARTED → RESUMED</code>（DESTROYED 终态）。</li>
+<li><code>addObserver</code> 的立即同步（补发）解决"观察者迟到但想拿到当前状态"。</li>
+<li><code>ComponentActivity</code> 用 <code>ReportFragment</code>（老 API）或 <code>LifecycleCallbacks</code> 注入事件；Fragment 自带。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>在 <code>onDestroy</code> 之后 addObserver → 抛异常（DESTROYED 终态不可进）。</li>
+<li>观察者回调里再 addObserver/removeObserver → 需注意重入与并发修改（Registry 有保护，但逻辑易错）。</li>
+<li>用 fragment 的 lifecycle 观察 View 资源 → View 销毁而 fragment 未销毁，泄漏；必须 viewLifecycleOwner。</li>
+<li><code>ON_DESTROY</code> 在配置变更时也会发 → 区分"真销毁"与"重建"，用 <code>isFinishing</code>/viewLifecycle。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">lifecycle.addObserver { _, event -&gt; Log.d(&quot;T&quot;, &quot;$event&quot;) }
+// 在 onCreate 后注册：日志先 ON_CREATE 再 ON_START（补发），后续事件正常
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么补发是"逐级"而非直接置位？—— 让观察者每个阶段都能做事（如 CREATED 里拿 savedInstanceState）。② <code>LifecycleRegistry</code> 与 <code>SavedStateRegistry</code> 关系？—— 两个独立注册表，前者事件、后者状态恢复数据。</p>
+</blockquote>
+<h4 id="t-q26--asynclistdiffer-一次-submitlist-的后台时序">T-Q26 · AsyncListDiffer 一次 submitList 的后台时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>adapter.submitList(newList)
+  ① 与旧列表引用相同（===）→ 直接 return，不 diff
+  ② 把 (old, new) 提交到后台线程（DiffExecutor，可配置）
+  ③ DiffUtil.calculateDiff：
+       Myers 对比 → areItemsTheSame（身份）→ areContentsTheSame（内容）
+       结果：插入/删除/移动/变更操作集（Snapshot）
+  ④ 回主线程：检查&quot;期间是否又被 submitList&quot;（版本号/finalList 校验）
+       过期 → 丢弃本次结果
+       最新 → diffResult.dispatchUpdatesTo(adapter) → notifyXxx
+  ⑤ RecyclerView 逐项动画更新
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>后台 diff + 主线程应用；版本校验保证快速连续提交只应用最后一次。</li>
+<li><code>areItemsTheSame</code> 用稳定 id；<code>areContentsTheSame</code> 必须覆盖<strong>所有影响 UI 的字段</strong>。</li>
+<li><code>ListAdapter</code> 封装了 differ；<code>submitList(null)</code> 清空。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>复用并修改同一 List 实例 → differ 持有的旧引用被改，diff 结果错乱；永远提交新不可变列表。</li>
+<li><code>areContentsTheSame</code> 漏字段 → item 不刷新（最常见的"数据变了 UI 不动"）。</li>
+<li>连续快速 submitList → 中间结果全被丢，最终一致性正确但动画缺失。</li>
+<li>大列表 + 低质量 equals → 后台耗时高，滚动中新列表迟迟不上屏。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">// DiffUtil.ItemCallback 打点 areItemsTheSame/areContentsTheSame 耗时
+// submitList(newList) 后 Log &quot;submitted&quot;；diff 完成回调（commit Callback）Log &quot;applied&quot;
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么传入同一引用不刷新？—— 引用相等短路是防"无意义 diff"的优化，副作用是"原地改不生效"。② 与 Compose 的 LazyColumn 差别？—— Compose 走快照失效 + key 匹配，没有独立 diff 线程。</p>
+</blockquote>
+<h4 id="t-q27--okhttp-连接复用与一次-https-请求时序">T-Q27 · OkHttp 连接复用与一次 HTTPS 请求时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>client.newCall(request).enqueue(callback)
+  ① Dispatcher 判断并发额度（maxRequests=64 / perHost=5）
+       超限 → readyAsyncCalls 排队；有空位 → runningAsyncCalls + executor 执行
+  ② 拦截器链（应用层 → RetryAndBridge → Bridge → Cache → Connect → 网络层）
+  ③ ExchangeFinder：从 ConnectionPool 找 Address 匹配的空闲连接
+       HTTP/1.1：空闲且未标记不可复用 → 直接复用
+       HTTP/2：连接上 stream 多路复用（一个连接多请求）
+       没有 → 建新连接：DNS → TCP → TLS 握手（首请求 100~300ms 级）
+  ④ 响应完成 → 连接归还池（空闲 5 分钟 / 5 个上限，清理线程回收）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>复用键是 <code>Address</code>（host/port/proxy/TLS 配置），不是 URL；同 host 多路径共享连接。</li>
+<li>HTTP/2 下连接数不再限制并发，但 <code>maxRequestsPerHost</code> 仍限制请求并发。</li>
+<li>空闲连接清理由池内线程 <code>cleanup</code> 驱动（按"最久空闲"淘汰）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>每个模块 new 一个 OkHttpClient → 池分裂，复用率崩；应 <code>newBuilder()</code> 派生共享。</li>
+<li>服务端/中间盒把 keep-alive 压短 → 客户端 5 分钟空闲复用失败，"偶现第一次请求慢"。</li>
+<li><code>Connection: close</code> / 服务端断开 → 该连接不可复用，透明重试由 RetryAndBridge 接管（幂等才重试）。</li>
+<li>HTTP/2 单连接故障 → 该连接上全部 stream 一起失败；关键业务可设协议回退。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-bash"># 连接复用效果：响应头 Timing / 用 EventListener 打点
+# dnsStart/connectStart/connectEnd/tlsHandshakeStart... 在连接复用时 connect 段消失
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么复用收益集中在 TLS？—— 握手是首请求最大成本；HTTP/2 多路复用进一步摊薄。② Dispatcher 与池的分工？—— 前者管请求并发，后者管连接资产。</p>
+</blockquote>
+<h4 id="t-q28--okhttp-dispatcher-的队列提升时序">T-Q28 · OkHttp Dispatcher 的队列提升时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>enqueue(call) × 20 个（perHost=5, maxRequests=64）
+  ① promoteCalls：从 readyAsyncCalls 逐个提升到 runningAsyncCalls（≤perHost）
+  ② 提升的 AsyncCall 提交 ExecutorService（默认 CachedThreadPool）
+  ③ 某请求完成 → finished() → promoteCalls() → 队列里补位
+  ④ 同步 execute() 不入队（占额度计数吗？—— runningCalls 含同步计数，但不走队列）
+
+调优维度
+  全局隔离：不同业务用独立 client（或独立 Dispatcher）
+  perHost 上调 → 服务端并发压力上升，收益在 5~8 后趋平
+  回调线程：enqueue 的 callback 在当前 worker 线程 → 需要主线程更新 UI 自己切
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li>两个队列 + 完成时补位（promote）实现"额度控制的异步执行"。</li>
+<li><code>maxRequests</code> 含同步+异步计数（runningCallsCount），但排队只对异步生效。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>回调里直接改 UI → 非主线程崩溃；封装层统一切主线程。</li>
+<li>一次列表加载 50 张图共用默认 client → perHost=5 排队，图片瀑布延迟；图片库通常自己限流。</li>
+<li><code>cancelAll</code> 只取消已入队/运行中的调用，连接层取消是尽力而为。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">client = OkHttpClient.Builder().dispatcher(
+    Dispatcher().apply { maxRequests = 64; maxRequestsPerHost = 5 }
+).eventListener(LogListener()).build()
+// EventListener 打点 callStart/callEnd + 排队时长（callStart 到 connectionAcquired 的间隔 ≈ 排队时间）
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么默认 perHost=5？—— RFC 建议与移动网络实测的折衷。② 同步请求卡线程池吗？—— execute 阻塞当前线程，若当前线程是 OkHttp worker（嵌套调用）会占坑，注意死锁。</p>
+</blockquote>
+<h4 id="t-q29--retrofit-suspend-方法的一次调用时序">T-Q29 · Retrofit suspend 方法的一次调用时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>interface Api { @GET(&quot;user&quot;) suspend fun user(): User }
+
+api.user()
+  ① Retrofit 解析方法注解（编译/首次调用构建代理时完成）
+  ② 返回类型是 suspend → 用内置 SuspendForResponse/SuspendForBody 适配器
+       把 Continuation 包成 Call 的 callback
+  ③ call.enqueue：走 OkHttp 异步链
+  ④ 响应回来：
+       2xx → Converter 反序列化 → continuation.resume(body)
+       非 2xx → HttpException → resumeWithException
+  ⑤ 取消：协程取消 → 调 underlying call.cancel()（挂起桥接自动接）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li><code>Converter.Factory</code>：请求体序列化/响应体反序列化；<code>CallAdapter.Factory</code>：返回类型适配（Call/Flow/Observable/suspend）。</li>
+<li>解析顺序：先按返回类型选 CallAdapter，再选 Converter；<code>suspend</code> 是内置适配，不需要第三方。</li>
+<li>动态代理在 <code>Retrofit.create</code> 时生成；注解解析只做一次（方法级缓存）。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li>suspend 方法抛出的错误默认是 <code>HttpException</code>/<code>IOException</code>，业务错误码要自己分层包装。</li>
+<li>返回 <code>Response&lt;T&gt;</code> 与直接 <code>T</code> 的差别：非 2xx 一个抛异常一个正常返回，错误处理语义不同。</li>
+<li>Converter 对空 body 返回 null → Kotlin 非空类型被塞 null（平台类型陷阱），用 <code>Response&lt;T?&gt;</code> 或自定 Converter。</li>
+<li>Flow 适配（<code>@GET suspend</code> + 自己 flow 包装）取消传播没问题，但"多次订阅重发请求"要靠调用方设计。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">// 打点：OkHttp EventListener + Retrofit 里看 Converter 命中
+// 取消实验：launch 后立刻 cancel，观察服务端日志连接是否中断（call.cancel 生效）
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 suspend 不需要额外库？—— 内置 SuspendForBody 已把回调桥接为 Continuation。② 统一错误包装放哪？—— 自定义 CallAdapter（外层）或 Result 封装层（业务层）。</p>
+</blockquote>
+<h4 id="t-q30--glide-一次加载的缓存查询与资源流转时序">T-Q30 · Glide 一次加载的缓存查询与资源流转时序</h4>
+<p><strong>时序图</strong></p>
+<pre><code>Glide.with(iv).load(url).into(iv)
+  ① Engine.load：按（model/尺寸/变换/…）算 memory key
+  ② 查 ActiveResources（正在使用的资源，弱引用 + 引用计数）
+       命中 → 直接回调（最快路径）
+  ③ 查 MemoryCache（LruResourceCache，空闲资源）
+       命中 → 从 MemoryCache 移到 ActiveResources → 回调
+  ④ 未命中 → Jobs 合并：相同 key 的并发请求共享同一 EngineJob（只解码一次）
+  ⑤ 磁盘缓存（DiskCache：原始/转换后两档）→ 命中则只做解码
+  ⑥ 全 miss → 数据源（网络/文件）→ 写磁盘 → 解码 → 变换 → 回调
+  ⑦ 资源不再被引用（页面销毁/recycle）→ onResourceReleased：
+       从 ActiveResources 移入 MemoryCache（供后续复用，按 LRU 淘汰）
+</code></pre>
+<p><strong>关键机制</strong></p>
+<ul>
+<li><code>ActiveResources</code>（弱引用，防"正在显示的"被 LRU 淘汰）与 <code>MemoryCache</code>（空闲资源）分离，是"引用计数 + 弱引用"双保险。</li>
+<li><code>Jobs</code> 合并并发相同请求：列表快速滚动中同一 URL 只解码一次。</li>
+<li>内存压力回调（onTrimMemory）触发 MemoryCache 清理，ActiveResources 随 GC 自然回收。</li>
+</ul>
+<p><strong>失效边界</strong></p>
+<ol>
+<li><code>Glide.with(view)</code> 用了已销毁 Activity 的 context → 静默不加载/泄漏；用 <code>with(fragment/activity)</code> 匹配生命周期。</li>
+<li>同 URL 不同尺寸算不同 key → 列表缩略图与详情大图各存一份；<code>.override()</code> 统一。</li>
+<li>跨变换的 key 不含变换参数 → 变换结果错配；自定义变换要实现 <code>equals/hashCode</code>。</li>
+<li>磁盘缓存策略 <code>SOURCE</code>/<code>RESULT</code>/<code>ALL</code> 选错 → 弱网重复下载或磁盘膨胀。</li>
+</ol>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-kotlin">Glide.get(context).setMemoryCategory(MemoryCategory.NORMAL)
+// 打点 RequestListener.onResourceReady(source vs memory/disk)：
+override fun onLoadFailed(...) / onResourceReady(..., DataSource.MEMORY_CACHE/LOCAL/DATA_SOURCE/REMOTE, ...)
+// DataSource 参数直接表明命中层级
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 LRU 还不够？—— "正在显示"的资源被 LRU 淘汰会造成重解码抖动，ActiveResources 解决此问题。② 内存分级清理怎么配合？—— onTrimMemory 各级别对应 MemoryCache 的部分/全部清理。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="附录-b--补充机制题-20-道l2-时序专项"></a>附录 B · 补充机制题 20 道（L2 时序专项）</h2>
+<details class="q" id="b-q01-compose-里-remember--mutablestateofx--直接写进组合体不-remember-会怎样"><summary><span class="qt">B-Q01. Compose 里 remember { mutableStateOf(x) } 直接写进组合体不 remember 会怎样？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code> <strong>要点</strong>：① 每次重组合成新的 MutableState，修改丢失、UI 永远回初始值；② mutableStateOf 本身不是"持久"，持久靠 remember 的槽位；③ <code>rememberSaveable</code> 补进程死亡/滚动回收场景；④ 对象字段做状态要用 <code>by mutableStateOf()</code>（属性委托）而非普通 var；⑤ 判据：重组合成后值是否还要活着。</p>
+<blockquote>
+<p>追问：remember 与 group 的关系？—— 值存在对应 group 槽位，group 亡则值亡（对应 T-Q08）。</p>
+</blockquote></div></details>
+<details class="q" id="b-q02-derivedstateof-什么时候真正省钱"><summary><span class="qt">B-Q02. derivedStateOf 什么时候真正省钱？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code> <strong>要点</strong>：① 从多个 State 计算，只在<strong>结果</strong>变化时失效下游（输入变但结果相等不触发）；② 典型：<code>listState.firstVisibleItemIndex &gt; 5</code>（滚动每帧变，布尔结果很少变）；③ 无 derivedStateOf 时读 index 的 scope 帧帧重组；④ 计算本身有成本，简单读不需要；⑤ key 是"读的 State 集"，自动追踪。</p>
+<blockquote>
+<p>追问：为什么滚动偏移动画常卡？—— 偏移值每帧变，直接驱动重组；应转成 derivedStateOf 或动画 API。</p>
+</blockquote></div></details>
+<details class="q" id="b-q03-compose-key-与-lazycolumn-itemskey-的区别"><summary><span class="qt">B-Q03. Compose key(...) 与 LazyColumn items(key=) 的区别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code> <strong>要点</strong>：① <code>key(f){}</code> 包裹一段组合，强制其 group key 独立（解决 if/else 分支重置、循环错位）；② <code>items(key)</code> 是列表项身份，决定滚动复用与动画（animateItem）；③ 两者都作用于 SlotTable 匹配，粒度不同；④ key 要稳定且唯一（item.id，不用索引）；⑤ 用索引当 key 的列表在插入/删除时状态串位。</p>
+<blockquote>
+<p>追问：key 冲突会怎样？—— 运行时异常（duplicate key），列表 id 重复时编译不报、运行崩。</p>
+</blockquote></div></details>
+<details class="q" id="b-q04-hilt-里-applicationcontext-与-activitycontext-限定符怎么工作"><summary><span class="qt">B-Q04. Hilt 里 @ApplicationContext 与 @ActivityContext 限定符怎么工作？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> <strong>要点</strong>：① 两个都是 <code>@Qualifier</code>，绑定到不同 Context 的 Provider；② <code>Application</code> 组件只装 <code>@ApplicationContext</code> 的绑定，Activity 组件才有 <code>@ActivityContext</code>；③ 在 Singleton 里想拿 Activity Context → 编译报错（作用域不可见）；④ 自定义 Context（如 Theme 包裹）需要自定义 Qualifier + <code>@Provides</code>；⑤ 泄漏排查第一步：搜 <code>@Singleton</code> 里非 Application Context。</p>
+<blockquote>
+<p>追问：为什么编译期就能拦住？—— 组件可见性是图的一部分，Dagger 全图校验。</p>
+</blockquote></div></details>
+<details class="q" id="b-q05-inject-构造与-provides-module-可以同类型共存吗"><summary><span class="qt">B-Q05. @Inject 构造与 @Provides module 可以同类型共存吗？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> <strong>要点</strong>：① 同一类型两个来源 → 编译期 DuplicateBindings 错；② 除非其中一个加了 Qualifier；③ 用 <code>@Binds</code> 转发接口 + 实现走 <code>@Inject</code> 构造是标准写法；④ 测试替换用 <code>@TestInstallIn</code>/<code>@Replaces</code>，不是靠运行时覆盖；⑤ 多 binding 用 <code>@IntoSet</code>/<code>@IntoMap</code> 表达集合语义。</p>
+<blockquote>
+<p>追问：为什么不做运行时覆盖？—— 无反射设计，图在编译期定死是安全性的来源。</p>
+</blockquote></div></details>
+<details class="q" id="b-q06-room-的-embedded-与-relation-分别在什么时候读表"><summary><span class="qt">B-Q06. Room 的 @Embedded 与 @Relation 分别在什么时候读表？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code> <strong>要点</strong>：① <code>@Embedded</code> 是同表多列展开（一对 "列前缀" 映射），一次查询带出；② <code>@Relation</code> 触发<strong>第二条查询</strong>（生成代码里先查主表再按 key 查子表后组装）；③ 大量 <code>@Relation</code> 的列表页会放大成 N+1（好在一个查询 key 集合）；④ <code>@Transaction</code> 包住组合查询保证一致性；⑤ 需要真正 JOIN 的高频场景手写 <code>@Query</code> 返回平铺 POJO。</p>
+<blockquote>
+<p>追问：@Relation 性能陷阱？—— 父列表大 + 子表无索引 → 二次查询慢；给外键列建索引。</p>
+</blockquote></div></details>
+<details class="q" id="b-q07-kotlinxserialization-的-json--ignoreunknownkeys--为什么默认关"><summary><span class="qt">B-Q07. kotlinx.serialization 的 Json { ignoreUnknownKeys } 为什么默认关？</span><span class="chev"></span></summary><div class="qb md"><p><code>D01</code> <code>L2</code> <strong>要点</strong>：① 默认严格：未知 key 抛异常，逼你在模型上显式声明；② 服务端加字段会打爆老版本 App（升级才修复）；③ 稳妥配置：<code>ignoreUnknownKeys = true</code> + <code>coerceInputValues</code>；④ 严格模式的收益：尽早发现协议不一致；⑤ 另一个坑：<code>isLenient</code> 开了会接受非标 JSON，配合畸形数据排查。</p>
+<blockquote>
+<p>追问：多态解析丢分支怎么办？—— <code>SerializersModule</code> 注册 + <code>JsonElement</code> 兜底。</p>
+</blockquote></div></details>
+<details class="q" id="b-q08-flow-的-sharein-与手动-mutablesharedflowemit-差在哪"><summary><span class="qt">B-Q08. Flow 的 shareIn 与手动 MutableSharedFlow.emit 差在哪？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code> <strong>要点</strong>：① shareIn 管理上游收集生命周期（SharingStarted 策略）；② 手动 emit 的 MutableSharedFlow 是"纯热源"，生命周期归调用方；③ shareIn 有 replay 缓存与订阅管理，手写要自己实现；④ 事件总线场景两种都常见；⑤ 手写版本容易忘 <code>tryEmit</code> 的溢出策略导致静默丢事件。</p>
+<blockquote>
+<p>追问：SharedFlow 的 replay 与 Channel 冲突吗？—— 不共存语义：replay 是"新订阅者拿历史"，Channel 是"一个元素一个消费者"。</p>
+</blockquote></div></details>
+<details class="q" id="b-q09-为什么-withcontext-嵌套不会无限切线程"><summary><span class="qt">B-Q09. 为什么 withContext 嵌套不会无限切线程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code> <strong>要点</strong>：① <code>withContext</code> 先做 <code>isDispatchNeeded</code> 判断：已在目标 dispatcher 上则直接执行；② Main/IO/Default 判定基于 dispatcher 实现（HandlerContext / 线程池标记）；③ 同 dispatcher 嵌套零开销；④ Main.immediate 与 Main 的差别只在首次判定；⑤ 深层嵌套的代价是多次 channel 传递（跨 dispatcher 才有）。</p>
+<blockquote>
+<p>追问：怎么验证有没有实际切换？—— <code>Thread.currentThread().name</code> 打点或 dispatchers 打点。</p>
+</blockquote></div></details>
+<details class="q" id="b-q10-runcatching-包住协程代码有什么坑"><summary><span class="qt">B-Q10. runCatching 包住协程代码有什么坑？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code> <strong>要点</strong>：① <code>runCatching</code> 会把 <code>CancellationException</code> 也吞掉 → 破坏结构化取消；② 正确做法：catch 具体异常或 catch 后 rethrow CancellationException；③ <code>coroutineScope</code> 内的异常先参与取消再向外抛，runCatching 拦截位置不同行为不同；④ 工具函数要避免对挂起块用 runCatching；⑤ 判据：取消后协程是否还能"看起来继续跑"。</p>
+<blockquote>
+<p>追问：为什么这个坑高频出现？—— runCatching 是 Kotlin 标准库通用工具，不感知协程语义。</p>
+</blockquote></div></details>
+<details class="q" id="b-q11-paging3-的-loadresultinvalid-与-error-的差别"><summary><span class="qt">B-Q11. Paging3 的 LoadResult.Invalid 与 Error 的差别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code> <strong>要点</strong>：① <code>Invalid</code> 表示数据源过期 → 触发整体 REFRESH（走新一代）；② <code>Error</code> 只是本次失败，UI 显示错误状态，可重试；③ 服务端数据结构变更/本地缓存失效适合 Invalid；④ 混用会导致"刷新风暴"或"死错误页"；⑤ <code>Retry</code> 状态与 <code>retry()</code> API 配合做手动重试按钮。</p>
+<blockquote>
+<p>追问：为什么 Invalid 要整个刷新而不是局部修？—— 分页 key 失效后局部修没有可靠锚点。</p>
+</blockquote></div></details>
+<details class="q" id="b-q12-lifecycleregistry-的事件与状态为什么分两套概念"><summary><span class="qt">B-Q12. LifecycleRegistry 的事件与状态为什么分两套概念？</span><span class="chev"></span></summary><div class="qb md"><p><code>D02</code> <code>L2</code> <strong>要点</strong>：① 事件（ON_START 等）是瞬时的，状态（STARTED）是稳态；② 观察者对齐用状态，回调用事件；③ <code>addObserver</code> 补发是"把观察者状态推进到当前 State"的逐级事件；④ <code>moveToState</code> 批量算出需要的事件序列再逐个下发；⑤ 直接对齐状态会导致观察者错过中间阶段。</p>
+<blockquote>
+<p>追问：为什么 DESTROYED 之后不能加观察者？—— 终态，补发无意义且保证不出僵尸观察者。</p>
+</blockquote></div></details>
+<details class="q" id="b-q13-diffutil-的-myers-算法为什么需要-areitemsthesame-与-arecontentsthesame-两级"><summary><span class="qt">B-Q13. DiffUtil 的 Myers 算法为什么需要 areItemsTheSame 与 areContentsTheSame 两级？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code> <strong>要点</strong>：① 第一级判定"是同一个 item"（身份，稳定 id），决定移动/插入/删除；② 第二级对同 id 的 item 比内容，决定 <code>notifyItemChanged</code> 还是跳过；③ 只有 <code>equals</code> 一级时，位置变化会被误判成删除+插入（动画丢失）；④ payload 版本（<code>getChangePayload</code>）可做局部刷新（BindPayload）；⑤ 两级都要求低成本，高开销比较放 payload 分支。</p>
+<blockquote>
+<p>追问：为什么移动 detection 重要？—— 动画语义与 item state 保持（如展开态）都靠身份不变。</p>
+</blockquote></div></details>
+<details class="q" id="b-q14-okhttp-的-cache-与-http-缓存头怎么配合"><summary><span class="qt">B-Q14. OkHttp 的 Cache 与 HTTP 缓存头怎么配合？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code> <strong>要点</strong>：① 标准 HTTP 语义：ETag/Last-Modified + If-None-Match/If-Modified-Since → 304；② <code>max-age</code>/<code>no-cache</code>/<code>no-store</code> 决定直接命中还是验证；③ Android 的 Cache 需要 <code>Cache(dir, size)</code> 显式配置（默认没有）；④ 304 命中仍算网络往返，省 body 不省连接；⑤ 业务"强制刷新"不能只靠 Cache-Control，要策略层处理。</p>
+<blockquote>
+<p>追问：为什么很多 App 不用 OkHttp Cache？—— 接口带鉴权/动态参数，命中条件苛刻；自建 TTL 缓存更可控。</p>
+</blockquote></div></details>
+<details class="q" id="b-q15-retrofit-的-pathqueryfieldbody-编码时机差在哪"><summary><span class="qt">B-Q15. Retrofit 的 @Path、@Query、@Field、@Body 编码时机差在哪？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code> <strong>要点</strong>：① <code>@Path</code>/<code>@Query</code> 在构建 URL 时编码（空格/中文/保留字符）；② <code>@Field</code>/<code>@Body</code> 在请求体构建时由 Converter 编码；③ <code>@Query(encoded=true)</code> 跳过二次编码，用错会导致 % 百分号再编码；④ <code>@Body</code> 走 Converter.Factory（JSON/form/protobuf 各自）；⑤ <code>@Url</code> 参数完全绕过模板解析。</p>
+<blockquote>
+<p>追问：为什么签名/加密参数顺序敏感？—— 拼接顺序在编码前后差异会改变签名结果。</p>
+</blockquote></div></details>
+<details class="q" id="b-q16-glide-的-into-在-view-复用时怎么防止旧请求覆盖新请求"><summary><span class="qt">B-Q16. Glide 的 into() 在 view 复用时怎么防止旧请求覆盖新请求？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L2</code> <strong>要点</strong>：① 每个 Request 对 view 持有 tag 记录当前请求；② 新 <code>into</code> 先 <code>clear</code> 旧请求（取消 + 回收）；③ 请求完成回调时校验"view 的当前请求是否还是我"（防复用错位）；④ Recycler 滚动复用导致的错图就是没走这套的库常见 bug；⑤ <code>Glide.with(view).clear(view)</code> 手动清理用于特殊场景。</p>
+<blockquote>
+<p>追问：为什么 key 里要含尺寸？—— 同 URL 不同尺寸是不同资源，解码与缓存分开。</p>
+</blockquote></div></details>
+<details class="q" id="b-q17-compose-的-compositionlocal-与-viewmodel-下行数据该怎么分工"><summary><span class="qt">B-Q17. Compose 的 CompositionLocal 与 ViewModel 下行数据该怎么分工？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>D08</code> <code>L2</code> <strong>要点</strong>：① 横切低频（主题、LocalContext、NavController）用 CompositionLocal；② 业务数据走参数显式传递或 <code>viewModel()</code> 下行，可追踪、可测试；③ CompositionLocal 是隐式依赖，重构时读取点难找（除非全量 grep）；④ 高频值禁入（帧帧失效读取者）；⑤ 静态版只给"进程内不变"的值。</p>
+<blockquote>
+<p>追问：为什么 NavController 推荐用 Local 而业务数据不用？—— 框架级横切对象，几乎不变；业务数据变化频繁且需要明确归属。</p>
+</blockquote></div></details>
+<details class="q" id="b-q18-workmanager-的约束变更时序约束满足失去再满足会怎样"><summary><span class="qt">B-Q18. WorkManager 的约束变更时序：约束满足→失去→再满足会怎样？</span><span class="chev"></span></summary><div class="qb md"><p><code>D08</code> <code>L2</code> <strong>要点</strong>：① 运行中约束失去 → Worker 被中断（onStopped）→ 返回 retry 则按 backoff 重排；② doWork 里要响应 <code>isStopped</code>（协程取消会传播到 suspend 点）；③ 约束恢复 → 重新满足条件才再次调度；④ 长任务不检查 isStopped → 做了被作废的工作；⑤ 顺序保证用 <code>UniqueWork</code> + 链（beginWith/then）而不是在 Worker 里自己排队。</p>
+<blockquote>
+<p>追问：中断后数据一致性？—— doWork 设计成幂等，事务写库保证部分完成不污染。</p>
+</blockquote></div></details>
+<details class="q" id="b-q19-dispatchersdefault-与-dispatchersio-到底怎么共享线程"><summary><span class="qt">B-Q19. Dispatchers.Default 与 Dispatchers.IO 到底怎么共享线程？</span><span class="chev"></span></summary><div class="qb md"><p><code>D07</code> <code>L2</code> <strong>要点</strong>：① 同一底层 <code>CoroutineScheduler</code>，Default 并发=核数、IO 上限 64（或更高），线程按标签弹性复用；② IO 阻塞任务会临时扩线程（elastic），不会把 Default 饿死但会加内存；③ 阻塞超过限制的 IO 任务排队；④ CPU 密集放 IO 不会更快（同样核数）；⑤ 判据：任务性质（阻塞 IO vs CPU 计算）决定 dispatcher。</p>
+<blockquote>
+<p>追问：为什么不让 IO 无限扩？—— 线程内存/调度成本，上下文切换开销随并发上升。</p>
+</blockquote></div></details>
+<details class="q" id="b-q20-compose-里状态读取发生在-modifier-lambda-里与函数体里有什么差别"><summary><span class="qt">B-Q20. Compose 里状态读取发生在 Modifier lambda 里与函数体里有什么差别？</span><span class="chev"></span></summary><div class="qb md"><p><code>D03</code> <code>L2</code> <strong>要点</strong>：① 函数体读 State → 作用域是整个 Composable，值变全函数重组；② <code>Modifier.layout</code>/<code>drawBehind</code> 等 deferred lambda 里读 → 失效范围只有该阶段（只重测/只重绘）；③ <code>Modifier.graphicsLayer { alpha = s.value }</code> 就是只重绘的官方示例；④ 阶段级读取是 Compose 性能优化的核心手段；⑤ 用 Compile Metrics 验证 skippable 与阶段拆分。</p>
+<blockquote>
+<p>追问：为什么动画必须用 <code>animate*AsState</code> 而不是手写 State 每帧赋值？—— 内置动画走阶段级读取 + 帧回调，避免整函数重组。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-c--时序速查与验证工具箱"></a>附录 C · 时序速查与验证工具箱</h2>
+<details class="q" id="c1-谁先谁后速查表"><summary><span class="qt">C.1 &quot;谁先谁后&quot;速查表</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>顺序</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>State 写入 → 重组</td>
+<td>写 StateRecord → 帧回调 Recomposer → 标脏 scope → 重组 → 提交 → 绘制（同帧多次写只重组一次）</td>
+</tr>
+<tr>
+<td>effect 生命周期</td>
+<td>进入组合启动（Launched/Disposable）→ 提交后 SideEffect → key 变化先 dispose 再重建 → 离开组合取消/清理</td>
+</tr>
+<tr>
+<td>key 变化 vs 分支切换</td>
+<td>key 变化 = dispose→recreate；if/else 两分支 = 不同 group key = remember 重置</td>
+</tr>
+<tr>
+<td>SnapshotStateList</td>
+<td><code>list[i]</code> 只记录索引依赖；add/remove 失效"结构读者"；元素字段变化无感知（引用不变）</td>
+</tr>
+<tr>
+<td>SubcomposeLayout</td>
+<td>测量中组合 → 再测量 → 可迭代；普通 Layout 组合在测量前已完成</td>
+</tr>
+<tr>
+<td>Hilt 注入</td>
+<td>基类（Hilt_ 前缀）创建组件 → 注入 @Inject 字段 → super.onCreate → 业务代码</td>
+</tr>
+<tr>
+<td>KAPT vs KSP</td>
+<td>KAPT：stub → javac 处理器 → 生成 Java；KSP：前端符号 → 多轮 round → 增量生成</td>
+</tr>
+<tr>
+<td>Room suspend 查询</td>
+<td>RoomSQLiteQuery 池 → 查询执行器（断言非主线程）→ Cursor→adapter → resume；表变更 → InvalidationTracker → Flow 重查</td>
+</tr>
+<tr>
+<td>协程异常</td>
+<td>子失败 →（Job）取消兄弟 /（SupervisorJob）不影响兄弟 → 沿树向上 → 根 CoroutineExceptionHandler → 无则 uncaught 崩溃</td>
+</tr>
+<tr>
+<td>async 异常</td>
+<td>存进 Deferred → await 时抛；SupervisorJob + 不 await = 静默丢失</td>
+</tr>
+<tr>
+<td>stateIn WhileSubscribed</td>
+<td>首订阅启动上游 → 订阅归零倒计时 5s → 内回来不重启 / 超时停上游 → 再订阅重启</td>
+</tr>
+<tr>
+<td>Channel</td>
+<td>满则 send 挂起（背压）；RENDEZVOUS=握手，CONFLATED=只留最新；一个元素一个消费者</td>
+</tr>
+<tr>
+<td>Mutex vs synchronized</td>
+<td>Mutex 挂起等锁可贯穿挂起点；synchronized 阻塞线程且锁内禁挂起</td>
+</tr>
+<tr>
+<td>Dispatchers.Main</td>
+<td>dispatch = handler.post；immediate 已在主线程直接执行；resume 也是一次 dispatch</td>
+</tr>
+<tr>
+<td>flowOn / catch</td>
+<td>flowOn 只改上游上下文；catch 只捕上游异常；collect 内异常要 try/catch</td>
+</tr>
+<tr>
+<td>viewModelScope</td>
+<td>首次访问创建 → bagOfTags → onCleared 时 close → Job 取消</td>
+</tr>
+<tr>
+<td>Paging 加载</td>
+<td>滚近 prefetch → load(APPEND) → 合并进 PagingData；REFRESH 开新 Generation</td>
+</tr>
+<tr>
+<td>WorkManager</td>
+<td>入队落库 → 约束满足 → 调度 → doWork → retry 按 backoff 重排；约束失去 → onStopped</td>
+</tr>
+<tr>
+<td>Lifecycle addObserver</td>
+<td>立即逐级补发（ON_CREATE→ON_START…）到当前状态 → 保证迟到观察者不漏</td>
+</tr>
+<tr>
+<td>AsyncListDiffer</td>
+<td>引用相同直接返回 → 后台 Myers diff → 主线程版本校验 → dispatchUpdatesTo</td>
+</tr>
+<tr>
+<td>OkHttp 请求</td>
+<td>Dispatcher 额度 → 拦截器链 → 池找连接（HTTP/2 多路复用）→ 无则 DNS/TCP/TLS → 归还池</td>
+</tr>
+<tr>
+<td>Retrofit suspend</td>
+<td>代理方法 → SuspendForBody 桥接 Continuation → OkHttp enqueue → resume(body)/resumeWithException</td>
+</tr>
+<tr>
+<td>Glide 加载</td>
+<td>ActiveResources → MemoryCache → Jobs 合并 → 磁盘 → 源；不再引用 → 移入 MemoryCache</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-验证工具与命令"><summary><span class="qt">C.2 验证工具与命令</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># Compose 编译器产物与指标（skippable/restartable/composition counts）
+# kotlinOptions.freeCompilerArgs += [&quot;-P&quot;, &quot;plugin:androidx.compose.compiler.plugins.kotlin:reportsDestination=...&quot;]
+adb shell dumpsys activity top | grep -i compose   # 视场景自查
+
+# Hilt/Dagger 生成产物
+find app/build/generated -path &quot;*hilt*&quot; -name &quot;*Component*&quot; | head
+grep -rn &quot;ProvideRepo&quot; app/build/generated --include=*.kt -l
+
+# KAPT / KSP 耗时对比
+./gradlew :app:kaptDebugKotlin --profile
+./gradlew :app:kspDebugKotlin --profile
+
+# Room 生成代码
+find app/build/generated -name &quot;*Dao_Impl*&quot;
+adb shell dumpsys dbinfo &lt;pkg&gt;
+
+# 协程行为验证（代码内实验）
+# ① 异常传播：SupervisorJob vs Job 的兄弟存活对照
+# ② 背压：Channel(BUFFERED) 的 send 挂起节奏
+# ③ Main vs Main.immediate：launch 前后 Log 顺序
+# ④ flowOn 分界：Thread.currentThread().name 打点
+
+# OkHttp / Retrofit
+# EventListener：callStart/connectionAcquired/responseHeadersEnd/callEnd
+# 连接复用验证：第二次同 host 请求无 connectStart
+
+# WorkManager / Paging / Glide
+adb shell dumpsys jobscheduler | grep &lt;pkg&gt;
+adb shell am broadcast -a androidx.work.diagnostics.REQUEST_DIAGNOSTICS -p &lt;pkg&gt;
+# Glide：RequestListener 的 DataSource 参数（MEMORY_CACHE/DATA_SOURCE/REMOTE）
+
+# 通用：Profiler → System Trace 看 dispatch/handler 消息间隔
+</code></pre></div></details>
+<details class="q" id="c3-二刷路径"><summary><span class="qt">C.3 二刷路径</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li>附录 A 每题先画时序再对照：重点 T-Q03（快照）、T-Q08（group/key）、T-Q15（异常传播）、T-Q17（stateIn）——面试高频画图题。</li>
+<li>附录 B 20 题限时 25 分钟自答，<code>✗</code> 的回附录 A 找对应机制。</li>
+<li>附录 C.1 遮住右列复述顺序；C.2 至少亲手跑过 3 类验证（协程实验 / Room 产物 / EventListener）。</li>
+<li>达标后进入 <a href="s2-d02-f03.html">L3 高级</a>：重点看 ART 内存模型、渲染管线深水区、稳定性与性能系统性方案。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="自查表"></a>自查表</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q08</td>
+<td>Compose 运行时（副作用/自定义 Layout/快照/细粒度失效/effect 生命周期/Local/互操作/编译器 group）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q09~Q14</td>
+<td>依赖注入与代码生成（Hilt 作用域/Binds-Provides/组件层级/KSP-KAPT/Room/kotlinx.serialization）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q15~Q22</td>
+<td>协程与数据流（异常传播/结构化并发/stateIn/Channel/Mutex/Main 派发/catch-flowOn/CreationExtras）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q23~Q30</td>
+<td>框架运行时（Paging3/WorkManager/Lifecycle/AsyncListDiffer/OkHttp 连接池与并发/Retrofit/Glide）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A</td>
+<td>逐题时序拆解 T-Q01~T-Q30（时序图/关键机制/失效边界/验证观测）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B</td>
+<td>补充机制题 B-Q01~B-Q20（含追问链）</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C</td>
+<td>"谁先谁后"速查表 + 验证工具命令 + 二刷路径</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>配套：</strong> <a href="s2-d02-f01.html">L1 初级</a> ｜ <a href="s2-d02-f03.html">L3 高级</a> ｜ <a href="s1-d02-f02.html">基础题库 Android</a></p></div>
+</section>
+<nav class="pager"><a href="s2-d02-f01.html"><i>上一篇</i><b>Android 初级</b></a><a class="home" href="../s2/index.html">目录</a><a href="s2-d02-f03.html" class="nx"><i>下一篇</i><b>Android 高级</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

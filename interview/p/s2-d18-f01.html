@@ -1,0 +1,2829 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>跨端生态与新技术（机制视角） 面试题库 · L1 初级（0~2 年） · 机制题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s2/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">跨端 初级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s2-d18-f01-2.html">跨端_综合</a><a href="s2-d18-f02.html">跨端_中级</a><a href="s2-d18-f03.html">跨端_高级</a></div>
+<h1 class="pt">跨端生态与新技术（机制视角） 面试题库 · L1 初级（0~2 年）</h1>
+<div class="meta">机制题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p><strong>共 30 题</strong> ｜ 维度 <code>D11</code>（兼 <code>D08</code> <code>D05</code> <code>D17</code>） ｜ 目标岗位：客户端初中级 / 跨端方向入门<br>
+<strong>考察重点：</strong> 各跨端方案的<strong>底层机制与执行链路</strong>——RN Bridge 批量机制、JSI、Yoga 布局流程、Hermes 字节码、小程序双线程数据流、WebView 渲染流水线、Platform Channel 通信等"谁触发 → 经过哪些层 → 数据怎么流 → 为什么这样设计"<br>
+<strong>核心判据：</strong> 能描述完整链路——不只说"它是什么"，还能说出"一次调用/渲染是怎么走完的"<br>
+<strong>配套：</strong> <a href="s2-d18-f02.html">L2 中级</a> ｜ <a href="s2-d18-f03.html">L3 高级</a> ｜ <a href="s1-d18-f01.html">基础题库 L1</a></p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 11 节 / 65 题</summary><nav><a href="#s1"><span>使用说明</span></a><a href="#s2"><span>A. React Native 与 JS 引擎机制</span><i>8</i></a><a href="#s3"><span>B. 小程序机制</span><i>6</i></a><a href="#s4"><span>C. WebView 与 Hybrid 机制</span><i>5</i></a><a href="#s5"><span>D. Flutter / KMP / 其他机制</span><i>6</i></a><a href="#s6"><span>E. 动态化与配置机制</span><i>3</i></a><a href="#s7"><span>F. 综合链路</span><i>2</i></a><a href="#s8"><span>附录 A · 逐题机制拆解与验证观测（对应 Q01~Q30）</span><i>6</i></a><a href="#s9"><span>附录 B · 补充机制题 20 道（正文未覆盖的 L1 追问）</span><i>20</i></a><a href="#s10"><span>附录 C · 机制速查与验证工具箱（面试前一小时）</span><i>5</i></a><a href="#s11"><span>附录 D · L1 答题模板、二刷路径与自查达标线</span><i>4</i></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="使用说明"></a>使用说明</h2>
+<div class="md"><ul>
+<li>本套是<strong>机制题库</strong>：基础题库回答"是什么/怎么选"，本套回答"怎么跑起来的"</li>
+<li>每题参考要点至少包含一条<strong>链路描述或机制表格</strong>，答题时先画链路再讲设计原因</li>
+<li>答题始终带一句"为什么这样设计、代价是什么"</li>
+<li>每题标注维度标签（<code>Dxx</code>），可配合 <a href="s2-dx-f00.html">00_分级标准与面试评估.md</a> 按维度专项突击</li>
+<li>题末的"追问"可直接作为面试下一层问题，也可用于自测深度</li>
+<li>本档通过线：30 题答对 21 题（70%）</li>
+</ul></div>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="a-react-native-与-js-引擎机制"></a>A. React Native 与 JS 引擎机制</h2>
+<details class="q" id="老架构-rn-bridge-的异步--批量--序列化机制是怎么工作的"><summary><span class="qn">Q01</span><span class="qt">老架构 RN Bridge 的&quot;异步 + 批量 + 序列化&quot;机制是怎么工作的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>完整链路（JS → 原生）</strong><ol>
+<li>JS 侧调用 <code>NativeModules.Foo.bar(args)</code></li>
+<li>参数被 <strong>JSON 序列化</strong>成字符串/数组</li>
+<li>消息进入 <strong>MessageQueue</strong>（JS 线程）排队，<strong>不立即发出</strong></li>
+<li>当前宏任务/事件循环结束（或到达 flush 时机）后<strong>批量</strong>刷给原生</li>
+<li>原生桥线程收到 JSON，<strong>反序列化</strong>，按模块 ID + 方法 ID 分发到目标模块</li>
+<li>执行完通过回调，再走一次"原生 → JS"的对称链路</li>
+</ol>
+</li>
+<li><strong>三个设计特征及其代价</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>特征</th>
+<th>为什么这样设计</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>异步</td>
+<td>JS/原生线程互不阻塞</td>
+<td>无法同步拿到返回值（如测量布局）</td>
+</tr>
+<tr>
+<td>批量</td>
+<td>摊薄每次跨线程的固定成本</td>
+<td>响应延迟累积、动画丢帧</td>
+</tr>
+<tr>
+<td>JSON 序列化</td>
+<td>实现简单、跨语言通用</td>
+<td>编解码开销大、类型表达力弱（丢函数/循环引用）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>性能含义</strong>：高频小调用（滚动、手势、动画）会被固定成本压垮 → 这是新架构 JSI 出现的直接动因</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Bridge 要"攒一批再发"，而不是来一条发一条？—— 每次跨线程通信有线程切换与锁竞争的固定成本；批量能把 N 次成本合并成 1 次。代价是引入了"等待攒批"的延迟。</p>
+</blockquote></div></details>
+<details class="q" id="jsi-是什么它如何替代-bridge-的通信链路"><summary><span class="qn">Q02</span><span class="qt">JSI 是什么？它如何替代 Bridge 的通信链路？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>定义</strong>：JSI（JavaScript Interface）是一层用 <strong>C++ 写的、与引擎无关的 JS 宿主抽象 API</strong>，让 C++ 代码能直接持有和操作 JS 对象</li>
+<li><strong>链路对比</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th></th>
+<th>老 Bridge</th>
+<th>JSI</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>数据传递</td>
+<td>JSON 序列化 → 跨线程 → 反序列化</td>
+<td>C++ 直接持有 JS 对象引用（HostObject）</td>
+</tr>
+<tr>
+<td>调用方式</td>
+<td>异步批量消息</td>
+<td>可同步、可异步的直接函数调用</td>
+</tr>
+<tr>
+<td>引擎绑定</td>
+<td>代码写在引擎的桥实现里</td>
+<td>引擎无关（可接 Hermes/JSC/V8）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>一次调用的链路</strong>：JS 调用 TurboModule 方法 → 通过 JSI 找到 C++ 侧注册的 HostObject → 直接进入 C++ 实现 → 需要时再分发到平台线程</li>
+<li><strong>为什么这样设计</strong><ol>
+<li>去掉序列化（零拷贝传对象）</li>
+<li>解耦引擎（Hermes 可插拔）</li>
+<li>支持同步（解决"测量布局拿不到值"这类问题）</li>
+</ol>
+</li>
+<li><strong>代价</strong>：C++ 层复杂度高、内存管理（JS 对象生命周期与 C++ 对象互相引用）要小心</li>
+</ul>
+<blockquote>
+<p>追问：JSI 说"零序列化"，那跨线程还需要拷贝吗？—— 不需要序列化，但如果 JS 线程与原生线程交换数据仍可能发生内存拷贝；JSI 的优化点是"同线程直接引用 + 消息结构轻量化"，不是消灭一切拷贝。</p>
+</blockquote></div></details>
+<details class="q" id="yoga-布局的执行流程是怎样的"><summary><span class="qn">Q03</span><span class="qt">Yoga 布局的执行流程是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>链路</strong><ol>
+<li>JS 侧的样式（flex 属性）随视图树提交</li>
+<li>原生/C++ 侧构建对应的 <strong>Shadow Tree</strong>（只有样式与结构的树，没有真实视图）</li>
+<li><strong>Yoga 引擎</strong>对 Shadow Tree 做 Flexbox 计算：从根节点开始，先算自己的主轴/交叉轴尺寸，再递归 measure/layout 子节点</li>
+<li>每个节点得到 <code>x/y/width/height</code>，写回 Shadow Tree</li>
+<li>布局结果传到 UI 线程，原生视图按坐标摆放（frame/measure）</li>
+</ol>
+</li>
+<li><strong>关键机制</strong><ul>
+<li>Yoga 是<strong>单向遍历 + 缓存</strong>：节点尺寸没变时 <code>measure</code> 直接命中缓存，不重复计算</li>
+<li>文本测量需要原生参与（字体度量），所以文本节点 measure 会回平台侧</li>
+</ul>
+</li>
+<li><strong>线程</strong>：老架构在独立 Shadow 线程算布局，与 JS 线程并行；算完同步给 UI 线程</li>
+<li><strong>常见坑</strong>：<code>position:absolute</code> 依赖父尺寸；百分比在父尺寸未定时结果不确定；文本宽度多语言差异</li>
+</ul>
+<blockquote>
+<p>追问：为什么布局不在 UI 线程直接算？—— 布局计算是纯 CPU 运算，放独立线程可与 UI 线程的绘制并行，避免布局耗时直接吃掉帧预算；代价是布局结果要跨线程同步，存在一帧的时序差。</p>
+</blockquote></div></details>
+<details class="q" id="hermes-字节码的执行链路是怎样的为什么启动快"><summary><span class="qn">Q04</span><span class="qt">Hermes 字节码的执行链路是怎样的？为什么启动快？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D01</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>构建期链路</strong><ol>
+<li>Metro 打出 JS bundle（源码）</li>
+<li><code>hermesc</code> 编译器把源码编译成 <strong>HBC 字节码</strong>（Hermes Bytecode）</li>
+<li>字节码随 App 打包（不再携带源码）</li>
+</ol>
+</li>
+<li><strong>运行期链路</strong><ol>
+<li>App 启动创建 Hermes 引擎实例</li>
+<li>字节码文件 <strong>mmap 映射到内存</strong>（惰性分页加载，不整包读入）</li>
+<li>解释器逐条执行字节码（无 JIT，iOS 合规友好）</li>
+<li>函数首次调用时做惰性初始化（变量环境等）</li>
+</ol>
+</li>
+<li><strong>为什么快、为什么省内存</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>启动快</td>
+<td>省掉"解析源码 → 生成 AST → 编译成字节码"整段</td>
+</tr>
+<tr>
+<td>内存低</td>
+<td>无 JIT 编译器/优化器常驻结构；字节码按需分页加载</td>
+</tr>
+<tr>
+<td>包体更小</td>
+<td>字节码比等价压缩 JS 更紧凑</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>代价</strong>：字节码与引擎版本绑定（升级引擎要重编）、<code>eval</code>/动态求值受限、需要维护字节码构建链</li>
+</ul>
+<blockquote>
+<p>追问：mmap 加载字节码有什么好处？—— 只把实际执行到的内存页调入物理内存，未执行的函数不占内存；比一次性读入整个 bundle 更省内存，也加速启动。</p>
+</blockquote></div></details>
+<details class="q" id="rn-冷启动经历了哪些阶段各阶段在干什么"><summary><span class="qn">Q05</span><span class="qt">RN 冷启动经历了哪些阶段？各阶段在干什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D05</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>链路</strong><br>
+<code>App 启动 → 加载原生框架/引擎 so/dylib → 创建 JS 运行时（Hermes）
+  → 加载 bundle（字节码 mmap）→ 执行全局 JS（require 首屏模块）
+  → React 渲染首屏组件树 → 生成原生视图 → 首帧上屏</code></p>
+</li>
+<li>
+<p><strong>各阶段开销与优化</strong></p>
+</li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>典型开销</th>
+<th>优化手段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>引擎/动态库加载</td>
+<td>数十~数百 ms</td>
+<td>减少动态库、延迟初始化</td>
+</tr>
+<tr>
+<td>bundle 加载</td>
+<td>取决于体积</td>
+<td>Hermes 字节码、分包</td>
+</tr>
+<tr>
+<td>全局 JS 执行</td>
+<td>取决于 require 数</td>
+<td><code>inline<wbr>Requires</code> 延迟执行</td>
+</tr>
+<tr>
+<td>首屏渲染</td>
+<td>组件复杂度</td>
+<td>简化首屏、骨架屏</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>关键认知</strong>：启动是"串行链"，任何一段变长都直接推迟首帧； profiling 要分段计时</li>
+<li><strong>度量</strong>：TTR（time to render）、首帧时间、JS bundle 执行耗时</li>
+</ul>
+<blockquote>
+<p>追问：为什么"减少启动时 require 的模块数"对启动帮助大？—— CommonJS 的 require 是<strong>执行时就跑模块顶层代码</strong>；顶层代码越多，全局 JS 执行阶段越长，首帧越晚。</p>
+</blockquote></div></details>
+<details class="q" id="老架构里一次-setstate到屏幕更新的完整链路是什么"><summary><span class="qn">Q06</span><span class="qt">老架构里&quot;一次 setState&quot;到屏幕更新的完整链路是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>链路</strong><ol>
+<li>JS 线程：<code>setState</code> → React 重新调和（reconcile），生成新的虚拟元素树</li>
+<li>React Diff 出"哪些节点要创建/更新/删除"，生成 <strong>UIManager 指令</strong>（createView/updateView 等）</li>
+<li>指令带节点 tag + 样式参数，经 Bridge <strong>批量</strong>发到原生</li>
+<li>原生 UI 线程收到一批指令，批量创建/更新 <code>UIView</code></li>
+<li>Shadow 线程跑 Yoga 布局，把坐标写回视图</li>
+<li>CoreAnimation/渲染管线绘制上屏</li>
+</ol>
+</li>
+<li><strong>机制要点</strong><ul>
+<li>JS 侧<strong>不知道</strong>原生视图长什么样，只维护"虚拟视图描述"（tag 树）</li>
+<li>指令是<strong>按批提交</strong>的：一帧内的多次 setState 可能合并成一批</li>
+</ul>
+</li>
+<li><strong>性能含义</strong>：链路长（JS → 桥 → 原生 → 布局 → 绘制），任何一段拥塞都表现为掉帧</li>
+</ul>
+<blockquote>
+<p>追问：为什么同一帧内多次 setState 不会发多批指令？—— React 的批量更新机制把同一事件循环内的状态变更合并成一次调和；加上 Bridge 攒批，最终通常只发一批。</p>
+</blockquote></div></details>
+<details class="q" id="rn-的热更新从检查更新到加载新-bundle的机制链路是什么"><summary><span class="qn">Q07</span><span class="qt">RN 的热更新从&quot;检查更新&quot;到&quot;加载新 bundle&quot;的机制链路是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D17</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>链路</strong><ol>
+<li>启动后（或进入前台）向服务端查询 bundle 版本（带当前版本/原生版本号）</li>
+<li>服务端按灰度规则返回目标版本 + 下载地址 + hash/签名</li>
+<li>客户端后台下载 → <strong>哈希/签名校验</strong> → 解压到版本目录</li>
+<li>写版本元数据（当前生效版本、备份版本）</li>
+<li><strong>下次启动</strong>时按元数据加载新 bundle（或立即 reload）</li>
+<li>新版本崩溃率超阈值 → 服务端下发回滚指令 → 客户端切回旧版本</li>
+</ol>
+</li>
+<li><strong>机制要点</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>原子性</td>
+<td>校验通过前不切换生效指针，失败保持旧版</td>
+</tr>
+<tr>
+<td>绑定</td>
+<td>bundle 声明兼容的宿主原生版本范围</td>
+</tr>
+<tr>
+<td>回滚</td>
+<td>保留上一版本目录 + 服务端熔断</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>为什么"下次启动生效"是默认策略</strong>：运行中替换 bundle 状态不可控（模块已初始化、组件树已挂载），重启是最干净的原子切换点</li>
+</ul>
+<blockquote>
+<p>追问：为什么热更必须校验签名而不只是 HTTPS？—— HTTPS 保护传输，但无法防"服务端/CDN 被攻破后下发恶意包"；签名校验保证"只有构建方签名的 bundle 才能被执行"。</p>
+</blockquote></div></details>
+<details class="q" id="metro-打包器的工作流程是怎样的产物是怎么被加载的"><summary><span class="qn">Q08</span><span class="qt">Metro 打包器的工作流程是怎样的？产物是怎么被加载的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D17</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>构建链路</strong><ol>
+<li>从入口文件递归解析 <code>import/require</code>，构建<strong>模块依赖图</strong></li>
+<li>Babel/SWC 转译（TS/JSX/Flow → 目标 JS）</li>
+<li>序列化：所有模块包成 <code>__d(function, deps, name)</code> 注册调用，拼成单文件 bundle</li>
+<li>生产模式追加 minify（Terser）、生成 sourcemap、（可选）hermesc 编译字节码</li>
+</ol>
+</li>
+<li><strong>运行期加载链路</strong><ol>
+<li>引擎加载 bundle 文本/字节码</li>
+<li>逐条执行 <code>__d</code> 注册（只<strong>注册</strong>不执行函数体）</li>
+<li>入口 require 触发模块初始化（依赖按需执行）</li>
+</ol>
+</li>
+<li><strong>关键机制</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>inline<wbr>Requires</code></td>
+<td>把顶层 require 变为函数内 require，延迟执行</td>
+</tr>
+<tr>
+<td>分包/base bundle</td>
+<td>公共部分与业务包拆分，增量热更</td>
+</tr>
+<tr>
+<td>sourcemap</td>
+<td>崩溃栈还原的依据，必须随构建上传</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>开发态差异</strong>：dev server 按需编译单模块 + HMR 热替换，不走整包构建</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Metro 产物是"先注册后执行"？—— 注册阶段只建表、开销小；真正执行哪个模块由入口 require 决定，这让"延迟初始化"（inlineRequires）成为可能。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="b-小程序机制"></a>B. 小程序机制</h2>
+<details class="q" id="小程序双线程之间一次数据更新是怎么流动的"><summary><span class="qn">Q09</span><span class="qt">小程序双线程之间，一次数据更新是怎么流动的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>架构链路</strong><br>
+<code>逻辑层（JS 引擎：JSCore/V8） ←→ Native 中转层 ←→ 渲染层（WebView/自绘）</code></p>
+</li>
+<li>
+<p><strong>一次 setData 的数据流</strong></p>
+<ol>
+<li>逻辑层 JS 调 <code>this.setData(data)</code></li>
+<li>数据被 <strong>JSON 序列化</strong></li>
+<li>经 Native 中转（EvaluateJS / postMessage）发给渲染层</li>
+<li>渲染层反序列化，与原 data 合并</li>
+<li>渲染层用它自己的 VDOM 做 diff，生成节点更新指令</li>
+<li>更新 WXML 对应的虚拟节点 → 真实 DOM/自绘节点 → 上屏</li>
+</ol>
+</li>
+<li><strong>为什么这样设计</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>原因</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>安全</td>
+<td>JS 拿不到 DOM/WebView 对象，无法绕过平台 API</td>
+</tr>
+<tr>
+<td>稳定</td>
+<td>逻辑层死循环不冻结渲染层</td>
+</tr>
+<tr>
+<td>一致</td>
+<td>渲染由平台控制，多宿主表现统一</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>代价</strong>：每次更新都要"序列化 + 跨线程 + 反序列化 + diff"，大数据/高频更新时卡顿</li>
+</ul>
+<blockquote>
+<p>追问：为什么渲染层要再维护一层 VDOM，而不是直接操作 DOM？—— 平台要统一做 diff 与批量更新（不可信第三方直接改 DOM 会破坏一致性）；VDOM 是"数据驱动渲染"的执行基础。</p>
+</blockquote></div></details>
+<details class="q" id="setdata-从调用到上屏的序列化链路里哪些环节最耗时"><summary><span class="qn">Q10</span><span class="qt">setData 从调用到上屏的序列化链路里，哪些环节最耗时？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>链路分段与耗时来源</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>环节</th>
+<th>耗时来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>逻辑层序列化</td>
+<td>与数据体积成正比（JSON.stringify）</td>
+</tr>
+<tr>
+<td>跨线程传输</td>
+<td>线程切换 + 消息排队</td>
+</tr>
+<tr>
+<td>渲染层反序列化</td>
+<td>JSON.parse，同样正比于体积</td>
+</tr>
+<tr>
+<td>数据合并与 diff</td>
+<td>与节点数、变更面成正比</td>
+</tr>
+<tr>
+<td>DOM 更新与重排</td>
+<td>布局/绘制</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>关键机制</strong>：整包传输（传整个 data 或大对象），即使只改一个字段也要序列化整个 payload</li>
+<li><strong>正确用法</strong>：路径式更新 <code>this.setData({ 'list[3].status': 1 })</code>，只序列化变化的值</li>
+<li><strong>限制</strong>：单次 ≤1MB（超限报错）、频繁调用会排队累积</li>
+</ul>
+<blockquote>
+<p>追问：为什么"改一个字段也建议传路径"能省这么多？—— 序列化与 diff 的成本由 payload 大小决定；路径更新让传输与 diff 的输入从"整个对象"缩小到"一个值"。</p>
+</blockquote></div></details>
+<details class="q" id="小程序里-js-调用-wxgetlocation-这样的-api内部链路是什么"><summary><span class="qn">Q11</span><span class="qt">小程序里 JS 调用 wx.getLocation 这样的 API，内部链路是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>链路</strong><ol>
+<li>逻辑层调用 <code>wx.xxx(params, success, fail)</code></li>
+<li>基础库把调用封装成消息：<code>{ api 名, 参数, callbackId }</code></li>
+<li>消息经 Native 中转发给<strong>宿主原生层</strong></li>
+<li>原生层做<strong>鉴权与白名单检查</strong>（该小程序是否有此权限、用户是否授权）</li>
+<li>执行系统能力（定位服务等）</li>
+<li>结果按 callbackId 回传：Native → 逻辑层 → 基础库查回调表 → 执行 success/fail</li>
+</ol>
+</li>
+<li><strong>机制要点</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>callbackId 映射</td>
+<td>异步结果能找回发起方</td>
+</tr>
+<tr>
+<td>API 网关</td>
+<td>统一鉴权、频控、埋点、参数校验</td>
+</tr>
+<tr>
+<td>白名单/授权</td>
+<td>平台安全模型的核心</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>与 H5 JSBridge 的关系</strong>：结构相同（封装 + 回调映射），但小程序多了"平台级授权与审核"一层</li>
+</ul>
+<blockquote>
+<p>追问：为什么所有 API 都要过统一网关而不是直接暴露原生方法？—— 收口才能统一做权限校验、频控、日志与版本兼容；散开暴露后每个 API 都要独立防审查，安全面无法收敛。</p>
+</blockquote></div></details>
+<details class="q" id="小程序包从点击进入到可以运行的链路是什么"><summary><span class="qn">Q12</span><span class="qt">小程序包从&quot;点击进入&quot;到&quot;可以运行&quot;的链路是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D17</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>链路</strong><ol>
+<li>路由解析：确定目标小程序 + 页面</li>
+<li>包检查：本地缓存是否有该版本（版本号/签名）</li>
+<li>无缓存/过期 → 从 CDN 下载主包（zip）→ 校验签名/哈希 → 解压落盘</li>
+<li>初始化容器：创建/复用逻辑层 JS 引擎 + 渲染层 WebView</li>
+<li>注入<strong>基础库</strong>（API 定义、组件实现、框架代码）</li>
+<li>执行小程序代码：<code>App.onLaunch</code> → 页面 <code>onLoad</code> → 首屏渲染</li>
+</ol>
+</li>
+<li><strong>优化机制</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>包预下载</td>
+<td>在别的页面空闲时提前拉包</td>
+</tr>
+<tr>
+<td>分包</td>
+<td>主包小、按需加载子包</td>
+</tr>
+<tr>
+<td>容器预热</td>
+<td>引擎/WebView 提前创建</td>
+</tr>
+<tr>
+<td>增量更新</td>
+<td>只下 diff 包</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>首次 vs 再次进入</strong>：首次是"下载 + 初始化"全链路；再次命中缓存，只剩初始化与执行</li>
+</ul>
+<blockquote>
+<p>追问：为什么小程序要"主包限制 2MB"这种硬约束？—— 主包是启动必下内容，限制它才能保证进入速度的下限；同时倒逼开发者做分包，控制平台的整体带宽与存储成本。</p>
+</blockquote></div></details>
+<details class="q" id="小程序基础库是怎么注入到双线程里的"><summary><span class="qn">Q13</span><span class="qt">小程序基础库是怎么注入到双线程里的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>注入链路</strong><ol>
+<li>宿主内置/下发基础库版本（有全局版本配置与灰度）</li>
+<li>逻辑层：JS 引擎创建后，先把基础库 JS 注入全局环境（定义 <code>App</code>/<code>Page</code>/<code>wx</code> 等全局对象），再加载业务代码</li>
+<li>渲染层：WebView 加载本地页面前，注入基础库的<strong>渲染层脚本</strong>（组件实现、VDOM、事件转发）</li>
+<li>两层基础库版本必须<strong>配对</strong>（由宿主统一注入保证）</li>
+</ol>
+</li>
+<li><strong>机制要点</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>基础库与业务包分离</td>
+<td>基础库由平台升级，业务代码不携带</td>
+</tr>
+<tr>
+<td>灰度</td>
+<td>基础库版本按用户比例放量，出问题可回退</td>
+</tr>
+<tr>
+<td>全局单例</td>
+<td>逻辑层通常多小程序共用引擎时按实例隔离上下文</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>为什么这样设计</strong>：API 由平台控制（安全）、平台可独立修 bug 与加能力（不用业务重新发版）</li>
+</ul>
+<blockquote>
+<p>追问：为什么基础库出 bug 不能靠业务热修解决？—— 基础库在宿主侧注入，不在业务包内；它只能由平台统一升级/回滚，这也是平台级灰度与熔断存在的原因。</p>
+</blockquote></div></details>
+<details class="q" id="小程序-worker多线程机制是怎么工作的边界在哪"><summary><span class="qn">Q14</span><span class="qt">小程序 Worker（多线程）机制是怎么工作的？边界在哪？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D07</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>链路</strong><ol>
+<li>业务声明 worker 目录，宿主把 worker 代码加载到<strong>独立 JS 引擎实例</strong></li>
+<li>主线程 <code>wx.createWorker(path)</code> 创建实例，返回句柄</li>
+<li>通信：<code>worker.postMessage(data)</code> ↔ 主线程 <code>worker.onMessage</code>，数据经<strong>序列化</strong>跨实例传递</li>
+<li>销毁：<code>worker.terminate()</code> 回收引擎</li>
+</ol>
+</li>
+<li><strong>能做什么</strong>：纯计算（加解密、大 JSON 处理、图像像素运算）</li>
+<li><strong>边界</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>限制</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>不能操作 UI/DOM</td>
+<td>渲染在另一线程，worker 无渲染上下文</td>
+</tr>
+<tr>
+<td>不能调大部分 wx API</td>
+<td>能力网关只挂在逻辑层主线程</td>
+</tr>
+<tr>
+<td>数据靠序列化传递</td>
+<td>大对象传输本身有开销</td>
+</tr>
+<tr>
+<td>数量有限</td>
+<td>每个小程序 worker 数有上限</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>正确用法</strong>：把"耗时纯计算"移出去，结果一次性传回；不要把"高频小计算"放 worker（序列化成本反超收益）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 worker 里的计算也可能"越帮越忙"？—— postMessage 的序列化/反序列化成本可能高于计算本身；只有"输入小、计算重、输出小"的任务才真正划算。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="c-webview-与-hybrid-机制"></a>C. WebView 与 Hybrid 机制</h2>
+<details class="q" id="webview-渲染一条-h5-页面的完整流水线是什么"><summary><span class="qn">Q15</span><span class="qt">WebView 渲染一条 H5 页面的完整流水线是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>流水线</strong><br>
+<code>加载 HTML → 解析建 DOM 树 ＋ 解析 CSS 建 CSSOM
+  → 样式计算（每个节点算出最终样式）
+  → Layout（计算几何位置，重排）
+  → Paint（光栅化为图层）
+  → Composite（图层合成上屏）</code></p>
+</li>
+<li>
+<p><strong>各阶段触发条件</strong></p>
+</li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>被什么触发</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DOM/CSSOM</td>
+<td>资源加载、<code>inner<wbr>HTML</code></td>
+<td>解析开销</td>
+</tr>
+<tr>
+<td>样式计算</td>
+<td>class/样式变化</td>
+<td>选择器匹配</td>
+</tr>
+<tr>
+<td>Layout</td>
+<td>尺寸/位置变化（宽高、display）</td>
+<td>最贵，可能级联整棵树</td>
+</tr>
+<tr>
+<td>Paint</td>
+<td>颜色/阴影等外观变化</td>
+<td>中等</td>
+</tr>
+<tr>
+<td>Composite</td>
+<td>transform/opacity</td>
+<td>最便宜（不重排不重绘）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>关键机制</strong>：JS 执行与样式/Layout 共享<strong>主线程</strong>——长 JS 任务会直接阻塞渲染，掉帧</li>
+<li><strong>优化直觉</strong>：动画只动 transform/opacity（跳过 Layout/Paint）；大列表虚拟化；减少强制同步布局（读写交错）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"改 transform"比"改 left/top"快得多？—— left/top 触发 Layout → Paint → Composite 全链路；transform 通常只走 Composite（GPU 合成），跳过最贵的布局与重绘。</p>
+</blockquote></div></details>
+<details class="q" id="离线包的请求拦截机制是怎么工作的"><summary><span class="qn">Q16</span><span class="qt">离线包的请求拦截机制是怎么工作的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D06</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>链路</strong><ol>
+<li>客户端提前下载离线包（HTML/JS/CSS/图片，zip + manifest 清单），校验后解压落盘</li>
+<li>WebView 发起资源请求（如 <code>https://h5.example.com/a.js</code>）</li>
+<li>拦截器在<strong>请求发出网络之前</strong>接管：<br>
+ - Android：<code>WebViewClient.shouldInterceptRequest</code><br>
+ - iOS：<code>WKURLSchemeHandler</code>（自定义 scheme 映射）或本地 HTTP 服务</li>
+<li>命中本地 manifest → 直接读本地文件流返回（带正确 Content-Type）</li>
+<li>未命中 → 放行走网络</li>
+</ol>
+</li>
+<li><strong>机制要点</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>版本匹配</td>
+<td>URL 与 manifest 里的版本指纹对照，包过期即回退网络</td>
+</tr>
+<tr>
+<td>原子切换</td>
+<td>新包校验通过后才更新生效指针</td>
+</tr>
+<tr>
+<td>容量与清理</td>
+<td>LRU 清理旧包</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>收益与边界</strong>：静态资源零网络等待（弱网收益最大）；动态数据仍必须走接口</li>
+</ul>
+<blockquote>
+<p>追问：为什么 iOS 上离线包常用"本地 HTTP 服务"而不是纯 SchemeHandler？—— SchemeHandler 要求改用自定义 scheme，页面里的绝对 https 请求拦不到；本地服务 + DNS/代理映射能覆盖更多请求形态，代价是多一层服务维护。</p>
+</blockquote></div></details>
+<details class="q" id="jsbridge-的消息从-h5-到原生是怎么走完一个来回的"><summary><span class="qn">Q17</span><span class="qt">JSBridge 的消息从 H5 到原生是怎么走完一个来回的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D06</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>调用方向 1（H5 → 原生）</strong><ol>
+<li>JS 调 <code>bridge.call('pay', params, cb)</code>，生成全局唯一 <strong>callbackId</strong>，闭包存入回调表</li>
+<li>消息通过通道传出：<br>
+ - Android：注入对象方法（<code>@JavascriptInterface</code>）直接调 Java<br>
+ - iOS：<code>window.webkit.messageHandlers.xxx.postMessage</code><br>
+ - 兜底：URL Scheme（iframe.src 触发拦截）</li>
+<li>原生解析 JSON，按白名单分发到处理器</li>
+<li>执行完，原生通过 <code>evaluateJavascript("bridge.callback(id, result)")</code> 回调 JS</li>
+<li>JS 按回调表找到闭包执行，并<strong>删除表项</strong></li>
+</ol>
+</li>
+<li><strong>调用方向 2（原生 → H5）</strong>：直接 <code>evaluateJavascript</code> 拼函数调用</li>
+<li><strong>机制要点</strong>：回调映射表 + 超时清理、参数统一 JSON、能力白名单、来源校验</li>
+<li><strong>性能注意</strong>：每次一个来回都有序列化 + 线程切换；批量调用优于逐条</li>
+</ul>
+<blockquote>
+<p>追问：为什么回调表必须有超时清理？—— 原生侧可能异常不回包；表项持有的 JS 闭包与原生块会一直存活，既泄漏内存，也让"回调丢失"问题无从暴露（超时能把它变成显式错误）。</p>
+</blockquote></div></details>
+<details class="q" id="webview-的多进程架构是怎么设计的为什么"><summary><span class="qn">Q18</span><span class="qt">WebView 的多进程架构是怎么设计的？为什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>进程模型（以 Android/Chromium 为例）</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>进程</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>宿主进程</td>
+<td>承载 WebView 控件、JSBridge 原生侧</td>
+</tr>
+<tr>
+<td>渲染进程</td>
+<td>解析执行 HTML/CSS/JS，页面崩溃不影响宿主</td>
+</tr>
+<tr>
+<td>GPU 进程</td>
+<td>光栅化与合成</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>为什么多进程</strong><ol>
+<li><strong>稳定</strong>：网页代码不可信，崩了只崩渲染进程（宿主收到 <code>onRenderProcessGone</code>）</li>
+<li><strong>安全</strong>：渲染进程沙箱化，无系统权限</li>
+<li><strong>隔离</strong>：多 WebView 可共享或独立渲染进程（由内核策略决定）</li>
+</ol>
+</li>
+<li><strong>代价</strong>：跨进程通信（IPC）成本——JSBridge 实际是"跨进程 + 跨线程"双重开销；内存多份</li>
+<li><strong>iOS 差异</strong>：WKWebView 的 WebContent 进程由系统管理，App 无法直接干预，进程崩溃由系统重建</li>
+</ul>
+<blockquote>
+<p>追问：为什么 JSBridge 在 Android 上比"看起来"更慢？—— 注入对象调用看似同步，实际消息要从渲染进程 IPC 到宿主进程执行；每条消息都含跨进程开销，批量才划算。</p>
+</blockquote></div></details>
+<details class="q" id="h5-页面从输入-url-到首屏事件与回调的时序链是什么"><summary><span class="qn">Q19</span><span class="qt">H5 页面从输入 URL 到首屏，事件与回调的时序链是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D06</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li>
+<p><strong>时序链</strong><br>
+<code>容器创建 → loadRequest → didStartProvisionalNavigation（开始加载）
+  → DNS/TCP/TLS → 收到响应头 didReceiveResponse
+  → 收到 body → 解析 DOM：遇到 &lt;script&gt; 阻塞解析并执行
+  → DOMContentLoaded（DOM 就绪）→ 依赖 JS 执行完 → load 事件
+  → 框架初始化（如 Vue/React 挂载）→ 异步数据返回 → 首屏渲染（FMP）
+  → 可交互（TTI）</code></p>
+</li>
+<li>
+<p><strong>关键机制</strong></p>
+</li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>事件</th>
+<th>含义</th>
+<th>常见误区</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DOMContentLoaded</td>
+<td>DOM 建完 ≠ 看得见</td>
+<td>不代表首屏</td>
+</tr>
+<tr>
+<td>load</td>
+<td>全部资源加载完</td>
+<td>图片多时远晚于首屏</td>
+</tr>
+<tr>
+<td>FMP</td>
+<td>首屏有效内容渲染</td>
+<td>需要自己打点</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>优化映射</strong>：预创建容器（砍第一段）、离线包（砍网络段）、SSR/直出（砍框架初始化段）、骨架屏（改善体感）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"load 事件"不能当首屏指标？—— load 要求所有子资源完成，长尾图片/埋点脚本会把它拖得很晚；它与用户"看到内容"的时刻基本无关，FMP/TTI 才接近体感。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="d-flutter--kmp--其他机制"></a>D. Flutter / KMP / 其他机制</h2>
+<details class="q" id="flutter-platform-channel-一次调用的完整机制链路是什么"><summary><span class="qn">Q20</span><span class="qt">Flutter Platform Channel 一次调用的完整机制链路是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>链路（Dart → 原生）</strong><ol>
+<li>Dart 侧 <code>MethodChannel.invokeMethod('foo', args)</code></li>
+<li>参数经 <strong>StandardMessageCodec</strong> 编码为二进制（类型标记 + 值，非 JSON）</li>
+<li>消息经 <code>dart:ui</code> 进入引擎 C++ 层，投递到<strong>平台线程</strong>（iOS 主线程）</li>
+<li>引擎回调原生注册的 handler（FlutterPlugin 的 <code>handleMethodCall</code>）</li>
+<li>原生执行，结果再编码成二进制原路返回，Dart 侧 Future resolve</li>
+</ol>
+</li>
+<li><strong>机制要点</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>异步消息</td>
+<td>所有调用都是 Future，无同步通道</td>
+</tr>
+<tr>
+<td>二进制编码</td>
+<td>比 JSON 快、类型丰富（支持 Uint8List 等）</td>
+</tr>
+<tr>
+<td>线程</td>
+<td>handler 默认在平台主线程，重活要自己切线程</td>
+</tr>
+<tr>
+<td>三种通道</td>
+<td>MethodChannel（方法）、EventChannel（事件流）、BasicMessageChannel（裸消息）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>性能含义</strong>：高频小调用受"编码 + 线程切换"固定成本限制；大数据要走原生视图混合（PlatformView）而非通道传像素</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Platform Channel 天生是异步的？—— Dart isolate 与平台线程是两个世界，没有共享内存语义；强制同步会阻塞 UI 线程或平台线程，Flutter 选择全异步 + Future 表达。</p>
+</blockquote></div></details>
+<details class="q" id="flutter-app-冷启动到首帧的链路是什么"><summary><span class="qn">Q21</span><span class="qt">Flutter App 冷启动到首帧的链路是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D05</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>链路</strong><ol>
+<li>加载引擎动态库（<code>FlutterEngine</code> so/framework）</li>
+<li>创建引擎实例：初始化 Dart VM、加载 AOT 产物（Release）/ 启动 JIT（Debug）</li>
+<li>执行 <code>main()</code> → <code>runApp()</code> → 构建 Widget 树</li>
+<li>首个 vsync 信号到来 → 布局（RenderObject）→ 合成图层 → GPU 光栅化 → 首帧上屏</li>
+</ol>
+</li>
+<li><strong>分段开销与优化</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>优化</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>引擎库加载</td>
+<td>延迟初始化、按需创建引擎</td>
+</tr>
+<tr>
+<td>Dart VM + AOT 加载</td>
+<td>预热引擎（add-to-app 场景）</td>
+</tr>
+<tr>
+<td>首帧构建</td>
+<td>简化首屏、延迟非关键插件注册</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>Debug vs Release 差异巨大</strong>：Debug 是 JIT + 断言 + 无优化，性能数据不可信</li>
+<li><strong>度量</strong>：引擎创建耗时、首帧时间、TTR</li>
+</ul>
+<blockquote>
+<p>追问：为什么"插件注册"会影响首帧？—— 每个 FlutterPlugin 在引擎启动时注册并可能做初始化（SDK 初始化、通道建立）；插件越多，runApp 前的固定开销越大，应延迟非首屏插件。</p>
+</blockquote></div></details>
+<details class="q" id="kmp-的-expectactual-是怎么被编译器处理的"><summary><span class="qn">Q22</span><span class="qt">KMP 的 expect/actual 是怎么被编译器处理的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D01</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>机制</strong><ol>
+<li>公共源集（commonMain）声明 <code>expect fun/val/class</code>：只有签名、没有实现</li>
+<li>各平台源集提供对应 <code>actual</code> 实现（androidMain / iosMain）</li>
+<li>编译器在<strong>编译公共代码时把 expect 当接口用</strong>，链接阶段绑定到对应平台的 actual</li>
+<li>编译产物：Android 出 JVM 字节码，iOS 经 <strong>Kotlin/Native</strong> 出 framework（机器码）</li>
+</ol>
+</li>
+<li><strong>能 expect 什么</strong>：函数、属性、类、注解、枚举条目（有语法限制）</li>
+<li><strong>典型用途</strong>：文件路径、UUID、时间、数据库驱动（SQLDelight 驱动）、日志门面</li>
+<li><strong>与接口的区别</strong>：expect/actual 是<strong>编译期绑定</strong>（零运行时分发开销），且公共代码里可以直接 <code>new</code> 它，而接口需要注入实现</li>
+<li><strong>规则</strong>：expect 与 actual 的签名必须完全匹配；一份 expect 各平台都要有 actual，否则编译失败</li>
+</ul>
+<blockquote>
+<p>追问：为什么 expect/actual 比"公共层定义接口 + 各端注入实现"更好用？—— 它在编译期完成绑定，公共代码无需依赖注入框架，也少了运行时一层间接调用；代价是每平台必须显式实现，漏了就编不过。</p>
+</blockquote></div></details>
+<details class="q" id="kotlinnative-代码是怎么变成-ios-可用的-framework-的"><summary><span class="qn">Q23</span><span class="qt">Kotlin/Native 代码是怎么变成 iOS 可用的 framework 的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D17</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>编译链路</strong><ol>
+<li>Kotlin 源码 → Kotlin/Native 编译器（LLVM 后端）→ 目标架构机器码（arm64 等）</li>
+<li>生成 <strong>ObjC 兼容头</strong>（<code>-ObjC</code>）与 Swift 可见的 module 接口</li>
+<li>打包成 framework（静态/动态）或 XCFramework（多架构合一）</li>
+<li>Xcode 链接后，Swift 侧 <code>import</code> 即可调用</li>
+</ol>
+</li>
+<li><strong>互操作机制</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>机制</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ObjC 头导出</td>
+<td>Kotlin 类/方法映射为 ObjC 类/方法（命名有转换规则）</td>
+</tr>
+<tr>
+<td>cinterop</td>
+<td>直接消费 ObjC/C 库的 .h 生成 Kotlin 绑定</td>
+</tr>
+<tr>
+<td>引用计数</td>
+<td>Kotlin/Native 对 ObjC 对象复用 ARC（详见中级题）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>形态选择</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>形态</th>
+<th>特点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>静态 framework</td>
+<td>链入主二进制，启动快、无签名问题</td>
+</tr>
+<tr>
+<td>动态 framework</td>
+<td>可独立更新，多加载一步</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>常见坑</strong>：模拟器与真机架构不同要打 XCFramework；导出面太大导致包体与编译时间膨胀</li>
+</ul>
+<blockquote>
+<p>追问：为什么导出 API 越多，Kotlin/Native 编译越慢？—— 每个 API 都要生成 ObjC 桥接元数据与头文件，导出面决定桥接生成量；<code>explicitApi</code> + 精简导出能显著提速。</p>
+</blockquote></div></details>
+<details class="q" id="wasm-的执行模型是什么一段-wasm-在运行时怎么跑起来"><summary><span class="qn">Q24</span><span class="qt">Wasm 的执行模型是什么？一段 Wasm 在运行时怎么跑起来？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D18</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>加载执行链路</strong><ol>
+<li>编译期：C/C++/Rust 源码经 clang/rustc → LLVM → <strong>wasm 二进制</strong>（字节码 + 类型段）</li>
+<li>运行时加载：<strong>解码 + 校验</strong>（类型检查、越界检查、控制流完整性）→ 内部表示</li>
+<li>执行：解释器逐条执行，或引擎把热点编译成机器码（如 V8 的 Liftoff/TurboFan）</li>
+<li>内存：Wasm 只能访问自己的<strong>线性内存</strong>（一段受检的连续内存），与宿主隔离</li>
+</ol>
+</li>
+<li><strong>与宿主的交互</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方式</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>导入/导出函数</td>
+<td>Wasm 导出计算函数，宿主注入系统能力函数</td>
+</tr>
+<tr>
+<td>内存共享</td>
+<td>通过线性内存传递大数据（零拷贝语义上仍受检）</td>
+</tr>
+<tr>
+<td>无系统调用</td>
+<td>网络/文件/时间都由宿主提供（JS 或原生宿主）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>为什么安全</strong>：沙箱来自"类型化字节码 + 内存边界检查 + 无任意跳转"的组合</li>
+<li><strong>定位</strong>：重计算模块（图像、编解码、规则引擎），不做业务编排</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Wasm 与 JS 之间传大数据要用共享内存而不是参数传递？—— 参数跨边界要序列化拷贝；把数据写进线性内存、只传指针偏移，两边直接读写同一块内存，开销最小。</p>
+</blockquote></div></details>
+<details class="q" id="鸿蒙-arkts-应用的代码是怎么被执行的运行时基本机制"><summary><span class="qn">Q25</span><span class="qt">鸿蒙 ArkTS 应用的代码是怎么被执行的？（运行时基本机制）</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D14</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>链路</strong><ol>
+<li>开发：ArkTS（TS 超集 + 约束）+ ArkUI 声明式 UI</li>
+<li>构建：DevEco/方舟编译链把 ArkTS 编译为<strong>方舟字节码</strong>（abc 文件），随 HAP 打包</li>
+<li>运行：方舟运行时（ArkRuntime）加载 abc，解释/编译执行；部分场景支持 AOT</li>
+<li>UI：ArkUI 框架根据声明式描述创建/更新渲染节点，走系统渲染管线</li>
+</ol>
+</li>
+<li><strong>机制要点</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>字节码化</td>
+<td>与 Hermes 类似思路：预编译省运行时解析</td>
+</tr>
+<tr>
+<td>沙箱</td>
+<td>应用运行在受控运行时，能力经系统 API 网关</td>
+</tr>
+<tr>
+<td>并发</td>
+<td>TaskPool/Worker 提供多线程 JS 执行环境，数据可转移（Transferable 思路）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>与小程序/RN 的对照</strong>：都是"JS 家族语言 + 自家运行时"，但鸿蒙是<strong>系统级运行时</strong>，能力面与性能基线更高</li>
+</ul>
+<blockquote>
+<p>追问：为什么鸿蒙要自研运行时而不直接用 V8？—— 系统级运行时要与系统调度、渲染管线、安全模型深度集成，还要支持 AOT 与跨设备形态（轻设备无 JIT 空间）；自研可按这些约束裁剪优化。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="e-动态化与配置机制"></a>E. 动态化与配置机制</h2>
+<details class="q" id="动态化资源包从服务端发布到客户端生效的机制链路是什么"><summary><span class="qn">Q26</span><span class="qt">动态化资源包从&quot;服务端发布&quot;到&quot;客户端生效&quot;的机制链路是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D17</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>下发链路</strong><ol>
+<li>发布平台：构建产物 → 打版本号 → 生成 manifest（文件清单 + hash + 兼容版本范围）→ 签名 → CDN</li>
+<li>客户端：启动/进入场景时请求版本接口（带设备/版本信息）→ 命中灰度规则 → 返回目标版本</li>
+<li>下载（整包或增量 diff）→ <strong>校验签名与 hash</strong> → 解压落盘</li>
+<li>更新生效指针（元数据表：当前版本、回滚版本）</li>
+<li>下次进入场景时按新指针加载</li>
+</ol>
+</li>
+<li><strong>机制要点</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>机制</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>兼容检查</td>
+<td>manifest 声明宿主版本范围，不满足不下发</td>
+</tr>
+<tr>
+<td>原子性</td>
+<td>校验通过才切指针，失败保持旧版</td>
+</tr>
+<tr>
+<td>回滚</td>
+<td>保留 N 个历史版本 + 服务端熔断下发回滚</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>分层</strong>：配置 &lt; 资源 &lt; 模板 &lt; 逻辑，风险逐级上升</li>
+</ul>
+<blockquote>
+<p>追问：为什么"生效指针"要设计成可回退的元数据而不是直接覆盖文件？—— 覆盖式更新在"新文件损坏/校验失败"时旧版也没了；指针式设计让任何一步失败都能回指旧版本，是原子性的基础。</p>
+</blockquote></div></details>
+<details class="q" id="配置中心开关ab的推送与生效机制是怎样的"><summary><span class="qn">Q27</span><span class="qt">配置中心（开关/AB）的推送与生效机制是怎样的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D09</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>链路</strong><ol>
+<li>管理端改配置 → 生成新版本（带版本号/规则）→ 发布</li>
+<li>客户端两条获取路径：<br>
+ - <strong>拉</strong>：启动/前台切换时请求最新配置<br>
+ - <strong>推</strong>：长连接推送变更（可选）</li>
+<li>客户端按用户 ID 稳定哈希计算 AB 分组，得到自己的配置值</li>
+<li>配置写入本地缓存并<strong>立即生效或下个时机生效</strong>（由配置项声明）</li>
+</ol>
+</li>
+<li><strong>机制要点</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>稳定分流</td>
+<td>同一用户始终同组，避免体验抖动</td>
+</tr>
+<tr>
+<td>默认值</td>
+<td>无网络/首次启动用内置默认值</td>
+</tr>
+<tr>
+<td>Schema 校验</td>
+<td>脏配置拒收，防白屏</td>
+</tr>
+<tr>
+<td>审计</td>
+<td>谁改的、影响范围、可一键回滚</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>度量</strong>：配置到达率、生效延迟、灰度组指标对比</li>
+</ul>
+<blockquote>
+<p>追问：为什么 AB 分流必须用"稳定哈希"而不是随机数？—— 随机数每次都变，用户会在组间跳来跳去，实验数据互相污染；稳定哈希保证"同一用户+同一实验"恒定分组。</p>
+</blockquote></div></details>
+<details class="q" id="资源包的差量diffbsdiff更新机制是怎么工作的"><summary><span class="qn">Q28</span><span class="qt">资源包的差量（diff/bsdiff）更新机制是怎么工作的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D17</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>链路</strong><ol>
+<li>服务端对新旧两个版本做二进制差分，生成 diff 补丁（bsdiff/自定义 diff）</li>
+<li>客户端请求更新时带本地版本号 → 服务端返回对应补丁（本地版本 → 目标版本）</li>
+<li>客户端对本地文件 + 补丁做合并（bspatch），产出新版本</li>
+<li><strong>校验合并结果的 hash</strong> → 通过则替换生效，失败则回退下载整包</li>
+</ol>
+</li>
+<li><strong>机制要点</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>项</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>版本配对</td>
+<td>diff 与"起版本"一一对应，版本断档要回退整包</td>
+</tr>
+<tr>
+<td>完整性</td>
+<td>合并结果必须校验，防补丁损坏产出脏包</td>
+</tr>
+<tr>
+<td>兜底</td>
+<td>任何一步失败都可下载整包（链路不能只有 diff 一条路）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>收益</strong>：补丁通常只有整包的 5%~20%</li>
+<li><strong>代价</strong>：服务端要按"源版本"维护多份 diff；合并有 CPU 与磁盘开销</li>
+</ul>
+<blockquote>
+<p>追问：为什么合并后必须再校验 hash，而不是信任 diff 算法？—— diff/patch 只保证"算法上可合并"，不保证本地源文件未被篡改或磁盘损坏；hash 校验是"结果正确"的唯一证据。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s7"><a class="anc" id="f-综合链路"></a>F. 综合链路</h2>
+<details class="q" id="用户在-rn-页面点了一个按钮触发网络请求再更新列表完整链路是什么"><summary><span class="qn">Q29</span><span class="qt">用户在 RN 页面点了一个按钮触发网络请求再更新列表，完整链路是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>链路（全程分段）</strong><ol>
+<li><strong>触摸</strong>：系统捕获触摸 → 原生视图分发 → 转成 JS 事件（经 Bridge/JSI）→ React 合成事件 → <code>onPress</code> 执行</li>
+<li><strong>JS 逻辑</strong>：<code>setState(loading)</code> → React 调和 → 指令过桥 → 原生更新 loading 态</li>
+<li><strong>网络</strong>：JS 发请求（走原生网络库的实现模块）→ 原生线程执行 → 响应经桥回 JS</li>
+<li><strong>更新</strong>：<code>setState(list)</code> → 调和 diff → 新 item 指令过桥 → 创建原生视图 → Yoga 布局 → 上屏</li>
+</ol>
+</li>
+<li><strong>跨线程次数</strong>：一次点击到上屏至少经历 4~6 次 JS/原生线程往返</li>
+<li><strong>卡顿归因口诀</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>大概率在哪</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>点击没反应</td>
+<td>JS 线程被占（长任务）</td>
+</tr>
+<tr>
+<td>数据回来列表卡</td>
+<td>桥/挂载批量过大</td>
+</tr>
+<tr>
+<td>滚动掉帧</td>
+<td>布局抖动、图片解码</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>为什么要会讲链路</strong>：优化点藏在链路每一环，不知道链路就只能瞎猜</li>
+</ul>
+<blockquote>
+<p>追问：为什么"触摸事件"也要跨桥传给 JS？—— RN 的交互逻辑（onPress/手势判断）都写在 JS；原生只负责采集原始触摸，决定"点击是否成立"的逻辑在 JS 侧，所以必须传。（新架构里部分手势可下沉到原生。）</p>
+</blockquote></div></details>
+<details class="q" id="学跨端机制应该按什么路径建立链路心智模型"><summary><span class="qn">Q30</span><span class="qt">学跨端机制，应该按什么路径建立&quot;链路心智模型&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D18</code> <code>L1</code></p>
+<p><strong>参考要点</strong></p>
+<ul>
+<li><strong>三层模型</strong></li>
+</ul>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>问题</th>
+<th>例子</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>通信层</td>
+<td>两边怎么传数据</td>
+<td>Bridge/JSI/Platform Channel/JSBridge</td>
+</tr>
+<tr>
+<td>渲染层</td>
+<td>界面怎么画出来</td>
+<td>Yoga/Fabric、WebView 流水线、Flutter 三棵树</td>
+</tr>
+<tr>
+<td>生命周期层</td>
+<td>什么时候创建/销毁/热更</td>
+<td>启动链路、包管理、原子切换</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>学习方法</strong><ol>
+<li>每学一个方案，先画"一次点击/一次 setData/一次调用"的完整链路图</li>
+<li>标出每一步的线程与进程，找固定成本在哪</li>
+<li>问"为什么这样设计、代价是什么"，再对照它的优化方案</li>
+<li>用 profiler 实测一次（Systrace/DevTools/Instruments），把链路和时间对上</li>
+</ol>
+</li>
+<li><strong>自检标准</strong>：能不看资料画出"数据怎么流、线程怎么切"，才算掌握了这个方案的机制</li>
+<li><strong>下一步</strong>：L2 会在这些链路上继续深挖（Fabric 管线、TurboModule、三棵树同步、Kotlin/Native ARC 等）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"先画链路再谈优化"是跨端排障的基本功？—— 跨端栈横跨多层多线程，没有链路图就无法定位"慢在哪一段"；所有性能结论都应是"链路上某段的测量结果"，而不是感觉。</p>
+</blockquote>
+<h1 id="附录--链路证明机制拆解与验证观测">附录 · 链路证明、机制拆解与验证观测</h1>
+<blockquote>
+<p><strong>本附录的定位</strong>：正文 30 题要求"能说出一条链路"，附录把链路<strong>拆到层、拆到线程、跑出可观测证据</strong>。<br>
+每题固定四段：<strong>机制链路/时序 → 机制要点 → 失效边界与代价 → 验证观测</strong>，末尾附<strong>追问链</strong>；编号 <code>A-Qxx</code> 与正文 <code>Qxx</code> 一一对应。<br>
+与 <a href="s1-d18-f01.html">基础题库 18 初级</a> 的分工：那边讲"跨端有哪些形态、怎么选"，本档讲"一次调用/一帧渲染到底经过了什么、慢在哪一段、怎么证明"。<br>
+<strong>使用建议</strong>：先自己白板画链路，再对照"机制链路/时序"补齐跳数；"验证观测"里的命令与日志是面试里区分"背过"和"做过"的关键材料。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s8"><a class="anc" id="附录-a--逐题机制拆解与验证观测对应-q01q30"></a>附录 A · 逐题机制拆解与验证观测（对应 Q01~Q30）</h2>
+<details class="q" id="a1-rn-bridgejsi布局与启动q01q08"><summary><span class="qt">A.1 RN Bridge、JSI、布局与启动（Q01~Q08）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--bridge-攒批从-nativemodulesfoobar-到原生方法入口">A-Q01 · Bridge 攒批：从 <code>NativeModules.Foo.bar()</code> 到原生方法入口</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>JS 业务: NativeModules.Foo.bar(a, b, cb)
+  → JS 启动时生成的模块表：Foo → moduleID，bar → methodID
+  → MessageQueue.enqueueNativeCall(moduleID, methodID, args, onFail, onSuccess)
+  → 回调以自增 callbackID 存进 JS 侧回调表（不在消息里传函数）
+  → 调用入 __queue（[moduleIDs], [methodIDs], [params] 三个平行数组）
+  → JS 调用栈清空；原生侧按帧/按最小间隔拉取 flushedQueue()
+  → 一次跨线程交出整批队列（不是 N 次）
+  → 原生反序列化三个数组 → ModuleRegistry[moduleID].methods[methodID](args, cbID)
+  → 结果以 invokeCallback(cbID, args) 走对称链路回 JS
+  → MessageQueue.__invokeCallback 查回调表 → 执行 cb → 删除表项
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>模块表是<strong>启动期产物</strong>：老架构启动时要枚举全部原生模块的方法名/常量并序列化到 JS，这是"模块越多启动越慢"的结构性原因（对应 Q03 中 TurboModule 的改进动机）。</li>
+<li>三个平行数组的结构天然适合批量：一次 flush 里 N 条调用共享一次线程切换、一次锁竞争、一次序列化上下文。</li>
+<li><code>callbackID</code> 是<strong>异步语义的落点</strong>：JS 无法同步拿到返回值，只能用回调/Promise 表达；回调表必须配超时清理，否则原生不回包就永久泄漏。</li>
+<li>flush 时机是"攒批延迟"的来源：队列不能来一条发一条（固定成本），也不能无限攒（交互延迟），实现上通常用"最小 flush 间隔 + 帧边界"折中。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>payload 与数据体积成正比：传一张图片的 base64、一个大列表，瓶颈立刻从"批量"退化成"序列化 + 拷贝"。</li>
+<li>JSON 通道丢类型：<code>undefined</code>、函数、<code>Date</code>、<code>BigInt</code>、循环引用、二进制缓冲区都不能原样过桥；<code>Uint8List</code>/<code>ArrayBuffer</code> 常要退化成 base64。</li>
+<li>高频小调用（滚动、手势、动画）受固定成本支配，一帧内几十次调用就可能吃掉 16.6ms 预算。</li>
+<li>批量让"时序"变模糊：同一批内调用的先后顺序可保，但"调完立刻读到的原生状态"不可保。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-bash"># 老架构识别：调试器里看全局对象
+global.__fbBatchedBridge        # 存在 =&gt; Bridge 模式
+global.__turboModuleProxy       # 存在 =&gt; 新架构 TurboModule
+# 观察攒批：在 MessageQueue 的 flushQueue 打点，统计每批条数与间隔
+adb logcat | grep &quot;ReactNativeJS&quot; | grep &quot;flush&quot;
+</code></pre>
+<pre><code class="language-text">判据：连续触发 100 次原生调用，日志里若只出现 1~3 次 flush，
+      且每批 30~100 条，即攒批生效；若出现 100 次 flush，说明 flush 时机被改坏。
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么批量反而可能更慢？—— 若一次调用要等下一个 flush 窗口，就引入排队延迟；单次大 payload 也会堵住整批。② 为什么模块表要启动时全量生成？—— JS 侧需要在调用前知道 <code>moduleID/methodID</code> 映射，老架构没有按需查询通道，只能预热全表。</p>
+</blockquote>
+<h4 id="a-q02--jsihostobject-如何做到零序列化--可同步">A-Q02 · JSI：HostObject 如何做到"零序列化 + 可同步"</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>C++ 侧: jsi::Runtime&amp; rt = hermesRuntime
+  → runtime.global().setProperty(rt, &quot;__turboModuleProxy&quot;,
+        jsi::Function::createFromHostFunction(rt, ..., 1, callback))
+  → JS: global.__turboModuleProxy('Foo') 触发 HostFunction
+  → C++ callback 里 new 一个 jsi::HostObject 子类（实现 get(runtime, name)）
+  → 返回 jsi::Object 给 JS（JS 持有的是 C++ 对象的 JS 外壳）
+  → JS: Foo.bar(args) → HostObject::get(&quot;bar&quot;) 返回 jsi::Function
+  → 该 Function 直接调进 C++ 实现 → 必要时再切到平台线程
+  → 返回值用 jsi::Value / jsi::String / jsi::Array 直接构造，无 JSON 编解码
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>JSI 是 <strong>C++ 层的引擎抽象</strong>：同一套 <code>jsi::Runtime</code> 接口可接 Hermes/JSC/V8，业务代码不再写死在某个引擎的 C API 上。</li>
+<li><code>HostObject::get/set</code> 是"懒分发"的关键：模块的方法不必在绑定时全部枚举，访问到哪个属性才创建哪个函数，天然支持懒加载。</li>
+<li>同步能力来自"同线程直接引用"：JS 线程与 C++ 实现在同一调用栈上，<code>measure()</code> 之类读布局可以立刻返回。</li>
+<li>类型表达力由 <code>jsi::Value</code> 提供：可传 <code>ArrayBuffer</code>、<code>Function</code>、<code>Promise</code>，不再受 JSON 类型集限制。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li><code>jsi::Runtime</code> <strong>不是线程安全</strong>的：<code>jsi::Object</code>/<code>jsi::Function</code> 只能在创建它的 runtime 所属线程使用，跨线程必须转成弱引用 + 调度回 JS 线程。</li>
+<li>生命周期双向引用：C++ 持有 <code>jsi::Object</code>、JS 持有 HostObject 外壳，稍不注意就是环；通常用 <code>weak_ptr</code>/<code>jsi::WeakObject</code> + 显式 <code>invalidate()</code> 收口。</li>
+<li>"零序列化"不等于"零拷贝"：跨线程、跨 isolate 交换大块数据仍要拷贝；JSI 消灭的是编解码与消息封装，不是内存带宽。</li>
+<li>C++ 层成为新的复杂度中心：崩溃栈里出现 <code>facebook::jsi</code> / <code>folly</code> 帧时，排查要跨 JS/C++/平台三层。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># 判据 1（模式）：DevTools Console
+typeof global.__turboModuleProxy   // &quot;function&quot; =&gt; JSI/新架构
+typeof global.__fbBatchedBridge    // &quot;undefined&quot;
+# 判据 2（同步）：新架构可同步读已 commit 的布局；老架构 measure 必须走回调
+node.ref.measure((x,y,w,h) =&gt; ...)                 // 老：异步回调
+const layout = fabricRef.current?.getLayout?.()    // 新：同步语义（示意）
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 JSI 能换引擎而老 Bridge 不能？—— 老架构的桥代码直接写进 JSC 的 C API，换引擎要重写桥；JSI 把差异收敛到 Runtime 实现里。② 为什么 TurboModule 首次调用后才初始化？—— HostObject 的 <code>get</code> 是按需触发的，正好把实例化挂到首次访问。</p>
+</blockquote>
+<h4 id="a-q03--yoga一次布局计算在-c-里走几遍">A-Q03 · Yoga：一次布局计算在 C++ 里走几遍</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>React 提交样式 props
+  → Fabric/UIManager 构建 Shadow Node（C++ YGNode）
+  → 节点变化打脏标记：YGNodeMarkDirty(node) 向上冒泡到根
+  → YGNodeCalculateLayout(root, parentWidth, parentHeight, direction)
+      ① measure 阶段：自顶向下确定可用宽度，文本节点回调平台 measure func
+      ② flex 分配：按 flexDirection 分主轴/交叉轴，先算不伸缩项
+      ③ 剩余空间按 flexGrow/flexShrink 分配，处理 align/justify
+      ④ 递归子节点，写回 layout.results（left/top/width/height + margin/padding）
+  → 读 YGNodeLayoutGetX/Y/Width/Height 生成 frame
+  → UI 线程 setFrame / layout() 摆放真实视图
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>脏标记 + 缓存：未打脏的子树直接复用上次的 <code>cachedLayout</code>，所以"改一个按钮文案"通常不会重算整棵树。</li>
+<li>文本测量是<strong>唯一的跨平台回调</strong>：字体度量在平台侧，Yoga 通过 <code>measureFunc</code> 同步回 iOS/Android 拿尺寸，这是布局偶尔"卡在主线程"的原因。</li>
+<li>百分比与 <code>position:absolute</code> 在父尺寸未定时结果不确定，属于"约束不足"而不是 Yoga 的 bug。</li>
+<li>Flexbox 语义与 Web 有细微差别（默认 <code>flexDirection: column</code>、无 <code>em</code>/百分比 margin 的部分行为），跨端对齐要写布局快照测试。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>布局是 CPU 密集纯计算，但文本测量会回调平台 API，多语言/富文本下可能把缓存打穿。</li>
+<li>深度嵌套的 flex 容器产生递归 measure，节点数上千时单帧预算吃紧；列表必须虚拟化。</li>
+<li>老架构里布局在独立 Shadow 线程，与 UI 线程存在一帧时序差；<code>onLayout</code> 回 JS 又要过桥，读到的尺寸天然滞后。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># RN 侧：onLayout 打印坐标，与预期 frame 校对
+&lt;View onLayout={e =&gt; console.log(e.nativeEvent.layout)} /&gt;
+# 观测点：改变一个子项样式，用 Systrace 看 Yoga calculateLayout 的耗时与命中缓存的节点数
+# 判据：叶子节点脏标记不应使整棵树重算；若 root 每次都 dirty，检查是否误用了父级 state
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么布局要在 C++ 做而不直接用平台 Auto Layout / ConstraintLayout？—— 要一套语义在两端一致、可并发、可缓存，平台布局引擎无法跨端复用。② 为什么文本测量慢？—— 每次回调平台字形/行高度量，且结果依赖语言、字体、字号，缓存命中率最低。</p>
+</blockquote>
+<h4 id="a-q04--hermes-字节码构建期与运行期各做了什么">A-Q04 · Hermes 字节码：构建期与运行期各做了什么</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>构建期
+  Metro bundle(index.js) → bundle.js
+  hermesc -O -emit-binary -out app.hbc bundle.js
+  HBC 文件 = header(magic + version + 段表) + string table + function table + bytecode
+  → app.hbc 打进 assets/（源码不再随包）
+运行期
+  创建 HermesRuntime（无 JIT 编译器常驻）
+  → mmap 映射 app.hbc（按页惰性调入，未执行的函数不占物理内存）
+  → 校验 bytecode 版本与 runtime 版本一致
+  → 解释器从入口函数逐条执行 HBC 指令
+  → 首次调用函数时惰性创建变量环境 / 正则等运行时结构
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>启动收益来自"删掉整段前端工作"：源码解析 → AST → 字节码生成全被移到构建期，运行期只剩映射 + 解释执行。</li>
+<li>无 JIT 是 <strong>iOS 合规与内存的双重选择</strong>：既避开"运行时生成可执行代码"的限制，也省掉优化编译器常驻内存。</li>
+<li><code>mmap</code> 让大 bundle 的"加载"近似零成本，实际内存按执行到的页增长；这与"一次性 read 整包"有本质区别。</li>
+<li>字节码与引擎版本强绑定：升级 Hermes 必须重编所有 bundle（热更包尤其要校验版本）。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li><code>eval</code> / <code>new Function</code> / 动态 <code>require</code> 字符串受限，依赖运行时代码生成的库会失效。</li>
+<li>长跑型热点计算没有 JIT 优化，纯 JS 密集计算可能慢于 JSC/V8；Hermes 赌的是"启动 + 内存"而非峰值算力。</li>
+<li>崩溃栈是字节码偏移，必须配套上传 sourcemap/字节码映射才能符号化。</li>
+<li>构建链多一环：CI 要固定 <code>hermesc</code> 版本，并把 HBC 与 bundle、sourcemap、引擎版本一起归档。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-bash"># 产物判定（示意）
+hermes -dump-bytecode app.hbc | head -40     # 能看到函数表与指令序列
+# 启动分段：ReactMarker 打点
+RUN_JS_BUNDLE_START / RUN_JS_BUNDLE_END      # 字节码加载 + 全局执行耗时
+# 判据：同一 bundle 切 JSC 与 Hermes，对比 TTI 与 PSS；Hermes 应显著更低
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么字节码能比压缩后的 JS 更小？—— 源码里的标识符、空白、语法结构被替换成紧凑的操作码与字符串表索引。② 为什么热更包要带"引擎版本"字段？—— HBC 与 runtime 版本不匹配会直接加载失败，版本协商必须在下发前完成。</p>
+</blockquote>
+<h4 id="a-q05--rn-冷启动把串行链拆成可计时的段">A-Q05 · RN 冷启动：把串行链拆成可计时的段</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>t0 进程创建 / Application.onCreate
+t1 加载 so（libreactnative、libhermes、业务 so）→ 动态链接重定位
+t2 创建 ReactContext / CatalystInstance → 初始化 JS Runtime
+t3 注册全部原生模块（老架构全量枚举，新架构按需）
+t4 加载 bundle：mmap HBC / 读 JS 文本
+t5 执行全局 JS：polyfill、__d 注册、入口模块 require 链
+t6 React 调和首屏元素树 → 生成原生视图指令
+t7 Yoga 布局 → 首帧绘制 → 首帧上屏（TTR）
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>这是<strong>串行链</strong>：t1~t5 任一变长都直接推迟 t7；优化必须分段计时，否则只能"感觉变快了"。</li>
+<li>t3 是老架构最典型的膨胀点，模块数 × 初始化成本；TurboModule 把它从"全量"改成"首次访问"。</li>
+<li>t5 的成本由 require 执行量决定：CommonJS 的 <code>require</code> 会执行模块顶层代码，<code>inlineRequires</code> 把顶层 require 挪进函数体，直接砍掉这一段。</li>
+<li>t6/t7 受首屏组件复杂度影响，简化首屏树与骨架屏改善的是"体感首帧"而非引擎耗时。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>分包/RAM bundle 把 t4 变短，却可能把 t5 推迟到页面真正打开时（首屏之后的卡顿被转移）。</li>
+<li>引擎预热把 t1~t2 挪到闲时，但常驻内存上涨；低端机上可能得不偿失。</li>
+<li>Debug 包走 dev server + JIT/断言，任何启动数据都不可用于评估 Release。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># ReactMarker / PerformanceLogger 分段（真实可采集的事件名）
+CREATE_REACT_CONTEXT_START / END
+RUN_JS_BUNDLE_START / END
+CONTENT_APPEARED                 # 首帧
+# 报告格式：段名 | 起止 | 耗时 | 占比；只优化 Top-2 段
+# 判据：改 inlineRequires 前后，RUN_JS_BUNDLE 段应明显缩短，其它段基本不变
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"减少 require"比"压缩 bundle 体积"对启动更有效？—— 体积影响加载，require 影响执行；热更包通常已本地缓存，执行期才是大头。② 为什么预热不总是划算？—— 它只是把耗时搬家，同时增加常驻内存与后台被杀概率。</p>
+</blockquote>
+<h4 id="a-q06--一次-setstatejs-树--uimanager-指令--原生视图">A-Q06 · 一次 setState：JS 树 → UIManager 指令 → 原生视图</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>JS: setState({loading:true})
+  → React 调和（同一事件循环内多次 setState 合并）
+  → diff 出元素树变更：创建/更新/删除 + props 差量
+  → UIManager.createView(tag, viewName, rootTag, props)
+    / UIManager.updateView(tag, viewName, props)
+    / UIManager.manageChildren(parentTag, addAtIndices, removeAtIndices, ...)
+  → 指令进 MessageQueue（tag 是 int，props 是可序列化字典）
+  → flush 到原生 UIManager（UI 线程）
+  → 原生按 tag 找到/创建 UIView，套用 props setter
+  → Shadow 线程跑 Yoga，坐标写回
+  → CoreAnimation / View 绘制 → 上屏
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>JS 侧只维护 <strong>tag 树</strong>（整数句柄 + 虚拟描述），从不持有原生视图对象；这是"JS 可热更、视图在原生"的分界。</li>
+<li>更新是<strong>指令式差量</strong>，不是每次重建整棵树；但 props 仍需序列化，大对象更新代价高。</li>
+<li>同一帧多次状态变更通常合成一批：React 批处理 + Bridge 攒批，两层合并共同减少跨线程次数。</li>
+<li>视图创建（alloc）是<strong>有副作用且不可回滚</strong>的操作，只能落在 UI 线程的批量应用点，不能参与 JS 侧的时间切片。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>长列表一次性挂载上千条指令 → 单帧 UI 线程爆掉；必须增量渲染/虚拟化。</li>
+<li>图片解码、文本测量发生在原生侧，JS 侧的"渲染完成"不等于"像素上屏"。</li>
+<li>链路长导致任一环拥塞都表现为掉帧，归因必须按段打点，不能只看 JS profiler。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># Systrace / Perfetto 里可观察的段
+UIManager.createView / updateView / manageChildren
+Yoga calculateLayout / RCTUIManager flushUIBlocks
+# 判据：点击到上屏的 4~6 次跨线程往返能在 trace 上逐段对齐；
+#       若 createView 数百条聚在一帧，就是列表全量挂载
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 tag 用整数而不是对象引用？—— 跨语言边界只能传可序列化标量，整数 tag 同时是查表键与生命周期句柄。② 为什么"JS 渲染完"不等于"上屏"？—— 后面还有原生视图创建、布局、绘制三段时间，且可能在下一帧才提交。</p>
+</blockquote>
+<h4 id="a-q07--热更新从版本协商到原子切换与回滚">A-Q07 · 热更新：从版本协商到原子切换与回滚</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>启动/前台 → GET /bundle/manifest?app=1.2.3&amp;native=7.5&amp;bundle=42&amp;uid=xxx
+  → 服务端：灰度规则(uid hash / 地域 / 机型) → 目标版本
+  → 返回 {version, url, sha256, signature, minNative, maxNative}
+  → 客户端校验 native 兼容范围 → 后台下载（支持断点/差量）
+  → sha256 校验 → 验签（构建方私钥签、客户端内置公钥验）
+  → 解压到 versions/&lt;v&gt;/，写&quot;候选&quot;状态（不动生效指针）
+  → 下次启动读 metadata.current → 加载候选包
+  → 启动后 N 秒内上送&quot;启动成功&quot;标记；否则视为启动失败
+  → 失败次数/崩溃率超阈 → 本地自动回指上一版 + 服务端熔断停止下发
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><strong>生效指针</strong>是原子性核心：目录按版本并存，切换只改元数据里一个指针；任何一步失败都保留旧目录可回指。</li>
+<li>兼容性靠 manifest 的 min/max 宿主版本：JS 调了新原生模块而宿主没有，就必须在下发前挡住。</li>
+<li>验签保护的是"供应链"而非传输：HTTPS 只防中间人，签名防 CDN/发布平台被污染后下发恶意包。</li>
+<li>回滚要闭环到<strong>启动成功标记</strong>：只靠崩溃上报太慢，端上"本次启动是否活到可用态"是最快的熔断信号。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>"下次启动生效"是默认策略，代价是修复要等用户重启；立即 reload 会面对已初始化的模块与已挂载的组件树。</li>
+<li>差量包（见 Q28）依赖起版本一一对应，用户长期不升级会积累大量 diff 组合，必须回退整包。</li>
+<li>合规边界：包内若含改变主功能的可执行逻辑，iOS 审核风险高（详见综合档 Q07）。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># 落地判据（调试面板可见）
+versions/ 目录同时存在 42/ 43/；metadata.json: {current:42, pending:43, rollback:41}
+# 故意把 43 的 hbc 改坏 → 校验失败 → current 仍为 42 → App 正常启动
+# 故意让 43 启动即崩 → 下一个冷启动自动回指 42，并上报 rollback_reason
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么灰度规则要带宿主版本？—— 同一个 bundle 在不同原生版本上能力面不同，一刀切会批量产生"模块不存在"崩溃。② 为什么保留上一版目录而不是下载后覆盖？—— 覆盖在系统杀进程/写一半时会产生既非新也非旧的目录，无法恢复。</p>
+</blockquote>
+<h4 id="a-q08--metro先注册后执行以及产物的运行期形态">A-Q08 · Metro：先注册后执行，以及产物的运行期形态</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>构建期
+  entry.js → 递归解析 import/require → 模块依赖图（含 polyfill、asset 注册）
+  → Babel/SWC transform（TS/JSX/Flow → ES5/目标运行时）
+  → 为每个模块分配数值 id
+  → 序列化成 __d(function(g,r,i,a,m,e,d){...}, moduleId, dependencyMap, name)
+  → 拼接：polyfills + __d 注册序列 + __r(entryId) 启动
+  → prod: minify + sourcemap + (可选) hermesc → HBC
+运行期
+  引擎逐条执行 __d：只把工厂函数存进 modules 表，不执行函数体
+  __r(entryId) → require(entryId) → 命中工厂 → 执行顶层代码
+  → 遇到内部 require 时递归初始化（带缓存，每模块只执行一次）
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>"先注册后执行"是<strong>延迟初始化的前提</strong>：注册只建表，代价与模块数近似线性但极小；真正执行哪棵依赖子树由入口决定。</li>
+<li><code>inlineRequires</code> 把顶层 <code>require</code> 改写成函数体内 <code>require</code>，让入口执行阶段不再拉起整棵依赖树（对应 Q05 的 t5）。</li>
+<li>sourcemap 是崩溃栈还原的唯一依据，必须与同次构建的 bundle/HBC、构建号、引擎版本一起归档。</li>
+<li>dev 模式不同：dev server 按需编译单模块、用 HMR 替换模块工厂，不走整包序列化，因此 dev 的加载耗时没有参考价值。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>循环依赖在 CommonJS 语义下会读到"未初始化完成的 exports"，Metro 不会替你报错。</li>
+<li>动态 <code>require(expr)</code> 无法静态进依赖图，容易在 Release 包里缺模块；Hermes 对动态求值同样受限。</li>
+<li>分包会把公共模块拆到 base bundle，运行时若 base 与业务包版本错配，报错点往往在很深的 require 链里。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-bash"># 直接看产物头部即可验证&quot;注册式&quot;结构
+curl -s &quot;http://localhost:8081/index.bundle?platform=android&amp;dev=true&quot; | head -c 400
+# 期望看到：__d(function(...)..., &lt;id&gt;, [...deps...]);
+# 生产构建：npx react-native bundle --entry-file index.js \
+#   --bundle-output app.bundle --sourcemap-output app.map --platform android --dev false
+# 判据：grep -c &quot;__d(&quot; app.bundle 约等于模块数；仅 1 个 __r( 入口调用
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么模块 id 用数字？—— 体积与查表速度；字符串路径会显著放大 bundle，且 dev/prod 需要稳定映射。② 为什么 sourcemap 错配会"栈全错但没报错"？—— 符号化是纯查表，行列号错配照样能返回一个函数名，只是完全不是出事的那行。</p>
+</blockquote></div></details>
+<details class="q" id="a2-小程序双线程q09q14"><summary><span class="qt">A.2 小程序双线程（Q09~Q14）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q09--setdata一次数据更新跨了几层序列化几次">A-Q09 · setData：一次数据更新跨了几层、序列化几次</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>逻辑层: this.setData({ 'list[3].status': 1 })
+  → 框架把 patch 与当前 data 做合并/差分（各实现不同，通常按路径展开）
+  → JSON.stringify(patch) → 消息 { type:'setData', data, webviewId, callbackIds }
+  → 经 Native 中转（JSBridge / evaluateJavascript / postMessage）
+  → 渲染层 JSON.parse → 合并进渲染层 data 副本
+  → 渲染层 VDOM diff（比较节点属性与子节点）
+  → 生成节点更新指令 → 更新真实 DOM / 自绘节点 → 上屏
+  → 渲染完成回调经 Native 回逻辑层 → 触发 setData 的 callback
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>逻辑层与渲染层<strong>各自持有 data 副本</strong>，一致性靠消息同步，天然存在"逻辑已更新、界面还没更新"的窗口。</li>
+<li>双线程的安全价值在于 JS 拿不到 DOM/BOM：第三方小程序无法绕过平台 API 直接操作渲染层。</li>
+<li>渲染层的 VDOM 是"数据驱动渲染"的执行基础，diff 由平台实现，业务不能插手，保证多宿主表现一致。</li>
+<li><code>callbackIds</code> 让"渲染完成"可感知：需要等界面稳定再做的操作（截屏、测高）应该放在 setData 回调里。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>序列化 + 跨线程 + 反序列化 + diff 四段成本都与 payload 体积相关，大列表整包 setData 是头号卡顿源。</li>
+<li>逻辑层死循环只卡逻辑层，渲染层还能响应，但界面数据永远不更新——"没崩但卡住"的典型表现。</li>
+<li>回调不是"像素上屏"的严格保证，只是渲染层处理完本批消息的时点。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># 开发者工具 Trace 面板可看到分段
+逻辑层 serialize | Native 转发 | 渲染层 parse | VDOM diff | DOM 更新
+# 对照实验：setData({list: 全量1000条}) vs setData({'list[3].status':1})
+# 判据：后者 payload 从数百 KB 降到几十字节，diff 段耗时下降一个量级
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么不让逻辑层直接持有渲染层 data 引用？—— 跨线程/跨进程没有共享内存语义，且平台要阻断业务直接改渲染状态。② 为什么 setData 频繁调用会越调用越慢？—— 消息在队列里排队累积，渲染层每批都要重新 diff，前后批次还会互相覆盖。</p>
+</blockquote>
+<h4 id="a-q10--setdata-的耗时分段优化该打在哪一段">A-Q10 · setData 的耗时分段：优化该打在哪一段</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>总成本 ≈ C_serialize(payload)           逻辑层
+       + C_transfer(queue + 线程切换)   Native
+       + C_parse(payload)              渲染层
+       + C_merge + C_diff(变更节点数)  渲染层 VDOM
+       + C_layout + C_paint            渲染管线
+其中 C_serialize / C_parse ∝ payload 字节数
+     C_diff ∝ 变更路径数 × 节点子树规模
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>路径式更新（<code>list[3].status</code>）把 payload 从"整个对象"缩到"一个值"，同时砍掉 serialize、transfer、parse、diff 四段输入。</li>
+<li>单次 setData 有大小上限（各平台实现不同，常见量级 1MB），超限直接报错而不是悄悄截断。</li>
+<li>高频调用要合并：连续多次 setData 在同一事件循环里应合成一次，否则每条消息都要走完整流水线。</li>
+<li>纯展示用的大字段（长文本、base64）不应进 <code>data</code>，放本地变量或文件，避免被 setData 反复搬运。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>路径更新也有代价：路径解析与虚拟节点定位本身有开销，改动点极多时不如按块更新。</li>
+<li>把数据"藏"到本地变量后，渲染层视图不再随其变化，需要人工维护一致性。</li>
+<li>只优化 payload 不优化节点数，长列表仍会因 VDOM diff 全量遍历而卡。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-js">// 最小对照实验（开发者工具里跑）
+console.time('whole');  this.setData({ list });            console.timeEnd('whole');
+console.time('path');   this.setData({ 'list[3].s': 1 });  console.timeEnd('path');
+// 判据：whole 随 list 长度线性增长；path 基本恒定
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"合并多次 setData"能省的不只是序列化？—— 每批还会触发一次 VDOM diff 与一次渲染提交，合并直接减少批次数。② 为什么大图不要放 data？—— data 会被每次消息同步/合并，图片二进制既无渲染价值又放大所有分段。</p>
+</blockquote>
+<h4 id="a-q11--wx-api从-js-调用到-callbackid-回包">A-Q11 · wx API：从 JS 调用到 callbackId 回包</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>逻辑层: wx.getLocation({ type:'gcj02', success, fail, complete })
+  → 基础库包装：{ api:'getLocation', args, callbackId: N, appId, pageId }
+  → 逻辑层 → Native 中转（统一消息通道）
+  → Native API 网关：appId 白名单 / scope 授权 / 频控 / 参数 schema 校验
+  → 调用系统能力（定位服务、相机、蓝牙…）
+  → 系统回调 → Native 组装 { callbackId:N, result, errMsg }
+  → Native → 逻辑层 → 基础库查回调表 → success/fail/complete
+  → 删除回调表项（complete 语义保证一定走到）
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>网关是<strong>安全收口点</strong>：白名单、用户授权、频率限制、日志埋点都在这里统一做，散开到每个 API 无法审计。</li>
+<li><code>callbackId</code> 与 Q17 的 JSBridge 是同一套模式：异步结果靠 id 找回发起方；<code>complete</code> 保证失败路径也能清理表项。</li>
+<li><code>errMsg</code> 结构化错误码让业务可以区分"用户拒绝授权"与"系统能力不可用"，这直接决定后续交互。</li>
+<li>小程序/H5 的 API 形态相似，但小程序多一层"平台级授权与审核"，业务无法自行申请系统权限。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>网关校验与跨层转发有固定成本，高频 API（如实时定位回调）应使用专用流通道而非逐次调用。</li>
+<li>授权状态可能被用户在系统设置里撤销，缓存的"已授权"判定必须在使用前复核。</li>
+<li>基础库版本差异会导致同名 API 参数/返回值不同，需要按宿主基础库版本做能力降级。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># 开发者工具 Network/Trace 里可看到消息体：
+{&quot;api&quot;:&quot;getLocation&quot;,&quot;args&quot;:{&quot;type&quot;:&quot;gcj02&quot;},&quot;callbackId&quot;:17,&quot;appId&quot;:&quot;wx...&quot;}
+{&quot;callbackId&quot;:17,&quot;result&quot;:{&quot;latitude&quot;:30.2,...},&quot;errMsg&quot;:&quot;getLocation:ok&quot;}
+# 判据：拒绝授权时应回 {callbackId:17, errMsg:&quot;getLocation:fail auth deny&quot;}
+#       且回调表在 complete 后被清空（重复回包不触发第二次 success）
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 API 不直接暴露原生方法给 JS？—— 直接暴露等于把系统权限交给不可信代码，无法做白名单与频控。② 为什么同步 API（如 getStorageSync）是少数例外？—— 只覆盖无系统权限、无异步 IO 的本地读写，仍走基础库封装而非原生直调。</p>
+</blockquote>
+<h4 id="a-q12--小程序启动包检查容器初始化与基础库注入">A-Q12 · 小程序启动：包检查、容器初始化与基础库注入</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>点击入口 → 路由解析(appId, path, query, scene)
+  → 本地包缓存查询：{appId, version, 目录, 签名} 是否命中且未过期
+  → miss: CDN 下载主包 zip → 验签 → 解压到沙箱目录
+  → 并行初始化：逻辑层 JSCore/V8 实例 + 渲染层 WebView（可预热复用）
+  → 逻辑层注入基础库 JS（App/Page/wx/Component 全局定义）
+  → 渲染层注入基础库渲染脚本（组件实现、VDOM、事件转发）
+  → 加载业务代码：app.js → App.onLaunch → 页面注册 → Page.onLoad
+  → 首屏 setData → 渲染层首次 diff → 上屏
+  → 按需触发分包加载（进入子包页面时）
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>主包大小限制是<strong>启动速度下限</strong>的保障：它是"必下内容"，限制它等于限制最坏情况下的下载耗时。</li>
+<li>基础库由宿主注入而非业务携带，平台可独立升级/回滚；业务逻辑代码与框架代码因此解耦。</li>
+<li>容器预热把"创建 JSCore + WebView"提前到用户点击之前，是热启动提速最有效的手段。</li>
+<li>首次进入与再次进入是两条不同链路：首次含下载 + 全量初始化，再次只剩初始化 + 执行，监控必须分桶。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>分包把主包变小，但首次进入子包页面会新增一次下载/解压，可能表现为"某个页面特别慢"。</li>
+<li>增量更新（diff 包）依赖本地版本连续，长期不打开的用户会断档回退整包。</li>
+<li>容器预热常驻内存，多小程序共存时由宿主按 LRU 回收，回收后再次进入退回冷启动。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># 开发者工具&quot;启动性能&quot;面板分段：
+包下载 | 解压校验 | 容器初始化 | 基础库注入 | 业务代码执行 | 首屏渲染
+# 判据：二次进入应几乎无&quot;包下载/解压&quot;段；若仍有，检查缓存键是否含易变字段
+#       （比如把 uid 拼进 URL 导致 manifest 永不命中）
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么基础库不随业务包下发？—— 由平台统一控制才能修 bug、加能力、灰度回滚，且避免每个包重复携带几 MB 框架。② 为什么主包限制会倒逼分包？—— 硬约束让"全塞主包"不可行，开发者必须按页面切分，平台的带宽与存储成本才可控。</p>
+</blockquote>
+<h4 id="a-q13--基础库注入两个线程各自拿到什么">A-Q13 · 基础库注入：两个线程各自拿到什么</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>宿主配置：基础库版本表 + 灰度比例 + 熔断开关
+  → 决定本次启动使用的 baseLibVersion（与业务包无关）
+  → 逻辑层引擎创建
+      → evaluateScript(WAService.js)：定义 App/Page/Component/wx 全局
+      → 建立&quot;逻辑层 ↔ Native&quot;消息桥与回调表
+      → 再 evaluateScript(app.js / 页面 js)
+  → 渲染层 WebView 创建
+      → load 本地模板页 → 注入 WAWebview.js：组件注册、VDOM、事件采集
+      → 建立&quot;渲染层 ↔ Native&quot;消息桥
+  → 两侧版本号必须成对，宿主保证同一次启动注入同一版本
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>注入顺序是硬约束：业务代码执行前，<code>App</code>/<code>Page</code>/<code>wx</code> 必须已存在，否则直接 ReferenceError。</li>
+<li>逻辑层与渲染层拿到的是<strong>不同脚本</strong>：前者是 API 与生命周期框架，后者是组件与渲染框架，二者通过约定的消息协议配对。</li>
+<li>版本配对由宿主统一完成，业务包不需要（也不能）指定基础库版本。</li>
+<li>多小程序复用引擎时，需按实例隔离全局上下文，避免 <code>wx</code> 上挂的状态串到其他小程序。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>基础库出 bug 只能平台升级/回滚，业务热更无能为力，所以必须有灰度与熔断。</li>
+<li>基础库升级可能改变 API 行为，业务要做最低基础库版本声明与能力检测。</li>
+<li>注入脚本体积直接影响启动：基础库越大，逻辑层 evaluateScript 段越长。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># 逻辑层 Console 验证注入结果
+typeof App, typeof Page, typeof wx.getLocation   // 都应为 function
+wx.getSystemInfoSync().SDKVersion                // 当前注入的基础库版本
+# 判据：渲染层与逻辑层的 SDKVersion 一致；不一致说明宿主灰度配置错配
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么基础库要拆成两个脚本？—— 两层运行环境不同（JSCore 无 DOM / WebView 有 DOM），职责也不同。② 为什么不能用业务代码 <code>polyfill</code> 修基础库 bug？—— 业务包加载在注入之后，且平台要统一口径，允许业务改写会导致宿主行为不可控。</p>
+</blockquote>
+<h4 id="a-q14--worker独立引擎实例的通信与边界">A-Q14 · Worker：独立引擎实例的通信与边界</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>业务声明 workers 目录 → 宿主校验目录与脚本白名单
+主线程: const w = wx.createWorker('workers/calc.js')
+  → 宿主创建独立 JS 引擎实例（无 DOM、无渲染上下文）
+  → 加载 worker 脚本，建立双向消息通道
+主线程: w.postMessage({ op:'hash', buf })
+  → 结构化克隆/序列化 → 跨实例传递
+worker: worker.onMessage(e =&gt; { ... 纯计算 ... }); worker.postMessage(result)
+  → 主线程 w.onMessage 收到结果
+主线程: w.terminate() → 回收引擎实例与通道
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>Worker 是"另一个 JS 引擎实例"，不是操作系统线程上的轻量协程，创建/销毁有实打实的引擎开销。</li>
+<li>通信是<strong>值传递</strong>：序列化 → 拷贝 → 反序列化；没有共享可变对象，也就没有锁，但仍要自己处理消息顺序。</li>
+<li>能力面与逻辑层不同：绝大多数 <code>wx.*</code> API 挂在逻辑层主线程的能力网关上，Worker 内不可用。</li>
+<li>适合"输入小、计算重、输出小"的任务：加解密、大 JSON 解析、像素运算、压缩。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>把高频小计算搬进 Worker，序列化成本会超过计算本身，反而更慢。</li>
+<li>Worker 内异常不会自动冒泡到主线程的全局错误处理器，需要显式 postMessage 上报，否则错误静默。</li>
+<li>实例数有上限，且每个实例占独立内存；不作废的 Worker 会持续占用直到小程序销毁。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># 对照实验：同一任务在主线程 vs Worker 执行，记录总耗时（含消息往返）
+# 判据：只有当 (计算耗时 - 主线程结果) &gt; (序列化输入输出耗时 + 引擎创建摊销) 时才划算
+# 常见反例：1000 次 a+b 放 Worker，耗时从 1ms 变成 30ms
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Worker 不能操作 UI？—— 渲染层在另一线程/进程，Worker 没有任何渲染上下文或节点句柄。② 为什么 Worker 的错误容易"消失"？—— 独立引擎实例的错误事件不进主线程 window.onerror，必须显式桥接。</p>
+</blockquote></div></details>
+<details class="q" id="a3-webview-与-hybrid-流水线q15q19"><summary><span class="qt">A.3 WebView 与 Hybrid 流水线（Q15~Q19）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q15--一帧页面dom--style--layout--paint--composite">A-Q15 · 一帧页面：DOM → Style → Layout → Paint → Composite</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>网络/离线包返回 HTML 字节流
+  → HTML Parser（边下边解析）建 DOM Tree
+  → 遇到 &lt;link rel=stylesheet&gt; / &lt;style&gt; 建 CSSOM
+  → DOM + CSSOM → Render Tree（只保留可见节点）
+  → Style Recalc：选择器匹配，算每个节点 computed style
+  → Layout/Reflow：算几何（x/y/w/h），可能自下而上冒泡到根
+  → Paint：生成绘制指令，按层拆成 Paint Records
+  → Raster：光栅化成位图（GPU/CPU 线程）
+  → Composite：合成器按层合成 → 提交 GPU → 上屏
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>JS 执行、Style、Layout 共享<strong>主线程</strong>：一个 50ms 的 JS 长任务会直接推迟样式计算与布局，形成掉帧。</li>
+<li>各阶段触发代价不同：<code>width/display</code> → Layout 起全链路；<code>color/box-shadow</code> → 跳过 Layout；<code>transform/opacity</code> → 通常只走 Composite。</li>
+<li>合成层（will-change / 3D transform / video）能把动画从主线程剥离，但每层都占显存。</li>
+<li>强制同步布局（读 <code>offsetHeight</code> 后立刻写样式，再读）会让浏览器在同一帧内反复 Layout，是隐形性能杀手。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>大 DOM 树（几千节点）即使只改一个 class，Style Recalc 也可能遍历大范围子树。</li>
+<li>"首屏可见"不等于 load 完成：图片、埋点脚本、字体是长尾资源。</li>
+<li>WebView 内核版本差异会改变合成层判定，性能结论必须在目标机型/系统版本上复测。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># Chrome DevTools Performance 面板
+关注紫色 Layout / 绿色 Paint / 黄色 Scripting 段占比
+# 判据：把 left 动画改成 transform 后，Layout 与 Paint 段应消失，只剩 Composite
+# 强制同步布局会在面板里出现 &quot;Forced reflow&quot; 警告并标出 JS 调用栈
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 <code>transform</code> 能跳过 Layout？—— 它不改变文档流中的几何位置，只是对已有层做矩阵变换，属于合成器可独立完成的操作。② 为什么"读写交错"特别贵？—— 浏览器为返回最新布局值必须立即 flush 挂起的样式变更，一次读写交错 = 一次额外全量 Layout。</p>
+</blockquote>
+<h4 id="a-q16--离线包拦截请求在发出网络之前被谁接管">A-Q16 · 离线包拦截：请求在发出网络之前被谁接管</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>预下载：manifest.json（URL → 文件相对路径 + hash + version）+ 资源 zip
+  → 校验 zip 签名/整体 hash → 解压到 versions/&lt;v&gt;/assets/
+  → 校验通过后切换 activeVersion 指针（旧目录保留）
+WebView: loadUrl(&quot;https://h5.example.com/order.html&quot;)
+  → 内核发资源请求：GET https://h5.example.com/a.js
+  → 拦截点：
+      Android: WebViewClient.shouldInterceptRequest(view, request)
+      iOS:     WKURLSchemeHandler.startURLSchemeTask（需注册自定义 scheme）
+               或本地 HTTP Server + 请求改写
+  → 用 URL 归一化后查 manifest → 命中则 open(本地文件) → 构造 WebResourceResponse
+      必须带正确 Content-Type / charset / CORS 头
+  → 未命中 → return null / 放行走网络
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>拦截必须发生在"网络栈发包之前"，命中后返回的是<strong>本地字节流</strong>，但对外仍表现为一次正常的 HTTP 响应。</li>
+<li>manifest 是"URL → 本地文件"的唯一映射表，版本指纹不一致就要回退网络，避免新页面配旧资源。</li>
+<li>原子切换与热更同一思路（Q07）：新包校验通过才改指针，旧目录保留用于回滚。</li>
+<li>只解决<strong>静态资源</strong>；接口数据、用户态内容仍必须走网络，离线包不能替代缓存策略。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>iOS 的 SchemeHandler 只能拦截注册过的自定义 scheme，页面里硬编码的 https 绝对 URL 拦不到，所以常见"本地 HTTP 服务 + 代理/DNS 映射"的变体。</li>
+<li>混淆 Content-Type 会导致脚本不执行（返回 text/plain 的 .js）、CORS 失败、字体被拒。</li>
+<li>本地包随版本累积，需要 LRU 清理；清理解除后必须同步更新 manifest 指针，否则命中失败回网络（弱网下退化明显）。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># Android 打点（示意）
+shouldInterceptRequest: url=.../a.js hit=true v=20261112 cost=1.2ms
+shouldInterceptRequest: url=.../api/user miss=true → network
+# 判据：打开页面时抓包工具里静态资源请求数为 0，接口请求数不变
+#       故意删掉 a.js → 应走网络且页面仍可用（回退生效），而不是白屏
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么不直接把 HTML 改成 <code>file://</code> 加载？—— file 域的 CORS、Cookie、XHR 与 https 源完全不同，业务代码和鉴权链路会被破坏。② 为什么 manifest 要有版本指纹？—— 页面 HTML 与资源包可能来自不同发布批次，无指纹会出现"新 HTML 引旧 JS"的错配。</p>
+</blockquote>
+<h4 id="a-q17--jsbridge-一个来回回调表与线程切换">A-Q17 · JSBridge 一个来回：回调表与线程切换</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>H5: bridge.call('pay', params, cb)
+  → callbackId = ++seq；callbacks[id] = { cb, ts }
+  → 消息 { handler:'pay', data, callbackId } → JSON.stringify
+  → 出 WebView：
+      Android: @JavascriptInterface 方法（渲染进程 → 宿主进程 IPC）
+      iOS:     window.webkit.messageHandlers.bridge.postMessage
+      兜底:    iframe.src = 'jsbridge://pay?...' 触发 shouldOverrideUrlLoading
+  → 原生主线程解析 → 白名单校验 handler → 分发到处理器（可能切子线程）
+  → 执行完：evaluateJavascript(&quot;bridge._callback(17, {code:0})&quot;)
+  → JS 查 callbacks[17] → 执行 cb → delete callbacks[17]
+  → 定时扫描超时表项（如 30s）→ 走 reject('timeout') 并清理
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>回调表是异步语义的支点：函数不能跨边界传递，只能传 id；表项同时持有 JS 闭包与原生侧上下文。</li>
+<li>白名单 + 来源校验（<code>allowedOrigin</code> / 当前 URL）是必备安全项，否则任意加载的网页都能调起支付、读通讯录。</li>
+<li>Android 的"注入对象看起来同步"，实际是<strong>跨进程 IPC</strong>；WKWebView 的 messageHandler 同样跨进程到宿主。</li>
+<li>超时清理把"回调丢失"从隐性内存泄漏变成可观测的显式错误。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li><code>evaluateJavascript</code> 只能在页面存活时执行；页面销毁/跳转会导致回包丢失，需要容器侧检查生命周期。</li>
+<li>URL Scheme 兜底有长度限制且会污染历史记录，只适合低版本兼容。</li>
+<li>敏感参数不应通过 URL/日志传递；消息体也要避免打印 token。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># 落地判据
+bridge.call 后 callbacks 长度 =1；收到回包后 =0
+杀掉原生处理器（模拟不回包）→ 30s 后日志出现 &quot;callback timeout id=17&quot;
+# 安全验证：从非白名单域名加载页面调 bridge.call('pay') → 被拒并记日志
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 iOS 不用 <code>@JavascriptInterface</code> 那套？—— WKWebView 在独立进程，注入对象需要跨进程桥，系统只开放 messageHandlers 与 SchemeHandler 两类通道。② 为什么"批量调用"更划算？—— 每条消息都含一次跨进程 + 一次 evaluateJavascript，合并后固定成本只付一次。</p>
+</blockquote>
+<h4 id="a-q18--webview-多进程稳定安全与-ipc-代价">A-Q18 · WebView 多进程：稳定、安全与 IPC 代价</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>宿主进程: Activity/ViewController + WebView 控件 + JSBridge 原生侧
+   ↕ IPC (Mojo / Binder)
+渲染进程: HTML 解析、CSS/JS 执行、Layout/Paint（沙箱、无系统权限）
+   ↕ IPC
+GPU 进程: 光栅化、图层合成、纹理上传
+网络进程（部分内核）: DNS/HTTP 缓存
+崩溃路径: 渲染进程 crash → onRenderProcessGone / webViewWebContentProcessDidTerminate
+   → 宿主决定是否重建 WebView（不重建即白屏）
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>网页代码不可信，多进程把"崩溃域"和"权限域"一起隔离：渲染进程崩了宿主还活着。</li>
+<li>沙箱化是安全模型的根：渲染进程拿不到文件/通讯录/定位等系统能力，所有能力必须经宿主网关。</li>
+<li>多个 WebView 是否共享渲染进程由内核策略（站点隔离、进程上限、内存压力）决定，业务不能假定隔离或共享。</li>
+<li>iOS 的 WebContent 进程由系统统一管理，App 只能收到终止通知、请求重建，不能指定进程模型。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>JSBridge 实际是"跨进程 + 跨线程"双重开销，这解释了它比看起来更慢（Q17）。</li>
+<li>每个进程有独立内存与 JS 堆，多 WebView 并存时内存近似线性增长，低端机容易被系统回收。</li>
+<li>渲染进程崩溃属于"进程活着但页面没了"，崩溃率指标统计不到，必须单独监听回调并计入白屏/异常率。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># Android: 在页面里跑一段故意 OOM 的 JS，观察
+onRenderProcessGone(detail.didCrash=true)   # 宿主进程未退出
+# 判据：不重建时页面白屏且无 Java 崩溃上报 → 证明&quot;崩溃率指标漏统计&quot;
+# iOS: WKWebView 白屏 + webViewWebContentProcessDidTerminate 回调
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么渲染进程不给系统权限？—— 一旦网页能直接读文件/定位，Web 的同源策略就成了唯一防线，而原生权限模型完全 bypass。② 为什么多 WebView 会互相影响？—— 共享渲染进程时一个页面崩溃会带走同进程的其他页面；内存压力下系统也会整组回收。</p>
+</blockquote>
+<h4 id="a-q19--url-到首屏事件时序与可用指标">A-Q19 · URL 到首屏：事件时序与可用指标</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>容器创建（内核初始化）
+  → loadRequest
+  → didStartProvisionalNavigation / onPageStarted
+  → DNS → TCP → TLS → 请求 → 响应头 didReceiveResponse
+  → HTML body 流式到达：解析 DOM，遇同步 &lt;script&gt; 阻塞解析并执行
+  → DOMContentLoaded（DOM 建完，样式/图片可能未完成）
+  → 资源加载完成 → load / didFinishNavigation
+  → 框架初始化：Vue/React mount、路由解析、状态恢复
+  → 接口数据返回 → 首屏有效内容渲染（FMP/LCP）
+  → 事件绑定完成、主线程空闲 → TTI
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li><code>DOMContentLoaded</code> 只说明 DOM 建完，SPA 此时通常还是空壳；<code>load</code> 又被长尾图片拖晚，两者都不等于"用户看见了"。</li>
+<li>首屏要单独打点：框架 mount 完成 + 关键数据渲染完成，才是可信的 FMP；LCP 更适合作为标准化口径。</li>
+<li>优化手段与链路段一一对应：容器预热砍第一段、离线包砍网络段、SSR/直出砍框架段、骨架屏只改善体感。</li>
+<li>同步脚本阻塞 HTML 解析是常见首屏杀手，应 <code>defer/async</code> 或移到 body 尾部。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>骨架屏能降低体感等待但会让"首屏指标"变好看却不改变真实可交互时间，必须同时看 TTI。</li>
+<li>直出（SSR）把渲染成本移到服务端，端上还要做 hydration，双端重复执行逻辑可能引发闪烁。</li>
+<li>预创建容器常驻内存，与 Q18 的内存代价叠加，需要按"进入概率"决定是否预热。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-js">// 端上打点示例
+performance.mark('container_ready');
+performance.mark('framework_mounted');
+performance.mark('first_content');       // 首屏关键节点渲染完成
+performance.measure('TTFMP','container_ready','first_content');
+// 判据：同一页面优化前后分别报告 TTFMP 与 TTI，
+//       只降 TTFMP 不降 TTI 说明是&quot;占位/体感&quot;收益，不是链路收益
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 <code>load</code> 不能当首屏指标？—— 它等所有子资源，图片与埋点脚本会把它推到用户看到内容之后很久。② 为什么 SSR 不一定更快？—— 网络传输变大了，且 hydration 期间界面可能不可交互，弱网/低端机上净收益可能为负。</p>
+</blockquote></div></details>
+<details class="q" id="a4-flutter--kmp--wasm--arkts-基础机制q20q25"><summary><span class="qt">A.4 Flutter / KMP / Wasm / ArkTS 基础机制（Q20~Q25）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q20--platform-channel一次-invokemethod-的二进制往返">A-Q20 · Platform Channel：一次 invokeMethod 的二进制往返</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>Dart: await channel.invokeMethod('getBattery', {'unit':'%'})
+  → MethodChannel 构造 MethodCall(method, args)
+  → StandardMessageCodec 编码：类型字节 + 长度 + 值（不是 JSON 文本）
+  → BinaryMessenger.send(name, ByteData) → dart:ui 的 native binding
+  → 引擎 C++ 层把消息投递到平台线程（iOS 主线程 / Android 主线程）
+  → FlutterPlugin.handleMethodCall(call, result)
+  → 原生执行 → result.success(value) → 再编码成 ByteData 原路返回
+  → 引擎把回复交给 Dart 侧 Completer → Future 完成
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>Codec 是<strong>二进制 TLV</strong>：<code>0x07</code> 表示 String、<code>0x0A</code> 表示 List、<code>0x03</code> 表示 Int32 等；支持 <code>Uint8List</code>/<code>Float64List</code>，比 JSON 更省且类型更全。</li>
+<li>所有调用都是 Future：Dart isolate 与平台线程无共享内存语义，强制同步会阻塞 UI 或平台线程。</li>
+<li>handler 默认在平台主线程，耗时操作（IO、图片处理）必须自己切线程，否则直接卡原生 UI。</li>
+<li>三种通道分工：MethodChannel 单次调用、EventChannel 原生→Dart 的流、BasicMessageChannel 自定义编解码的裸消息。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>通道名必须与两端字符串完全一致，拼错不会报错，只会一直拿到 <code>MissingPluginException</code>。</li>
+<li>高频小调用受"编码 + 线程切换"固定成本限制；大数据（像素、大文件）应走文件句柄/共享内存/Ffi，而不是通道。</li>
+<li>平台侧 result 只能回调一次；多次 success/error 会触发引擎断言。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># 判据：Dart 侧 try/catch MissingPluginException 能定位通道名/插件注册问题
+# 性能：循环 1000 次 invokeMethod('noop') 与一次传 1000 条 List 对比
+#       后者耗时通常低一个量级 → 证明固定成本主导
+# 大图：改为写临时文件只传路径，观察通道字节数从 MB 级降到几十字节
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么用二进制 Codec 而不是 JSON？—— 避免文本解析、支持二进制缓冲区与更丰富的数值类型，同时编码/解码都更便宜。② 为什么 EventChannel 不是双向流？—— 它本质是"原生侧持续 push 消息 + Dart 侧 Stream 订阅"，反向仍走 MethodChannel。</p>
+</blockquote>
+<h4 id="a-q21--flutter-冷启动到首帧引擎vm-与第一个-vsync">A-Q21 · Flutter 冷启动到首帧：引擎、VM 与第一个 vsync</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>t0 进程创建 / Application.onCreate
+t1 加载 libflutter.so / Flutter.framework（动态链接重定位）
+t2 创建 FlutterEngine：初始化 Dart VM、Shell、四线程（Platform/UI/Raster/IO）
+t3 加载 AOT 产物（Release: libapp.so 的 snapshot；Debug: JIT + kernel）
+t4 注册插件（每个 plugin 的 onAttachedToEngine 可能做 SDK 初始化）
+t5 执行 main() → runApp() → 构建 Widget/Element/RenderObject 三棵树
+t6 请求 vsync → SchedulerBinding 收到 beginFrame → build/layout/paint
+t7 生成 Layer Tree → Raster 线程光栅化 → GPU 提交 → 首帧上屏
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>Release 用 AOT snapshot，没有 JIT 与断言，性能与 Debug 完全不同；任何性能结论必须在 <code>--release</code> 下测。</li>
+<li>t4 的插件注册是常见隐形开销：插件越多、第三方 SDK 初始化越重，runApp 前的固定耗时越长。</li>
+<li>首帧要等 vsync：即使 t1~t5 全为 0，也要等下一个刷新周期，所以"首帧时间"有天然的显示周期下限。</li>
+<li>add-to-app 场景可以预热/复用 FlutterEngine，把 t1~t4 挪到闲时（详见高级档 Q11）。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>引擎常驻内存约几十 MB 量级，多引擎叠加会显著抬高 PSS 与后台被杀概率。</li>
+<li>首屏 Widget 树过深、同步做大量 IO/JSON 解析会直接吃掉 t5~t6 的帧预算。</li>
+<li>预热把耗时搬家而非消除，且要管理预热引擎的生命周期与路由状态。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-bash">flutter run --release --trace-startup --verbose   # 输出 timeline 到 startUpInfo/FlutterTimeline.json
+# 关注分段：engineInit / vmInit / dartMain / firstFrameRasterized
+# 判据：把非首屏插件注册延后，dartMain 之前的段应缩短；首帧时间随之下降
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"插件注册"会影响首帧？—— 注册是引擎启动的同步步骤，插件常在此时建通道、初始化 SDK，串行累加。② 为什么 Debug 性能不可信？—— JIT 预热、断言、 Observatory/DevTools 服务、未开启优化共同改变了每一段的耗时。</p>
+</blockquote>
+<h4 id="a-q22--expectactual编译期绑定的实现机制">A-Q22 · expect/actual：编译期绑定的实现机制</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>commonMain: expect fun currentTimeMillis(): Long
+            expect class FileStore { fun read(path:String): ByteArray }
+androidMain: actual fun currentTimeMillis() = System.currentTimeMillis()
+iosMain:     actual fun currentTimeMillis() = platform.posix.gettimeofday(...)
+编译：
+  → 公共代码编译时把 expect 当作&quot;有签名没实现的声明&quot;生成中间表示（KIR/IR）
+  → 各平台编译把 actual 实现与 expect 声明按签名/包名做匹配校验
+  → 链接期把调用点绑定到本平台实现（无运行时查表、无虚方法分发）
+  → Android → JVM bytecode；iOS → Kotlin/Native + LLVM → framework
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>绑定发生在<strong>编译期</strong>：公共代码可以直接 <code>expect class</code> 并 <code>new</code> 它，无需 DI 容器或运行时注册表。</li>
+<li>签名必须逐字匹配（含包名、类型、类型参数、可见性），任一端缺 actual 直接编译失败——这是"漏实现"最早的报错点。</li>
+<li>典型用途集中在"平台能力差异点"：文件路径、时间/UUID、日志、加密、数据库驱动、系统信息。</li>
+<li>与接口方案的取舍：接口 + 注入更灵活（可运行时替换、便于 mock），expect/actual 更轻（零间接调用），但不能动态换实现。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>每加一个平台就要补一份 actual，平台扩张时维护面线性增长。</li>
+<li>平台间类型映射有坑：iOS 侧 Kotlin 类型经 ObjC 导出会改名/装箱，公共层若暴露复杂泛型，Swift 侧调用会很难受。</li>
+<li>单测里无法像接口那样注入 fake，通常把业务逻辑写在纯 common 层、把 expect 收窄到最薄的一层。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-bash">./gradlew :shared:compileKotlinIosArm64    # 缺 actual 时在此直接报错
+# 典型报错：Expected declaration has no actual declaration in module ... for Native
+# 判据：在 commonMain 里 grep &quot;expect &quot;，各平台源集应各有一份同名 actual
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 expect 里不能有函数体？—— 它就是"契约"，实现由平台编译单元提供；有函数体就退化成普通函数，平台差异无处安放。② 为什么不建议把大块业务逻辑写进 actual？—— 各端实现会分叉，共享率下降，测试要写多份，失去 KMP 的意义。</p>
+</blockquote>
+<h4 id="a-q23--kotlinnative--ios-framework-的产物链">A-Q23 · Kotlin/Native → iOS framework 的产物链</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>shared/src/commonMain/**.kt
+  → konan 编译器前端：Kotlin IR
+  → LLVM 后端：按 target（ios_arm64 / ios_x64 / ios_simulator_arm64）生成机器码
+  → 同时生成 ObjC 兼容头（类/协议/枚举映射 + 名称改编）
+  → 打包成 .framework（静态或动态），或 lipo/zip 成 .xcframework（多架构）
+  → Xcode 里 embed &amp; sign / link → Swift: import shared → 调用
+互操作：
+  cinterop 读 ObjC/C 的 .h → 生成 Kotlin binding（Kotlin 侧直接调系统 API）
+  ObjC 对象引用计数与 ARC 协同（详见中级 Q26）
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>产物是<strong>机器码而非字节码</strong>：iOS 上没有 Kotlin VM，编译期就要把公共逻辑全部落到目标架构。</li>
+<li>ObjC 头是互操作边界：Kotlin 的 <code>class</code> → ObjC 类，<code>fun</code> → 选择器，<code>suspend</code> → 带 completion handler 的方法（常见形式）。</li>
+<li>XCFramework 解决"真机 arm64 / 模拟器 arm64+x86_64"多架构分发问题，避免每次切设备重新编译。</li>
+<li>导出面越大，头文件与桥接元数据越多，编译越慢、framework 越大（对应追问）。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>静态 framework 链入主二进制：启动快、签名简单，但多 target 时体积重复；动态 framework 有加载与签名成本。</li>
+<li>泛型、密封类、默认参数、内联类在 ObjC/Swift 侧的映射并不自然，公共 API 要按"Swift 友好"重新设计。</li>
+<li>架构缺失（例如只打了 arm64 真机）在模拟器上直接链接失败（项目里 BSDiff.xcframework 常见同类问题）。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-bash"># 检查产物架构
+lipo -info shared/build/XCFrameworks/release/shared.xcframework/ios-arm64/shared.framework/shared
+# 检查导出面：头文件里类/方法数量
+grep -c &quot;^- (.*)&quot; .../Headers/shared.h
+# 判据：给公共类加 @HiddenFromObjC / 收窄 public 后，头文件行数与编译耗时同步下降
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 iOS 侧不能用 JVM 字节码？—— iOS 禁止运行时生成/加载可执行代码，也没有 JVM；Kotlin/Native 必须 AOT 到机器码。② 为什么 suspend 函数在 Swift 里变成回调？—— ObjC 没有协程概念，桥接层把续体编译成 completion handler。</p>
+</blockquote>
+<h4 id="a-q24--wasm校验线性内存与宿主能力注入">A-Q24 · Wasm：校验、线性内存与宿主能力注入</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>构建期: Rust/C++ → LLVM → wasm 二进制（type/import/function/memory/export/code 段）
+运行期:
+  → WebAssembly.validate / 引擎解码：类型检查、栈平衡、控制流完整性
+  → 实例化：分配线性内存（WebAssembly.Memory，按页 64KiB 增长）
+  → 解析 import，注入宿主函数（日志、时间、网络代理…）
+  → 调用 export 函数：解释器/基线编译器执行，热点由优化编译器升级为机器码
+  → 宿主通过 memory.buffer 读写同一块线性内存交换大块数据
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>沙箱由三件事共同构成：类型化字节码（不能任意跳转）、线性内存边界检查（不能越界）、<strong>无系统调用</strong>（能力全靠宿主 import）。</li>
+<li>与宿主交换数据只有两条路：函数参数（标量，需转换）与线性内存（大块，传 offset/length），后者近似零拷贝。</li>
+<li>定位是"重计算模块"：图像/音视频编解码、加解密、规则引擎、物理模拟，不承担业务编排与 UI。</li>
+<li>同一份 wasm 可在浏览器、Node、移动端的 Wasm 运行时里跑，跨端价值来自"可移植的计算内核"。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>字符串/对象要自己定义 ABI（UTF-8 偏移 + 长度、arena 分配器），没有 IDL 时极易出错；组件模型/WASI 正是为解决这层。</li>
+<li>内存增长（<code>memory.grow</code>）可能使宿主侧已缓存的 ArrayBuffer 失效，需重新取 <code>memory.buffer</code>。</li>
+<li>移动端把 wasm 运行时打进 App 会增加包体，且首次编译（JIT/AOT）有冷启动成本。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-bash">wasm-validate calc.wasm &amp;&amp; wasm-objdump -x calc.wasm | head -30
+# 判据：import 段里只有宿主允许的能力；memory 段声明最小/最大页数
+# 数据交换实验：传 1MB 数组用参数 vs 写 memory 只传 offset → 后者应快一个量级
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么 Wasm 不能直接读文件/发网络？—— 字节码里没有 syscall，所有外部能力必须通过 import 由宿主显式授予，这是沙箱可证明的基础。② 为什么"零拷贝"仍要小心？—— 线性内存与宿主共享的是字节，但 JS/原生侧的类型化数组视图可能因 grow 而失效，且跨线程还要处理同步。</p>
+</blockquote>
+<h4 id="a-q25--arktsarkui系统级运行时的执行链">A-Q25 · ArkTS/ArkUI：系统级运行时的执行链</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>开发: ArkTS（TS 超集 + 静态类型约束）+ ArkUI 声明式描述
+构建: DevEco / 方舟编译链 → 类型检查 → 方舟字节码（*.abc）→ 打进 HAP
+运行: 应用进程启动 → ArkRuntime 创建 → 加载 abc
+  → 解释执行 / AOT 编译后的机器码（部分场景支持安装期或运行期优化）
+  → 框架执行 UI 描述 → 生成渲染节点树 → 系统渲染管线上屏
+能力: 系统 API 经能力网关（权限/沙箱）；TaskPool / Worker 提供并发
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>与 Hermes 同思路的"字节码化"：把解析/类型检查/部分编译移到构建期，缩短启动、降低运行时内存。</li>
+<li><strong>系统级</strong>运行时是关键差异：与系统调度、渲染管线、权限模型、跨设备形态协同设计，能力面与性能基线高于第三方容器。</li>
+<li>并发用 TaskPool/Worker，数据以可转移/可共享的受控方式传递，避免多线程直接共享可变 JS 对象。</li>
+<li>ArkTS 的静态约束（限制动态属性、要求显式类型）是为 AOT 与类型特化服务的，不是语法洁癖。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>与标准 TS/JS 生态不完全兼容：依赖动态类型、<code>any</code> 魔法、运行时代码生成的库迁移成本高。</li>
+<li>系统运行时版本与 HAP 编译版本要匹配，能力 API 有最低系统版本要求。</li>
+<li>跨设备形态（轻量设备）资源预算更紧，重计算与常驻内存要按设备档位降级。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># 构建产物检查：HAP 解压后应包含 .abc 而非 .js 源码
+unzip -l entry-default-unsigned.hap | grep -E &quot;\.abc|resources.index&quot;
+# 判据：同一页面在 ArkTS 与等价 H5 实现下对比首帧与常驻内存
+#       差异主要来自&quot;系统渲染管线 + 无 WebView 内核常驻&quot;
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么要限制动态类型？—— AOT 需要稳定的类型信息做特化与去虚化，运行时随意改对象形状会让优化全部失效。② 为什么"系统级运行时"不是单纯换个 JS 引擎？—— 还要统一权限、渲染、任务调度与跨设备能力，这些不在引擎职责内。</p>
+</blockquote></div></details>
+<details class="q" id="a5-动态化与配置机制q26q28"><summary><span class="qt">A.5 动态化与配置机制（Q26~Q28）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q26--资源包发布链路manifest签名与生效指针">A-Q26 · 资源包发布链路：manifest、签名与生效指针</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>发布端
+  → 构建产物扫描 → 生成 manifest（文件清单 + sha256 + size + contentType）
+  → 声明 minHost/maxHost、灰度规则、依赖资源版本
+  → 用发布私钥对 manifest 签名 → manifest + sig + 资源 zip 推 CDN
+客户端
+  → 请求 /config?host=&lt;宿主版本&gt;&amp;cur=&lt;当前资源版本&gt;&amp;uid=&lt;hash&gt;
+  → 命中灰度 → 返回目标版本 URL / 差量补丁
+  → 下载 → 逐文件校验 hash → 验签 → 解压到 versions/&lt;v&gt;/
+  → 写 metadata：{ active, pending, rollback[], lastSuccess }
+  → 下次进入场景按 active 加载；成功后清 pending
+  → 异常/崩溃超阈 → active 回指 rollback + 服务端停止下发
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>manifest 是"事实源"：URL、hash、兼容范围、版本依赖都在里面，客户端只按它执行，不做业务判断。</li>
+<li>分层控制风险：配置（JSON）→ 资源（图/字体）→ 模板（SDUI）→ 逻辑（可执行包），越往上可验证性越差、回滚越慢。</li>
+<li>生效指针 + 多版本目录 = 原子性；任何一步失败都保留可回指状态（与 Q07/Q16 同构）。</li>
+<li>灰度与熔断必须在服务端闭环：端上只能自保，止不住"继续给更多用户下发坏包"。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>差量链依赖"起版本"精确匹配，版本断档、用户清缓存、跨大版本升级都要回退整包。</li>
+<li>资源包与宿主接口协议耦合：新模板用了宿主不认识的组件类型，必须有能力协商与兜底渲染。</li>
+<li>签名公钥轮换、证书过期属于低频高危故障，需要预埋多把公钥与演练。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># 落地判据
+metadata.json: {&quot;active&quot;:&quot;v42&quot;,&quot;pending&quot;:null,&quot;rollback&quot;:[&quot;v41&quot;,&quot;v40&quot;],&quot;lastSuccess&quot;:true}
+# 实验 1：篡改 zip 内任一文件 → hash 校验失败 → active 不变
+# 实验 2：服务端把 v43 标为 rollback → 客户端下次冷启回指 v42
+# 实验 3：host 版本低于 minHost → 配置接口不下发 v43（兼容检查生效）
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么签名签在 manifest 而不是逐个文件？—— manifest 含全部文件 hash，签它就等于签整包，且校验只需一次非对称运算。② 为什么"下次进入场景生效"比"立即 reload"安全？—— 运行中资源已被引用、组件已挂载，替换会留下半新半旧状态。</p>
+</blockquote>
+<h4 id="a-q27--配置中心稳定分流默认值与生效时机">A-Q27 · 配置中心：稳定分流、默认值与生效时机</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>管理端: 改配置 → schema 校验 → 生成 version+1 → 发布（含灰度人群规则）
+客户端获取
+  拉: 冷启动 / 前后台切换 / 定时轮询 → GET /config?ver=&lt;本地版本&gt;
+  推: 长连接推送 &quot;config_changed&quot; → 触发一次拉取（只带版本号、不带全量值）
+本地
+  → schema 校验（类型/枚举/范围）→ 校验失败保留旧值并上报告警
+  → 写入本地缓存（含 version、生效时间、实验分组）
+  → 按 uid + experimentKey 稳定哈希 → 命中分组 → 得到配置值
+  → 按配置项声明的生效时机：立即 / 下次启动 / 下次进入场景
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>稳定哈希保证"同一用户 + 同一实验"恒定分组，是 AB 数据可信的前提；随机分组会污染实验。</li>
+<li>内置默认值是可用性的下限：首次启动、无网、配置接口超时都不能让功能消失或白屏。</li>
+<li>推模式只传"变更通知"，值仍由拉取获得，避免长连接消息体积膨胀与顺序问题。</li>
+<li>schema 校验在端上再做一次：服务端脏配置、CDN 缓存污染、旧版客户端解析新类型都能被挡住。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>配置粒度太细（每个按钮一个开关）会让组合爆炸，线上难以复现用户实际配置集；要记录"生效配置快照"随日志上报。</li>
+<li>"立即生效"的类目若涉及已创建的对象（如已渲染的页面），通常只能影响下一次创建，需要显式声明语义。</li>
+<li>实验分组键含易变字段（设备 ID 变化、账号切换）会导致用户串组，指标失真。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># 判据 1：同一 uid 连续 10 次计算分组，结果完全一致
+# 判据 2：断网冷启动 → 使用内置默认值，关键功能可用，日志记 &quot;fallback_default&quot;
+# 判据 3：下发一个 schema 非法值 → 保留旧值 + 上报 &quot;schema_reject&quot;
+# 度量：配置到达率、生效延迟 P50/P95、灰度组与对照组核心指标差
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么推模式不直接推全量配置？—— 长连接消息可能乱序/丢失/重复，用"通知 + 带版本拉取"可以幂等收敛到一致状态。② 为什么要记录生效配置快照？—— 同一个 Bug 只在某个配置组合下出现，没有快照就无法复现。</p>
+</blockquote>
+<h4 id="a-q28--bsdiffbspatch补丁生成合并与结果校验">A-Q28 · bsdiff/bspatch：补丁生成、合并与结果校验</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>服务端
+  → 对 old(v41) 与 new(v43) 做二进制差分
+  → bsdiff 生成 patch：ctrl 块（复制/插入指令）+ diff 块 + extra 块
+  → 压缩 → 按 (fromVersion → toVersion) 索引存储
+客户端
+  → 请求更新：{cur: v41} → 返回 patch(v41→v43) + 目标 hash + 目标 size
+  → bspatch 顺序处理 ctrl 指令：从 old 复制片段 / 写入 diff / 追加 extra
+  → 产出 new' → sha256(new') 与服务端目标 hash 比对
+  → 通过：解压/落盘、切指针；失败：丢弃 new'，回退下载整包
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>diff 与"起版本"一一对应：v41→v43 的补丁不能用在 v40 上，版本断档必须整包。</li>
+<li>合并结果<strong>必须校验 hash</strong>：bspatch 只保证算法上能合并，不保证本地 old 文件未被篡改/损坏、磁盘写入没出错。</li>
+<li>兜底路径不可省：补丁损坏、内存不足、合并超时都要能退回整包，链路不能只有 diff 一条路。</li>
+<li>收益在弱网/流量敏感场景最大（常见补丁量为整包的一小部分），代价是服务端要维护多份源头补丁。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>合并需要同时持有 old 与 new' 的空间，低端机磁盘/内存紧张时可能失败；需要分块合并与临时空间检查。</li>
+<li>二进制资源（图片、so、hbc）若已压缩，差分收益会大幅下降。</li>
+<li>服务端按起版本维护补丁，版本数线性增长会推高存储与构建成本，通常只保留最近 N 个源版本。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-bash"># 最小实验
+bsdiff v41.zip v43.zip p41_43.patch
+bspatch v41.zip v43.new.zip p41_43.patch
+shasum -a 256 v43.zip v43.new.zip      # 应完全一致
+ls -lh v41.zip v43.zip p41_43.patch   # 观察补丁/整包比例
+# 反向验证：故意用 v40.zip 应用 p41_43 → hash 不一致 → 客户端必须回退整包
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么不能"信 patch 算法"？—— patch 不做端到端完整性保证，本地源文件损坏会稳定产出一个"看似成功但错误"的新包。② 为什么压缩过的资源 diff 收益低？—— 压缩会放大微小差异，字节级相似度被破坏。</p>
+</blockquote></div></details>
+<details class="q" id="a6-综合链路q29q30"><summary><span class="qt">A.6 综合链路（Q29~Q30）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q29--一次点击--请求--刷新列表的全链路分段">A-Q29 · 一次"点击 → 请求 → 刷新列表"的全链路分段</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>① 触摸采集      系统 → 原生视图 hitTest → touch 事件
+② 事件转发      原生 → (Bridge/JSI) → JS 事件系统 → React 合成事件 → onPress
+③ 状态更新      setState(loading) → 调和 → UIManager 指令 → 原生 loading 视图
+④ 请求发起      JS fetch/网络模块 → 原生网络库（可能再跨一次线程）
+⑤ 网络往返      DNS/TLS → 服务端 → JSON 响应 → 反序列化 → 回 JS
+⑥ 列表更新      setState(list) → diff → createView×N + manageChildren
+⑦ 布局绘制      Yoga 计算 → 原生 setFrame → 绘制 → 上屏
+⑧ 图片等后续    异步解码、二次布局 → 二次上屏
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>一次交互至少 4~6 次 JS/原生线程往返，每段都有固定成本；优化要先定位"哪一段在拖后腿"。</li>
+<li>卡顿归因可口诀化：点击没反应→JS 线程被长任务占；数据回来卡→挂载批量过大；滚动掉帧→布局抖动/图片解码。</li>
+<li>③ 与 ⑥ 是两次独立渲染批次，中间夹着网络等待；把 loading 与数据合并成一次更新能减少一次批次。</li>
+<li>新架构把部分手势下沉到原生（同步处理），能砍掉 ② 的跨线程延迟，但 ④~⑦ 的链路本质不变。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>只优化 JS 侧（memo/useCallback）常常无效，因为瓶颈可能在 ⑥ 的原生视图创建或 ⑧ 的图片解码。</li>
+<li>列表项结构越复杂，createView 条数与 Yoga 节点数越多，单次更新越容易超帧预算。</li>
+<li>弱网下 ⑤ 主导，端上任何渲染优化对体感帮助都有限，应该先做骨架屏/缓存/预取。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># 用 traceId 串起 8 段，在各段首尾打点（Systrace + 网络日志）
+t_touch → t_onPress → t_loading_paint → t_req → t_resp → t_list_paint
+# 判据：报告每段 P50/P95 与跨线程次数；优化前后只应看到目标段变化
+# 反例：把列表项做 memo 后 ⑥⑦ 段不变 → 说明瓶颈不在 JS 调和
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"触摸也要过桥"？—— 点击是否成立的判断（onPress 逻辑、手势竞争）写在 JS，原生只采集原始触点。② 为什么链路思维比"背优化技巧"重要？—— 同一现象（掉帧）在不同段的解法完全相反，瞎猜容易把优化做到非瓶颈段。</p>
+</blockquote>
+<h4 id="a-q30--链路心智模型三层建模法与自检标准">A-Q30 · 链路心智模型：三层建模法与自检标准</h4>
+<p><strong>机制链路/时序</strong></p>
+<pre><code>对一个新方案，按固定顺序问三个问题：
+① 通信层：两边的执行单元是什么？线程/进程边界在哪？数据怎么编码、怎么排队、怎么回包？
+     Bridge / JSI / Platform Channel / JSBridge / setData / postMessage
+② 渲染层：视图描述在哪生成？布局谁算？像素谁画？
+     Yoga + 原生视图 / WebView 流水线 / Flutter 三棵树 / 自绘节点
+③ 生命周期层：容器何时创建？包何时加载与校验？何时切换/回滚/销毁？
+     冷启动链 / 基础库注入 / 热更生效指针 / 引擎预热与回收
+=&gt; 三层都答完，才把这个方案放进&quot;选型矩阵&quot;里比较
+</code></pre>
+<p><strong>机制要点</strong></p>
+<ol>
+<li>分层能防止"把不同方案的现象混为一谈"：同是"卡顿"，可能是通信层排队、渲染层重排、或生命周期层的初始化。</li>
+<li>每层的通用成本模型不同：通信层看固定成本 × 次数，渲染层看节点数 × 帧预算，生命周期层看串行链总长。</li>
+<li>画链路时给每一步标注<strong>线程/进程</strong>，是找到"跨边界次数"的最快方法；跨边界次数往往就是优化空间。</li>
+<li>自检标准：不看资料能画出一次调用与一帧渲染的数据流，并能说出至少一处"为什么这样设计 + 代价"。</li>
+</ol>
+<p><strong>失效边界与代价</strong></p>
+<ul>
+<li>三层模型是简化：真实引擎还有调度层（优先级/时间切片）、内存层（GC/引用计数）、监控层，进阶时再叠加。</li>
+<li>只背链路不讲度量，仍无法在真实项目里定位问题；链路图必须能对应到 profiler 上的时间段。</li>
+<li>跨端方案迭代快，机制细节会变（如 Bridge→JSI），但三层提问方式稳定，是更值得内化的部分。</li>
+</ul>
+<p><strong>验证观测</strong></p>
+<pre><code class="language-text"># 自测：任选一个方案，白板完成下表
+方案 | 通信边界 | 编码方式 | 线程/进程 | 布局归属 | 绘制归属 | 容器创建时机 | 热更/回滚
+RN(老) | JS↔原生 | JSON | 3 线程 | Yoga(C++) | 原生 | 启动 | bundle 指针
+小程序 | 逻辑↔渲染 | JSON | 双引擎+Native | 平台 | WebView/自绘 | 打开 | 包版本
+Flutter | Dart↔平台 | 二进制 | UI/Raster/IO | Dart | 引擎自绘 | 引擎 | 不支持代码热更(默认)
+# 判据：任意两列说不清，就回去补该层的链路题（正文 Q01~Q28）
+</code></pre>
+<blockquote>
+<p>追问链：① 为什么"先画链路再谈优化"是基本功？—— 跨端栈横跨多层多线程，没有链路图就无法把"慢"定位到段。② 为什么"为什么这样设计"必须每题都答？—— 面试官据此判断你是理解机制还是背结论；设计原因通常直接对应该方案的代价与演化方向。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s9"><a class="anc" id="附录-b--补充机制题-20-道正文未覆盖的-l1-追问"></a>附录 B · 补充机制题 20 道（正文未覆盖的 L1 追问）</h2>
+<div class="md"><blockquote>
+<p>每题按"一句话机制 + 一句代价/边界"作答即可；<code>B-Qxx</code> 是正文链路的换问法，用来检验"是不是真懂了而不是背下来了"。</p>
+</blockquote></div>
+<details class="q" id="b-q01-为什么-js-里能直接写-nativemodulesfoobar这些方法名是哪来的"><summary><span class="qt">B-Q01. 为什么 JS 里能直接写 NativeModules.Foo.bar()，这些方法名是哪来的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：老架构在启动时把全部原生模块的方法名/常量序列化成一份模块表注入 JS，JS 侧据此生成代理对象；所以方法名不是运行时反射得到的，是启动期"预生成"的。</li>
+<li><strong>边界</strong>：模块越多，这张表越大、启动越慢；新增原生模块必须随宿主发版，热更 JS 用不了。</li>
+</ul></div></details>
+<details class="q" id="b-q02-为什么-bridge-回调传的是自增整数而不是回调函数名"><summary><span class="qt">B-Q02. 为什么 Bridge 回调传的是自增整数而不是回调函数名？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：函数不能跨语言边界序列化，只能把闭包存在 JS 侧回调表里、消息里带 id；回包时按 id 查表执行。</li>
+<li><strong>边界</strong>：表项需要超时清理，否则原生不回包就永久泄漏，且问题不会以报错形式暴露。</li>
+</ul></div></details>
+<details class="q" id="b-q03-攒批的-flush-时机为什么不能来一条发一条也不能无限等"><summary><span class="qt">B-Q03. 攒批的 flush 时机为什么不能&quot;来一条发一条&quot;、也不能无限等？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：每次 flush 要跨线程 + 争锁 + 一次序列化上下文，来一条发一条会把固定成本乘以 N；无限等又会让交互延迟不可控，故用最小间隔 + 帧边界折中。</li>
+<li><strong>边界</strong>：批量把"调用完成"与"原生已执行"拉开，读不到即时状态。</li>
+</ul></div></details>
+<details class="q" id="b-q04-jsivalue-相比-json-通道多表达了什么"><summary><span class="qt">B-Q04. jsi::Value 相比 JSON 通道多表达了什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：可持有对象引用、函数、Promise、ArrayBuffer/类型化数组，且不需要文本编解码；JSON 只能表达有限的值类型，且丢 <code>undefined</code>/二进制/循环引用。</li>
+<li><strong>边界</strong>：值仍绑定在创建它的 <code>jsi::Runtime</code>，跨 runtime 不能直接使用。</li>
+</ul></div></details>
+<details class="q" id="b-q05-为什么-hermes-禁掉-eval-后大多数业务代码仍能跑"><summary><span class="qt">B-Q05. 为什么 Hermes 禁掉 eval 后大多数业务代码仍能跑？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D01</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：业务代码在构建期已被 Metro 静态展开成模块图并由 <code>hermesc</code> 编译成字节码；运行期只需要按 id 执行已存在的函数，不需要动态生成代码。</li>
+<li><strong>边界</strong>：模板引擎、动态插件、运行时字符串 <code>require</code> 这类"运行时造代码"的模式会失效。</li>
+</ul></div></details>
+<details class="q" id="b-q06-hermes-字节码与运行时版本错配表现是什么"><summary><span class="qt">B-Q06. Hermes 字节码与运行时版本错配，表现是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D17</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：HBC 头部带版本/段表，runtime 加载时校验，错配通常在引擎初始化阶段直接失败（加载 bundle 报错或白屏），而不是运行中偶发异常。</li>
+<li><strong>边界</strong>：因此热更包必须声明兼容的引擎版本，发布前做版本协商。</li>
+</ul></div></details>
+<details class="q" id="b-q07-为什么-yogarn-的默认主轴是-column-而-web-是-row"><summary><span class="qt">B-Q07. 为什么 Yoga/RN 的默认主轴是 column 而 Web 是 row？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：移动端页面以纵向滚动为主，默认纵向让最常见的"从上往下排"少写一行样式；Yoga 实现的是 Flexbox 语义但默认值按移动场景定制。</li>
+<li><strong>边界</strong>：把 Web 的 CSS 直接搬过来不写 <code>flexDirection</code>，布局会整体转向。</li>
+</ul></div></details>
+<details class="q" id="b-q08-为什么-onlayout-读到的尺寸总是慢一拍"><summary><span class="qt">B-Q08. 为什么 onLayout 读到的尺寸总是&quot;慢一拍&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：布局在 Shadow 线程/C++ 侧计算，结果要跨线程回 JS；JS 发起读时上一轮布局可能还没同步，回调又走一次桥。</li>
+<li><strong>边界</strong>：新架构 JSI 允许同步读已 commit 的布局结果，但读到的仍是"当前已提交帧"，不是刚改的那一帧。</li>
+</ul></div></details>
+<details class="q" id="b-q09-metro-的数值模块-id-与-hmr-有什么关系"><summary><span class="qt">B-Q09. Metro 的数值模块 id 与 HMR 有什么关系？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D17</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：HMR 替换的不是"文件"，而是 <code>__d</code> 注册表里某个 id 对应的工厂函数，并让依赖它的模块失效重跑；id 稳定是能定位替换目标的前提。</li>
+<li><strong>边界</strong>：模块顶层持有状态（缓存、订阅）时，热替换会丢状态，需要显式接受与清理逻辑。</li>
+</ul></div></details>
+<details class="q" id="b-q10-inlinerequires-的收益与副作用分别是什么"><summary><span class="qt">B-Q10. inlineRequires 的收益与副作用分别是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D05</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：把顶层 <code>require</code> 挪进函数体，入口执行阶段不再拉起整棵依赖树，直接缩短冷启动的"全局 JS 执行"段。</li>
+<li><strong>边界</strong>：首次进入某个页面时会在现场多一次模块初始化，可能把卡顿从启动期搬到交互期。</li>
+</ul></div></details>
+<details class="q" id="b-q11-setdata-的-callback-到底代表什么时点"><summary><span class="qt">B-Q11. setData 的 callback 到底代表什么时点？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：代表渲染层已处理完本批数据并更新了节点（各实现略有差异），不代表像素已经上屏；做截屏/测高仍要留一帧余量。</li>
+<li><strong>边界</strong>：连续多次 setData 的回调顺序与界面最终状态不一定一一对应。</li>
+</ul></div></details>
+<details class="q" id="b-q12-小程序-data-与组件-properties-的更新路径有什么不同"><summary><span class="qt">B-Q12. 小程序 data 与组件 properties 的更新路径有什么不同？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：<code>data</code> 由页面自身 setData 驱动；<code>properties</code> 由父组件传入，经渲染层组件树向下传递，变更同样走序列化消息，但发起方是父节点的数据更新。</li>
+<li><strong>边界</strong>：在子组件里直接改 <code>properties</code> 不会回写父级 data，属于典型的"改了没生效"误解。</li>
+</ul></div></details>
+<details class="q" id="b-q13-为什么-wxxxx-的回调要设计-complete"><summary><span class="qt">B-Q13. 为什么 wx.xxx 的回调要设计 complete？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：成功与失败两条路径都要走一次收尾，业务可在 <code>complete</code> 里统一清理 loading/回调表项，避免"失败路径忘记收尾"。</li>
+<li><strong>边界</strong>：<code>complete</code> 只保证本层调用结束，不代表系统能力已释放（如持续定位需要单独 stop）。</li>
+</ul></div></details>
+<details class="q" id="b-q14-worker-里能用-promise-和-settimeout-吗"><summary><span class="qt">B-Q14. Worker 里能用 Promise 和 setTimeout 吗？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D07</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：独立 JS 引擎实例自带事件循环，纯 JS 语言特性与定时器可用；不可用的是渲染上下文与挂在主线程能力网关上的 <code>wx.*</code> API。</li>
+<li><strong>边界</strong>：Worker 内的异步结果仍要靠 <code>postMessage</code> 显式送回，错误也要自己桥接上报。</li>
+</ul></div></details>
+<details class="q" id="b-q15-为什么基础库灰度必须逻辑层渲染层版本配对"><summary><span class="qt">B-Q15. 为什么基础库灰度必须&quot;逻辑层/渲染层版本配对&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：两层脚本靠约定消息协议协作，版本错配时字段/事件名可能对不上，表现为数据不更新或事件丢失，且很难归因。</li>
+<li><strong>边界</strong>：宿主统一注入是唯一能保证配对的机制，业务包不能自己指定基础库版本。</li>
+</ul></div></details>
+<details class="q" id="b-q16-为什么-defer-脚本不阻塞-html-解析"><summary><span class="qt">B-Q16. 为什么 defer 脚本不阻塞 HTML 解析？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D06</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：<code>defer</code> 让脚本下载与解析并行、执行推迟到 DOM 构建完成后且按顺序执行；同步 <code>&lt;script&gt;</code> 会挂起 parser 直到下载并执行完。</li>
+<li><strong>边界</strong>：<code>defer</code> 仍会在 <code>DOMContentLoaded</code> 之前执行，框架初始化耗时依旧计入首屏链路。</li>
+</ul></div></details>
+<details class="q" id="b-q17-离线包命中后为什么必须返回正确的-content-type"><summary><span class="qt">B-Q17. 离线包命中后为什么必须返回正确的 Content-Type？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D06</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：内核按 MIME 决定是否把响应当脚本/样式执行，返回 text/plain 的 .js 会被解析拒绝或触发 MIME 拦截；跨域字体还需要配套 CORS 头。</li>
+<li><strong>边界</strong>：本地响应没有服务端帮忙补头，manifest 里必须显式存 contentType 与 charset。</li>
+</ul></div></details>
+<details class="q" id="b-q18-jsbridge-的-url-scheme-兜底有什么硬限制"><summary><span class="qt">B-Q18. JSBridge 的 URL Scheme 兜底有什么硬限制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D06</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：URL 长度有限、参数要编码、连续触发可能被合并/丢弃，且会污染导航历史；只适合低版本兼容与低频调用。</li>
+<li><strong>边界</strong>：大 payload 与高频调用必须走 messageHandlers / 注入对象通道。</li>
+</ul></div></details>
+<details class="q" id="b-q19-flutter-三种-channel-分别该用在什么场景"><summary><span class="qt">B-Q19. Flutter 三种 Channel 分别该用在什么场景？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D02</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：MethodChannel 用于"一次调用一次结果"；EventChannel 用于原生持续推送的流（电量、定位、传感器）；BasicMessageChannel 用于自定义编解码的双向裸消息。</li>
+<li><strong>边界</strong>：三者都不适合传大块像素/文件，应传句柄或路径；EventChannel 的反向控制仍走 MethodChannel。</li>
+</ul></div></details>
+<details class="q" id="b-q20-expectactual-与-wasm-的-import-有什么共同点"><summary><span class="qt">B-Q20. expect/actual 与 Wasm 的 import 有什么共同点？</span><span class="chev"></span></summary><div class="qb md"><p><code>D11</code> <code>D01</code> <code>L1</code></p>
+<ul>
+<li><strong>要点</strong>：都是"先声明契约、由宿主/平台在链接或实例化时绑定实现"，把可变部分推到边界之外，公共代码保持可静态校验。</li>
+<li><strong>边界</strong>：绑定发生在编译/实例化期，运行时不能替换实现，需要动态性就得回到接口注入或消息通道。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s10"><a class="anc" id="附录-c--机制速查与验证工具箱面试前一小时"></a>附录 C · 机制速查与验证工具箱（面试前一小时）</h2>
+<details class="q" id="c1-通信机制对照卡"><summary><span class="qt">C.1 通信机制对照卡</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>边界</th>
+<th>编码</th>
+<th>同步性</th>
+<th>固定成本主因</th>
+<th>典型瓶颈</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>RN Bridge（老）</td>
+<td>JS 线程 ↔ 原生</td>
+<td>JSON 三数组</td>
+<td>异步批量</td>
+<td>线程切换 + 序列化 + 攒批等待</td>
+<td>高频小调用</td>
+</tr>
+<tr>
+<td>RN JSI（新）</td>
+<td>JS ↔ C++ 同栈</td>
+<td><code>jsi:<wbr>:<wbr>Value</code></td>
+<td>可同步</td>
+<td>生命周期/线程亲和</td>
+<td>跨 runtime 误用</td>
+</tr>
+<tr>
+<td>小程序 setData</td>
+<td>逻辑层 ↔ 渲染层</td>
+<td>JSON</td>
+<td>异步</td>
+<td>序列化 ×2 + diff</td>
+<td>大 payload</td>
+</tr>
+<tr>
+<td>wx API</td>
+<td>逻辑层 ↔ 宿主网关</td>
+<td>JSON + callbackId</td>
+<td>异步</td>
+<td>网关鉴权 + IPC</td>
+<td>高频 API</td>
+</tr>
+<tr>
+<td>JSBridge</td>
+<td>WebView ↔ 宿主进程</td>
+<td>JSON + callbackId</td>
+<td>异步</td>
+<td>跨进程 IPC</td>
+<td>逐条调用</td>
+</tr>
+<tr>
+<td>Platform Channel</td>
+<td>Dart isolate ↔ 平台线程</td>
+<td>二进制 Codec</td>
+<td>全异步</td>
+<td>编解码 + 线程切换</td>
+<td>大对象</td>
+</tr>
+<tr>
+<td>postMessage（Worker）</td>
+<td>引擎实例之间</td>
+<td>结构化克隆</td>
+<td>异步</td>
+<td>序列化拷贝</td>
+<td>高频小任务</td>
+</tr>
+<tr>
+<td>Wasm import</td>
+<td>wasm ↔ 宿主</td>
+<td>标量 + 线性内存</td>
+<td>同步函数调用</td>
+<td>ABI 转换</td>
+<td>大对象 ABI 设计</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-线程进程速查卡"><summary><span class="qt">C.2 线程/进程速查卡</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>JS/逻辑线程</th>
+<th>布局线程</th>
+<th>绘制/上屏</th>
+<th>进程边界</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>RN 老架构</td>
+<td>JS 线程</td>
+<td>Shadow 线程</td>
+<td>UI 主线程</td>
+<td>单进程（多 WebView 另计）</td>
+</tr>
+<tr>
+<td>RN 新架构</td>
+<td>JS 线程</td>
+<td>C++（可并发）</td>
+<td>UI 主线程</td>
+<td>单进程</td>
+</tr>
+<tr>
+<td>小程序</td>
+<td>逻辑层 JSCore/V8</td>
+<td>渲染层</td>
+<td>WebView/自绘</td>
+<td>逻辑层/渲染层分离</td>
+</tr>
+<tr>
+<td>WebView Hybrid</td>
+<td>渲染进程主线程</td>
+<td>同上</td>
+<td>GPU 进程</td>
+<td>宿主 ↔ 渲染 ↔ GPU</td>
+</tr>
+<tr>
+<td>Flutter</td>
+<td>UI isolate（Dart）</td>
+<td>UI isolate</td>
+<td>Raster 线程 + GPU</td>
+<td>单进程（PlatformView 例外）</td>
+</tr>
+<tr>
+<td>KMP</td>
+<td>调用方线程</td>
+<td>平台 UI</td>
+<td>平台 UI</td>
+<td>无额外进程</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c3-常用验证命令--观测点"><summary><span class="qt">C.3 常用验证命令 / 观测点</span><span class="chev"></span></summary><div class="qb md"><pre><code class="language-bash"># RN 架构识别与启动分段
+global.__fbBatchedBridge / global.__turboModuleProxy
+CREATE_REACT_CONTEXT_START/END · RUN_JS_BUNDLE_START/END · CONTENT_APPEARED
+# Hermes 产物
+hermes -dump-bytecode app.hbc | head -40
+# Metro 产物结构
+curl -s &quot;http://localhost:8081/index.bundle?platform=android&amp;dev=true&quot; | head -c 400
+grep -c &quot;__d(&quot; app.bundle
+# Flutter 启动 trace
+flutter run --release --trace-startup --verbose
+# WebView 离线包
+adb logcat | grep shouldInterceptRequest
+# KMP 产物架构
+lipo -info shared.xcframework/ios-arm64/shared.framework/shared
+# Wasm 校验与段表
+wasm-validate calc.wasm &amp;&amp; wasm-objdump -x calc.wasm | head -30
+# 差量更新
+bsdiff old.zip new.zip p.patch &amp;&amp; bspatch old.zip out.zip p.patch &amp;&amp; shasum -a 256 new.zip out.zip
+</code></pre></div></details>
+<details class="q" id="c4-排障三问拿到卡白屏没反应先问这三句"><summary><span class="qt">C.4 排障三问（拿到&quot;卡/白屏/没反应&quot;先问这三句）</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li><strong>哪一段</strong>：把链路拆成"通信 / 渲染 / 生命周期"三段，先看哪段的时间戳异常。</li>
+<li><strong>几次跨边界</strong>：数一下这次交互经过几次线程/进程切换，固定成本是否已乘到不可接受。</li>
+<li><strong>有没有证据</strong>：profiler 上对应的时间段叫什么、日志里的分段耗时是多少，没有证据不下结论。</li>
+</ol></div></details>
+<details class="q" id="c5-度量口径速查"><summary><span class="qt">C.5 度量口径速查</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>定义要点</th>
+<th>易错点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>首帧时间 / TTR</td>
+<td>首个有效内容上屏</td>
+<td>与 load/DOMContentLoaded 混用</td>
+</tr>
+<tr>
+<td>FMP / LCP</td>
+<td>首屏有效内容渲染</td>
+<td>骨架屏会"美化"指标，需同时看 TTI</td>
+</tr>
+<tr>
+<td>白屏率</td>
+<td>判白 PV / 打开 PV</td>
+<td>必须按冷热启动分桶</td>
+</tr>
+<tr>
+<td>到达率（配置/包）</td>
+<td>生效 PV / 目标 PV</td>
+<td>忽略"下发生效但用户没进场景"</td>
+</tr>
+<tr>
+<td>配置生效延迟</td>
+<td>发布 → 端上生效</td>
+<td>拉/推两条路径要分开统计</td>
+</tr>
+<tr>
+<td>跨端事件偏差</td>
+<td>各端同功能事件量差</td>
+<td>曝光口径不统一会假阳性</td>
+</tr>
+<tr>
+<td>崩溃率</td>
+<td>崩溃会话 / 总会话</td>
+<td>渲染进程崩溃、白屏通常统计不到</td>
+</tr>
+</tbody>
+</table></div></div></details>
+</section>
+<section class="sec">
+<h2 id="s11"><a class="anc" id="附录-d--l1-答题模板二刷路径与自查达标线"></a>附录 D · L1 答题模板、二刷路径与自查达标线</h2>
+<details class="q" id="d1-四句答题模板"><summary><span class="qt">D.1 四句答题模板</span><span class="chev"></span></summary><div class="qb md"><blockquote>
+<p>① <strong>先画链路</strong>："一次 X 从 A 触发，经过 B、C，最后到 D 上屏/回包。"<br>
+② <strong>指出边界</strong>："其中 B→C 跨了线程/进程，数据是 JSON/二进制编码，异步批量/同步直调。"<br>
+③ <strong>说设计原因</strong>："这样设计是为了安全/解耦/摊薄固定成本/统一渲染。"<br>
+④ <strong>补代价与证据</strong>："代价是延迟/内存/复杂度；我用 XX 工具在 XX 段测过，优化前后从 A 降到 B。"</p>
+</blockquote>
+<p><strong>示例（Q01 Bridge）</strong></p>
+<blockquote>
+<p>「① JS 调 <code>NativeModules.Foo.bar</code> → 参数进 MessageQueue → flush 批量过桥 → 原生按 moduleID/methodID 分发 → 回调按 callbackId 回 JS。② 边界是 JS 线程到原生的一次跨线程，消息是 JSON 三平行数组，全程异步。③ 攒批是为了把 N 次线程切换合并成 1 次，序列化是为了跨语言通用。④ 代价是最多一个 flush 窗口的延迟、无法同步读布局、大 payload 编解码变贵；判断依据是在 flushQueue 打点看每批条数，并对照 Systrace 的 native 段。」</p>
+</blockquote></div></details>
+<details class="q" id="d2-二刷路径按链路段而不是按题号刷"><summary><span class="qt">D.2 二刷路径（按&quot;链路段&quot;而不是按题号刷）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>轮次</th>
+<th>目标</th>
+<th>题号</th>
+<th>交付物</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>第 1 轮</td>
+<td>能画出通信链路</td>
+<td>Q01/02/09/11/15/17/20</td>
+<td>一张"边界 + 编码 + 线程"表</td>
+</tr>
+<tr>
+<td>第 2 轮</td>
+<td>能画出渲染链路</td>
+<td>Q03/06/10/15/19/21</td>
+<td>一张"一帧渲染流水线"图</td>
+</tr>
+<tr>
+<td>第 3 轮</td>
+<td>能画出生命周期链路</td>
+<td>Q04/05/07/08/12/13/26~28</td>
+<td>一张"启动→生效→回滚"时序图</td>
+</tr>
+<tr>
+<td>第 4 轮</td>
+<td>能综合归因</td>
+<td>Q29/30 + 附录 B</td>
+<td>一段 3 分钟口述完整链路</td>
+</tr>
+<tr>
+<td>第 5 轮</td>
+<td>能拿出证据</td>
+<td>附录 A 全部"验证观测"</td>
+<td>至少 3 条真实命令/日志结论</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d3-自查达标线"><summary><span class="qt">D.3 自查达标线</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>[ ] 能在白板上画出 RN 老架构一次原生调用的 6 跳链路，并标出线程与编码方式</li>
+<li>[ ] 能说清 JSI 的"零序列化"消灭了什么、没消灭什么</li>
+<li>[ ] 能解释 Yoga 脏标记 + 缓存 + 文本 measure 回调三件事</li>
+<li>[ ] 能复述 Hermes 构建期/运行期分工，并说出 3 个代价</li>
+<li>[ ] 能分段说出 RN 冷启动 7 段及各自优化手段</li>
+<li>[ ] 能把 setData 的 5 段成本写成一个成本模型</li>
+<li>[ ] 能画出 WebView 从 HTML 到 Composite 的流水线，并说出哪些属性跳过 Layout</li>
+<li>[ ] 能讲清 JSBridge 回调表、超时、白名单三个机制为什么缺一不可</li>
+<li>[ ] 能解释 Platform Channel 为什么全异步、Codec 为什么用二进制</li>
+<li>[ ] 能说清 expect/actual 是编译期绑定，以及它相对接口的取舍</li>
+<li>[ ] 能描述热更"生效指针 + 多版本目录"如何保证原子性与回滚</li>
+<li>[ ] 每题都能给出至少一条"失效边界"与一条可观测证据，而不是只背结论</li>
+</ul></div></details>
+<details class="q" id="d4-自查表含附录"><summary><span class="qt">D.4 自查表（含附录）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>题号</th>
+<th>主题</th>
+<th>首刷</th>
+<th>二刷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q01~Q08</td>
+<td>RN Bridge / JSI / 布局 / 启动 / 打包</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q09~Q14</td>
+<td>小程序双线程、API、包、Worker</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q15~Q19</td>
+<td>WebView 流水线、离线包、JSBridge、多进程</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q20~Q25</td>
+<td>Flutter / KMP / Wasm / ArkTS</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q26~Q28</td>
+<td>动态化包、配置中心、差量更新</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Q29~Q30</td>
+<td>综合链路与心智模型</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A</td>
+<td>A-Q01~A-Q30 逐题链路拆解与验证观测</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B</td>
+<td>B-Q01~B-Q20 补充机制题</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C</td>
+<td>速查卡、工具箱、度量口径</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>附录 D</td>
+<td>答题模板与二刷路径</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>下一步：</strong> 达标后进入 <a href="s2-d18-f02.html">02_跨端_中级</a>，重点补"事务边界、注册与调度、编解码细节、跨语言内存模型"。</p>
+<p><strong>配套：</strong> <a href="s2-d18-f02.html">02_跨端_中级</a> ｜ <a href="s2-d18-f03.html">03_跨端_高级</a> ｜ <a href="s2-d18-f01-2.html">01_跨端_综合</a> ｜ <a href="s1-d18-f01.html">基础题库 L1</a> ｜ <a href="s2-dx-f00.html">机制题库总纲</a></p></div></details>
+</section>
+<nav class="pager"><a href="s2-d17-f03.html"><i>上一篇</i><b>安全与逆向 高级</b></a><a class="home" href="../s2/index.html">目录</a><a href="s2-d18-f01-2.html" class="nx"><i>下一篇</i><b>跨端 综合</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>

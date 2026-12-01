@@ -1,0 +1,3596 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<title>存储与网络进阶面试题库 · L1 初级（0 ~ 2 年）｜机制题库 · 机制题库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="bar" id="bar">
+  <a class="ico" href="../s2/index.html" aria-label="返回">‹</a>
+  <div class="bar-ttl">存储网络 初级</div>
+  <button class="ico fs" id="fs" aria-label="字号">Aa</button>
+  <button class="ico" id="theme" aria-label="主题">◐</button>
+</header>
+<div class="prog"><i id="prog"></i></div>
+
+<main class="wrap">
+<div class="lvl"><a href="s2-d16-f01-2.html">存储网络_综合</a><a href="s2-d16-f02.html">存储网络_中级</a><a href="s2-d16-f03.html">存储网络_高级</a></div>
+<h1 class="pt">存储与网络进阶面试题库 · L1 初级（0 ~ 2 年）｜机制题库</h1>
+<div class="meta">机制题库 · 30 题</div>
+<div class="pre md"><blockquote>
+<p>30 题 ｜ 维度 <code>D06</code> ｜ 目标：说清"这些存储与网络设施<strong>内部是怎么运作的</strong>"——不只是会用，还知道为什么这样设计<br>
+通过线：22/30</p>
+</blockquote></div>
+<div class="tools"><button id="expand">展开全部</button><button id="collapse">收起全部</button></div>
+<details class="toc"><summary>目录 · 6 节 / 61 题</summary><nav><a href="#s1"><span>目录</span><i>30</i></a><a href="#s2"><span>附录 A · 30 题逐题机制解剖（对应 Q01 ~ Q30）</span><i>3</i></a><a href="#s3"><span>附录 B · 补充机制题 20 道（换问法专项）</span><i>20</i></a><a href="#s4"><span>附录 C · 机制速查卡与验证工具箱</span><i>4</i></a><a href="#s5"><span>附录 D · 白板模板、二刷路径与术语索引</span><i>4</i></a><a href="#s6"><span>自查表（含附录复习条目）</span></a></nav></details>
+<section class="sec">
+<h2 id="s1"><a class="anc" id="目录"></a>目录</h2>
+<div class="md"><ul>
+<li>一、存储机制（Q01-Q13）</li>
+<li>二、HTTP 机制（Q14-Q21）</li>
+<li>三、连接与传输机制（Q22-Q30）</li>
+</ul></div>
+<details class="q" id="sharedpreferences-的内部机制是什么"><summary><span class="qn">Q01</span><span class="qt">SharedPreferences 的内部机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L1</code></p>
+<ul>
+<li>结构：XML 文件（<code>&lt;map&gt;&lt;string name="k"&gt;v&lt;/string&gt;&lt;/map&gt;</code>）+ 内存 Map 镜像</li>
+<li>读取：首次 <code>getSharedPreferences</code> 全量读文件解析进内存 → 之后读内存</li>
+<li>写入：<code>apply()</code> 改内存 + 异步写文件（<code>QueuedWork</code> 排队）；<code>commit()</code> 同步写并返回结果</li>
+<li>机制推论：读快（内存）、首读慢（IO+解析）、全量重写文件（写放大与键数量成正比）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 apply() 在 Activity 等待阶段会被强制同步落盘？—— <code>QueuedWork</code> 在 <code>onPause</code>/<code>onStop</code> 时会等待未完成的写任务，防止切后台被杀丢数据；SP 写入巨大时会拖慢页面切换。</p>
+</blockquote></div></details>
+<details class="q" id="datastore-相比-sp-的机制差异"><summary><span class="qn">Q02</span><span class="qt">DataStore 相比 SP 的机制差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>实现：Preferences DataStore（键值）/ Proto DataStore（类型安全 schema）</li>
+<li>写机制：<strong>事务式全量更新</strong>（写新文件→rename，原子），不整文件加载（流式读取）</li>
+<li>读机制：<code>Flow</code> 持续发射（文件变更自动重读）；一次性 <code>first()</code></li>
+<li>推论：无主线程 IO、无 apply 丢数据问题、无多进程保障（需 MultiProcess DataStore）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 DataStore 写入是"事务式"而 SP 是"覆盖式"？—— DataStore 写临时文件再原子 rename，崩溃只会丢"本次写"；SP 直接改内存+排程写盘，崩溃可能留下半更新状态。</p>
+</blockquote></div></details>
+<details class="q" id="mmkv-为什么快"><summary><span class="qn">Q03</span><span class="qt">MMKV 为什么快？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L1</code></p>
+<ul>
+<li>三件套：<strong>mmap 文件 + Protobuf 编码 + CRC 校验</strong></li>
+<li>写：直接 append 到 mmap 文件（无需 fd write 系统调用、无 fsync 等待）→ 顺序追加比随机写快</li>
+<li>读：启动时把 mmap 区整体映射，懒反序列化</li>
+<li>机制细节：空间不足时全量重写（compact）；<code>appendFrequency</code> 控制落盘策略</li>
+<li>附带：多进程支持（文件锁 + mmap 共享）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 mmap 写入"看起来不用落盘"？—— mmap 页由内核脏页回写机制异步落盘；崩溃时已写入的页大概率还在（页缓存回写），但仍可能丢最后几毫秒——CRC 用来发现损坏。</p>
+</blockquote></div></details>
+<details class="q" id="sqlite-的页结构机制是什么"><summary><span class="qn">Q04</span><span class="qt">SQLite 的页结构机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L1</code></p>
+<ul>
+<li>数据库 = B+ 树页集合，默认页 4KB（<code>page_size</code>）</li>
+<li>页类型：表叶子/内节点、索引叶子/内节点、freelist、overflow、指针映射页</li>
+<li>行太大放不进页 → <strong>overflow 链</strong>（跨页续存）；ROWID 表的每页按 rowid 有序</li>
+<li>文件头 100 字节：页大小、文件变化计数、schema cookie、freelist 头</li>
+</ul>
+<blockquote>
+<p>追问：为什么大 BLOB 会让查询变慢？—— 一个页只能存有限数据，BLOB 导致大量 overflow 页；扫描一行要跨多页 IO，且页缓存能装的有效数据变少。</p>
+</blockquote></div></details>
+<details class="q" id="wal-模式的读写并发机制"><summary><span class="qn">Q05</span><span class="qt">WAL 模式的读写并发机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>写：变更追加到 <code>-wal</code> 文件（带帧头：校验和 + 页号）→ 主库不变</li>
+<li>读：读主库 + WAL 中"未过检查点"的页快照 → 读到一致快照</li>
+<li>checkpoint：把 WAL 内容合并回主库并截断（被动/主动/RESTART/TRUNCATE）</li>
+<li>机制推论：读写不阻塞；WAL 大小无界增长时读性能下降（要遍历更多帧）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 WAL 文件会"越长越大"？—— checkpoint 没跑（读连接常驻阻止 checkpoint）或长事务钉住快照；读连接越多，WAL 能截断的时点越晚。</p>
+</blockquote></div></details>
+<details class="q" id="sqlite-的事务原子性靠什么实现"><summary><span class="qn">Q06</span><span class="qt">SQLite 的事务原子性靠什么实现？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L1</code></p>
+<ul>
+<li>rollback 模式：改页前先备份到 journal（旧页内容）→ 崩溃后用 journal 回滚</li>
+<li>WAL 模式：未 checkpoint 的 WAL 本身就是"未提交变更的日志"→ 崩溃后忽略坏帧</li>
+<li>提交点 = journal/WAL 落盘（<code>synchronous</code> 控制力度：FULL/NORMAL/OFF）</li>
+<li>推论：<code>synchronous=OFF</code> 快但断电可能损坏；WAL+NORMAL 是常用平衡</li>
+</ul>
+<blockquote>
+<p>追问：为什么"删了 journal 文件"可能造成数据库损坏？—— journal 是"回滚凭据"；若删除发生在事务中断后，无法回滚到一致状态，页数据处于新旧混杂。</p>
+</blockquote></div></details>
+<details class="q" id="room-的-invalidationtracker-是怎么工作的"><summary><span class="qn">Q07</span><span class="qt">Room 的 InvalidationTracker 是怎么工作的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L1</code></p>
+<ul>
+<li>建库时为每张表创建 <strong>AFTER INSERT/UPDATE/DELETE 触发器</strong>（<code>room_table_modification_trigger</code>）</li>
+<li>表变更 → 触发器写"脏表标记" → Flow/LiveData 查询重跑并发射</li>
+<li>机制推论：变更通知是"表级"（不是行级）→ 一个大表任何行变化都触发所有订阅该表的查询重查</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Room 的 Flow 在高频写入场景会"发射风暴"？—— 通知是表级的，批量写 100 条 = 触发器记 100 次脏（合并后至少重查 1 次）；对高频写入应做防抖或改用一次性查询+手动刷新。</p>
+</blockquote></div></details>
+<details class="q" id="core-data-的-nsfetchedresultscontroller-缓存机制"><summary><span class="qn">Q08</span><span class="qt">Core Data 的 NSFetchedResultsController 缓存机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li><code>cacheName</code> 非空时把 section/排序结果持久化，重复打开列表免重新查询</li>
+<li>数据变更后若 section 结构变了，必须 <code>deleteCache(withName:)</code> 或置 nil，否则脏缓存崩溃</li>
+<li>delegate 的增量回调依赖"前后两次 fetch 结果对比"（有 fetch 开销）</li>
+</ul>
+<blockquote>
+<p>追问：为什么改了 sortDescriptors 后用旧 cache 会崩？—— cache 按当时的 fetchRequest 键存储；新排序与旧缓存不符，增量计算错乱。缓存键与查询参数是绑定的。</p>
+</blockquote></div></details>
+<details class="q" id="keychain-的存储机制是什么"><summary><span class="qn">Q09</span><span class="qt">Keychain 的存储机制是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L1</code></p>
+<ul>
+<li>加密 SQLite（受设备密钥与 Secure Enclave 保护），条目 = <code>{service, account, access group, data, accessibility}</code></li>
+<li>ACL：按 access group（App ID 前缀）隔离；同团队 App 可共享（Keychain Sharing）</li>
+<li><code>accessibility</code> 决定解锁条件（WhenUnlocked / AfterFirstUnlock / ThisDeviceOnly）</li>
+<li>机制推论：数据不随卸载删除（系统级库）；备份是否迁移由 ThisDeviceOnly 控制</li>
+</ul>
+<blockquote>
+<p>追问：为什么 Keychain 能做到"系统级加密"？—— 加密密钥由设备硬件保护（SE/TEE），App 与系统都无法导出；这是它比沙盒文件安全的根本原因。</p>
+</blockquote></div></details>
+<details class="q" id="http-强缓存与协商缓存的判定链"><summary><span class="qn">Q10</span><span class="qt">HTTP 强缓存与协商缓存的判定链？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<pre><code>请求 → 本地有缓存副本？
+  → 没有：发起请求
+  → 有：是否在 max-age 内（强缓存）？
+      → 是：直接用副本（不发请求，200 from cache）
+      → 否：带 If-None-Match/If-Modified-Since 发协商请求
+          → 服务端未变：304（无 body）用副本
+          → 变了：200 新内容
+</code></pre>
+<ul>
+<li><code>no-cache</code> ≠ 不缓存（是要协商）；<code>no-store</code> 才是真不缓存</li>
+<li><code>max-age=0, must-revalidate</code> = 每次都协商</li>
+</ul>
+<blockquote>
+<p>追问：为什么 304 也算一次"网络请求"？—— 协商缓存省的是 body 传输，RTT 与握手仍然发生；强缓存才是真正的零请求。</p>
+</blockquote></div></details>
+<details class="q" id="etag-的机制与强弱校验"><summary><span class="qn">Q11</span><span class="qt">ETag 的机制与强弱校验？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>强 ETag：字节级一致（<code>"abc123"</code>），适合 Range 续传场景</li>
+<li>弱 ETag：<code>W/"abc123"</code>，语义等价即可（服务端生成方式决定）</li>
+<li>生成：内容哈希 / mtime+size / 版本号——<strong>成本在服务端</strong>（大文件算哈希耗 CPU）</li>
+<li>与 Last-Modified 共存时优先 ETag（精确但费 CPU）</li>
+</ul>
+<blockquote>
+<p>追问：为什么大文件服务端一般只给 Last-Modified？—— 每次请求都算整文件哈希（ETag）开销大；mtime+size 是 O(1) 的，粒度粗但够用于变更检测。</p>
+</blockquote></div></details>
+<details class="q" id="cookie-的属性机制有哪些是安全相关的"><summary><span class="qn">Q12</span><span class="qt">Cookie 的属性机制有哪些是安全相关的？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L1</code></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>属性</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Http<wbr>Only</code></td>
+<td>JS 不能读（防 XSS 窃取）</td>
+</tr>
+<tr>
+<td><code>Secure</code></td>
+<td>仅 HTTPS 发送</td>
+</tr>
+<tr>
+<td><code>Same<wbr>Site=Lax/<wbr>Strict/<wbr>None</code></td>
+<td>跨站发送限制（防 CSRF）</td>
+</tr>
+<tr>
+<td><code>Domain</code>/<code>Path</code></td>
+<td>作用域（越宽越危险）</td>
+</tr>
+<tr>
+<td><code>Expires</code>/<code>Max-<wbr>Age</code></td>
+<td>生命周期（会话 vs 持久）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>前缀约定：<code>__Host-</code>（必须 Secure+Path=/+无 Domain）、<code>__Secure-</code></li>
+<li>移动端推论：WebView 的 CookieManager 需手动同步到原生请求头</li>
+</ul>
+<blockquote>
+<p>追问：为什么 <code>SameSite=None</code> 必须配 <code>Secure</code>？—— None 意味着跨站全发，若允许 HTTP 明文携带，CSRF 防护等于敞开——规范强制配对。</p>
+</blockquote></div></details>
+<details class="q" id="jwt-的结构与无法主动失效机制"><summary><span class="qn">Q13</span><span class="qt">JWT 的结构与&quot;无法主动失效&quot;机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L1</code></p>
+<ul>
+<li>三段：Header（算法）.Payload（claims：sub/exp/iat）.Signature（对前两段签名）</li>
+<li>Payload 仅 <strong>Base64URL 编码（非加密）</strong>——内容可读，防的是篡改</li>
+<li>无状态 → 服务端不存"已签发列表" → 无法主动作废</li>
+<li>缓解：短 exp + refresh token、黑名单（有状态化）、签名算法锁定（防 <code>alg:none</code> 攻击）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 JWT 里不能放敏感信息？—— Payload 可被任何人 Base64 解码看到；它防篡改不保密，敏感内容要么加密（JWE）要么不放。</p>
+</blockquote></div></details>
+<details class="q" id="http-报文的分块传输机制"><summary><span class="qn">Q14</span><span class="qt">HTTP 报文的分块传输机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li><code>Transfer-Encoding: chunked</code>：body 按块发送，每块 = <code>长度(HEX)\r\n 数据 \r\n</code>，以 0 块结束</li>
+<li>用途：服务端边生成边发（动态内容/流式响应）；客户端流式解析（SSE 基于此）</li>
+<li>与 <code>Content-Length</code> 互斥；代理必须支持解块</li>
+<li>推论：chunked 响应无法预知总大小 → 进度条与 Range 续传不可用</li>
+</ul>
+<blockquote>
+<p>追问：为什么下载进度条对 chunked 接口无效？—— 没有 Content-Length 就没有分母；只能按"已接收字节"展示或禁用进度。</p>
+</blockquote></div></details>
+<details class="q" id="gzipbr-压缩的协商机制"><summary><span class="qn">Q15</span><span class="qt">gzip/br 压缩的协商机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>客户端 <code>Accept-Encoding: gzip, br</code> → 服务端选择并回 <code>Content-Encoding: br</code></li>
+<li>br（Brotli）比 gzip 小 15%~20%，但压缩更慢（服务端可预压缩静态内容）</li>
+<li>客户端解压成本：gzip 便宜，br 略高（低端机权衡）</li>
+<li>注意：已经压缩的内容（图片/视频/zip）不再压缩（浪费 CPU）；Range 请求与压缩共存时字节偏移基于压缩后数据</li>
+</ul>
+<blockquote>
+<p>追问：为什么"图片开启 gzip"反而有害？—— JPEG/WebP 已是压缩格式，再 gzip 几乎不减体积还烧 CPU；应按 Content-Type 决定是否压缩。</p>
+</blockquote></div></details>
+<details class="q" id="url-编码percent-encoding的机制细节"><summary><span class="qn">Q16</span><span class="qt">URL 编码（percent-encoding）的机制细节？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>保留字符（<code>:/?#[]@</code>）、子分隔符（<code>&amp;=+$,</code>）在特定位置有语法意义 → 必须编码</li>
+<li>非保留字符（字母数字 <code>-_.~</code>）可不编码；中文 → UTF-8 字节序列逐字节 <code>%XX</code></li>
+<li><code>application/x-www-form-urlencoded</code> 特例：空格编码为 <code>+</code>（其他场景 <code>%20</code>）</li>
+<li>两套编码混用是"服务端解析 400"的高频根因</li>
+</ul>
+<blockquote>
+<p>追问：为什么"空格变加号"会造成歧义？—— <code>+</code> 在 query 中既是字面加号又是空格的表单编码；解析器按 content-type 猜测语义，混用就会把真加号解码成空格。</p>
+</blockquote></div></details>
+<details class="q" id="http-状态码-304-与-206-的机制差异"><summary><span class="qn">Q17</span><span class="qt">HTTP 状态码 304 与 206 的机制差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>304 Not Modified：协商缓存命中，<strong>无 body</strong>，客户端沿用本地副本（配合 If-None-Match）</li>
+<li>206 Partial Content：Range 请求成功，body 只有请求片段（配 <code>Content-Range</code>）</li>
+<li>组合陷阱：Range + If-Range（ETag 变了则返回 200 全量）；206 响应可再缓存吗——按 <code>Cache-Control</code> 但要与 200 副本合并管理</li>
+<li>416 Range Not Satisfiable：请求偏移超出文件大小</li>
+</ul>
+<blockquote>
+<p>追问：为什么断点续传要处理"206 变 200"？—— 服务端不支持 Range 时忽略头返回 200 全量；客户端若按续传逻辑追加写入，会得到"偏移错位的损坏文件"。</p>
+</blockquote></div></details>
+<details class="q" id="tcp-三次握手中每次握手的机制作用"><summary><span class="qn">Q18</span><span class="qt">TCP 三次握手中每次握手的机制作用？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D2</code> <code>L1</code></p>
+<ol>
+<li>SYN（seq=x）：客户端声明初始序号，请求建立</li>
+<li>SYN+ACK（seq=y, ack=x+1）：服务端确认并声明自己的初始序号</li>
+<li>ACK（ack=y+1）：客户端确认——双向的初始序号都已同步<br>
+- 机制作用：确认双方收发能力 + 同步初始序号（防旧连接的重复报文串入）<br>
+- 半连接（SYN Flood）：服务端收到 SYN 未完成第三次 → 半连接队列（syncookies 应对）</li>
+</ol>
+<blockquote>
+<p>追问：为什么是三次而不是两次？—— 两次无法确认"服务端→客户端"方向可达，且服务端无法区分"新 SYN"与"旧连接的延迟 SYN 重传"。</p>
+</blockquote></div></details>
+<details class="q" id="tcp-挥手为什么是四次time_wait-是什么"><summary><span class="qn">Q19</span><span class="qt">TCP 挥手为什么是四次？TIME_WAIT 是什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D2</code> <code>L1</code></p>
+<ul>
+<li>四次：FIN→ACK→FIN→ACK（每个方向独立关闭，允许半关闭）</li>
+<li>主动关闭方最后进入 <strong>TIME_WAIT（2MSL，1~4 分钟）</strong>：<ol>
+<li>保证最后的 ACK 若丢失，对方重传 FIN 时还能应答</li>
+<li>让旧连接的报文在网络中自然消亡（防止污染新连接）</li>
+</ol>
+</li>
+<li>客户端推论：频繁短连接会积累大量 TIME_WAIT（端口耗尽）→ 复用连接是根本解</li>
+</ul>
+<blockquote>
+<p>追问：为什么客户端主动关闭连接会"占着端口"？—— 主动关闭方承担 TIME_WAIT；服务端主动断连可把等待转移到服务端，客户端连接池更健康。</p>
+</blockquote></div></details>
+<details class="q" id="dns-递归与迭代解析的机制"><summary><span class="qn">Q20</span><span class="qt">DNS 递归与迭代解析的机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D2</code> <code>L1</code></p>
+<ul>
+<li>客户端 → LocalDNS：<strong>递归</strong>（LocalDNS 负责查到底）</li>
+<li>LocalDNS → 根/顶级/权威：<strong>迭代</strong>（每级返回"下一级该问谁"）</li>
+<li>缓存：逐级缓存 + TTL；负缓存（NXDOMAIN 也缓存）</li>
+<li>推论：客户端能控制的只有"问谁"（换 DNS/HTTPDNS）与"缓存结果"</li>
+</ul>
+<blockquote>
+<p>追问：为什么运营商 DNS 的"调度不准"？—— 迭代查询以 LocalDNS 的出口 IP 为准，用户与 LocalDNS 可能跨运营商/跨地域，CDN 按 LocalDNS 位置调度就会偏。</p>
+</blockquote></div></details>
+<details class="q" id="心跳机制的完整判定逻辑"><summary><span class="qn">Q21</span><span class="qt">心跳机制的完整判定逻辑？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>发送：客户端定时（30~60s）发 ping/业务空包</li>
+<li>判定：发出后计时，超时（如 10~15s）未收到 pong/响应 → 判定断连</li>
+<li>断连处理：关闭旧 socket（防半开连接泄漏）→ 重连（退避+抖动）→ 重连后按 seq 补拉</li>
+<li>自适应心跳：弱网/后台加大间隔，前台缩短——兼顾耗电与在线率</li>
+</ul>
+<blockquote>
+<p>追问：为什么收到 pong 前还可能"假在线"？—— 半开连接（NAT 已回收/对端已死）时发数据无错误直到重传超时（分钟级）；心跳把发现时间从分钟级压到秒级。</p>
+</blockquote></div></details>
+<details class="q" id="代理与-vpn-抓包的机制差异"><summary><span class="qn">Q22</span><span class="qt">代理与 VPN 抓包的机制差异？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>HTTP 代理：客户端把请求发给代理（CONNECT 建隧道给 HTTPS）→ 代理可替换证书做中间人</li>
+<li>VPN 层抓包（如 Shadowrocket/抓包 App）：在网络层接管全部 IP 包，覆盖非 HTTP 协议与 QUIC</li>
+<li>系统代理只影响"遵守代理设置"的库；有些 SDK/自建 socket 不走代理 → 用 VPN 层才能抓全</li>
+<li>证书信任仍是前置条件（TLS 层不因代理方式改变）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"设置了代理但某 App 的流量看不到"？—— 该 App 的网络层不读系统代理设置（原生 socket/OkHttp 显式 Proxy.NO_PROXY），需用 VPN 层工具或防火墙型方案。</p>
+</blockquote></div></details>
+<details class="q" id="token-刷新的并发控制机制"><summary><span class="qn">Q23</span><span class="qt">Token 刷新的并发控制机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L1</code></p>
+<ul>
+<li>问题：多请求并发 401 → 各自触发 refresh → refresh token 被重复使用（轮换机制下第一次成功后其余全失效）→ 死循环</li>
+<li>机制：刷新加<strong>单飞锁</strong>（synchronized/single-flight）：第一个 401 触发刷新，其余请求挂起等待结果后重放</li>
+<li>刷新失败：广播"登出"事件，所有挂起请求快速失败</li>
+<li>重放：只重放"因 401 失败"的请求，且限一次（防刷新后再 401 的循环）</li>
+</ul>
+<blockquote>
+<p>追问：为什么重放必须"限一次"？—— 刷新成功但请求仍 401（权限真的没了）时，无限重放 = 无限循环请求风暴。</p>
+</blockquote></div></details>
+<details class="q" id="请求签名的防重放机制"><summary><span class="qn">Q24</span><span class="qt">请求签名的防重放机制？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L1</code></p>
+<ul>
+<li>组成：<code>sign = Hmac(密钥, 参数排序拼接 + timestamp + nonce)</code></li>
+<li>三要素作用：<ol>
+<li>timestamp：窗口校验（如 ±5 分钟外拒绝）</li>
+<li>nonce：服务端缓存期内去重（防同参重放）</li>
+<li>HMAC：无密钥无法伪造（密钥不进明文）</li>
+</ol>
+</li>
+<li>机制细节：nonce 去重需要服务端存储（Redis SETNX + TTL）；时钟偏差要求客户端对时</li>
+</ul>
+<blockquote>
+<p>追问：为什么只有时间戳还不够？—— 攻击者在时间窗内可原样重放同一请求（刷单/重复领取）；nonce 保证"同一请求只被接受一次"。</p>
+</blockquote></div></details>
+<details class="q" id="http-请求去重与合并的机制设计"><summary><span class="qn">Q25</span><span class="qt">HTTP 请求去重与合并的机制设计？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L1</code></p>
+<ul>
+<li>去重键：<code>method + URL + 归一化 body hash</code> → 相同键的并发请求共享同一个 in-flight Call</li>
+<li>实现：OkHttp 拦截器维护 <code>Map&lt;key, Call&gt;</code>，后来者挂到同一 Call 的 Future；完成后清键</li>
+<li>时机：仅对"读请求"（GET/查询）启用；写请求绝不能合并（各自幂等键）</li>
+<li>与缓存协同：in-flight 合并解决"并发重复"，缓存解决"短时重复"</li>
+</ul>
+<blockquote>
+<p>追问：为什么"并发去重"不能依赖缓存？—— 缓存是"完成后可复用"，而并发击穿是"完成前重复发"；两者作用时间窗不同，必须分开处理。</p>
+</blockquote></div></details>
+<details class="q" id="文件原子写的机制tmp--rename"><summary><span class="qn">Q26</span><span class="qt">文件原子写的机制（tmp + rename）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>写 <code>file.tmp</code> → <code>fsync</code> 文件 → <code>rename(tmp, file)</code> → <code>fsync</code> 目录（部分平台）</li>
+<li>rename 是<strong>同文件系统内的原子操作</strong>：要么旧文件要么新文件，不存在中间态</li>
+<li>崩溃窗口分析：rename 前崩溃 → 只留 tmp（旧文件完好）；rename 后 → 新文件</li>
+<li>机制推论：tmp 文件要定期清理（崩溃遗留）；跨分区 rename 会退化成拷贝（不原子）</li>
+</ul>
+<blockquote>
+<p>追问：为什么 rename 后还要 fsync 目录？—— rename 只保证内存中的目录项变更；掉电时目录项可能未持久化，文件"消失"——这是最容易被忽略的持久化细节。</p>
+</blockquote></div></details>
+<details class="q" id="lru-缓存的实现机制双向链表--哈希"><summary><span class="qn">Q27</span><span class="qt">LRU 缓存的实现机制（双向链表 + 哈希）？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L1</code></p>
+<ul>
+<li>结构：HashMap（键→节点）+ 双向链表（按访问时间排序）</li>
+<li>访问：命中则节点移到头部 O(1)；插入超容量淘汰尾部 O(1)</li>
+<li>Android <code>LruCache</code>：基于 <code>LinkedHashMap(accessOrder=true)</code> + synchronized；需要重写 <code>sizeOf</code> 按字节算</li>
+<li>变体：分代 LRU（young/old 区防扫描污染）、W-TinyLFU（CountMinSketch 统计频率）</li>
+</ul>
+<blockquote>
+<p>追问：为什么"sizeOf 不实现"会导致缓存只按条数淘汰？—— LruCache 默认每条 size=1；图片场景一条可能几 MB，按条数限制会远超预期内存。</p>
+</blockquote></div></details>
+<details class="q" id="轮询长轮询ssewebsocket-的机制对比"><summary><span class="qn">Q28</span><span class="qt">轮询、长轮询、SSE、WebSocket 的机制对比？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>方式</th>
+<th>机制</th>
+<th>缺点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>短轮询</td>
+<td>定时全量请求</td>
+<td>延迟=轮询间隔、大量无效请求</td>
+</tr>
+<tr>
+<td>长轮询</td>
+<td>请求挂起直到有数据/超时</td>
+<td>服务端挂连接、重连开销</td>
+</tr>
+<tr>
+<td>SSE</td>
+<td>HTTP 单向流（chunked），服务端推</td>
+<td>只能服务端→客户端、断线需重连（EventSource 自动）</td>
+</tr>
+<tr>
+<td>WebSocket</td>
+<td>握手升级为全双工</td>
+<td>需要保活、代理兼容性</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>选型：通知类用 SSE/推送，双向用 WebSocket，低频用短轮询</li>
+</ul>
+<blockquote>
+<p>追问：为什么"长轮询"能近似实时？—— 服务端有数据才响应，客户端立即再发起；延迟=数据产生到响应的时间，而不是轮询间隔——代价是服务端挂着大量空闲连接。</p>
+</blockquote></div></details>
+<details class="q" id="断点续传中-etag-校验的机制位置"><summary><span class="qn">Q29</span><span class="qt">断点续传中 ETag 校验的机制位置？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>首次下载：记录 <code>ETag</code> + 已下载偏移</li>
+<li>续传请求：<code>Range: bytes=N-</code> + <code>If-Range: &lt;etag&gt;</code></li>
+<li>If-Range 机制：ETag 未变 → 206 续传；变了 → 200 全量（自动重启下载）</li>
+<li>本地兜底：无 If-Range 时收到 206 也要自行比对记录的 ETag</li>
+<li>完成：拼合校验（大小/哈希）→ 原子重命名</li>
+</ul>
+<blockquote>
+<p>追问：为什么"If-Range 比'先 HEAD 再 Range'好"？—— HEAD+Range 之间文件可能再变（检查与下载间的时间窗）；If-Range 把校验与请求原子化。</p>
+</blockquote></div></details>
+<details class="q" id="key-value-存储的写放大问题"><summary><span class="qn">Q30</span><span class="qt">Key-Value 存储的&quot;写放大&quot;问题？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L1</code></p>
+<ul>
+<li>全量重写型（SP/DataStore）：改 1 个键 = 重写整个文件（O(文件大小)）</li>
+<li>追加型（MMKV）：改 1 个键 = 追加一条记录（O(记录大小)）→ 文件增长 → 周期 compact</li>
+<li>LSM 型（LevelDB/RocksDB）：追加 + 后台 compaction（写放大转移到后台）</li>
+<li>选型推论：键少值小 → 全量重写无妨；键多/值大/高频写 → 追加型</li>
+</ul>
+<blockquote>
+<p>追问：为什么 MMKV 也要 compact？—— 同一键多次写会留下多份记录（读时取最后一条）；文件被无效数据填满后必须重写回收空间。</p>
+</blockquote>
+<h1 id="附录--机制链路可复现验证与答题体系">附录 · 机制链路、可复现验证与答题体系</h1>
+<blockquote>
+<p><strong>本附录的定位</strong>：正文 30 题回答的是「这个设施<strong>是什么</strong>、大致<strong>怎么运作</strong>」；附录回答的是「<strong>凭什么这么断定</strong>」——每个结论都配一条源码锚点、一个可复现的验证动作、一条能推翻它的失效边界，以及一条能追到下一层的追问链。<br>
+<strong>为什么机制题必须这样练</strong>：面试官判断「会用」与「懂机制」的分水岭，是能不能说出<strong>可观测判据</strong>（日志里出现什么、文件里看到什么、指标怎么变）和<strong>边界条件</strong>（什么情况下这条结论不成立）。只会背「mmap 快、WAL 读写不阻塞」属于前者。<br>
+<strong>建议用法</strong>：① 附录 A 按 <code>A-Qxx</code> 逐题手敲验证命令、复述机制链；② 附录 B 换问法自测（限时 60 秒/题，答案必须含 1 条判据）；③ 附录 C 面试前查速查卡与关键数字；④ 附录 D 用白板模板组织 90 秒作答、按五刷路径收口。<br>
+<strong>覆盖口径</strong>：Android（SharedPreferences / DataStore / MMKV / Room / SQLite / OkHttp）与 iOS（UserDefaults / Core Data / Keychain / NSURLSession）双端对照；网络层覆盖 HTTP 缓存、传输编码、TCP/TLS/DNS、连接治理。命令以 macOS + adb 为主，iOS 用 <code>xcrun simctl</code> / 日志流。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s2"><a class="anc" id="附录-a--30-题逐题机制解剖对应-q01--q30"></a>附录 A · 30 题逐题机制解剖（对应 Q01 ~ Q30）</h2>
+<div class="md"><blockquote>
+<p>每题固定五段式：<strong>机制链路</strong>（因果时序，能画成白板图）→ <strong>关键参数与源码锚点</strong>（可查证的类名/字段/常量）→ <strong>可复现验证</strong>（命令 + 输出解读 + 判据）→ <strong>失效边界与踩坑</strong>（结论何时不成立）→ <strong>追问链</strong>（面试官顺着问的三层）。<br>
+标注约定：<code>判据</code> = 能直接观测到的证据；<code>反例</code> = 常见错误理解；<code>双端</code> = iOS 侧等价机制。</p>
+</blockquote></div>
+<details class="q" id="a1-存储机制q01--q13"><summary><span class="qt">A.1 存储机制（Q01 ~ Q13）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q01--sharedpreferences一次-apply-到底经过了哪些对象">A-Q01 · SharedPreferences：一次 <code>apply()</code> 到底经过了哪些对象</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>Activity.getSharedPreferences(name, MODE_PRIVATE)
+  → ContextImpl.getSharedPreferencesCache()   // 静态 ArrayMap&lt;File, SharedPreferencesImpl&gt;，进程内单例
+  → new SharedPreferencesImpl(file, mode)
+      → startLoadFromDisk()                  // 子线程读 XML；mLoaded=false
+  → edit().putString(k,v).apply()
+      → 先改内存 Map（mModified/tempMap，持 mLock）
+      → enqueueDiskWrite(...) → QueuedWork.queue(awaitCommit 后置 Runnable)
+      → 子线程 writeToFile()：全量序列化 Map → .xml；写完 fsync、rename .bak
+  → ActivityThread.handlePauseActivity / handleStopActivity
+      → QueuedWork.waitToFinish()            // 阻塞主线程等所有排队的写任务完成
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>位置</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>s<wbr>Shared<wbr>Prefs<wbr>Cache</code></td>
+<td><code>Context<wbr>Impl</code> 静态字段</td>
+<td>按<strong>文件</strong>缓存 SP 实例，进程内同一 name 只有一个对象</td>
+</tr>
+<tr>
+<td><code>m<wbr>Loaded</code> / <code>await<wbr>Loaded<wbr>Synchronously()</code></td>
+<td><code>Shared<wbr>Preferences<wbr>Impl</code></td>
+<td>未加载完成时所有 <code>get<wbr>Xxx()</code> <strong>阻塞等待磁盘解析</strong></td>
+</tr>
+<tr>
+<td><code>Queued<wbr>Work.<wbr>queue()</code></td>
+<td><code>Shared<wbr>Preferences<wbr>Impl.<wbr>apply()</code></td>
+<td><code>apply()</code> 把落盘排进串行队列，无返回值</td>
+</tr>
+<tr>
+<td><code>Queued<wbr>Work.<wbr>wait<wbr>To<wbr>Finish()</code></td>
+<td><code>Activity<wbr>Thread</code> 的 pause/stop 分支</td>
+<td>切后台时强制同步等待，防进程被杀丢数据</td>
+</tr>
+<tr>
+<td><code>m<wbr>Backup<wbr>File</code></td>
+<td><code>write<wbr>To<wbr>File()</code></td>
+<td>写成功前的 <code>.<wbr>bak</code> 回滚凭据</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 看落盘产物与全量重写
+adb shell run-as &lt;pkg&gt; ls -l shared_prefs/
+adb shell run-as &lt;pkg&gt; cat shared_prefs/config.xml
+# 输出：&lt;map&gt;&lt;string name=&quot;k&quot;&gt;v&lt;/string&gt; ... &lt;/map&gt;，改 1 个键后整个文件 mtime 变化、内容全量重排
+
+# ② 证明「首读阻塞主线程」：StrictMode + 冷启动埋点
+StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectDiskReads().penaltyLog().build())
+# 判据：logcat 出现 StrictMode policy violation: android.os.StrictMode$StrictModeDiskReadViolation
+
+# ③ 证明 pause 阶段等待：在 apply 一个大 value 后立即按 Home
+# 判据：systrace/Perfetto 的主线程出现 &quot;QueuedWork.waitToFinish&quot; 长段（可达数百 ms）
+</code></pre>
+<p><strong>输出解读</strong>：XML 里 <code>&lt;map&gt;</code> 下每个键一个元素，说明它是「整文件键值表」而非增量日志；<code>apply</code> 后立刻 <code>cat</code> 可能仍是旧值（异步），但 <code>onPause</code> 之后必为新值——这两条合起来就是「异步写 + 生命周期兜底」的直接证据。</p>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>多进程</strong>：<code>MODE_MULTI_PROCESS</code> 自 API 23 起不再可靠（不保证刷新），两进程各持一份内存 Map，互相覆盖。跨进程请用 <code>ContentProvider</code> / MMKV / MultiProcess DataStore。</li>
+<li><strong>磁盘满 / 写入异常</strong>：<code>apply()</code> 不返回结果，写失败被静默吞掉，用户无感知；放关键数据必须改用有结果回报的存储。</li>
+<li><strong>内存常驻</strong>：SP 实例与整个 Map 常驻进程生命周期，键多值大时是隐性内存占用，且无法按 LRU 淘汰。</li>
+<li><strong>写放大与键数量成正比</strong>：一次 put 重写全文件，1 万个小键改 1 个也要序列化 1 万个。</li>
+<li><code>反例</code>：「<code>apply()</code> 比 <code>commit()</code> 快是因为不写磁盘」——错，两者都写盘，差别只在<strong>是否同步等待</strong>与是否有返回值。</li>
+</ol>
+<p><strong>双端对照</strong>：iOS <code>UserDefaults</code> 同样是「plist + 内存镜像 + <code>synchronize()</code>（已废弃）」，按 domain 分文件；<code>NSUserDefaults</code> 的 <code>volatileDomain</code> 与 SP 的内存 Map 同构，也没有多进程一致性保证（App Group 需用 <code>init(suiteName:)</code> 且仍非事务式）。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么 <code>apply()</code> 不丢数据，明明是异步？→ 因为四大组件停顿点会 <code>waitToFinish()</code>；只有「进程被 <code>kill -9</code>/崩溃且未走生命周期」这个窗口才可能丢。</li>
+<li>Q：那为什么还会有人遇到 <code>apply()</code> 丢数据？→ 多进程覆盖、<code>apply()</code> 后立刻强杀进程、或厂商 ROM 修改了 <code>QueuedWork</code> 行为；根因都不在「异步」本身。</li>
+<li>Q：如何把首读 IO 移出启动路径？→ 预加载（闲时先 <code>getSharedPreferences</code> 触发解析）、迁移到 DataStore（异步 Flow）、或把启动必需项降到极小集合。</li>
+</ul>
+<h4 id="a-q02--datastore事务式更新为什么能做到崩不坏">A-Q02 · DataStore：事务式更新为什么能做到"崩不坏"</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>dataStore.edit { prefs -&gt; prefs[k] = v }
+  → 串行 actor（单线程/互斥）保证同一时刻只有一个写事务
+  → 读当前文件 → 在内存副本上应用 transform → 得到完整新状态
+  → 写 &lt;name&gt;.preferences_pb.tmp   // 新文件，不是原地覆盖
+  → File.renameTo(tmp → 目标文件)  // 原子替换 + 目录 fsync
+  → 更新 data / Flow 发射新快照
+崩溃点分析：
+  写 tmp 中途崩溃 → 旧文件完好，tmp 残留；下次启动清理 tmp
+  rename 之后崩溃 → 新文件完整；没有&quot;半新半旧&quot;状态
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Preferences<wbr>Data<wbr>Store</code> / <code>Preference<wbr>Data<wbr>Store<wbr>Handle</code></td>
+<td>键值为 <code>Preferences</code>（内部 <code>Map&lt;Key, Any&gt;</code>）</td>
+</tr>
+<tr>
+<td><code>Data<wbr>Store<wbr>Impl.<wbr>write<wbr>Actor</code></td>
+<td>所有写进单条串行通道，天然无并发覆盖</td>
+</tr>
+<tr>
+<td><code>Serializer.<wbr>write<wbr>To()</code> / <code>read<wbr>From()</code></td>
+<td>Proto DataStore 由 protobuf schema 定义类型；Preferences 用 <code>Preferences<wbr>Proto</code></td>
+</tr>
+<tr>
+<td><code>.<wbr>tmp</code> 后缀 + <code>rename<wbr>To</code></td>
+<td>原子提交点；<code>File</code> 同目录保证同一文件系统</td>
+</tr>
+<tr>
+<td><code>Multi<wbr>Process<wbr>Data<wbr>Store<wbr>Factory</code></td>
+<td>需 <code>Multi<wbr>Process<wbr>Data<wbr>Store</code> + 跨进程通知（不是默认能力）</td>
+</tr>
+<tr>
+<td><code>replace<wbr>Migration</code> / <code>Shared<wbr>Preferences<wbr>Migration</code></td>
+<td>迁移时一次性把 SP XML 全量读成 Preferences</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 看文件布局（不是 XML 而是 protobuf 二进制）
+adb shell run-as &lt;pkg&gt; ls -l files/datastore/
+adb shell run-as &lt;pkg&gt; xxd files/datastore/settings.preferences_pb | head
+# 判据：无 .xml；出现 .preferences_pb 与偶发 .tmp 残留
+
+# ② 证明崩溃一致性：写一个大 value 的同时 kill 进程
+adb shell am force-stop &lt;pkg&gt;; adb shell run-as &lt;pkg&gt; cat /dev/null
+# 判据：重启后读取要么得到旧值要么得到新值，绝不出现&quot;字段缺失/解析异常&quot;
+
+# ③ 证明读不阻塞主线程
+# 判据：dataStore.data.first() 在协程里；StrictMode detectDiskReads 不报违规
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>默认不支持多进程</strong>：官方明确 <code>Preferences DataStore</code> 不提供跨进程一致性，误用会静默丢写；要跨进程须显式用 <code>MultiProcessDataStoreFactory</code>。</li>
+<li><strong>仍然是全量重写</strong>：改一个键会把所有 Preferences 重新序列化写盘，键多值大时写放大与 SP 同量级（只是换到协程 + 原子提交）。</li>
+<li><strong>迁移是一次性全量读</strong>：<code>SharedPreferencesMigration</code> 把 SP 全量加载进内存，超大 SP 迁移会引发启动尖峰。</li>
+<li><strong>Flow 是"变更发射"不是"行级通知"</strong>：文件每次写都会发射整个 <code>Preferences</code> 快照，收集端要做 <code>distinctUntilChanged</code> / <code>map</code> 去重。</li>
+<li><code>反例</code>：「DataStore 用 Flow 所以是增量数据库」——错，它是<strong>键值快照流</strong>，没有索引、查询、事务隔离级别。</li>
+</ol>
+<p><strong>双端对照</strong>：iOS 无官方等价物；常见做法是「<code>Codable</code> 结构体 → 写 tmp → <code>FileManager.replaceItemAt</code>（原子）+ <code>NSFileCoordinator</code> 跨进程」或直接用 Core Data / SQLite。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：<code>rename</code> 原子性的前提是什么？→ 同目录（同文件系统）、目标文件可覆盖；跨分区会退化成「拷贝 + 删除」，不再原子。</li>
+<li>Q：为什么写事务要串行 actor？→ <code>edit{}</code> 的 transform 是「读-改-写」，并发会丢失更新；串行化把并发写变成队列，代价是写吞吐上限。</li>
+<li>Q：什么时候该选 Proto DataStore？→ 需要类型安全/schema 演进/嵌套结构时；纯配置开关用 Preferences 足够。</li>
+</ul>
+<h4 id="a-q03--mmkvmmap--protobuf-的速度到底省在哪一段">A-Q03 · MMKV：mmap + Protobuf 的速度到底省在哪一段</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>MMKV.defaultMMKV() / mmkvWithID(id, MULTI_PROCESS_MODE)
+  → open()：mmap(fd, m_size) 把文件映射到进程地址空间
+  → 校验文件头 CRC / 序列号 → 解析已有 KV 区，构建内存字典（key → 记录偏移）
+  → put(k, v)：Protobuf 编码 value → append 到 mmap 区尾部 → 更新字典指向新偏移
+                 → 更新 CRC/序列号 → 视 appendFrequency 决定是否 msync
+  → get(k)：字典查偏移 → 从 mmap 区直接解码（无 read() 系统调用、无内核态拷贝）
+空间不足 → fullWriteback()：遍历字典只保留每键最新值 → 重写文件 → 重新 mmap
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mmap</code> / <code>MAP_<wbr>SHARED</code></td>
+<td>用户态指针直接读写页缓存；脏页由内核回写，无需主动 <code>write()</code></td>
+</tr>
+<tr>
+<td><code>MMBuffer</code> + protobuf varint</td>
+<td><code>key_<wbr>len + key + value_<wbr>len + value</code>，长度前缀 Varint</td>
+</tr>
+<tr>
+<td><code>m_<wbr>crc<wbr>Digest</code> / <code>m_<wbr>sequence</code></td>
+<td>文件头校验 + 多进程变更检测</td>
+</tr>
+<tr>
+<td><code>MMKV_<wbr>APPEND_<wbr>FREQUENCY</code></td>
+<td><code>Every<wbr>Time / Default / None</code> 控制 msync/落盘力度</td>
+</tr>
+<tr>
+<td><code>flock()</code> + <code>LOCK_<wbr>EX</code></td>
+<td>跨进程写互斥（文件锁，不是 IPC）</td>
+</tr>
+<tr>
+<td><code>Ashmem</code>（Android 老版本）</td>
+<td>匿名共享内存用于跨进程传递，现主流已回退到文件锁</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 看文件增长（追加而非覆盖）
+adb shell run-as &lt;pkg&gt; ls -l files/mmkv/ &amp;&amp; adb shell run-as &lt;pkg&gt; wc -c files/mmkv/mmkv.default
+# 反复 put 同一个键 100 次 → 文件大小持续增长；触发 compact 后骤降
+
+# ② 对比耗时（微基准）
+# 判据：10 万次小值写入，MMKV 通常比 SP 快 1~2 个数量级；SP 的耗时随键数线性上升
+
+# ③ 多进程互见
+# 判据：进程 A put 后，进程 B get 立刻可见（序列号驱动增量 reload）
+</code></pre>
+<p><strong>输出解读</strong>：同一键写 100 次，文件里有 100 条记录而字典只指向最后一条——这正是「追加型存储」与「全量重写型」的分界证据，也解释了为什么必须 compact。</p>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>崩溃一致性是概率性的</strong>：mmap 脏页由内核异步回写，断电/<code>kill -9</code> 可能丢最后几毫秒写入；CRC 只用于<strong>发现</strong>损坏（截断到有效点），不保证不丢。</li>
+<li><strong>不是数据库</strong>：无索引、无查询、无事务隔离；<code>getAll()</code> 会把全部值反序列化进内存。</li>
+<li><strong>compact 是停顿点</strong>：全量回写时持锁，若在启动/前台触发会造成卡顿；大 value 尤其明显。</li>
+<li><strong>密钥/敏感值</strong>：mmap 文件内容是明文 protobuf（除非自行加密），root 后可直接读；不要当 Keychain 用。</li>
+<li><code>反例</code>：「mmap 所以完全不落盘、断电也不丢」——错，页缓存回写有窗口；<code>msync(MS_SYNC)</code> 才接近同步语义，但会吃掉速度优势。</li>
+</ol>
+<p><strong>双端对照</strong>：iOS 侧同库同实现（MMKV 是跨平台 C++ 库），<code>NSFileProtection</code> 会影响后台可读性；系统原生 <code>UserDefaults</code> 无 mmap，故大 KV 场景 iOS 也常引入 MMKV。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么 protobuf 而不是 JSON/XML？→ varint 长度前缀支持<strong>按需跳读</strong>、编码解码无字符串解析开销、天然兼容追加布局。</li>
+<li>Q：为什么能多进程而 SP 不能？→ 文件锁保证写互斥 + 序列号让读进程发现"别人写过"并增量重放，不依赖内存 Map 共享。</li>
+<li>Q：什么时候不该用 MMKV？→ 需要 SQL 查询/关系/事务、需要严格持久化不丢一字节（如支付凭据）、或值很大（BLOB）。</li>
+</ul>
+<h4 id="a-q04--sqlite-页结构4kb-的一页里到底装了什么">A-Q04 · SQLite 页结构：4KB 的一页里到底装了什么</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>数据库文件 = 固定大小的页数组（page 1..N，默认 4096B）
+  → page 1：前 100B 是文件头，剩余空间是第一个 b-tree 页（sqlite_master 表）
+  → 每个表/索引 = 一棵 B+ 树：内部页存&quot;分隔键 + 子页号&quot;，叶子页存真实记录
+  → 叶子页内：页头(8/12B) → 单元指针数组(向尾部增长) → 空闲区 → cell 内容(自尾部向前分配)
+  → cell：payload varint 长度 + rowid varint + record header(serial type 数组) + 各列数据
+  → payload 超页容量 → 溢出到 overflow 页链（首 cell 保留部分 + 下一页指针）
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>典型值 / 位置</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>page_<wbr>size</code></td>
+<td>4096（可设 512~65536，须为 2 的幂）</td>
+<td>建库/VACUUM 时生效，页是 IO 与缓存的最小单位</td>
+</tr>
+<tr>
+<td>文件头 100B</td>
+<td><code>SQLite format 3\0</code> + offsets 16/18/24/56/60/68/92</td>
+<td>页大小、写/读版本、文件变更计数、schema cookie、user_version、reserved space</td>
+</tr>
+<tr>
+<td><code>usable_<wbr>size</code></td>
+<td><code>page_<wbr>size - reserved_<wbr>space</code></td>
+<td>SQLCipher 用 reserved space 存每页 IV + MAC</td>
+</tr>
+<tr>
+<td>页类型字节</td>
+<td><code>0x0<wbr>D</code>/<code>0x05</code>/<code>0x0<wbr>A</code>/<code>0x02</code></td>
+<td>叶表/内表/叶索引/内索引</td>
+</tr>
+<tr>
+<td><code>serial type</code></td>
+<td>1~9 字节 varint</td>
+<td>决定列值类型与字节数（NULL=0、int=1~6、text=13+2n、blob=12+2n）</td>
+</tr>
+<tr>
+<td><code>max<wbr>Local</code></td>
+<td>约 <code>usable-<wbr>35</code>（表叶）/ <code>(usable-<wbr>12)*64/<wbr>255-<wbr>23</code></td>
+<td>决定何时触发 overflow</td>
+</tr>
+<tr>
+<td><code>freelist</code> / <code>ptrmap</code></td>
+<td>文件头 offset 32/36；auto_vacuum 时 ptrmap 页</td>
+<td>空闲页链与页指针映射</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 直接看文件头
+xxd -l 100 app.db | head -7
+# 0x00: 53 51 4c 69 74 65 20 66 6f 72 6d 61 74 20 33 00  &quot;SQLite format 3\0&quot;
+# 0x10: 10 00  → page_size = 0x1000 = 4096
+
+# ② 看页/溢出与碎片
+sqlite3 app.db &quot;PRAGMA page_size; PRAGMA page_count; PRAGMA freelist_count; PRAGMA integrity_check;&quot;
+sqlite3 app.db &quot;PRAGMA user_version; PRAGMA schema_version;&quot;
+
+# ③ 证明大 BLOB 触发 overflow
+sqlite3 app.db &quot;CREATE TABLE t(a BLOB);&quot;  # 插入 100KB blob
+sqlite3 app.db &quot;SELECT typeof(a), length(a) FROM t;&quot;
+# 判据：dbstat 虚表里 pagetype='overflow' 的页数 ≈ 100KB/4KB - 1
+sqlite3 app.db &quot;SELECT pagetype, count(*) FROM dbstat GROUP BY pagetype;&quot;
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>大 BLOB 拖慢一切</strong>：扫描一行要跨多个 overflow 页 IO；页缓存（<code>cache_size</code>）里装的有效行数骤降；即使 <code>SELECT id</code> 不读该列也可能因行定位受影响。</li>
+<li><strong>改 <code>page_size</code> 不立即生效</strong>：<code>PRAGMA page_size=...</code> 必须在建库前或配合 <code>VACUUM</code>；WAL 模式下不能直接改。</li>
+<li><strong>reserved space 与加密</strong>：把 reserved space 设大（如 SQLCipher 的 48B）会减少 usable size，页内可存数据变少，插入更容易溢出。</li>
+<li><strong>删除不缩小文件</strong>：<code>DELETE</code> 只把页挂进 freelist，<code>page_count</code> 不变；要 <code>VACUUM</code> 或开 <code>auto_vacuum=INCREMENTAL</code> + <code>incremental_vacuum</code>。</li>
+<li><code>反例</code>：「SQLite 页就是 B+ 树节点，一行一页」——错，一页可容纳几十上百个 cell，行与页非一一对应。</li>
+</ol>
+<p><strong>双端对照</strong>：iOS Core Data 的默认 store 就是 SQLite（<code>NSSQLiteStoreType</code>），<code>PRAGMA</code> 口径完全通用；<code>NSInMemoryStoreType</code> 则是纯内存，无页概念。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么页大小默认 4KB？→ 与多数文件系统块/内存页对齐，兼顾随机 IO 粒度与页缓存效率；大页利于大扫描、小页利于点查。</li>
+<li>Q：<code>rowid</code> 表为什么插入有序更快？→ B 树按 rowid 有序，顺序追加集中在最右叶页；随机 rowid 造成页分裂与写放大。</li>
+<li>Q：<code>WITHOUT ROWID</code> 表改变了什么？→ 以 PRIMARY KEY 为 B 树键、数据直接存主键树，省一次索引查找，但要求主键唯一且不宜过大。</li>
+</ul>
+<h4 id="a-q05--wal读到的一致快照是从哪几份数据拼出来的">A-Q05 · WAL：读到的"一致快照"是从哪几份数据拼出来的</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>写事务：
+  BEGIN → 修改的页不写主库，而是 append 到 -wal 文件（每帧 = 24B 帧头 + 1 页数据）
+       → 最后一个帧的帧头写入 commit marker（db size after commit）
+       → COMMIT 成功 = 该帧落盘（synchronous=NORMAL 时甚至不 fsync，只保证顺序）
+读事务：
+  打开时读 -wal 头 + wal-index(-shm) → 得到&quot;本次快照的 WAL 终点 mxFrame&quot;
+  读某页 P：先查 wal-index 中 P 的最新帧号 F（F ≤ mxFrame）
+            → F 存在：从 -wal 的第 F 帧读；否则从主库文件读
+  → 因此读事务看到的是&quot;开始那一刻&quot;的确定版本，写事务继续 append 也不影响
+checkpoint：
+  把 mxFrame 之前且不被任何读者引用的帧回写主库 → 更新 -wal 头 / 可截断
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-<wbr>wal</code> / <code>-<wbr>shm</code></td>
+<td>WAL 文件 + 共享内存索引（wal-index，页号→帧号的 hash 索引）</td>
+</tr>
+<tr>
+<td><code>PRAGMA journal_<wbr>mode=WAL</code></td>
+<td>持久化在文件头（写版本=2），重开仍生效</td>
+</tr>
+<tr>
+<td><code>wal_<wbr>autocheckpoint</code></td>
+<td>默认 1000 页，提交时被动触发</td>
+</tr>
+<tr>
+<td><code>PRAGMA wal_<wbr>checkpoint(PASSIVE/<wbr>FULL/<wbr>RESTART/<wbr>TRUNCATE)</code></td>
+<td>四种力度；TRUNCATE 会把 WAL 截为 0</td>
+</tr>
+<tr>
+<td><code>PRAGMA synchronous=NORMAL</code></td>
+<td>WAL 下的常用平衡：提交不 fsync WAL，崩溃只丢最近事务、不损坏库</td>
+</tr>
+<tr>
+<td><code>read mark</code> / <code>mx<wbr>Frame</code></td>
+<td>每个活跃读者占一个 read mark，checkpoint 不能越过最旧的那个</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 看三个文件同时存在
+adb shell run-as &lt;pkg&gt; ls -l databases/
+# app.db / app.db-wal / app.db-shm
+
+# ② 证明「读不阻塞写」，并观察 WAL 增长
+sqlite3 app.db &quot;PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;&quot;
+# 保持一个长读事务（另一连接 BEGIN; SELECT ...; 不 COMMIT），持续写入
+adb shell run-as &lt;pkg&gt; wc -c databases/app.db-wal
+# 判据：-wal 单调增长且不截断；主库 app.db 大小不变
+
+# ③ 观察 checkpoint 边界
+sqlite3 app.db &quot;PRAGMA wal_checkpoint(PASSIVE);&quot;   # 返回 (busy, log, checkpointed)
+# 判据：log == checkpointed 表示全部回写；busy=1 表示有读者钉住快照
+sqlite3 app.db &quot;PRAGMA journal_size_limit=1048576;&quot;  # 限制 checkpoint 后 WAL 残留
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>WAL 无界增长</strong>：长事务/常驻只读连接钉住 read mark，checkpoint 无法推进；WAL 越大，读事务构建 wal-index 与查帧越慢（读放大）。</li>
+<li><strong>不支持网络文件系统</strong>：WAL 依赖 <code>-shm</code> 共享内存与 <code>mmap</code>，放 NFS/外部存储会失败或损坏；移动端务必放内部目录。</li>
+<li><strong>只读介质/只读连接</strong>：WAL 模式库无法以只读打开（需要写 <code>-shm</code>），只读包需先 <code>journal_mode=DELETE</code>。</li>
+<li><strong>备份要一并处理</strong>：只拷 <code>app.db</code> 会漏掉未 checkpoint 的帧；必须用 <code>sqlite3_backup</code> API 或先 <code>wal_checkpoint(TRUNCATE)</code>。</li>
+<li><code>反例</code>：「WAL 下读写完全不互斥」——错，写与写仍互斥（单写者），checkpoint 与读者也互相制约。</li>
+</ol>
+<p><strong>双端对照</strong>：Core Data 的 SQLite store 自 iOS 7 起默认 WAL（<code>-wal</code>/<code>-shm</code> 同名文件），<code>NSPersistentStoreCoordinator</code> 的多 context 读写分离正建立在此之上；调试时用 <code>sqlite3</code> 打开 <code>.momd</code> 同目录 store 可复现同样现象。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么读写不阻塞，却仍禁止两个写事务？→ 读靠快照（版本），写靠 WAL append 位点；append 位点只能有一个，故写串行。</li>
+<li>Q：WAL 与 rollback journal 的恢复逻辑差在哪？→ journal 存<strong>旧页</strong>（崩溃→回滚），WAL 存<strong>新页</strong>（崩溃→忽略未提交帧），方向相反。</li>
+<li>Q：什么时候该主动 checkpoint？→ 备份前、App 退到后台且无活跃读、WAL 超过阈值；前台高频写时强制 checkpoint 会造成写放大尖峰。</li>
+</ul>
+<h4 id="a-q06--事务原子性提交点到底落在哪一次系统调用上">A-Q06 · 事务原子性：提交点到底落在哪一次系统调用上</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>rollback 模式（DELETE/PERSIST/TRUNCATE）：
+  BEGIN → 首次写前创建 -journal（头含原 db 页数 + 随机 nonce）
+       → 每个将被修改的页先把&quot;原始内容&quot;写进 journal 并 fsync
+       → 修改主库页（先在页缓存，提交时刷盘）
+  COMMIT → fsync(journal) → 写 journal 头标记/删除 journal → fsync(db) → 返回
+  崩溃恢复：发现 hot journal → 按记录把旧页写回 → 库回到事务前
+WAL 模式：
+  COMMIT = 写入带 commit marker 的帧并按需 fsync(WAL)
+  崩溃恢复：从 WAL 头向后校验累计校验和链，遇坏帧/无 commit marker 即停止，后续帧全部忽略
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>取值</th>
+<th>语义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PRAGMA synchronous</code></td>
+<td><code>OFF / NORMAL / FULL / EXTRA</code></td>
+<td>控制 fsync 次数与时机；FULL 在 rollback 下 journal 与 db 各 fsync</td>
+</tr>
+<tr>
+<td><code>PRAGMA journal_<wbr>mode</code></td>
+<td>DELETE/PERSIST/TRUNCATE/MEMORY/WAL/OFF</td>
+<td>MEMORY/OFF 崩溃即可能损坏</td>
+</tr>
+<tr>
+<td><code>PRAGMA locking_<wbr>mode</code></td>
+<td>NORMAL / EXCLUSIVE</td>
+<td>EXCLUSIVE 可减少锁开销但降低并发</td>
+</tr>
+<tr>
+<td><code>PRAGMA busy_<wbr>timeout</code></td>
+<td>ms</td>
+<td>遇 BUSY 时等待而非立刻报错</td>
+</tr>
+<tr>
+<td><code>sqlite3_<wbr>txn_<wbr>state()</code> / <code>BEGIN IMMEDIATE</code></td>
+<td>—</td>
+<td>显式进入写事务，避免"读事务升级"失败</td>
+</tr>
+<tr>
+<td>文件头 change counter (offset 24)</td>
+<td>—</td>
+<td>与 WAL 头 salt 配合判断其他连接是否改动过库</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 观察 journal 生命周期（用文件系统快照，别用 sqlite3 交互式，太快）
+sqlite3 app.db &quot;PRAGMA journal_mode=DELETE; BEGIN IMMEDIATE; INSERT INTO t VALUES(1);&quot;
+# 另一终端：ls -l → 出现 app.db-journal
+# 判据：COMMIT 后 journal 消失；SELECT 期间崩溃则重启首次打开会执行回滚
+
+# ② synchronous 的性能/安全权衡（微基准）
+sqlite3 app.db &quot;PRAGMA synchronous=OFF; ...批量 INSERT...&quot;
+sqlite3 app.db &quot;PRAGMA synchronous=FULL; ...批量 INSERT...&quot;
+# 判据：OFF 比 FULL 快数倍~数十倍（取决于 fsync 成本）
+
+# ③ 验证 WAL NORMAL 的崩溃一致性
+sqlite3 app.db &quot;PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;&quot;
+# 判据：kill -9 后打开库，PRAGMA integrity_check = ok（可能丢最后 1 个已返回成功的事务）
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong><code>synchronous=OFF</code> 的代价是"损坏"而非"丢数据"</strong>：断电时页写入顺序失控，可能撕裂 B 树结构；WAL + OFF 通常只丢事务不损坏，这是 WAL 的额外优势。</li>
+<li><strong>删掉 <code>-journal</code> 文件等于撕掉回滚凭据</strong>：若事务中断后删除，库停在"新旧页混杂"状态，<code>integrity_check</code> 会报错。</li>
+<li><strong>MEMORY journal 只适合临时库</strong>：崩溃后无法回滚，主库可能不一致。</li>
+<li><strong>电池/厂商 fsync 语义</strong>：部分 eMMC/UFS 与 ROM 对 fsync 的实现有差异，移动端不能照搬服务端的持久性假设。</li>
+<li><code>反例</code>：「<code>BEGIN</code> 就加锁了」——错，<code>BEGIN</code> 是 DEFERRED，首次读才拿 SHARED、首次写才尝试 RESERVED；要立刻拿写锁用 <code>BEGIN IMMEDIATE</code>。</li>
+</ol>
+<p><strong>双端对照</strong>：iOS <code>NSPersistentContainer</code> 默认 SQLite store 也走 WAL，<code>NSPersistentStoreDescription.setOption(true, forKey: NSPersistentStoreStatelyOption)</code> 类设置可改 journal mode；<code>NSFileProtectionComplete</code> 会影响后台写入能否 fsync（锁屏后写失败）。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么 WAL+NORMAL 被称为"移动端的常用平衡"？→ 崩溃不损坏（帧校验链），只丢最近事务；省掉每次提交 fsync 的毫秒级成本。</li>
+<li>Q：什么场景必须回到 FULL？→ 支付/凭据类"提交成功即必须可恢复"的数据，或库可能随备份/迁移被外部复制。</li>
+<li>Q：怎么证明"提交点"的位置？→ 用 <code>strace -e fsync,fdatasync</code>（Linux）或 <code>dtruss</code>（macOS）抓 sqlite3 进程，看 fsync 出现在哪两条写之间。</li>
+</ul>
+<h4 id="a-q07--room-invalidationtracker表变更怎么变成-flow-的一次发射">A-Q07 · Room InvalidationTracker：表变更怎么变成 Flow 的一次发射</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>编译期：@Database 注解处理器生成 RoomOpenHelper
+  → 为每张被观察的表建 3 个 AFTER 触发器：
+      room_table_modification_trigger_&lt;table&gt;_INSERT / _UPDATE / _DELETE
+  → 触发器把&quot;表 id&quot;写入内部表 room_table_modification_log（INSERT OR REPLACE，按 id 去重）
+运行期：
+  写事务提交 → 触发器落日志 → InvalidationTracker 的 invalidation 同步通道被唤醒
+  → 遍历已注册的 Observer（每个 Flow/LiveData 查询一个），比对&quot;关心的表集合&quot;
+  → 命中的 Observer 标记 invalid → 重跑 SELECT → 结果发射给收集者
+  → 事务结束/连接空闲时 refreshVersionsAsync() 清理日志与版本号
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>room_<wbr>table_<wbr>modification_<wbr>log</code></td>
+<td>内部表，列 <code>table_<wbr>id</code> + <code>invalidated_<wbr>sync</code>，只记"哪张表脏了"</td>
+</tr>
+<tr>
+<td><code>Invalidation<wbr>Tracker.<wbr>Observer</code></td>
+<td>构造时声明 <code>tables: Set&lt;String&gt;</code>，即观察粒度</td>
+</tr>
+<tr>
+<td><code>Multi<wbr>Instance<wbr>Invalidation<wbr>Service</code></td>
+<td>多进程/多 Room 实例间的跨实例通知（基于 Binder）</td>
+</tr>
+<tr>
+<td><code>@Query</code> 生成的 <code>Data<wbr>Source.<wbr>Flow</code></td>
+<td>每个 Flow 注册一个 Observer，收集开始才注册</td>
+</tr>
+<tr>
+<td><code>PRAGMA temp_<wbr>store</code> / <code>Triggers</code></td>
+<td>触发器写在库内，任何绕过 Room 的原生 SQL 也会触发</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 看生成代码与触发器
+find build/generated -name &quot;*_Impl.java&quot; | head     # RoomDatabase_Impl / Dao_Impl
+sqlite3 app.db &quot;SELECT name, sql FROM sqlite_master WHERE name LIKE 'room_table_modification_trigger%';&quot;
+# 判据：每张表 3 条触发器；sql 里是 INSERT INTO room_table_modification_log
+
+# ② 证明「表级而非行级」
+sqlite3 app.db &quot;BEGIN; INSERT INTO big_table ... 100 条; COMMIT;&quot;
+# 判据：只订阅 big_table 的 Flow 全部重查；订阅其它表的 Flow 不动
+
+# ③ 证明「绕过 Room 也有效」
+# 用 SupportSQLiteDatabase.execSQL() 直接 INSERT → Flow 仍发射（触发器在库层）
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>粒度是表级</strong>：大表任意一行变化都让所有订阅该表的查询重跑；高频写入（如埋点、位置流）会造成"发射风暴 + 重复全表查询"。</li>
+<li><strong>触发器增加写成本</strong>：每张表多 3 个触发器，批量写 10 万行时触发开销不可忽略。</li>
+<li><strong><code>distinctUntilChanged</code> 要自己加</strong>：日志去重不等于结果去重，结果集没变也会发射；UI 层不做 diff 会重复刷新。</li>
+<li><strong>多进程需显式开启</strong>：<code>MultiInstanceInvalidationService</code> 才跨进程；默认只在单进程内有效。</li>
+<li><code>反例</code>：「Room 的 Flow 是按行增量推送」——错，它只是"表脏了 → 整条查询重跑"。</li>
+</ol>
+<p><strong>双端对照</strong>：Core Data 的 <code>NSFetchedResultsController</code> 靠 context 的 <code>ObjectsDidChangeNotification</code> + 内存对象 diff 做增量回调（行级），与 Room 的"表级重查"正好是两种路线；<code>Persistent History Tracking</code> 才提供库级变更日志。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么触发器写日志而不是直接回调？→ 写事务内不能可靠地跨线程同步通知；日志随事务原子提交，避免"通知了但事务回滚"。</li>
+<li>Q：高频写入怎么治？→ 批量写合成单事务、订阅端加防抖（<code>debounce</code>）、把热表拆成独立表、或改用一次性查询 + 手动刷新。</li>
+<li>Q：DAO 之外的原生写为什么也能触发？→ 触发器属于数据库 schema，不是 Room 运行时逻辑。</li>
+</ul>
+<h4 id="a-q08--nsfetchedresultscontroller缓存键为什么会过期即崩">A-Q08 · NSFetchedResultsController：缓存键为什么会"过期即崩"</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>init(fetchRequest, managedObjectContext, sectionNameKeyPath:, cacheName:)
+  → cacheName != nil：查找磁盘缓存文件（~Library/Caches 下按名字持久化）
+      → 命中：读入&quot;每个 section 的 objectID 顺序 + section 名 → 索引&quot;的序列化结果
+      → 未命中：执行一次 fetch，把 section/排序结果写入缓存
+  → performFetch()：拿到 objectID 有序列表，按 fetchBatchSize 分批 fault
+  → 数据变化 → context 广播 → controller 对比前后结果集 → delegate 发
+      willChange / didChange（NSFetchedResultsChangeType: insert/delete/move/update）
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cache<wbr>Name</code></td>
+<td>缓存的<strong>唯一键</strong>，与 fetchRequest/predicate/sortDescriptors 强绑定但框架不做全量校验</td>
+</tr>
+<tr>
+<td><code>delete<wbr>Cache(with<wbr>Name:<wbr>)</code></td>
+<td>修改 fetchRequest 后必须调用，或把 cacheName 置 nil</td>
+</tr>
+<tr>
+<td><code>section<wbr>Name<wbr>Key<wbr>Path</code></td>
+<td>决定 section 结构；改变它等于换了一套缓存布局</td>
+</tr>
+<tr>
+<td><code>fetch<wbr>Batch<wbr>Size</code></td>
+<td>分批 fault，避免一次性把 N 行全部 materialize</td>
+</tr>
+<tr>
+<td><code>NSFetched<wbr>Results<wbr>Controller<wbr>Delegate</code></td>
+<td>增量回调，用于 tableView 的 beginUpdates/endUpdates</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-swift">// ① 复现脏缓存崩溃：先以 sort A + cacheName &quot;list&quot; 跑一次，再改 sort B 复用同名缓存
+// 判据：控制台输出类似 &quot;FATAL: The fetched object at index X has an out of order section name ...&quot;
+//       或 NSFetchedResultsController 抛出 NSInternalInconsistencyException
+
+// ② 验证正确清理
+NSFetchedResultsController&lt;NSFetchRequestResult&gt;.deleteCache(withName: &quot;list&quot;)
+// 判据：崩溃消失，重新 fetch 生成新缓存
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>任何影响结果的改动都要删缓存</strong>：predicate、sortDescriptors、sectionNameKeyPath、entity 变更；否则增量计算按旧顺序对比新结果 → 索引越界/不一致崩溃。</li>
+<li><strong>缓存对内容变化不敏感</strong>：数据变更后框架会自行更新；危险的是<strong>查询定义</strong>变了而缓存没变。</li>
+<li><strong>大表缓存本身是 IO 与磁盘占用</strong>：objectID 列表随行数线性增长，缓存重建等于一次全量查询。</li>
+<li><strong>多线程 context</strong>：controller 必须与其 context 同队列使用；跨队列 delegate 回调是常见崩溃源。</li>
+<li><code>反例</code>：「设了 cacheName 就一定能加速」——错，若每次启动查询条件都变（如带当天日期），缓存永远 miss，只多出一次磁盘读写。</li>
+</ol>
+<p><strong>双端对照</strong>：Android <code>PagingSource</code> + Room 的"表脏 → 重查"没有持久化 section 缓存；Jetpack Paging 靠内存 <code>PagingData</code> + <code>InvalidationTracker</code> 失效，不做磁盘结果缓存，因而没有"脏缓存崩溃"这一类问题。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么框架不自动校验缓存与 fetchRequest 是否匹配？→ 完整比对 predicate/sort 的等价性成本高且语义复杂，API 把责任交给调用方（<code>deleteCache</code>）。</li>
+<li>Q：什么场景值得开缓存？→ 查询定义稳定、结果集大、启动即展示同一列表；带动态条件的列表应置 nil。</li>
+<li>Q：如何兼顾增量回调与性能？→ <code>fetchBatchSize</code> + 只取 UI 需要的字段（<code>propertiesToFetch</code>），避免逐行 fault 的 N+1。</li>
+</ul>
+<h4 id="a-q09--keychain不随卸载删除这条结论从哪来">A-Q09 · Keychain：不随卸载删除这条结论从哪来</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>SecItemAdd(query)  // query: kSecClass, kSecAttrService/Account/AccessGroup,
+                  //        kSecAttrAccessible, kSecValueData
+  → securityd 接收 XPC 请求 → 校验 entitlements（keychain-access-groups）
+  → 用「设备硬件密钥 + 条目标签」派生的密钥加密 data
+  → 写入系统级加密 DB（/var/Keychains/keychain-2.db，非 App 沙盒）
+  → 返回 OSStatus（errSecSuccess / errSecDuplicateItem ...）
+读取：SecItemCopyMatching → securityd 按 ACL 检查 → 解密 → 返回
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>k<wbr>Sec<wbr>Attr<wbr>Accessible<wbr>When<wbr>Unlocked</code></td>
+<td>仅设备解锁时可读；后台/锁屏访问失败</td>
+</tr>
+<tr>
+<td><code>k<wbr>Sec<wbr>Attr<wbr>Accessible<wbr>After<wbr>First<wbr>Unlock</code></td>
+<td>首次解锁后可读，适合后台任务（但安全性较低）</td>
+</tr>
+<tr>
+<td><code>.<wbr>.<wbr>.<wbr>This<wbr>Device<wbr>Only</code> 后缀</td>
+<td>不随 iCloud 备份迁移；换机即丢</td>
+</tr>
+<tr>
+<td><code>k<wbr>Sec<wbr>Attr<wbr>Access<wbr>Group</code></td>
+<td>App ID 前缀 + entitlement，实现同团队 App 共享</td>
+</tr>
+<tr>
+<td><code>k<wbr>Sec<wbr>Access<wbr>Control.<wbr>.<wbr>.</code>（<code>Sec<wbr>Access<wbr>Control<wbr>Create<wbr>With<wbr>Flags</code>）</td>
+<td><code>.<wbr>biometry<wbr>Current<wbr>Set</code> / <code>.<wbr>user<wbr>Presence</code> 绑定生物识别</td>
+</tr>
+<tr>
+<td><code>keychain-<wbr>access-<wbr>groups</code> entitlement</td>
+<td>编译期签名约束，运行时无法越权读别组条目</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 证明「系统级库」：卸载重装后再次 SecItemCopyMatching
+# 判据：仍能读到同一 service/account 的 data（这是登录态&quot;记住我&quot;常见实现，也是隐私坑）
+
+# ② 看 attribute 与 accessibility
+# 用 security 命令（macOS）/ 自写 SecItemCopyMatching 打印 kSecAttrAccessible
+# 判据：ThisDeviceOnly 项在备份恢复后不存在；非 ThisDeviceOnly 项存在
+
+# ③ 生物识别变更的影响
+# 录入新指纹 → 判据：.biometryCurrentSet 条目读取返回 errSecItemNotFound / 需重新认证
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>卸载不删除 → 注销流程必须显式 <code>SecItemDelete</code></strong>：否则下一个登录同一设备的用户会读到前任 Token。</li>
+<li><strong>accessibility 选错导致后台失败</strong>：<code>WhenUnlocked</code> 的条目在锁屏收到静默推送被唤醒时读不到，表现为"后台任务偶发失败"。</li>
+<li><strong><code>ThisDeviceOnly</code> 与换机恢复冲突</strong>：加密凭据不迁移时要有"重新登录/服务端重新下发"的兜底路径。</li>
+<li><strong>属性组合即查询主键</strong>：<code>(class, service, account, accessGroup)</code> 冲突时 <code>SecItemAdd</code> 返回 <code>errSecDuplicateItem</code>，必须先 <code>SecItemDelete</code> 或 <code>SecItemUpdate</code>。</li>
+<li><code>反例</code>：「Keychain 里的数据 App 自己加密后再存更安全」——不一定；双重加密若把密钥也放沙盒，反而降低整体强度，且丧失 ACL/生物绑定能力。</li>
+</ol>
+<p><strong>双端对照</strong>：Android <code>AndroidKeyStore</code> 提供"密钥不可导出 + 硬件-backed（StrongBox/TEE）"，但<strong>不提供键值存储</strong>；通常把"用 Keystore 密钥加密后的密文"存 SP/文件，等价于手工实现信封加密。<code>EncryptedSharedPreferences</code>（Jetpack Security）已废弃，注意选型。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么硬件保护是根本？→ 加解密在 Secure Enclave/TEE 内完成，密钥材料不进入 App 进程，root 也导不出；沙盒加密的密钥最终仍在进程内存里。</li>
+<li>Q：多 App 共享怎么做？→ 同 Team ID + 相同 <code>keychain-access-groups</code> + 相同 <code>kSecAttrAccessGroup</code>。</li>
+<li>Q：注销时清不干净怎么排查？→ 枚举所有 <code>kSecClassGenericPassword</code> 条目按 service 前缀批量删，并校验 <code>SecItemCopyMatching</code> 返回 <code>errSecItemNotFound</code>。</li>
+</ul>
+<h4 id="a-q10--缓存判定链no-cache-为什么不是不缓存">A-Q10 · 缓存判定链：<code>no-cache</code> 为什么不是"不缓存"</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>请求 → 查本地缓存（URL + Vary 键）
+  → 无副本：正常请求 → 按响应 Cache-Control / Expires / 启发式新鲜度决定是否存
+  → 有副本：算 freshness_lifetime
+      age = now - date + age_header + 驻留时间修正
+      age &lt; freshness_lifetime 且未被 no-store/无 no-cache 强制 → 强缓存命中
+          → 直接返回副本，零网络请求（OkHttp: CacheStrategy.networkRequest == null）
+      else → 构造条件请求
+          If-None-Match（有 ETag 优先）/ If-Modified-Since（有 Last-Modified）
+          → 304：更新缓存元数据（不下载 body）→ 返回副本
+          → 200：替换副本
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>指令</th>
+<th>真实语义</th>
+<th>常见误解</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>max-<wbr>age=N</code></td>
+<td>响应在 N 秒内新鲜</td>
+<td>与 <code>Expires</code> 同时出现时 max-age 优先</td>
+</tr>
+<tr>
+<td><code>no-<wbr>cache</code></td>
+<td><strong>可以存，但每次必须协商</strong></td>
+<td>误以为"禁止缓存"</td>
+</tr>
+<tr>
+<td><code>no-<wbr>store</code></td>
+<td>禁止任何存储（含磁盘/内存）</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>must-<wbr>revalidate</code></td>
+<td>过期后必须协商成功，不得用陈旧副本</td>
+<td>与 <code>no-<wbr>cache</code> 的区别在"过期前"</td>
+</tr>
+<tr>
+<td><code>immutable</code></td>
+<td>新鲜期内绝不协商（配版本化 URL）</td>
+<td>需客户端支持</td>
+</tr>
+<tr>
+<td><code>stale-<wbr>while-<wbr>revalidate=N</code></td>
+<td>过期 N 秒内先返回陈旧副本并后台刷新</td>
+<td>CDN/浏览器支持度不一</td>
+</tr>
+<tr>
+<td><code>s-<wbr>maxage=N</code></td>
+<td>只作用于共享缓存（CDN）</td>
+<td>客户端私有缓存忽略</td>
+</tr>
+<tr>
+<td><code>Age</code> / <code>Date</code></td>
+<td>计算 <code>current_<wbr>age</code> 的输入</td>
+<td>服务端时钟不准会导致新鲜度误判</td>
+</tr>
+</tbody>
+</table></div>
+<p>源码锚点：OkHttp <code>CacheStrategy.getCandidate()</code>（判 <code>networkRequest</code>/<code>cacheResponse</code> 组合）、<code>CacheInterceptor</code>；HTTP RFC 9111 §4.2/§4.3。</p>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 抓两次请求看 304 与 200 的差异
+curl -v -H 'If-None-Match: &quot;abc&quot;' https://example.com/a.json -o /dev/null 2&gt;&amp;1 | grep -E 'HTTP/|If-None|Content-Length'
+# 判据：304 无 body、无 Content-Length；200 带完整 body
+
+# ② 证明强缓存零请求：Charles/Charles Map 或 OkHttp 事件监听器
+# 判据：CacheStrategy 命中时 EventListener 不触发 connectionAcquired / requestHeadersStart
+
+# ③ no-cache vs no-store
+# 判据：no-cache 响应第二次请求出现 If-None-Match；no-store 响应在 cache 目录里找不到对应条目
+find &lt;cacheDir&gt; -type f | wc -l
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>304 仍有 RTT 与握手成本</strong>：省的是 body；高延迟链路上协商缓存体验远不如强缓存。</li>
+<li><strong>启发式新鲜度</strong>：无 <code>Cache-Control</code>/<code>Expires</code> 时，客户端可能按 <code>Last-Modified</code> 的 10% 推断缓存期（RFC 允许）→ 出现"没配缓存却命中旧数据"。</li>
+<li><strong>请求头也能禁用缓存</strong>：<code>Cache-Control: no-cache</code> / <code>Pragma: no-cache</code> 由客户端发起时强制走网络；App 里误加会导致缓存全失效。</li>
+<li><strong>只缓存 GET</strong>：OkHttp 默认只缓存 GET 且响应码在白名单（200/203/204/300/301/302/307/308/404/405/410/414/501 等），POST 不缓存。</li>
+<li><strong>Vary 参与缓存键</strong>：忽略它会导致把 gzip 版发给不支持的客户端（详见 A-Q18 中级）。</li>
+<li><code>反例</code>：「<code>max-age=0</code> 等于 <code>no-store</code>」——错，<code>max-age=0</code> 是"立刻过期、每次协商"，副本仍在磁盘。</li>
+</ol>
+<p><strong>双端对照</strong>：iOS <code>NSURLCache</code> 遵循同一套 RFC 指令，<code>NSURLRequest.CachePolicy</code> 里的 <code>.reloadIgnoringLocalCacheData</code> / <code>.returnCacheDataElseLoad</code> 对应 OkHttp 的 <code>CacheControl.FORCE_NETWORK</code> / <code>cacheResponse</code> 优先；<code>URLSessionConfiguration.urlCache</code> 需显式设容量，否则默认磁盘缓存很小。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：版本化 URL（<code>a.v8.js</code> + <code>immutable</code>）为什么优于协商缓存？→ 内容变动必换 URL，新 URL 天然无副本；配合长 <code>max-age</code> 实现"零请求 + 零协商"。</li>
+<li>Q：<code>stale-while-revalidate</code> 在客户端怎么落地？→ 本地库存 <code>fetchedAt</code>，过期窗口内先返回旧值并触发后台刷新（即正文 Q22 的 stale-while-revalidate 模式）。</li>
+<li>Q：为什么移动端特别在意缓存命中率？→ 每次请求都含 DNS/TCP/TLS 的 RTT 与无线唤醒耗电，命中一次省的是整条链路。</li>
+</ul>
+<h4 id="a-q11--etag强弱校验的分界是字节还是语义">A-Q11 · ETag：强弱校验的分界是"字节"还是"语义"</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>服务端生成：ETag = hash(内容) / 版本号 / mtime+size（引号包裹）
+  强：&quot;686897696a7c876b7e&quot;   → 字节级一致，可用于 Range 的 If-Range
+  弱：W/&quot;686897696a7c876b7e&quot; → 语义等价即可（如只压缩方式不同）
+客户端回带：
+  If-None-Match: &quot;a&quot;, &quot;b&quot;, W/&quot;c&quot;     → 任一匹配（弱比较）即 304
+  If-Match: &quot;a&quot;                       → 强比较，用于并发写 CAS（不匹配 412）
+  If-Range: &quot;a&quot;                       → 只接受强 ETag，不匹配则 200 全量
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>强比较 vs 弱比较</td>
+<td><code>If-<wbr>None-<wbr>Match</code> 用弱比较（GET/304 场景）；<code>If-<wbr>Match</code>、<code>If-<wbr>Range</code> 用强比较</td>
+</tr>
+<tr>
+<td><code>W/</code> 前缀</td>
+<td>显式声明弱校验</td>
+</tr>
+<tr>
+<td><code>Last-<wbr>Modified</code> 粒度</td>
+<td>秒级；同秒多次改动无法区分 → ETag 优先</td>
+</tr>
+<tr>
+<td><code>Vary</code> 与 ETag</td>
+<td>同一 URL 多表示（gzip/br）应各有 ETag，否则 CDN 串味</td>
+</tr>
+<tr>
+<td>生成成本</td>
+<td>大文件每次算 hash 是 O(文件大小)；mtime+size 是 O(1)</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash">curl -sI https://example.com/a.json | grep -iE 'etag|last-modified|vary'
+ETAG=$(curl -sI https://example.com/a.json | awk -F': ' 'tolower($1)==&quot;etag&quot;{print $2}' | tr -d '\r')
+curl -si -H &quot;If-None-Match: $ETAG&quot; https://example.com/a.json | head -5
+# 判据：HTTP/1.1 304 Not Modified 且无 body
+curl -si -H 'If-None-Match: W/&quot;does-not-match&quot;' https://example.com/a.json | head -3   # 200
+curl -si -H 'If-Match: &quot;wrong&quot;' -X PUT https://example.com/a.json | head -3           # 412
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>多节点 ETag 不一致</strong>：集群各机器按 inode/mtime 生成的 ETag 不同 → 同一资源在不同节点 304/200 抖动，CDN 命中率下降；应改为内容 hash 或统一版本串。</li>
+<li><strong>弱 ETag 不能用于断点续传</strong>：<code>If-Range</code> 要求强校验；用 W/ 前缀会导致服务端返回 200 全量。</li>
+<li><strong>压缩与 ETag</strong>：Nginx 对 gzip 前后可能复用同一 ETag，与 <code>Vary: Accept-Encoding</code> 冲突时需显式处理。</li>
+<li><strong>动态内容别用时间戳 ETag</strong>：每次请求都变 → 协商永远 200，白付一次 RTT。</li>
+<li><code>反例</code>：「ETag 就是文件的 MD5」——错，规范只要求"同一表示内唯一且稳定"，实现可为任意不透明串。</li>
+</ol>
+<p><strong>双端对照</strong>：<code>NSURLSession</code> 自动处理 <code>If-None-Match</code>（默认策略），无需手动加；OkHttp 的 <code>CacheInterceptor</code> 从缓存响应取 ETag 填条件头，逻辑位于 <code>CacheStrategy</code> 的条件请求构造。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么大文件常只给 <code>Last-Modified</code>？→ 每请求全文件 hash 的 CPU/IO 成本；mtime+size 足够做"变更检测"，精度用版本号补齐。</li>
+<li>Q：ETag 与 <code>If-Match</code> 怎么支撑乐观锁？→ 客户端带读到的 ETag 提交，服务端比对当前版本，不一致返 412 → 客户端提示冲突重拉。</li>
+<li>Q：为什么 CDN 喜欢"版本化 URL + 强 ETag"？→ 版本化负责更新，强 ETag 负责回源校验与 Range 续传，两者职责不重叠。</li>
+</ul>
+<h4 id="a-q12--cookie-属性安全边界由哪几个字段共同划出">A-Q12 · Cookie 属性：安全边界由哪几个字段共同划出</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>Set-Cookie: sid=xxx; Domain=.example.com; Path=/; Max-Age=3600;
+            Secure; HttpOnly; SameSite=Lax
+  → 客户端 CookieJar 按 (domain, path, name) 存，附带 expires / flags
+请求时：
+  ① 域匹配（Domain 后缀规则）+ 路径匹配（Path 前缀）
+  ② Secure → 仅 https；SameSite → 判&quot;同站&quot;（eTLD+1 + scheme）
+  ③ 输出 Cookie 头；浏览器另按 HttpOnly 屏蔽 document.cookie 读
+  → 服务端收到；WebView 与原生库各有独立 CookieJar（需手动同步）
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>属性</th>
+<th>防护对象</th>
+<th>缺失后果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Http<wbr>Only</code></td>
+<td>XSS 窃取 session</td>
+<td>JS 可读 → 一次 XSS 即劫持登录态</td>
+</tr>
+<tr>
+<td><code>Secure</code></td>
+<td>明文链路窃听</td>
+<td>HTTP 页面/中间人可读到 Cookie</td>
+</tr>
+<tr>
+<td><code>Same<wbr>Site=Lax/<wbr>Strict/<wbr>None</code></td>
+<td>CSRF</td>
+<td>跨站请求自动携带 → 用户无感触发写操作</td>
+</tr>
+<tr>
+<td><code>Domain</code> / <code>Path</code></td>
+<td>作用域收窄</td>
+<td>过宽 Domain 让任意子域都能拿到</td>
+</tr>
+<tr>
+<td><code>Max-<wbr>Age</code> / <code>Expires</code></td>
+<td>生命周期</td>
+<td>持久化 Cookie 长期驻留磁盘</td>
+</tr>
+<tr>
+<td><code>_<wbr>_<wbr>Host-</code> 前缀</td>
+<td>强制 Secure + Path=/ + 无 Domain</td>
+<td>防子域覆盖主域 Cookie</td>
+</tr>
+<tr>
+<td><code>_<wbr>_<wbr>Secure-</code> 前缀</td>
+<td>强制 Secure</td>
+<td>防明文注入</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 看属性是否齐全
+curl -si https://example.com/login | grep -i '^set-cookie'
+# 判据：同时含 Secure / HttpOnly / SameSite
+
+# ② 验证 SameSite=None 必须 Secure
+# Chrome/WebView：Set-Cookie: a=b; SameSite=None（无 Secure）→ 控制台 &quot;This cookie was blocked&quot;
+
+# ③ 移动端 CookieJar 同步
+# Android: CookieManager.getInstance().getCookie(url) 注入 OkHttp 请求头
+# 判据：原生登录后 WebView 打开同一域名页面已登录；不同步则跳登录页
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>SameSite 判的是"站"不是"域"</strong>：<code>a.example.com</code> 与 <code>b.example.com</code> 同站（eTLD+1 相同），跨站限制不生效；不要拿它当子域隔离。</li>
+<li><strong><code>SameSite=None</code> 必须 <code>Secure</code></strong>：规范强制；国内部分旧 WebView 实现有兼容差异，需按版本回归。</li>
+<li><strong>移动端 Cookie 与原生 Token 双轨</strong>：服务端用 Session Cookie、原生用 Bearer Token 时，两边登录态互不相认；要么统一 Token，要么显式同步 Cookie。</li>
+<li><strong>Cookie 大小与数量上限</strong>：单条约 4KB、每域约 50 条（浏览器差异），超限会被静默丢弃 → 表现为"莫名掉登录"。</li>
+<li><strong>WebView 分区存储</strong>：Android <code>CookieManager</code> 与 <code>OkHttp CookieJar</code> 是两套，iOS <code>WKHTTPCookieStore</code> 又与 <code>NSHTTPCookieStorage</code> 分离（WKWebView 独立进程）。</li>
+<li><code>反例</code>：「<code>HttpOnly</code> 能防 CSRF」——错，它只防读取；CSRF 靠"自动携带"，需 <code>SameSite</code>/CSRF Token 防。</li>
+</ol>
+<p><strong>双端对照</strong>：iOS <code>HTTPCookieStorage</code> + <code>WKHTTPCookieStore</code>（异步、按 <code>WKWebsiteDataStore</code> 分区）；Android <code>android.webkit.CookieManager</code> + <code>CookieJar</code>。二者都不与原生网络库自动共享。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么 CSRF Token 与 SameSite 要同时用？→ SameSite 是浏览器侧默认防线（老客户端/特殊跳转可绕过），Token 是服务端可验证的显式凭据。</li>
+<li>Q：<code>__Host-</code> 为什么能防 Cookie 覆盖攻击？→ 它禁止 Domain 且强制 Path=/，子域无法设置同名 Cookie 去"顶掉"主域会话。</li>
+<li>Q：注销为什么要清 Cookie 而不只清 Token？→ WebView/内嵌页可能仍持 Session Cookie，残留即"注销后回退还能进个人页"。</li>
+</ul>
+<h4 id="a-q13--jwt为什么服务端不存状态同时意味着不能主动踢人">A-Q13 · JWT：为什么"服务端不存状态"同时意味着"不能主动踢人"</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>签发：header = {&quot;alg&quot;:&quot;HS256&quot;,&quot;typ&quot;:&quot;JWT&quot;}
+      payload = {&quot;sub&quot;:&quot;u1&quot;,&quot;exp&quot;:&lt;ts&gt;,&quot;iat&quot;:&lt;ts&gt;,&quot;jti&quot;:&quot;...&quot;}
+      signature = HMAC-SHA256(base64url(header) + &quot;.&quot; + base64url(payload), secret)
+      token = base64url(header).base64url(payload).base64url(signature)
+校验：① 拆三段 → ② 校验 alg 在白名单（拒绝 none / 混淆 RS256→HS256）
+      → ③ 重算签名恒定时间比较 → ④ 校验 exp/nbf/iss/aud → ⑤ 信任 claims
+关键点：校验只需要&quot;密钥 + token 本身&quot;，不查库、不查会话表 → 无状态
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>base64url</code></td>
+<td>只是编码（可解码），不是加密；Payload 对任何人可读</td>
+</tr>
+<tr>
+<td><code>alg</code></td>
+<td>必须由服务端白名单锁定，不接受 token 自声明的算法</td>
+</tr>
+<tr>
+<td><code>exp</code> / <code>nbf</code> / <code>iat</code></td>
+<td>时间类 claims；需容忍时钟偏差（<code>clock<wbr>Skew</code>）</td>
+</tr>
+<tr>
+<td><code>jti</code></td>
+<td>唯一 id，是黑名单/一次性校验的键</td>
+</tr>
+<tr>
+<td><code>RS256</code> vs <code>HS256</code></td>
+<td>非对称（可公开验签）vs 对称（验签方也能签发，密钥分发风险）</td>
+</tr>
+<tr>
+<td><code>JWE</code></td>
+<td>加密型 JWT（需要保密时用），与 JWS（签名型）不同</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 证明 Payload 可读
+TOKEN='eyJhbGciOi...'; PAYLOAD=$(echo &quot;$TOKEN&quot; | cut -d. -f2)
+echo &quot;$PAYLOAD==&quot; | base64 -d 2&gt;/dev/null | python3 -m json.tool
+# 判据：直接看到 sub/exp 等明文 claims
+
+# ② 证明篡改会被发现：改 payload 一个字符再请求 → 401
+# ③ 演示 alg:none 攻击（仅本地测试环境）
+# 判据：允许 alg=none 的服务端会接受无签名 token → 越权（正确实现应拒绝）
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>无法主动失效</strong>：无状态校验不看服务端记录；改密码/注销/封禁后旧 token 在 exp 前仍有效。</li>
+<li><strong>密钥泄露 = 全量伪造</strong>：对称密钥下发到多个服务/客户端时，任一处泄露即可签发任意身份。</li>
+<li><strong>算法混淆</strong>：把 RS256 的公钥当 HS256 密钥用（攻击者可自造签名）；必须服务端硬编码算法白名单。</li>
+<li><strong>Payload 放敏感信息</strong>：手机号/身份证放进 Base64 段等于明文广播，日志、埋点、代理都会留存。</li>
+<li><strong>时钟偏差</strong>：客户端时间不参与校验但服务端集群时钟需 NTP；<code>exp</code> 过短 + 校时漂移会"刚签发就过期"。</li>
+<li><code>反例</code>：「JWT 加密了所以安全」——错，JWS 只防篡改；HTTPS 之外仍是可读的。</li>
+</ol>
+<p><strong>缓解手段（按代价排序）</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>手段</th>
+<th>机制</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>短 <code>exp</code>（5~15min）+ refresh token</td>
+<td>缩小失效窗口</td>
+<td>需实现刷新与并发单飞（正文 Q23）</td>
+</tr>
+<tr>
+<td>refresh token 服务端可撤销</td>
+<td>只让"长期凭据"有状态</td>
+<td>AccessToken 仍无状态</td>
+</tr>
+<tr>
+<td><code>jti</code> 黑名单（Redis SETNX + TTL=剩余有效期）</td>
+<td>精确踢人</td>
+<td>每次校验多一次远程查询，部分放弃无状态</td>
+</tr>
+<tr>
+<td>用户级 <code>token_<wbr>version</code></td>
+<td>校验时比对版本 → 改密码即全部失效</td>
+<td>每请求查库/缓存</td>
+</tr>
+<tr>
+<td>JWE 加密</td>
+<td>保密 Payload</td>
+<td>加解密成本、密钥分发复杂度</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>双端对照</strong>：iOS 把 refresh token 存 Keychain（<code>kSecAttrAccessibleWhenUnlockedThisDeviceOnly</code>），Android 存 <code>AndroidKeyStore</code> 加密后的文件；<strong>不要</strong>把 JWT 放 <code>UserDefaults</code>/SP 明文。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么黑名单"部分放弃无状态"仍被广泛使用？→ 只对少量被撤销 token 查 Redis，正常请求仍走本地验签，是可用性与安全性的折中。</li>
+<li>Q：Access/Refresh 双 token 为什么能兼顾？→ Access 短命且无状态（高频校验便宜），Refresh 长命但有状态（低频、可撤销）。</li>
+<li>Q：如何防重放？→ <code>jti</code> + 短 <code>exp</code> + 关键接口幂等键；JWT 本身不提供重放防护。</li>
+</ul></div></details>
+<details class="q" id="a2-http-报文与缓存机制q14--q17"><summary><span class="qt">A.2 HTTP 报文与缓存机制（Q14 ~ Q17）</span><span class="chev"></span></summary><div class="qb md"><h4 id="a-q14--transfer-encoding-chunked没有-content-length-时怎么知道-body-结束">A-Q14 · <code>Transfer-Encoding: chunked</code>：没有 Content-Length 时怎么知道 body 结束</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>HTTP/1.1 响应头（无 Content-Length，含 Transfer-Encoding: chunked）
+  → body 由若干 chunk 组成：
+      &lt;size in HEX&gt;\r\n &lt;size 字节数据&gt; \r\n
+      ...（可穿插 trailer 头：Chunk Extensions / Trailer 字段）
+      0\r\n\r\n            ← 终止块，之后可跟 trailer
+  → 客户端流式解析：每读到一块就向上层交付一块，不必等整个 body
+  → 与 Content-Length 互斥：RFC 规定两者不能共存，同时出现时 chunked 优先且应视为可疑
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Transfer-<wbr>Encoding</code> vs <code>Content-<wbr>Encoding</code></td>
+<td>前者是<strong>传输</strong>编码（逐跳，代理可解/改），后者是<strong>内容</strong>编码（端到端 gzip/br）</td>
+</tr>
+<tr>
+<td><code>TE</code> 请求头</td>
+<td>客户端声明可接受的传输编码；HTTP/2 禁用 chunked（改用 DATA 帧）</td>
+</tr>
+<tr>
+<td><code>Trailer</code> 响应头</td>
+<td>声明尾部字段（如 <code>Server-<wbr>Timing</code>、校验和），需客户端显式支持</td>
+</tr>
+<tr>
+<td>OkHttp <code>Chunked<wbr>Source</code> / <code>Http1<wbr>Exchange<wbr>Codec</code></td>
+<td>按 HEX 长度读块，遇 0 块结束</td>
+</tr>
+<tr>
+<td><code>Content-<wbr>Length</code> 缺失时的 HTTP/1.0 语义</td>
+<td>靠"连接关闭"表示结束 → 无法 keep-alive</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 看原始块边界
+curl -siv --raw -H 'TE: chunked' https://example.com/stream 2&gt;&amp;1 | head -40
+# 判据：响应头含 Transfer-Encoding: chunked；body 里出现 &quot;1a\r\n...\r\n0\r\n\r\n&quot; 形态
+
+# ② 证明 SSE 基于 chunked
+curl -sN https://example.com/events | head
+# 判据：持续输出 &quot;data: ...\n\n&quot;，连接不关闭（无 Content-Length）
+
+# ③ 代理解块
+# 判据：Charles 显示 chunked 响应时，若代理重组后转发，下游看到的是 Content-Length 形式
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>进度条没有分母</strong>：无 <code>Content-Length</code> 就只有"已接收字节"，<code>Content-Length</code>/<code>Range</code> 续传不可用；下载器要显式降级为不定长进度。</li>
+<li><strong>中间设备可能重组</strong>：部分代理/网关把 chunked 缓冲成带长度的完整响应，流式特性消失（SSE 长时间无输出即此因）。</li>
+<li><strong>逐跳语义</strong>：<code>Transfer-Encoding</code> 每跳可改，"端到端"的内容压缩却是 <code>Content-Encoding</code>，混淆二者会导致解压两次。</li>
+<li><strong>错误处理</strong>：块中途连接断开，客户端拿到"不完整 body"；若上层当完整 JSON 解析，表现为随机解析失败而非网络错误。</li>
+<li>HTTP/2 中不存在 chunked（帧本身带长度），把 HTTP/1.1 的调试经验直接套过去会误判。</li>
+</ol>
+<p><strong>双端对照</strong>：<code>URLSession</code> 的 <code>URLSessionDataDelegate</code> 与 <code>bytes(for:)</code> 异步序列都按"到达即交付"处理；OkHttp <code>ResponseBody.source()</code> 同理，流式读不需要等全量。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么动态内容必须用 chunked？→ 服务端开始发送时还不知道总长度；若不缓冲全量就算不出 Content-Length。</li>
+<li>Q：SSE 与 chunked 是什么关系？→ SSE 是 <code>text/event-stream</code> + chunked 之上的应用层帧格式，自带重连与 <code>Last-Event-ID</code>。</li>
+<li>Q：怎么给流式接口做完整性校验？→ 用 <code>Trailer</code> 带哈希、或应用层为每条消息自带长度/校验字段。</li>
+</ul>
+<h4 id="a-q15--压缩协商accept-encoding-到-content-encoding-的决策在哪一侧">A-Q15 · 压缩协商：<code>Accept-Encoding</code> 到 <code>Content-Encoding</code> 的决策在哪一侧</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>客户端：Accept-Encoding: gzip, br, zstd（可带 q 值权重）
+  → 代理/CDN：可能已缓存&quot;预压缩&quot;的 .br 版本，或按源站 Vary 决定
+  → 源站：按 Content-Type / 文件大小 / 是否已有压缩格式 选择算法
+  → 响应：Content-Encoding: br + Vary: Accept-Encoding
+  → 客户端网络库透明解压（OkHttp BridgeInterceptor 自动加头并 GzipSource 解压）
+  → 注意：解压后 Content-Length 与传输字节数不再相等
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>数值/说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>gzip (DEFLATE)</td>
+<td>压缩比中等、速度快、兼容性最好</td>
+</tr>
+<tr>
+<td>Brotli <code>br</code></td>
+<td>比 gzip 小约 15%~20%（文本），压缩级别 11 时 CPU 明显更高</td>
+</tr>
+<tr>
+<td><code>zstd</code></td>
+<td>解压极快、压缩比接近 br，静态预压缩场景渐多</td>
+</tr>
+<tr>
+<td><code>Vary: Accept-<wbr>Encoding</code></td>
+<td>必须存在，否则 CDN 会把 br 版发给不支持的客户端</td>
+</tr>
+<tr>
+<td>OkHttp <code>Bridge<wbr>Interceptor</code></td>
+<td>自动补 <code>Accept-<wbr>Encoding: gzip</code> 并透明解压（<strong>手写头则不再自动解压</strong>）</td>
+</tr>
+<tr>
+<td><code>Content-<wbr>Length</code></td>
+<td>指压缩后的传输长度；OkHttp 解压后把 contentLength 设为 -1</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 看协商结果
+curl -sI -H 'Accept-Encoding: gzip, br' https://example.com/a.json | grep -iE 'content-encoding|vary|content-length'
+# 判据：Content-Encoding: br 且 Vary 含 Accept-Encoding
+
+# ② 量化收益（文本 JSON）
+curl -so /dev/null -w '%{size_download}\n' -H 'Accept-Encoding: identity' https://example.com/a.json
+curl -so /dev/null -w '%{size_download}\n' -H 'Accept-Encoding: br' https://example.com/a.json
+# 判据：br 体积通常降到原文的 20%~30%
+
+# ③ 已压缩格式反而变大
+curl -so /dev/null -w '%{size_download}\n' -H 'Accept-Encoding: gzip' https://example.com/a.jpg
+# 判据：体积几乎不变（或略增），CPU 白烧
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>已压缩内容不要再压</strong>：JPEG/PNG/WebP/MP4/zip/PDF 内部已熵编码，再 gzip 体积几乎不变还耗 CPU；按 <code>Content-Type</code> 白名单（text/*、application/json、js、css、svg、xml）开启。</li>
+<li><strong>手写 <code>Accept-Encoding</code> 会关闭自动解压</strong>：OkHttp 只有在它自己加头时才透明解压；手动加 <code>gzip</code> 后拿到的是压缩字节，需自己 <code>GzipSource</code>。</li>
+<li><strong>Range + 压缩的偏移歧义</strong>：字节偏移基于<strong>压缩后</strong>数据；要断点续传正确，需 <code>Accept-Encoding: identity</code> 或服务端按未压缩表示处理 Range。</li>
+<li><strong>压缩炸弹与 BREACH</strong>：攻击者可控内容 + 压缩比侧信道可能泄露 CSRF Token；敏感响应避免反射用户输入并压缩。</li>
+<li><strong>低端机解压成本</strong>：br 高等级解压比 gzip 重，超低端设备需按 <code>Accept-Encoding</code> 权重降级。</li>
+</ol>
+<p><strong>双端对照</strong>：<code>NSURLSession</code> 默认发 <code>Accept-Encoding: gzip, deflate, br</code> 并自动解压；<code>URLSession</code> 的 <code>URLRequest</code> 若手动设置该头，同样需自行解压。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么静态资源要"预压缩"而不是实时压？→ br 高质量等级实时压 CPU 极贵；构建期压一次，CDN 直接命中 <code>.br</code> 文件。</li>
+<li>Q：为什么 <code>Vary: Accept-Encoding</code> 不能省？→ 缓存键不含该头时，同一 URL 的 gzip 版可能发给只支持 identity 的客户端，得到乱码。</li>
+<li>Q：<code>Content-Length</code> 与解压后字节数不一致怎么判？→ 以 <code>Content-Encoding</code> 存在为准；进度分母用传输字节，别用解压后长度。</li>
+</ul>
+<h4 id="a-q16--percent-encoding为什么空格变加号会让服务端-400">A-Q16 · Percent-encoding：为什么"空格变加号"会让服务端 400</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>URL 语法（RFC 3986）：scheme://authority/path?query#fragment
+  保留字符：: / ? # [ ] @        → 在各自位置有分隔语义
+  子分隔符：! $ &amp; ' ( ) * + , ; =
+  非保留：A-Z a-z 0-9 - . _ ~    → 可不编码
+  → 其他字符（含中文、空格、&amp;、=）按 UTF-8 字节逐字节转成 %HH
+两套上下文：
+  query / path 通用：空格 → %20
+  application/x-www-form-urlencoded（表单 body）：空格 → +，且 + 本身要编码成 %2B
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Uri.<wbr>encode()</code> / <code>URLEncoder.<wbr>encode()</code></td>
+<td>Android 前者按 RFC 3986（空格 <code>%20</code>），后者按表单（空格 <code>+</code>）</td>
+</tr>
+<tr>
+<td><code>URLComponents</code> / <code>adding<wbr>Percent<wbr>Encoding</code></td>
+<td>iOS 需指定 <code>.<wbr>url<wbr>Query<wbr>Allowed</code> 等字符集</td>
+</tr>
+<tr>
+<td><code>Http<wbr>Url.<wbr>Builder.<wbr>add<wbr>Query<wbr>Parameter()</code></td>
+<td>OkHttp 按 query 规则编码，避免手写拼接</td>
+</tr>
+<tr>
+<td><code>+</code> 的双重语义</td>
+<td>query 里字面加号 vs 表单里的空格</td>
+</tr>
+<tr>
+<td>IDN / punycode</td>
+<td>域名中文需转 <code>xn-<wbr>-</code>；路径里的中文走 UTF-8 <code>%E4%B8%AD</code></td>
+</tr>
+<tr>
+<td><code>Content-<wbr>Type: application/<wbr>x-<wbr>www-<wbr>form-<wbr>urlencoded</code></td>
+<td>决定 body 用哪套编码</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 中文逐字节编码
+python3 -c &quot;from urllib.parse import quote; print(quote('中 文+&amp;'))&quot;
+# 输出：%E4%B8%AD%20%E6%96%87%2B%26
+
+# ② 两套空格编码
+python3 -c &quot;from urllib.parse import quote_plus, urlencode; print(quote_plus('a b+c')); print(urlencode({'q':'a b+c'}))&quot;
+# quote_plus → a+b%2Bc ；urlencode → q=a+b%2Bc
+# 判据：+ 表示空格、%2B 表示字面加号；混用则服务端把真加号解析成空格
+
+# ③ OkHttp 正确姿势
+# HttpUrl.parse(&quot;https://x.com/s&quot;).newBuilder().addQueryParameter(&quot;q&quot;,&quot;a b+c&quot;).build()
+# 判据：得到 ?q=a%20b%2Bc，服务端解析无歧义
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>双重编码 / 漏编码</strong>：手动拼 URL 时对已编码串再编码一次 → <code>%2520</code>；或把 <code>&amp;</code>、<code>=</code> 留在参数值里 → 参数被切断。</li>
+<li><strong><code>+</code> 歧义</strong>：把表单编码用于 query（或反之），真加号被解码成空格，签名校验/搜索词出错。</li>
+<li><strong>签名接口对编码极敏感</strong>：签名串通常按"原始参数值或特定编码后的值"拼接，客户端与服务端编码不一致 → 签名不匹配（正文 Q24）。</li>
+<li><strong>path 与 query 规则不同</strong>：path 里 <code>/</code> 有层级语义，query 里 <code>/</code> 可保留；用同一个编码函数处理整条 URL 会破坏路径。</li>
+<li><strong>大小写</strong>：<code>%2f</code> 与 <code>%2F</code> 等价但某些 WAF/缓存键按字符串严格比较，造成签名或命中差异。</li>
+</ol>
+<p><strong>双端对照</strong>：iOS <code>URLComponents.percentEncodedQuery</code> 与 <code>queryItems</code> 也分别对应"已编码"和"未编码"两种入口，混用会双重编码；Android <code>Uri.encode(s, allowed)</code> 的 <code>allowed</code> 参数决定保留集。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么签名接口要"参数排序 + 原值拼接"而不是直接签 URL？→ URL 编码存在多种等价表示，服务端还原后的值可能不同；规范化排序后对原值签名才稳定。</li>
+<li>Q：<code>%2F</code> 为什么有时被网关拒绝？→ 它解码后是路径分隔符，WAF 视作路径穿越尝试；应避免在 query 里编码 <code>/</code>。</li>
+<li>Q：怎么系统性避免？→ 全程用 URL 构建器（OkHttp <code>HttpUrl</code> / <code>URLComponents</code>），禁止字符串拼接；对签名串单独定义编码规范并写单测。</li>
+</ul>
+<h4 id="a-q17--304-与-206两个不带完整-body的状态码分属哪条链">A-Q17 · 304 与 206：两个"不带完整 body"的状态码分属哪条链</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>304：
+  请求带 If-None-Match / If-Modified-Since → 服务端判定未变
+  → 响应无 body，可带更新后的 Cache-Control/ETag/Date
+  → 客户端把本地副本&quot;续鲜&quot;（更新元数据）并返回副本
+  → 属于「缓存协商链」
+206：
+  请求带 Range: bytes=N-M → 服务端支持且范围有效
+  → 响应带 Content-Range: bytes N-M/Total，body 只有该片段
+  → 客户端按 offset 写入文件 → 属于「部分内容/断点续传链」
+组合：
+  Range + If-Range:&lt;ETag|date&gt; → 未变则 206；变了则 200 全量（见 A-Q29）
+  范围越界 → 416 且带 Content-Range: bytes */Total
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Accept-<wbr>Ranges: bytes</code></td>
+<td>服务端声明支持 Range（HEAD 可探）</td>
+</tr>
+<tr>
+<td><code>Content-<wbr>Range: bytes 0-<wbr>999/<wbr>5000</code></td>
+<td>206 必带，给出总长度（这时才有进度分母）</td>
+</tr>
+<tr>
+<td><code>If-<wbr>Range</code></td>
+<td>只接受<strong>强 ETag</strong> 或 Last-Modified；弱 ETag 会导致 200 全量</td>
+</tr>
+<tr>
+<td><code>416 Range Not Satisfiable</code></td>
+<td>偏移 ≥ 文件大小（常见于"记录偏移大于服务端新文件"）</td>
+</tr>
+<tr>
+<td>多段 Range</td>
+<td><code>multipart/<wbr>byteranges</code> 响应，客户端需拆包</td>
+</tr>
+<tr>
+<td>206 的可缓存性</td>
+<td>可缓存但须与已有 200 副本按范围合并，实现复杂，多数客户端不缓存</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 304
+ETAG=$(curl -sI https://example.com/a.zip | awk -F': ' 'tolower($1)==&quot;etag&quot;{print $2}' | tr -d '\r')
+curl -si -H &quot;If-None-Match: $ETAG&quot; https://example.com/a.zip | head -8
+# 判据：304、无 Content-Length、无 body
+
+# ② 206
+curl -si -H 'Range: bytes=0-99' https://example.com/a.zip -o /tmp/part | head -8
+# 判据：206 + Content-Range: bytes 0-99/&lt;total&gt;；/tmp/part 恰好 100 字节
+
+# ③ 416
+curl -si -H 'Range: bytes=99999999-' https://example.com/a.zip | head -6
+# 判据：416 + Content-Range: bytes */&lt;total&gt;
+
+# ④ 服务端不支持 Range 的陷阱
+# 判据：忽略 Range 返回 200 + 全量 body；若客户端按续传追加写入 → 文件损坏
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>"206 变 200"必须显式处理</strong>：服务端/CDN 不支持 Range 时忽略头返回全量；客户端若仍按 <code>offset</code> 追加，得到错位文件。正确做法：检查状态码，非 206 则清空文件从 0 写。</li>
+<li><strong>文件变了但只比大小不够</strong>：需 ETag/Last-Modified 校验（If-Range），否则续传出"前半旧 + 后半新"的混合文件。</li>
+<li><strong>压缩与 Range 冲突</strong>：见 A-Q15；续传前建议 <code>Accept-Encoding: identity</code>。</li>
+<li><strong>416 不等于失败</strong>：通常意味着"本地偏移已越界"，应重置下载而非无限重试。</li>
+<li><strong>304 也算一次网络往返</strong>：省 body 但不省 RTT；强缓存才零请求。</li>
+<li><code>反例</code>：「206 一定能续传」——错，中间 CDN 可能把 Range 请求回源后重组，或干脆忽略。</li>
+</ol>
+<p><strong>双端对照</strong>：<code>URLSessionDownloadTask</code> 的 <code>resumeData</code> 内部处理了 Range + If-Range 与 ETag 校验；OkHttp 无内置续传，需在 <code>Interceptor</code>/写入层自行实现并校验。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么 <code>If-Range</code> 优于"先 HEAD 校验再 Range"？→ 把校验与取数据合成一次请求，消除两次请求之间文件被改的时间窗。</li>
+<li>Q：为什么 206 缓存少见？→ 需要与已有 200 副本做范围合并、处理重叠段与失效，复杂度远高于收益。</li>
+<li>Q：多线程分片下载怎么保证正确？→ 每片独立 Range + 同 ETag 校验 + 按 offset 随机写（RandomAccessFile）+ 全片完成后整体哈希校验 + 原子重命名。</li>
+</ul></div></details>
+<details class="q" id="a3-连接传输与请求治理q18--q30"><summary><span class="qt">A.3 连接、传输与请求治理（Q18 ~ Q30）</span><span class="chev"></span></summary><div class="qb md"><blockquote>
+<p>正文目录把 Q18~Q21 归入「HTTP 机制」段，但这四题本质是 TCP/DNS/心跳，附录按其机制归属并入本节统一解剖；题号顺序不变。</p>
+</blockquote>
+<h4 id="a-q18--三次握手每一包到底同步了什么">A-Q18 · 三次握手：每一包到底"同步"了什么</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>CLOSED                                      LISTEN
+  |-- SYN seq=x, ISN_C, MSS/WS/SACK --------&gt;|
+  |                       SYN_RECV（半连接队列 entry）
+  |&lt;-- SYN+ACK seq=y, ack=x+1, ISN_S --------|
+  |-- ACK ack=y+1（可带首包数据，TFO）------&gt;|
+ESTABLISHED                             ESTABLISHED
+三次完成的两件事：
+  ① 证明「C→S」与「S→C」两个方向都可达（双向收发能力）
+  ② 双向初始序号 ISN 都被对方确认（后续按序/去重/重传的基准）
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ISN</td>
+<td>随机化（防旧连接报文串入与序号预测攻击），按时间 + 哈希递增</td>
+</tr>
+<tr>
+<td>MSS</td>
+<td>通常 1460（以太网 MTU 1500 − IP/TCP 头 40），避免分片</td>
+</tr>
+<tr>
+<td>WS（Window Scale）</td>
+<td>SYN 阶段协商，之后接收窗口可 &gt; 64KB</td>
+</tr>
+<tr>
+<td>SACK Permitted</td>
+<td>SYN 中声明，决定乱序时能否精确重传</td>
+</tr>
+<tr>
+<td><code>somaxconn</code> / backlog</td>
+<td>全连接队列；<code>tcp_<wbr>max_<wbr>syn_<wbr>backlog</code> 半连接队列</td>
+</tr>
+<tr>
+<td>SYN Cookie</td>
+<td>队列满时不分配状态，把连接信息编码进 seq 应对 SYN Flood</td>
+</tr>
+<tr>
+<td>TCP Fast Open (TFO)</td>
+<td>复用 cookie 在 SYN 里带数据，省 1 RTT</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 抓包看三个包与选项
+sudo tcpdump -i any -nn 'tcp[tcpflags] &amp; tcp-syn != 0' -c 6 -vv
+# 判据：SYN → SYN,ACK → ACK；SYN 里带 mss 1460 / sackOK / wscale
+
+# ② 量化握手成本
+curl -so /dev/null -w 'connect=%{time_connect} appconnect=%{time_appconnect} starttransfer=%{time_starttransfer}\n' https://example.com
+# 判据：time_connect ≈ 1 RTT（TCP）；time_appconnect 再 +TLS 的 1~2 RTT
+
+# ③ 半连接队列
+sysctl net.ipv4.tcp_max_syn_backlog net.core.somaxconn   # Linux
+sudo netstat -s | grep -i 'listen\|SYNs'
+# 判据：溢出计数增长即 SYN Flood / backlog 不足
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>两次不够</strong>：服务端无法确认自己→客户端方向可达，也无法区分新 SYN 与旧连接的延迟重复 SYN，可能建立"半残"连接。</li>
+<li><strong>不是"三次握手保证可靠"</strong>：可靠靠序号 + ACK + 重传 + 校验和；握手只建立初始状态。</li>
+<li><strong>SYN 丢包重传间隔长</strong>：Linux 初始 RTO 约 1s、指数退避，弱网下"连接超时"体感远大于 1 RTT。</li>
+<li><strong>移动端高 RTT 放大成本</strong>：4G RTT 50~150ms、跨国 200ms+，每次新建连接都要付，连接复用是根本解（Q28）。</li>
+<li><strong>TFO/0-RTT 有重放风险</strong>：SYN 里的非幂等数据可能被重放，只适合幂等 GET。</li>
+</ol>
+<p><strong>双端对照</strong>：iOS <code>URLSession</code> 的连接池与 <code>multipathServiceType</code>、Android OkHttp <code>ConnectionPool</code> 都是为摊薄这段成本；<code>allowsCellularAccess</code> / 网络权限会改变可用路径。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么第三次 ACK 丢了不算失败？→ 服务端在 SYN-RECV，收到客户端后续带数据的包即视为已建立（ACK 可捎带）。</li>
+<li>Q：为什么 ISN 要随机？→ 固定/可预测时攻击者可伪造序号注入数据或劫持连接（TCP 序号预测攻击）。</li>
+<li>Q：握手能省掉吗？→ 连接复用（keep-alive/HTTP2）、TLS 1.3 会话恢复、QUIC 1-RTT/0-RTT 分别省不同部分。</li>
+</ul>
+<h4 id="a-q19--四次挥手与-time_wait为什么最后等的人是主动关闭方">A-Q19 · 四次挥手与 TIME_WAIT：为什么"最后等的人"是主动关闭方</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>主动方 A                                      被动方 B
+ESTABLISHED
+  |-- FIN seq=u ------------------------------&gt;|  A → FIN_WAIT_1
+  |&lt;-- ACK ack=u+1 ---------------------------|  A → FIN_WAIT_2；B → CLOSE_WAIT
+        （B 可能还有数据要发：半关闭，A 仍收）
+  |&lt;-- FIN seq=v -----------------------------|  B → LAST_ACK
+  |-- ACK ack=v+1 ----------------------------&gt;|  A → TIME_WAIT（2MSL 后 CLOSED）；B → CLOSED
+TIME_WAIT 的两个职责：
+  ① 最后 ACK 丢失时，能重发 ACK 响应 B 重传的 FIN（否则 B 卡在 LAST_ACK）
+  ② 让本连接残留报文在网络中消亡，不污染&quot;同四元组&quot;的新连接
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MSL</td>
+<td>Maximum Segment Lifetime（Linux 常按 30s/60s，TIME_WAIT ≈ 60s）</td>
+</tr>
+<tr>
+<td>四元组</td>
+<td><code>(src<wbr>IP, src<wbr>Port, dst<wbr>IP, dst<wbr>Port)</code>；TIME_WAIT 期间该组合不可复用</td>
+</tr>
+<tr>
+<td><code>SO_<wbr>REUSEADDR</code></td>
+<td>允许绑定 TIME_WAIT 状态的本地地址（服务端重启必备）</td>
+</tr>
+<tr>
+<td><code>tcp_<wbr>tw_<wbr>reuse</code></td>
+<td>允许把 TIME_WAIT 连接复用于新<strong>出站</strong>连接（条件：时间戳等）</td>
+</tr>
+<tr>
+<td><code>tcp_<wbr>fin_<wbr>timeout</code></td>
+<td>影响 FIN_WAIT_2 的回收，不等于 TIME_WAIT</td>
+</tr>
+<tr>
+<td><code>tcp_<wbr>max_<wbr>tw_<wbr>buckets</code></td>
+<td>上限，溢出后直接回收并打日志</td>
+</tr>
+<tr>
+<td><code>RST</code> 替代 FIN</td>
+<td>异常关闭（进程崩溃/SO_LINGER=0）不进 TIME_WAIT</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 观察 TIME_WAIT  Accumulation
+for i in $(seq 1 200); do curl -s https://example.com &gt;/dev/null; done
+ss -tan state time-wait | wc -l
+# 判据：短时间大量短连接 → TIME_WAIT 数量骤增（客户端主动关闭）
+
+# ② 谁主动关谁承担
+curl -vos /dev/null https://example.com 2&gt;&amp;1 | grep -i 'closing connection'
+# 判据：HTTP/1.0 无 keep-alive 或 Connection: close 时由某方主动 FIN
+
+# ③ 连接复用对比
+# 判据：开启 keep-alive/HTTP2 后 TIME_WAIT 数量下降一个数量级
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>客户端端口耗尽</strong>：频繁短连接 + 客户端主动关闭 → 本地 ephemeral port 被 TIME_WAIT 占满（约 28k 可用端口），新连接失败；根本解是复用而非调内核参数。</li>
+<li><strong>服务端主动关闭可转移成本</strong>：若由服务端先发 FIN，TIME_WAIT 落在服务端（内存充足、端口固定 443 不构成约束），客户端连接池更健康——所以 keep-alive 超时通常由服务端控制。</li>
+<li><strong>NAT 场景更复杂</strong>：中间设备也维护连接状态，超时比 TIME_WAIT 更短（见 A-Q21 心跳）。</li>
+<li><strong><code>tcp_tw_recycle</code> 已废弃</strong>：在 NAT 环境会误丢包（时间戳混乱），不要照抄老调优文章。</li>
+<li><code>反例</code>：「TIME_WAIT 是浪费，应该调小」——错，它是协议正确性的保证；调小的代价是旧报文污染新连接或被动方卡死。</li>
+</ol>
+<p><strong>双端对照</strong>：移动端 App 是典型"客户端主动关闭"角色，因此更依赖连接复用；iOS <code>URLSessionConfiguration.httpMaximumConnectionsPerHost</code>、OkHttp <code>ConnectionPool(maxIdle, keepAliveDuration)</code> 都是控制点。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么挥手是四次而不是三次？→ TCP 全双工，两个方向独立关闭；B 收到 FIN 后可能还有数据，ACK 与自己的 FIN 不能合并。</li>
+<li>Q：什么时候出现三次挥手？→ B 无待发数据时把 ACK 与 FIN 合并（延迟确认生效），抓包里就只见三个包。</li>
+<li>Q：RST 与 FIN 的区别？→ RST 是异常终止、不等 2MSL、不保证数据收齐；日志里大量 RST 通常意味着"复用了半开连接"或服务端拒绝。</li>
+</ul>
+<h4 id="a-q20--dns-递归与迭代客户端能控制的只有哪两件事">A-Q20 · DNS 递归与迭代：客户端能控制的只有哪两件事</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>App → getaddrinfo / 系统 resolver
+  → 查本地缓存（hosts / DNS cache / 负缓存）→ 命中直接返回
+  → 未命中：向 LocalDNS（运营商递归服务器）发**递归查询**（&quot;替我查到底，给我最终结果&quot;）
+LocalDNS（迭代）：
+  → 根服务器：&quot;.com 该问谁&quot; → 返回 .com NS（glue record 含 IP）
+  → 顶级服务器：&quot;example.com 该问谁&quot; → 返回权威 NS
+  → 权威服务器：&quot;www.example.com 的 A/AAAA 是多少&quot; → 返回答案 + TTL
+LocalDNS 逐级缓存（按 TTL）→ 返回客户端；客户端/OS 再按 TTL 缓存
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>递归 vs 迭代</td>
+<td>客户端→LocalDNS 是递归（一个请求等最终答案）；LocalDNS→各级是迭代（每级只给下一跳）</td>
+</tr>
+<tr>
+<td>TTL</td>
+<td>各级缓存寿命；CDN 常设 60~300s 以便快速调度</td>
+</tr>
+<tr>
+<td>负缓存（NXDOMAIN / NODATA）</td>
+<td>RFC 2308，按 SOA 最小 TTL 缓存，配错域名后"改了也不生效"</td>
+</tr>
+<tr>
+<td>EDNS Client Subnet (ECS)</td>
+<td>把客户端网段（/24）带给权威，改善 CDN 调度精度，但有隐私代价</td>
+</tr>
+<tr>
+<td>CNAME 链</td>
+<td>权威常返回 CNAME → 需再解析目标，多一次往返</td>
+</tr>
+<tr>
+<td><code>getaddrinfo</code></td>
+<td>返回 IPv4/IPv6 列表；Happy Eyeballs 按 RFC 8305 并发择优</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 看迭代全过程
+dig +trace www.example.com
+# 判据：依次出现 . (root) → .com (TLD) → example.com (authoritative) 三段
+
+# ② 看 TTL 与缓存
+dig www.example.com | grep -A1 'ANSWER SECTION'   # 第二列即剩余 TTL
+# 连续两次 dig → 判据：TTL 递减；归零后重新查询
+
+# ③ 证明调度偏差
+dig +short www.example.com @223.5.5.5; dig +short www.example.com @8.8.8.8
+# 判据：不同 LocalDNS 常返回不同 CDN 节点 IP（不同运营商/地域）
+
+# ④ 客户端可控的两件事
+# 「问谁」：切 HTTPDNS（见中级 Q15）；「缓存结果」：IP 列表本地缓存 + 过期/失败摘除
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>LocalDNS 出口 ≠ 用户位置</strong>：用户与 LocalDNS 可能跨省/跨运营商，权威按 LocalDNS IP 调度 → CDN 节点选偏；ECS 可缓解但需权威支持。</li>
+<li><strong>DNS 劫持 / 污染</strong>：运营商为省网间结算或广告注入，返回错误 IP；UDP 53 无认证，HTTPDNS/DoH/DoT 是应对。</li>
+<li><strong>TTL 与故障切换矛盾</strong>：TTL 长 → 解析快但摘除慢；TTL 短 → 灵活但 LocalDNS 压力大、解析耗时占比高。</li>
+<li><strong>DNS 耗时被忽略</strong>：冷启动首次解析可能 100ms~数秒（弱网/递归超时），"接口慢"有时慢在 DNS 而非服务端。</li>
+<li><strong>IPv6 回落</strong>：AAAA 返回但链路不通时，Happy Eyeballs 会在 ~250ms 后并发 IPv4；不实现则表现为"部分用户白屏"。</li>
+</ol>
+<p><strong>双端对照</strong>：iOS <code>URLSession</code> 与 Android OkHttp 都走系统 resolver；iOS 可用 <code>NWParameters</code> / <code>nw_resolver_config</code> 配 DoH，Android 8+ 支持"私人 DNS"(DoT)，但 App 层无法强制系统改 DNS——这正是 HTTPDNS 要在网络库里自己实现的原因。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么 HTTPDNS 能解决调度不准？→ 它用<strong>客户端出口 IP</strong>（边缘节点看到的 TCP 源 IP，不可伪造）向自有服务查 IP，绕开 LocalDNS 的位置偏差与劫持。</li>
+<li>Q：拿到 IP 后怎么发 HTTPS 请求？→ 仍需 SNI/Host 为原域名，证书校验用原域名；OkHttp 用自定义 <code>Dns</code> + <code>HostnameVerifier</code> 或 <code>RoutePlanner</code>。</li>
+<li>Q：负缓存为什么危险？→ 配错 DNS 后即使修复，客户端在负缓存 TTL 内持续认为域名不存在，故障"自愈"被延迟。</li>
+</ul>
+<h4 id="a-q21--心跳把发现断连从分钟级压到秒级的完整判定">A-Q21 · 心跳：把"发现断连"从分钟级压到秒级的完整判定</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>发送：定时器（前台 30~60s / 后台按策略放宽）→ 发 ping（协议帧或业务空包）
+      → 记录 {sendSeq, sendTime}，进入等待窗口
+接收：收到 pong / 任意服务端数据 → 清除等待、更新 lastRecvTime、RTT 样本
+判定：单飞定时器检查 now - sendTime &gt; pingTimeout（10~15s）
+      → 允许补发 1~2 次（防单次丢包误判）
+      → 仍无响应 → 判定断连：关旧 socket（防半开泄漏）
+      → 重连：指数退避 + 抖动 → 重连成功后按 last_seq 补拉
+自适应：按网络类型/前后台/近期 RTT 动态调整间隔（弱网放宽、前台收紧）
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>典型值</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>心跳间隔</td>
+<td>30~60s（前台）</td>
+<td>必须小于 NAT/防火墙空闲超时（常见 5 分钟，部分运营商 2~3 分钟）</td>
+</tr>
+<tr>
+<td>超时窗口</td>
+<td>10~15s</td>
+<td>覆盖 1~2 个 RTT；太短误判、太长发现慢</td>
+</tr>
+<tr>
+<td>重试次数</td>
+<td>1~2 次</td>
+<td>过滤无线抖动造成的单次丢包</td>
+</tr>
+<tr>
+<td>退避</td>
+<td><code>min(base*2^n, cap) + jitter</code></td>
+<td>防服务端恢复时的惊群</td>
+</tr>
+<tr>
+<td><code>TCP_<wbr>USER_<wbr>TIMEOUT</code> / <code>SO_<wbr>KEEPALIVE</code></td>
+<td>系统级保活默认 2 小时</td>
+<td><strong>不能替代</strong>应用层心跳</td>
+</tr>
+<tr>
+<td><code>last_<wbr>seq</code></td>
+<td>单调递增消息序号</td>
+<td>重连补拉的断点（见高级 Q17）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 证明&quot;半开连接&quot;存在：连上后开启飞行模式，不发心跳
+# 判据：socket  write 仍成功（进内核缓冲），直到重传超时（分钟级）才报错 → 假在线
+
+# ② 打开心跳后
+# 判据：断网后 N×pingTimeout 内触发 onDisconnected，日志出现 reconnect 与退避序列
+
+# ③ 抓 NAT 超时
+# 判据：心跳间隔 &gt; NAT 超时时，客户端 ping 发出无 pong（连接已被回收）
+sudo tcpdump -i any 'tcp port 443' -nn | grep -E '\[P\.\]|\[R\]'
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>心跳过密耗电</strong>：每次唤醒无线模块并保持尾迹（tail energy），Android 需对齐系统闹钟窗口（<code>AlarmManager</code>/JobScheduler 合并），iOS 后台只能靠推送唤醒。</li>
+<li><strong>心跳过疏假在线</strong>：NAT 已回收但客户端不知，消息发出如石沉大海；判定要同时看 <code>lastRecvTime</code> 而非只看 ping 应答。</li>
+<li><strong>固定间隔惊群</strong>：服务端重启后所有客户端同一时刻重连，退避必须加随机抖动。</li>
+<li><strong>后台被冻结</strong>：iOS 挂起后定时器不执行，心跳无意义；正确做法是"后台依赖 APNs/厂商推送，前台恢复后重连补拉"。</li>
+<li><strong>切网（WiFi↔蜂窝）</strong>：IP 变化使旧 TCP 连接必然失效，需监听网络变化主动断旧连新建（不能等心跳超时）。</li>
+<li><code>反例</code>：「开了 TCP keepalive 就不用心跳」——错，系统 keepalive 默认 2 小时，且中间 NAT 不认识它。</li>
+</ol>
+<p><strong>双端对照</strong>：Android <code>ConnectivityManager.NetworkCallback</code> 监听 <code>onLost/onAvailable</code> 触发重建；iOS <code>NWPathMonitor</code> 提供等价能力并给出 <code>isExpensive</code> / <code>isConstrained</code> 用于自适应间隔。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么"收到任意下行数据"也能当保活证据？→ 它证明该方向的链路与对端都活着，可省一次 pong，降低空包数量。</li>
+<li>Q：心跳包为什么要带 seq 和时间？→ 用于算 RTT、区分迟到应答、以及统计"应答率"作为弱网判据。</li>
+<li>Q：重连后为什么必须补拉？→ 断连期间服务端可能有消息；心跳只负责发现断连，一致性靠 <code>last_seq</code> 协议补齐。</li>
+</ul>
+<h4 id="a-q22--代理与-vpn-抓包流量看不见的分界线在哪">A-Q22 · 代理与 VPN 抓包：流量"看不见"的分界线在哪</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>HTTP 代理（系统代理 / Charles）：
+  HTTP 请求 → 直接把完整 URL 发给代理 → 代理转发
+  HTTPS 请求 → CONNECT host:443 → 建立 TCP 隧道 → 客户端在隧道内做 TLS
+      → 中间人需客户端信任代理 CA，代理按 SNI 动态签发证书 → 才能解明文
+VPN 层抓包（Packet Tunnel / tun2socks）：
+  → 系统把匹配路由的 IP 包交给虚拟网卡 → 工具在网络层读全部包
+  → 覆盖非 HTTP（自建 TCP/UDP/QUIC）、不读系统代理设置的 SDK
+  → HTTPS 仍需装 CA 才能解；QUIC/UDP 需工具支持或强制降级到 TCP
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Proxy</code> / <code>Proxy<wbr>Selector</code></td>
+<td>OkHttp 默认读系统 <code>Proxy<wbr>Selector</code>；显式 <code>proxy(Proxy.<wbr>NO_<wbr>PROXY)</code> 可绕过</td>
+</tr>
+<tr>
+<td><code>CONNECT</code> 方法</td>
+<td>建立隧道；代理只见 IP:port 与后续密文</td>
+</tr>
+<tr>
+<td>CA 信任</td>
+<td>Android 7+ 默认不信任用户 CA（需 <code>network<wbr>Security<wbr>Config</code> 或 root）；iOS 需在"证书信任设置"里手动开启</td>
+</tr>
+<tr>
+<td><code>NETunnel<wbr>Provider</code> / <code>Vpn<wbr>Service</code></td>
+<td>iOS/Android 的 VPN 扩展 API</td>
+</tr>
+<tr>
+<td>证书绑定（Pinning）</td>
+<td>即使装了 CA 也会失败，需绕过 pin 或用调试包（中级 Q24）</td>
+</tr>
+<tr>
+<td>QUIC/HTTP3</td>
+<td>UDP 443，传统 HTTP 代理完全看不到</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 判断流量走没走代理
+curl -v -x http://127.0.0.1:8888 https://example.com 2&gt;&amp;1 | grep -E 'CONNECT|proxy'
+# 判据：出现 &quot;CONNECT example.com:443 HTTP/1.1&quot; 与 &quot;Proxy replied 200&quot;
+
+# ② 证明系统代理可被绕过
+# OkHttp: new OkHttpClient.Builder().proxy(Proxy.NO_PROXY)
+# 判据：Charles 里该 App 流量消失 → 必须用 VPN 层工具
+
+# ③ 验证 CA 是否生效
+adb shell ls /system/etc/security/cacerts | head     # 系统 CA
+# 判据：Android 7+ targetSdk&gt;=24 时用户 CA 不被默认信任 → 抓包报 SSLHandshakeException
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>"设了代理却看不到某 App 流量"</strong>：该 App 用原生 socket / 显式 <code>Proxy.NO_PROXY</code> / QUIC，或系统代理只作用于 Wi-Fi 而流量走蜂窝。</li>
+<li><strong>装了证书仍解不出</strong>：证书 pinning、双向 TLS（mTLS）、Android 7+ 用户 CA 限制、TLS 1.3 加密证书（但中间人模式仍可解）。</li>
+<li><strong>代理改变协议行为</strong>：CONNECT 隧道里 HTTP/2 的 ALPN 由客户端与服务端协商，代理若不透传会降级到 HTTP/1.1。</li>
+<li><strong>VPN 层看不到明文</strong>：它只是拿到 IP 包；HTTPS 解密仍需 CA + 中间人能力，两者是不同层次。</li>
+<li><strong>合规</strong>：抓生产环境用户数据需脱敏与授权；调试包应把"可抓包"配置限定在 debug buildType。</li>
+</ol>
+<p><strong>双端对照</strong>：iOS 用 <code>NEVPNManager</code>/Packet Tunnel Provider，或macOS <code>pf</code> + 透明代理；Android <code>VpnService.Builder.addRoute</code> 决定接管哪些网段。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么 CONNECT 之后代理就"看不见"请求内容了？→ 隧道里是端到端 TLS 密文；只有做中间人（替换证书）才能解。</li>
+<li>Q：QUIC 为什么让传统抓包失效？→ 基于 UDP，不走 CONNECT，且 TLS 1.3 握手内嵌在 QUIC 包里；需工具支持或临时禁用 HTTP/3。</li>
+<li>Q：生产包怎么防抓包？→ 证书 pinning + 禁用用户 CA + 检测代理/VPN 状态（只做风险提示，不做强阻断）。</li>
+</ul>
+<h4 id="a-q23--token-刷新并发-401为什么能把所有请求拖进死循环">A-Q23 · Token 刷新："并发 401"为什么能把所有请求拖进死循环</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>请求 A/B/C 同时带过期 access_token → 服务端返回 401
+  → 三个请求各自触发 refresh（若 refresh token 一次性轮换）
+  → 第一次 refresh 成功使旧 refresh_token 失效
+  → 其余两次 refresh 返回 400/401（invalid_grant）→ 判定&quot;登录失效&quot;→ 全局登出
+修复（单飞 single-flight）：
+  401 → 取刷新锁
+    ├─ 抢到：执行 refresh → 写新 token → 广播结果（成功/失败）
+    └─ 未抢到：挂起等待已有刷新结果
+  → 成功后用新 token **重放原请求一次**
+  → 失败：所有挂起请求快速失败 + 发登出事件
+护栏：重放计数器（每次请求最多 1 次）；只对&quot;因 401 失败&quot;的请求重放；刷新失败不重试
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>single-flight / <code>Mutex</code> + <code>Deferred</code></td>
+<td>保证一个刷新在飞，其余等待同一结果</td>
+</tr>
+<tr>
+<td>OkHttp <code>Authenticator</code></td>
+<td>官方为 401/407 提供的同步刷新钩子；返回带新头的 request 即自动重放</td>
+</tr>
+<tr>
+<td><code>Interceptor</code> + <code>synchronized</code></td>
+<td>更可控的实现，可加"重放次数"护栏</td>
+</tr>
+<tr>
+<td>refresh token rotation</td>
+<td>每次刷新作废旧 refresh，泄漏窗口小但并发敏感</td>
+</tr>
+<tr>
+<td><code>retry<wbr>On<wbr>Connection<wbr>Failure</code></td>
+<td>与鉴权重放是两套机制，别混用</td>
+</tr>
+<tr>
+<td>请求级 tag / header</td>
+<td>标记"已重放过"，防循环</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-text">// ① 复现故障：把 access_token 的有效期改成 1 分钟，冷启动并发 10 个请求
+// 判据：无单飞时日志出现 10 次 /refresh，其中 9 次 invalid_grant，随后全局登出
+
+// ② 验证修复
+// 判据：日志只出现 1 次 /refresh；其余 9 个请求在刷新完成后重放并 200
+// 断言：refresh 请求数 == 1；重放请求数 == 9；登出事件数 == 0
+
+// ③ 验证护栏
+// 让刷新成功但业务仍返回 401（权限被撤）→ 判据：请求失败而非无限刷新
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>无限重放循环</strong>：刷新成功但服务端仍 401（权限真没了/接口要求更高 scope）→ 无限刷新风暴；必须"每请求限一次"。</li>
+<li><strong>只重放 401 请求</strong>：把 5xx/超时也重放会造成重复提交，尤其非幂等 POST。</li>
+<li><strong>刷新期间的挂起要有上限</strong>：网络挂死时所有请求无限等待；应给刷新加超时并广播失败。</li>
+<li><strong>多进程/多实例</strong>：单飞锁只在进程内；多进程 App 需跨进程锁或把刷新收敛到单一网络进程。</li>
+<li><strong>token 存储竞态</strong>：刷新写入与请求读 token 要原子（volatile / 原子引用）；读到半更新的 token 会再触发一轮 401。</li>
+<li><code>反例</code>：「用 <code>synchronized</code> 包住整个请求就行」——错，锁粒度要落在"刷新动作"，锁住请求会把并发全串行化。</li>
+</ol>
+<p><strong>双端对照</strong>：iOS <code>URLSessionDelegate</code> 的 <code>didReceive challenge</code> / Alamofire <code>RequestInterceptor.adapt+retry</code> 提供等价钩子；<code>RequestRetrier</code> 里同样要加重试次数上限。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么 refresh token 一次性轮换反而更危险？→ 它把"并发"从性能问题变成正确性问题：其余刷新拿到的旧 token 已被作废。</li>
+<li>Q：<code>Authenticator</code> 与 <code>Interceptor</code> 选哪个？→ 前者语义清晰、仅 401 触发；后者可统一处理签名/去重/日志，但要自己实现护栏。</li>
+<li>Q：刷新失败为什么必须广播登出？→ 挂起请求若各自处理会重复弹登录页；集中一次状态迁移更可控。</li>
+</ul>
+<h4 id="a-q24--请求签名timestamp--nonce--hmac-各自挡住什么">A-Q24 · 请求签名：timestamp + nonce + HMAC 各自挡住什么</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>客户端：
+  ① 收集业务参数 + 公共参数（appId, timestamp, nonce, version）
+  ② 按 key 字典序排序 → 按约定拼成 canonical string（值用原始值，编码规则固定）
+  ③ sign = HMAC-SHA256(secret, canonicalString)（或 RSA 私钥签名）
+  ④ 把 sign 与公共参数一起发送（secret 永不进明文）
+服务端：
+  ① 校验 timestamp 在 ±5min 窗口内（拒绝则 401 + 返回服务端时间供对时）
+  ② 查 nonce 是否已存在（Redis SETNX nonce TTL=窗口*2；已存在 → 重放拒绝）
+  ③ 用同样规则重算 canonical → 恒定时间比较签名
+  ④ 通过后处理业务
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>要素</th>
+<th>挡住的攻击</th>
+<th>失效条件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>HMAC / 私钥签名</td>
+<td>参数篡改、伪造请求</td>
+<td>密钥硬编码在客户端（反编译即得）</td>
+</tr>
+<tr>
+<td>timestamp</td>
+<td>截获后长期重放</td>
+<td>窗口过大、客户端时钟严重偏差</td>
+</tr>
+<tr>
+<td>nonce</td>
+<td>窗口内原样重放</td>
+<td>服务端未持久化去重或 TTL 短于窗口</td>
+</tr>
+<tr>
+<td>canonical string</td>
+<td>编码/顺序歧义</td>
+<td>客户端与服务端规则不一致（最常出错）</td>
+</tr>
+<tr>
+<td>HTTPS</td>
+<td>链路窃听</td>
+<td>缺 HTTPS 则整个签名串可被完整截获重放</td>
+</tr>
+<tr>
+<td>幂等键</td>
+<td>网络重试导致的重复业务</td>
+<td>与 nonce 职责不同（详见踩坑 5）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 验证 canonical 一致性（客户端与服务端用同一份单测向量）
+# 判据：含中文/空格/+/&amp; 的参数，两端拼出的字符串逐字节相同
+
+# ② 重放测试
+curl -X POST ... -d '...&amp;nonce=abc&amp;timestamp=T&amp;sign=S'   # 第一次 200
+curl -X POST ... -d '...&amp;nonce=abc&amp;timestamp=T&amp;sign=S'   # 判据：第二次 409/401 duplicate
+
+# ③ 篡改测试：改任一业务参数但保留 sign → 判据：401 invalid signature
+# ④ 时间窗口：把 timestamp 改早 10 分钟 → 判据：401 expired + 响应带 server_time
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>客户端密钥必然不安全</strong>：App 里的 secret 可被逆向；真正防伪造要用"服务端下发的一次性会话密钥"或非对称私钥放服务端（客户端只做设备证明）。</li>
+<li><strong>时钟偏差</strong>：用户手改系统时间会超出窗口；做法是首次请求返回 <code>server_time</code>，之后用 <code>offset = serverTime - localTime</code> 校正，而非直接信任本地时间。</li>
+<li><strong>nonce 存储 TTL 必须 ≥ 校验窗口</strong>：否则攻击者等 TTL 过期后重放仍可通过；<code>SETNX</code> + TTL 要覆盖 <code>2×窗口</code>。</li>
+<li><strong>canonical 规则的坑</strong>：参数排序用不用 URL 编码、空值是否参与、数组如何展开、body 是否参与签名——任何一处不一致都导致全量 401；必须写成可执行的规范 + 双端单测向量。</li>
+<li><strong>签名 ≠ 幂等</strong>：签名防"伪造/篡改/恶意重放"，幂等键防"客户端超时重试造成重复下单"；两者都要。</li>
+<li><code>反例</code>：「HTTPS 了就不需要签名」——错，HTTPS 只保护传输；合法用户仍可篡改参数（越权查他人数据）或重放自己的请求刷接口。</li>
+</ol>
+<p><strong>双端对照</strong>：iOS 用 <code>CryptoKit</code> 的 <code>HMAC&lt;SHA256&gt;</code> / <code>SecKey</code> 签名，Android 用 <code>javax.crypto.Mac</code> / <code>AndroidKeyStore</code> 私钥；常量时间比较两端都要显式实现或用库提供的安全比较。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么不用"参数 MD5 拼接"而要 HMAC？→ MD5(参数+密钥) 存在长度扩展/拼接歧义风险，HMAC 有严格的构造与抗碰撞性质。</li>
+<li>Q：nonce 去重放在网关还是业务？→ 网关统一做更好（覆盖所有接口），但要注意多机房 Redis 同步与时钟一致性。</li>
+<li>Q：如何平滑轮换密钥？→ 双密钥并存（新旧都验、只用新签）+ 灰度窗口 + 版本号参与 canonical。</li>
+</ul>
+<h4 id="a-q25--并发请求去重为什么缓存解决不了完成前的重复">A-Q25 · 并发请求去重：为什么"缓存"解决不了"完成前的重复"</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>时间窗对比：
+  请求 A 发出 ──────────────── A 完成 → 写入缓存
+  请求 B 在 A 完成前发出  → 缓存里还没有结果 → 缓存帮不上
+  请求 C 在 A 完成后发出  → 缓存命中 → 直接返回
+机制：
+  key = method + canonicalUrl + hash(normalizedBody)
+  inFlight: Map&lt;key, SharedCall&gt;
+    → 首个请求创建 SharedCall 并登记
+    → 同 key 后来者拿到同一个 Future/Deferred（不新建 Call）
+    → 完成后从 map 移除，并把结果写入缓存（解决后续短时重复）
+清理：请求完成/失败/取消都要 remove，否则 key 永久占用导致后续请求&quot;挂死&quot;
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>归一化</td>
+<td>query 参数排序、剔除 timestamp/uuid 等易变字段，否则 key 永不相等</td>
+</tr>
+<tr>
+<td><code>Dispatcher</code> / <code>running<wbr>Calls</code></td>
+<td>OkHttp 已有"正在执行的 Call 列表"，可基于此做共享</td>
+</tr>
+<tr>
+<td>幂等性</td>
+<td>仅 GET/HEAD/查询类 POST 可合并；写请求必须各自带幂等键</td>
+</tr>
+<tr>
+<td><code>Future</code> / <code>Completable<wbr>Deferred</code></td>
+<td>后来者共享同一个结果对象，包括异常</td>
+</tr>
+<tr>
+<td>缓存键 vs 去重键</td>
+<td>缓存键含 <code>Vary</code>，去重键不含（但需按用户/租户隔离）</td>
+</tr>
+<tr>
+<td>生命周期</td>
+<td>与页面/ViewModel 绑定，页面销毁时取消，避免泄漏</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-text">// ① 复现：首屏 3 个 Fragment 同时请求 /profile
+// 判据：关闭去重 → Charles 里 3 条 /profile；开启 → 1 条，另 2 个共享结果
+// 断言：networkRequestCount == 1；三个订阅者收到同一个对象引用
+
+// ② 验证失败也共享：让该请求返回 500
+// 判据：三个订阅者都收到同一异常，且只发 1 次网络请求（避免失败风暴）
+
+// ③ 验证清理：完成后再次请求同 key
+// 判据：inFlight 为空 → 走缓存或新请求，不会挂起
+</code></pre>
+<p><strong>失效边界与踩坑</strong></p>
+<ol>
+<li><strong>写请求绝不合并</strong>：两个 POST /order 合并成一次＝用户下了两单只算一单或反之；写用幂等键（<code>Idempotency-Key</code>）由服务端去重。</li>
+<li><strong>按用户隔离 key</strong>：切换账号后若 key 不含 uid，会拿到上一个用户的缓存/in-flight 结果 → 数据串号。</li>
+<li><strong>取消语义</strong>：一个订阅者取消不应取消共享 Call（其他人还在等）；需引用计数。</li>
+<li><strong>异常共享导致的重试风暴</strong>：失败结果被多人同时收到、各自重试 → 又一轮并发；重试也应单飞。</li>
+<li><strong>与"防抖"不同</strong>：去重针对<strong>并发</strong>，防抖针对<strong>短时间内的连续触发</strong>（如搜索框），两者作用时间窗不同。</li>
+<li><code>反例</code>：「加了 HTTP 缓存就不需要去重」——错，缓存只在"完成后"生效；并发击穿发生在"完成前"。</li>
+</ol>
+<p><strong>双端对照</strong>：iOS 可用 <code>Operation</code> 队列 + <code>isExecuting</code> 判断，或 Combine/Rx 的 <code>.share()</code> / <code>.shareReplay()</code> 实现同一次网络结果的多订阅共享；语义与 OkHttp 拦截器等价。</p>
+<p><strong>追问链</strong></p>
+<ul>
+<li>Q：为什么去重键要剔除 timestamp？→ 签名/埋点类参数每次都不同，含进去则 key 永不相等，去重完全失效。</li>
+<li>Q：合并后如何保留"各自的回调上下文"？→ 共享结果对象，各订阅者在自己的线程/协程里映射；不要把 UI 回调挂到共享对象上。</li>
+<li>Q：如何度量收益？→ 埋点记录"被合并的请求数 / 总请求数"与首屏重复率，按接口维度看下降曲线。</li>
+</ul>
+<h4 id="a-q26--文件原子写rename-之后为什么还要-fsync-目录">A-Q26 · 文件原子写：<code>rename</code> 之后为什么还要 <code>fsync</code> 目录</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>① open(file.tmp, O_CREAT|O_TRUNC) → write(数据) → fsync(tmp fd)   // 数据落盘
+② rename(tmp, target)                                              // 同一目录内原子替换目录项
+③ fsync(目录 fd)                                                   // 让&quot;目录项变更&quot;本身落盘
+崩溃窗口：
+  &lt;① 之前 / ① 中途 → 只有旧文件（tmp 残留可清理）
+  ① 完成、② 之前   → 旧文件完好 + tmp 残留
+  ② 完成、③ 之前   → 内存里是新文件，但掉电后目录项可能回退 → 文件&quot;消失/回旧&quot;
+  ③ 之后           → 新文件确定可见
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rename(2)</code> 原子性</td>
+<td>同一文件系统内由内核一次性完成目录项替换；跨分区退化为 copy+unlink</td>
+</tr>
+<tr>
+<td><code>fsync(fd)</code> vs <code>fsync(dirfd)</code></td>
+<td>前者刷文件数据与 inode；后者刷目录项；<strong>两者不可互相替代</strong></td>
+</tr>
+<tr>
+<td><code>O_<wbr>DSYNC</code> / <code>O_<wbr>SYNC</code></td>
+<td>每次 write 即同步，代价高；一般只在关键小文件用</td>
+</tr>
+<tr>
+<td>Java <code>File.<wbr>rename<wbr>To()</code> / <code>Files.<wbr>move(ATOMIC_<wbr>MOVE)</code></td>
+<td>后者才明确要求原子；<code>rename<wbr>To</code> 失败无异常需判返回值</td>
+</tr>
+<tr>
+<td>NSFileManager <code>.<wbr>replace<wbr>Item<wbr>At</code> / <code>Data.<wbr>Writing<wbr>Options.<wbr>atomic</code></td>
+<td>iOS 侧等价实现（内部也是 tmp+rename）</td>
+</tr>
+<tr>
+<td>tmp 命名</td>
+<td>同目录、唯一（含 pid/uuid），避免并发写互相覆盖</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 观察 tmp 残留：写一个大文件的中途 kill -9
+adb shell run-as &lt;pkg&gt; ls -la files/ | grep tmp
+# 判据：存在 .tmp；重启后清理逻辑应删除它
+
+# ② 跨分区不原子
+# 把 tmp 放到外部存储再 rename 到内部目录 → 判据：rename 失败 EXDEV，或退化为拷贝
+
+# ③ 崩溃一致性压测（循环写 + 随机 kill）
+# 判据：每次读到的文件内容都通过自身校验和，绝不出现半截 JSON
+</code></pre>
+<p><strong>失效边界与踩坑</strong>：① 忘记 <code>fsync(dir)</code> 是移动端最常见持久化漏洞（掉电后文件消失）；② tmp 不清理会持续占空间，须在启动时按前缀+时效清理；③ 并发写同名 tmp 需唯一命名或加锁；④ 多进程读写要配合文件锁，否则"最后 rename 者胜"仍可能丢更新；⑤ 加密/压缩文件应先写完 tmp 再计算校验和写入元数据。</p>
+<blockquote>
+<p>追问链：Q：为什么 <code>rename</code> 原子却仍可能丢？→ 原子是<strong>内存目录项</strong>的语义，持久性由 fsync 保证。Q：数据库为什么不用这套？→ 它有自己的 journal/WAL 恢复协议，整库 rename 成本过高。Q：怎么兼顾性能？→ 仅对"配置文件/下载完成文件"用严格三步；高频写走追加日志 + 定期 checkpoint。</p>
+</blockquote>
+<h4 id="a-q27--lrulinkedhashmapaccessordertrue-一行背后是什么">A-Q27 · LRU：<code>LinkedHashMap(accessOrder=true)</code> 一行背后是什么</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>HashMap&lt;Key, Node&gt;  → O(1) 定位
+双向链表：head = 最近使用(MRU)，tail = 最久未用(LRU)
+  get(k)   → 命中则 unlink(node) + 插到 head
+  put(k,v) → 新节点插 head；若 size &gt; maxSize → 移除 tail 并回调 entryRemoved
+  remove   → unlink + 从 HashMap 删除
+Android LruCache：内部 LinkedHashMap(0, 0.75f, true)，全部方法 synchronized
+  → sizeOf() 默认返回 1（按&quot;条数&quot;计），必须重写为按字节计
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>access<wbr>Order=true</code></td>
+<td>每次 <code>get</code> 触发 <code>after<wbr>Node<wbr>Access</code> 把节点移到链尾（Android 实现里链尾=MRU）</td>
+</tr>
+<tr>
+<td><code>remove<wbr>Eldest<wbr>Entry</code></td>
+<td>LinkedHashMap 提供的淘汰钩子；LruCache 用 <code>trim<wbr>To<wbr>Size</code> 自行实现</td>
+</tr>
+<tr>
+<td><code>size<wbr>Of</code> / <code>entry<wbr>Evicted</code></td>
+<td>按字节计量 + 淘汰回调（可释放 Bitmap/native 资源）</td>
+</tr>
+<tr>
+<td><code>max<wbr>Size</code></td>
+<td>常取 <code>Runtime.<wbr>max<wbr>Memory()/<wbr>8</code>，注意单位是<strong>与 sizeOf 一致</strong></td>
+</tr>
+<tr>
+<td><code>snapshot()</code></td>
+<td>返回副本，避免遍历时并发修改</td>
+</tr>
+<tr>
+<td>线程安全</td>
+<td>LruCache 整体 synchronized；高竞争时可分段或改用 Caffeine/W-TinyLFU</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-java">LruCache&lt;String, byte[]&gt; c = new LruCache&lt;String, byte[]&gt;(3) {
+    protected int sizeOf(String k, byte[] v) { return v.length; }
+};
+c.put(&quot;a&quot;, new byte[2]); c.put(&quot;b&quot;, new byte[1]); c.get(&quot;a&quot;); c.put(&quot;c&quot;, new byte[1]);
+// 判据：maxSize=3，sizeOf 生效后淘汰的是 b（最久未用），a 因刚被访问而保留
+// 反例验证：不重写 sizeOf 时 maxSize=3 表示 3 条，3 个 1MB 对象也全留 → 实际占用 3MB
+</code></pre>
+<p><strong>失效边界与踩坑</strong>：① 不重写 <code>sizeOf</code> → 按条数淘汰，图片缓存远超预期内存；② 一次性批量扫描（全表遍历）会把热点全挤出（缓存污染）；③ <code>get</code> 也算"访问"，纯粹的探测性查询会抬高冷数据优先级；④ 多线程下 <code>size</code> 计算与淘汰要原子，LruCache 已同步但自定义实现常漏；⑤ 磁盘缓存的"大小"要考虑文件系统块对齐（4KB），小文件按实际字节算会低估。</p>
+<blockquote>
+<p>追问链：Q：怎么防扫描污染？→ 分代 LRU（新进 probation 区，二次命中才升 protected）或 W-TinyLFU 用频率准入。Q：LRU 与 TTL 为什么要组合？→ LRU 管容量、TTL 管新鲜度，接口缓存光靠 LRU 会永远返回陈旧数据。Q：过期热点击穿怎么办？→ single-flight 互斥重建（与 Q25 去重同源）。</p>
+</blockquote>
+<p><strong>变体对照</strong>：FIFO（只按进入序）、LFU（按频率，需老化否则新热点难上位）、ARC（LRU+LFU 自适应）、W-TinyLFU（CountMinSketch 频率 + LRU 淘汰，Caffeine 默认）。</p>
+<h4 id="a-q28--短轮询--长轮询--sse--websocket四种实时的成本结构">A-Q28 · 短轮询 / 长轮询 / SSE / WebSocket：四种"实时"的成本结构</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>短轮询： C --GET--&gt; S(立即回，可能空) ; sleep(T) ; 重复      → 延迟 ≤ T，空请求占比高
+长轮询： C --GET--&gt; S(挂起直到有数据或超时) → 回 → 立刻再挂  → 延迟 ≈ 数据产生时刻
+SSE：    C --GET(Accept: text/event-stream)--&gt; S 持续 chunked 推
+        data: {...}\n\n  /  id: 42\n / event: msg\n / retry: 3000\n
+        断线由 EventSource 自动重连并带 Last-Event-ID
+WebSocket：HTTP Upgrade: websocket + Sec-WebSocket-Key → 101 Switching Protocols
+        → 全双工二进制/文本帧 + ping/pong 保活 + 关闭帧
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>短轮询</th>
+<th>长轮询</th>
+<th>SSE</th>
+<th>WebSocket</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>方向</td>
+<td>C→S 拉</td>
+<td>C→S 拉</td>
+<td>S→C 单推</td>
+<td>双向</td>
+</tr>
+<tr>
+<td>连接</td>
+<td>每次新建(可复用)</td>
+<td>每次挂起一个</td>
+<td>一条长连接</td>
+<td>一条长连接</td>
+</tr>
+<tr>
+<td>协议</td>
+<td>HTTP</td>
+<td>HTTP</td>
+<td>HTTP/1.1 chunked</td>
+<td>独立帧协议(HTTP/2 亦可)</td>
+</tr>
+<tr>
+<td>断线恢复</td>
+<td>天然</td>
+<td>天然(重新挂起)</td>
+<td>EventSource 自带</td>
+<td>需自实现</td>
+</tr>
+<tr>
+<td>代理兼容</td>
+<td>最好</td>
+<td>好(怕超时缓冲)</td>
+<td>中(怕缓冲)</td>
+<td>中(需 Upgrade 支持)</td>
+</tr>
+<tr>
+<td>服务端成本</td>
+<td>请求量 ∝ 1/T</td>
+<td>挂起连接数 ∝ 在线数</td>
+<td>长连接数</td>
+<td>长连接数</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① SSE 帧格式与自动重连
+curl -sN https://example.com/events
+# 判据：持续输出 data:/id:/event: 帧；断开后 EventSource 带 Last-Event-ID 重连
+
+# ② WebSocket 升级
+curl -si -H 'Upgrade: websocket' -H 'Connection: Upgrade' \
+     -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Version: 13' \
+     https://example.com/ws | head -6
+# 判据：101 Switching Protocols + Sec-WebSocket-Accept
+
+# ③ 中间设备缓冲问题
+# 判据：反代开启 proxy_buffering 时 SSE 数分钟无输出 → 需 X-Accel-Buffering: no
+</code></pre>
+<p><strong>失效边界与踩坑</strong>：① 长轮询的服务端线程/连接常驻，规模化成本高；② SSE 单向，客户端要发消息仍需另开 HTTP 请求；③ WebSocket 需要心跳与重连补拉（Q21/Q17 高级），且部分企业代理不允许 Upgrade；④ 短轮询的"空请求"在高 RTT 移动网络下耗电显著；⑤ 后台场景四者都受系统冻结限制，应回落推送。</p>
+<blockquote>
+<p>追问链：Q：为什么长轮询"近似实时"却有隐藏延迟？→ 数据产生与客户端"恰好挂着连接"之间存在间隙，且每次响应后要重新建请求。Q：SSE 相比 WebSocket 的最大优势？→ 纯 HTTP、自动重连、天然走现有鉴权/代理/压缩体系。Q：选型怎么定？→ 通知/进度用 SSE，双向互动用 WebSocket，低频且兼容优先用短轮询，长轮询多用于历史遗留。</p>
+</blockquote>
+<h4 id="a-q29--断点续传if-range-把校验和取数据原子化">A-Q29 · 断点续传：<code>If-Range</code> 把校验和取数据原子化</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>首次：GET /a.zip → 200，记录 {ETag, Last-Modified, totalSize, 已写 offset}（原子写元数据）
+续传：GET /a.zip
+      Range: bytes=&lt;offset&gt;-
+      If-Range: &lt;强 ETag 或 Last-Modified&gt;
+      Accept-Encoding: identity        ← 避免压缩后偏移歧义
+  服务端：
+      资源未变 → 206 + Content-Range: bytes offset-(total-1)/total → 按 offset 追加写
+      资源已变 → 200 全量（忽略 Range）→ 清空文件从 0 重写
+      偏移越界 → 416 + Content-Range: bytes */total → 重置下载
+完成：大小/哈希校验 → fsync → tmp+rename（Q26）
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>锚点</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>If-<wbr>Range</code> 只接受强校验</td>
+<td>弱 ETag <code>W/</code> 会导致服务端返回 200 全量</td>
+</tr>
+<tr>
+<td><code>Content-<wbr>Range</code> 的 total</td>
+<td>这时才有下载进度分母（与 chunked 的 Q14 对照）</td>
+</tr>
+<tr>
+<td>元数据持久化</td>
+<td>ETag + offset + totalSize 必须与数据文件同事务写（否则记录偏移 &gt; 实际文件）</td>
+</tr>
+<tr>
+<td><code>Accept-<wbr>Encoding: identity</code></td>
+<td>保证字节偏移对应"表示本体"</td>
+</tr>
+<tr>
+<td><code>Accept-<wbr>Ranges: bytes</code></td>
+<td>HEAD 预探，但<strong>不能替代</strong> If-Range（两次请求间文件可能变）</td>
+</tr>
+<tr>
+<td><code>Random<wbr>Access<wbr>File.<wbr>seek(offset)</code></td>
+<td>按偏移写，避免整文件重写</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① 正常续传
+curl -si -H 'Range: bytes=100-' -H &quot;If-Range: $ETAG&quot; https://example.com/a.zip | head -8
+# 判据：206 + Content-Range: bytes 100-(N-1)/N
+
+# ② 文件变更
+# 让服务端更新资源后复用旧 ETag → 判据：200 全量；客户端必须清空重下
+# ③ 伪造越界偏移 → 判据：416 + Content-Range: bytes */N
+</code></pre>
+<p><strong>失效边界与踩坑</strong>：① 收到 200 仍按 offset 追加 → 生成"旧头 + 新身"的损坏文件（正文 Q17 的同类坑）；② 元数据与实际写入不同步（先记 offset 后写盘）→ 崩溃后续传错位；③ CDN 忽略 Range 或重组响应 → 必须按状态码而非请求头判断；④ 分片下载需每片同 ETag + 整体哈希；⑤ 服务端无 ETag 时退化为 Last-Modified，秒级粒度在频繁更新场景不可靠。</p>
+<blockquote>
+<p>追问链：Q：为什么"If-Range"优于"HEAD + Range"？→ 消除两次请求之间的变更窗口。Q：断点信息存哪？→ 与数据同目录的元数据文件，用 tmp+rename 原子更新，启动时校验 offset ≤ 实际文件大小。Q：怎么校验最终文件？→ 服务端提供 Content-MD5/Sha256 或清单文件，完成后比对再原子重命名。</p>
+</blockquote>
+<h4 id="a-q30--写放大三种-kv-存储把改一个键放大成什么量级">A-Q30 · 写放大：三种 KV 存储把"改一个键"放大成什么量级</h4>
+<p><strong>机制链路</strong></p>
+<pre><code>全量重写型（SP / DataStore / UserDefaults）：
+  改 1 键 → 读全量 → 序列化全部 KV → 写新文件 → rename   成本 O(文件总大小)
+追加型（MMKV / LevelDB WAL）：
+  改 1 键 → append 一条记录（含 key+value）              成本 O(记录大小)
+  → 定期 compact 把历史记录合并回收                      后台成本 O(文件大小)
+LSM 型（LevelDB / RocksDB）：
+  改 1 键 → 写 WAL + MemTable → 后台 compaction 层层合并   写放大 ≈ 层数 × 数据
+</code></pre>
+<p><strong>关键参数与源码锚点</strong></p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>单次写</th>
+<th>空间回收</th>
+<th>读成本</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全量重写</td>
+<td>O(N)</td>
+<td>无碎片（每次都是新文件）</td>
+<td>O(1) 内存查</td>
+<td>键少(&lt;100)、值小、低频写</td>
+</tr>
+<tr>
+<td>追加型</td>
+<td>O(1) append</td>
+<td>compact 停顿</td>
+<td>O(1) 字典查偏移</td>
+<td>高频写、中小值、多进程</td>
+</tr>
+<tr>
+<td>LSM</td>
+<td>O(log) 写放大到后台</td>
+<td>compaction</td>
+<td>O(log N)+bloom</td>
+<td>海量 KV、有序扫描</td>
+</tr>
+</tbody>
+</table></div>
+<p>放大倍数估算：全量重写型「放大 = 文件大小 / 单条记录大小」；1 万个键各 100B = 1MB，改 1 个键写 1MB → 放大 1 万倍。</p>
+<p><strong>可复现验证</strong></p>
+<pre><code class="language-bash"># ① SP：改 1 个键看文件 mtime 与大小
+adb shell run-as &lt;pkg&gt; wc -c shared_prefs/config.xml   # 反复 put 同一键
+# 判据：每次写全量；文件大小恒定但 IO 量 = 文件总大小 × 次数
+
+# ② MMKV：反复 put 同一键
+adb shell run-as &lt;pkg&gt; wc -c files/mmkv/mmkv.default
+# 判据：文件单调增长；触发 compact 后骤降 → 证明&quot;历史记录堆积&quot;
+
+# ③ 微基准对比
+# 判据：10 万次写，MMKV ≪ SP；SP 耗时随键数线性增长
+</code></pre>
+<p><strong>失效边界与踩坑</strong>：① 高频写（位置、计步、埋点）用 SP 会造成持续 IO 与 <code>QueuedWork</code> 卡顿；② MMKV 的 compact 发生在前台是卡顿尖峰，需在空闲/后台触发；③ 大 value（图片 base64）无论哪种都会放大，应存文件路径而不是内容；④ "写放大"还包含 <code>fsync</code> 次数（事务边界），批量写合成单事务比逐条写省一个数量级；⑤ 加密库（SQLCipher）因页加密单元，改 1 行也要重写整页 + 页 IV/MAC。</p>
+<blockquote>
+<p>追问链：Q：为什么"批量写合成单事务"收益巨大？→ 事务提交点（fsync/journal）是固定成本，N 次写合并成 1 次提交省 N−1 次同步 IO。Q：compaction 为什么放后台？→ 把写放大从用户关键路径移走，代价是短时空间占用翻倍。Q：怎么选？→ 键少值小低频 → SP/DataStore；高频小值 → MMKV；海量/需要有序扫描 → LSM；需要查询/关系 → SQLite。</p>
+</blockquote></div></details>
+</section>
+<section class="sec">
+<h2 id="s3"><a class="anc" id="附录-b--补充机制题-20-道换问法专项"></a>附录 B · 补充机制题 20 道（换问法专项）</h2>
+<div class="md"><blockquote>
+<p>用法：正文与附录 A 是「给定问题答机制」，这里是「<strong>换个问法还能不能认出同一个机制</strong>」。每题限时 60 秒，答案必须包含 1 条可观测判据；写不出来的题回查对应 <code>A-Qxx</code>。</p>
+</blockquote></div>
+<details class="q" id="b-q01-同一个进程里两次-getsharedpreferencescfg-mode_private-拿到的是同一个对象吗"><summary><span class="qt">B-Q01. 同一个进程里两次 getSharedPreferences(&quot;cfg&quot;, MODE_PRIVATE) 拿到的是同一个对象吗？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L1</code></p>
+<ul>
+<li>是（<code>==</code> 为 true）：<code>ContextImpl</code> 用静态 <code>ArrayMap&lt;File, SharedPreferencesImpl&gt;</code> 按文件缓存实例，进程内单例。</li>
+<li>判据：在两处打印 <code>System.identityHashCode(sp)</code> 相同；<code>shared_prefs/cfg.xml</code> 只有一份。</li>
+<li>边界：不同进程各有自己的静态缓存，所以跨进程<strong>不是</strong>同一对象（这正是 A-Q01 的多进程坑）。</li>
+<li>
+<blockquote>
+<p>追问：那 <code>MODE_MULTI_PROCESS</code> 能解决吗？—— 不能，API 23 起已不保证重新加载，官方明确废弃。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q02-apply-之后立刻-getstring读到的是新值还是旧值"><summary><span class="qt">B-Q02. apply() 之后立刻 getString()，读到的是新值还是旧值？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>新值：<code>apply()</code> <strong>先同步改内存 Map</strong>，异步的只是"写文件"，所以同一进程内立即可见。</li>
+<li>判据：<code>apply()</code> 后 <code>getString</code> 返回新值，而此时 <code>cat shared_prefs/*.xml</code> 可能仍是旧内容。</li>
+<li>边界：跨进程读不到（各自内存 Map）；进程被强杀且未走生命周期则磁盘可能未更新。</li>
+<li>
+<blockquote>
+<p>追问：那"apply 会丢数据"的说法错在哪？—— 错在把"异步写盘"当成"异步改内存"，两者阶段不同。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q03-commit-一定比-apply-慢吗慢在哪一步"><summary><span class="qt">B-Q03. commit() 一定比 apply() 慢吗？慢在哪一步？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>慢在<strong>同步等待磁盘写完成并返回 boolean</strong>：主线程阻塞在 <code>writeToFile()</code> + fsync；<code>apply()</code> 把这段丢给 <code>QueuedWork</code>。</li>
+<li>判据：<code>commit()</code> 前后打印耗时，大 SP 文件可达数十 ms；<code>apply()</code> 通常 &lt;1ms（但 onPause 会补账）。</li>
+<li>边界：若已在子线程调用，<code>commit()</code> 不阻塞 UI，此时用它可以拿到写成功与否的结果。</li>
+<li>
+<blockquote>
+<p>追问：需要结果时除了 commit 还有什么办法？—— 换 DataStore（<code>edit{}</code> 抛异常即失败）或自己落 SQLite/文件。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q04-datastore-的-data-flow-首次收集为什么像发射了两次"><summary><span class="qt">B-Q04. DataStore 的 data Flow 首次收集为什么像&quot;发射了两次&quot;？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>不是两次数据：第一次是<strong>读盘得到当前快照</strong>，之后每次写事务提交产生新快照；若收集时正好有迁移/写入，会连续看到"旧→新"。</li>
+<li>判据：用 <code>data.map { it[k] }.distinctUntilChanged()</code> 观察，值相同就不再发射；去掉 <code>distinctUntilChanged</code> 会看到重复值。</li>
+<li>边界：Flow 发射的是<strong>整个 Preferences 快照</strong>，不是变更字段，收集端要自己 map/diff。</li>
+<li>
+<blockquote>
+<p>追问：这算"粘性"吗？—— 类似，但根源是"快照流"模型；和 Room 的表级失效（A-Q07）是同一个设计取舍。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q05-为什么-mmkv-不适合直接存一张-2mb-的图片"><summary><span class="qt">B-Q05. 为什么 MMKV 不适合直接存一张 2MB 的图片？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L1</code></p>
+<ul>
+<li>每次 put 都把整块 value 编码进 mmap 区 → 空间迅速耗尽触发 fullWriteback（全量重写停顿）；读时整块反序列化进内存。</li>
+<li>判据：连续 put 两次 2MB 值，<code>wc -c mmkv.default</code> 增长约 4MB；触发 compact 时出现明显耗时尖峰。</li>
+<li>正解：图片落文件（Q26 原子写），KV 里只存<strong>路径 + 校验和 + 尺寸</strong>。</li>
+<li>
+<blockquote>
+<p>追问：那 SP 呢？—— 更糟，2MB Base64 会让整个 XML 每次全量重写并常驻内存。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q06-delete-from-big_table-之后数据库文件为什么一点没变小"><summary><span class="qt">B-Q06. DELETE FROM big_table 之后数据库文件为什么一点没变小？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D03</code> <code>L1</code></p>
+<ul>
+<li>删除只把整页挂进 <strong>freelist</strong>，<code>PRAGMA page_count</code> 不变；空间留给后续插入复用。</li>
+<li>判据：<code>PRAGMA freelist_count</code> 上升、<code>page_count</code> 不变；执行 <code>VACUUM</code> 后 <code>page_count</code> 下降、文件变小。</li>
+<li>边界：<code>auto_vacuum=INCREMENTAL</code> + <code>PRAGMA incremental_vacuum(N)</code> 可分批回收，避免 VACUUM 的整库重建与磁盘翻倍。</li>
+<li>
+<blockquote>
+<p>追问：为什么线上不随便 VACUUM？—— 需要约等于库大小的临时空间 + 长时 IO，低存储设备上可能直接失败。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q07-wal-模式下只备份-appdb-一个文件会丢掉什么"><summary><span class="qt">B-Q07. WAL 模式下只备份 app.db 一个文件，会丢掉什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D09</code> <code>L1</code></p>
+<ul>
+<li>丢掉 <code>-wal</code> 里<strong>尚未 checkpoint 的已提交事务</strong>：主库还是旧版本，恢复出来的库落后甚至不一致（若连 <code>-shm</code> 一起拷错更糟）。</li>
+<li>判据：备份前 <code>wc -c app.db-wal</code> &gt; 0；仅还原 app.db 后查询不到刚写入的行。</li>
+<li>正解：用 <code>sqlite3_backup</code> API / Room 的 <code>RoomDatabase</code> 备份流程，或先 <code>PRAGMA wal_checkpoint(TRUNCATE)</code> 再按"停写"窗口拷贝三文件。</li>
+<li>
+<blockquote>
+<p>追问：为什么不能三个文件一起 <code>cp</code>？—— 拷贝期间仍在写 → 三个文件不是同一时刻的一致切片。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q08-room-的-transaction-除了原子还解决了一个什么隐蔽问题"><summary><span class="qt">B-Q08. Room 的 @Transaction 除了&quot;原子&quot;还解决了一个什么隐蔽问题？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>它把多个 DAO 操作放进<strong>同一个连接/同一事务</strong>，同时保证 <code>InvalidationTracker</code> 在事务提交后只失效一次（而非每步各发一次）。</li>
+<li>判据：带 <code>@Transaction</code> 批量插 100 条，订阅该表的 Flow 只重查 1 次；不带则可能重查多次。</li>
+<li>边界：事务里不能跨 <code>yield</code>/线程切换；也不能包网络请求（A-Q03 综合档的死锁讨论）。</li>
+<li>
+<blockquote>
+<p>追问：手写 <code>beginTransaction</code> 也能做到吗？—— 能，但 <code>@Transaction</code> 还处理了"多表查询 + 中间态"的一致性，手写易漏 <code>setTransactionSuccessful</code>。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q09-为什么-userdefaults--sp-不能存-token"><summary><span class="qt">B-Q09. 为什么 UserDefaults / SP 不能存 Token？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L1</code></p>
+<ul>
+<li>明文 plist/XML、随备份迁移、root 或备份解包即可读；也没有 <code>accessibility</code> 这类解锁条件约束。</li>
+<li>判据：<code>adb shell run-as &lt;pkg&gt; cat shared_prefs/*.xml</code> 直接看到明文 Token；iTunes/Finder 备份里可提取 plist。</li>
+<li>正解：iOS Keychain（A-Q09）、Android <code>AndroidKeyStore</code> 加密后存文件；同时设置 <code>isExcludedFromBackup</code> / <code>allowBackup=false</code> 或 <code>android:fullBackupContent</code> 规则。</li>
+<li>
+<blockquote>
+<p>追问：加密后存 SP 可以吗？—— 可以但密钥必须来自 Keystore 且不可导出（信封加密），否则等于把钥匙和锁放一起。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q10-响应里同时有-etag-和-last-modified客户端条件请求带哪个"><summary><span class="qt">B-Q10. 响应里同时有 ETag 和 Last-Modified，客户端条件请求带哪个？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>优先 <code>If-None-Match</code>（ETag 更精确、可区分秒级内多次改动与语义等价）；两者可同时带，但服务端按规定<strong>先判 If-None-Match</strong>，若不匹配则忽略 <code>If-Modified-Since</code>。</li>
+<li>判据：抓包看第二次请求的 <code>If-None-Match</code>；把 ETag 改错但 Last-Modified 仍新，服务端返回 200（证明 ETag 优先）。</li>
+<li>边界：<code>If-Match</code> / <code>If-Range</code> 用强比较，弱 ETag 会导致 412 / 200 全量。</li>
+<li>
+<blockquote>
+<p>追问：那为什么还发 Last-Modified？—— 兼容只支持它的旧缓存/代理，以及给无 ETag 的资源做兜底。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q11-cache-control-no-cache-的响应会写进磁盘缓存吗"><summary><span class="qt">B-Q11. Cache-Control: no-cache 的响应会写进磁盘缓存吗？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>会。<code>no-cache</code> 的语义是"<strong>可存储但每次使用前必须向源站协商</strong>"；真正禁止存储的是 <code>no-store</code>。</li>
+<li>判据：在 OkHttp <code>cache</code> 目录里能找到该响应的条目；第二次请求抓包出现 <code>If-None-Match</code>。</li>
+<li>边界：<code>no-store</code> 响应在缓存目录里找不到条目；<code>max-age=0</code> 与 <code>no-cache</code> 效果接近但语义不同（前者是"立即过期"）。</li>
+<li>
+<blockquote>
+<p>追问：请求头带 <code>Cache-Control: no-cache</code> 呢？—— 那是客户端要求"别用缓存"，等价于强制走网络（A-Q10 踩坑 3）。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q12-收到-304-之后缓存的-max-age-会重新计时吗"><summary><span class="qt">B-Q12. 收到 304 之后，缓存的 max-age 会重新计时吗？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>会：304 是"对已有副本的再验证"，响应里的 <code>Cache-Control</code>/<code>Expires</code>/<code>ETag</code>/<code>Date</code> 会<strong>更新缓存元数据</strong>，新鲜期从这次响应重算。</li>
+<li>判据：<code>curl -i</code> 看 304 里的 <code>Cache-Control</code>；OkHttp <code>CacheInterceptor</code> 用 <code>cacheResponse.newBuilder().headers(merge(...))</code> 合并后回写。</li>
+<li>边界：304 无 body，缓存条目的 body 复用旧副本；若 304 里 ETag 变了，客户端应更新后续协商条件。</li>
+<li>
+<blockquote>
+<p>追问：这算"零请求"吗？—— 不算，RTT 与（连接未复用时的）握手照付，省的只是 body。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q13-set-cookie-不写-domain-会发生什么"><summary><span class="qt">B-Q13. Set-Cookie 不写 Domain 会发生什么？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L1</code></p>
+<ul>
+<li>变成 <strong>host-only cookie</strong>：只发给设置它的那个精确主机名，子域也收不到；写了 <code>Domain=.example.com</code> 则含点前缀，所有子域共享。</li>
+<li>判据：在 <code>a.example.com</code> 设置后请求 <code>b.example.com</code>，抓包看 <code>Cookie</code> 头是否携带。</li>
+<li>风险：Domain 过宽（尤其共享二级域）会让任意子域都能读会话 Cookie；<code>__Host-</code> 前缀正是禁止 Domain 来防这类覆盖。</li>
+<li>
+<blockquote>
+<p>追问：不写 <code>Path</code> 呢？—— 默认是"请求路径去掉最后一段"的目录，比 <code>/</code> 窄，常导致"登录态在某些页面丢"的诡异现象。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q14-jwt-里的-alg-字段为什么不能信"><summary><span class="qt">B-Q14. JWT 里的 alg 字段为什么不能信？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D10</code> <code>L1</code></p>
+<ul>
+<li><code>alg</code> 在<strong>未验签的 header</strong> 里，攻击者可改成 <code>none</code>（无签名）或把 <code>RS256</code> 改成 <code>HS256</code>（拿公开公钥当 HMAC 密钥自造签名）。</li>
+<li>判据：本地测试环境构造 <code>alg:none</code> token 发给校验端，若返回 200 说明实现有漏洞。</li>
+<li>正解：服务端硬编码允许的算法白名单 + 密钥类型绑定（RSA 公钥只用于 RS256 验签），忽略 token 自声明的 alg。</li>
+<li>
+<blockquote>
+<p>追问：验签通过了就万事大吉吗？—— 还要校 <code>exp</code>/<code>nbf</code>/<code>iss</code>/<code>aud</code>，并做恒定时间比较，否则还有过期绕过与时序侧信道。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q15-transfer-encoding-chunked-的响应能做断点续传吗"><summary><span class="qt">B-Q15. Transfer-Encoding: chunked 的响应能做断点续传吗？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>通常不能：无 <code>Content-Length</code> 就没有总长度与偏移基准，<code>Range</code> 请求也无从构造；服务端多为动态生成内容，无法稳定重放同一表示。</li>
+<li>判据：响应头无 <code>Content-Length</code>、无 <code>Accept-Ranges</code>；第二次请求 <code>Range: bytes=100-</code> 返回 200 全量或 416。</li>
+<li>正解：需要续传时让服务端提供静态化/可定位的资源（Content-Length + 强 ETag），或改成 SSE 的 <code>Last-Event-ID</code> 语义续流。</li>
+<li>
+<blockquote>
+<p>追问：SSE 的"续"和断点续传的"续"一样吗？—— 不一样，前者是<strong>应用层事件序号</strong>补发，后者是<strong>字节偏移</strong>续取。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q16-gzip-响应里的-content-length-指压缩前还是压缩后"><summary><span class="qt">B-Q16. gzip 响应里的 Content-Length 指压缩前还是压缩后？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>指<strong>压缩后的传输字节数</strong>（HTTP 的 length 描述的是线上传输的表示）；解压后的长度由客户端自己累计，OkHttp 解压时把 <code>contentLength()</code> 置为 -1。</li>
+<li>判据：<code>curl -sI -H 'Accept-Encoding: gzip' ... | grep Content-Length</code> 与 <code>curl --raw -o /tmp/x; wc -c /tmp/x</code> 一致，而解压后的 JSON 明显更大。</li>
+<li>边界：进度条分母要按传输字节算；若按解压后长度算会永远走不到 100%。</li>
+<li>
+<blockquote>
+<p>追问：手写 <code>Accept-Encoding</code> 头会怎样？—— OkHttp 不再自动解压（A-Q15 踩坑 2），你拿到的就是压缩字节。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q17-url-里的中文为什么是-e4b8ad-三个字节不是一个-xx"><summary><span class="qt">B-Q17. URL 里的中文为什么是 %E4%B8%AD 三个字节，不是一个 %XX？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>percent-encoding 的单位是 <strong>UTF-8 字节</strong>："中" = <code>E4 B8 AD</code> → 逐字节 <code>%E4%B8%AD</code>；一个 <code>%XX</code> 只能表示 0~255，装不下汉字。</li>
+<li>判据：<code>python3 -c "print('中'.encode())"</code> → <code>b'\xe4\xb8\xad'</code>；<code>quote('中')</code> → <code>%E4%B8%AD</code>。</li>
+<li>边界：服务端若按 GBK 解码会得到乱码；域名里的中文另走 punycode（<code>xn--</code>），路径/query 才走 UTF-8 percent。</li>
+<li>
+<blockquote>
+<p>追问：为什么有些老接口用 GBK 编码？—— 历史遗留的服务端字符集；对接时要显式约定，不能靠"看起来对"。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q18-移动端大量短连接后time_wait-堆积在哪一侧"><summary><span class="qt">B-Q18. 移动端大量短连接后，TIME_WAIT 堆积在哪一侧？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D2</code> <code>L1</code></p>
+<ul>
+<li>堆在<strong>主动关闭方</strong>。若客户端读完就关（或 HTTP/1.0 无 keep-alive），客户端本地 ephemeral 端口被占；若服务端 keep-alive 超时先发 FIN，则堆在服务端（端口固定 443，影响小）。</li>
+<li>判据：<code>ss -tan state time-wait | wc -l</code>；开启连接复用后该值下降一个数量级。</li>
+<li>正解：复用连接（keep-alive/HTTP/2），而不是调内核 <code>tcp_tw_reuse</code> / 缩短 TIME_WAIT。</li>
+<li>
+<blockquote>
+<p>追问：为什么调内核参数在移动端不可行？—— App 无权改用户设备内核，且 TIME_WAIT 是协议正确性保证（A-Q19）。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q19-有了-tcp-so_keepalive为什么还要应用层心跳"><summary><span class="qt">B-Q19. 有了 TCP SO_KEEPALIVE，为什么还要应用层心跳？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>L1</code></p>
+<ul>
+<li>系统 keepalive 默认 <strong>2 小时</strong>才发探测，且中间 NAT/防火墙不认识它；应用层心跳能在 30~60s 内发现半开连接并驱动重连补拉。</li>
+<li>判据：<code>sysctl net.ipv4.tcp_keepalive_time</code> 默认 7200；飞行模式下不发心跳的 socket 数分钟才报错。</li>
+<li>边界：心跳还承载"服务端在线状态、RTT 采样、last_seq 补拉触发"等业务逻辑，keepalive 只探 TCP 层可达。</li>
+<li>
+<blockquote>
+<p>追问：心跳能不能放到后台一直跑？—— iOS 挂起后定时器冻结；后台应靠推送唤醒，前台恢复后重连补拉（A-Q21 踩坑 4）。</p>
+</blockquote>
+</li>
+</ul></div></details>
+<details class="q" id="b-q20-为什么并发请求去重对-post-特别危险"><summary><span class="qt">B-Q20. 为什么&quot;并发请求去重&quot;对 POST 特别危险？</span><span class="chev"></span></summary><div class="qb md"><p><code>D06</code> <code>D05</code> <code>L1</code></p>
+<ul>
+<li>合并的本质是"后来者不发出自己的请求"，两个 POST /order 合并 = 少下一次单（或反之把一个副作用放大给两个订阅者）；且失败结果的共享会让多方同时重试，造成重复提交风暴。</li>
+<li>判据：开启去重后并发两次 POST，Charles 里只有 1 条请求，但业务期望 2 条记录。</li>
+<li>正解：写请求用<strong>幂等键</strong>（<code>Idempotency-Key</code>，服务端 SETNX 去重）而不是客户端 in-flight 合并；只对 GET/查询类只读请求开去重（A-Q25）。</li>
+<li>
+<blockquote>
+<p>追问：查询类 POST（如带 body 的搜索）能合并吗？—— 可以，但去重键必须包含归一化后的 body hash，且要按用户隔离。</p>
+</blockquote>
+</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s4"><a class="anc" id="附录-c--机制速查卡与验证工具箱"></a>附录 C · 机制速查卡与验证工具箱</h2>
+<details class="q" id="c1-按想证明什么查命令"><summary><span class="qt">C.1 按「想证明什么」查命令</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>想证明</th>
+<th>命令 / 动作</th>
+<th>期望看到（判据）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SP 是全量重写</td>
+<td><code>run-<wbr>as &lt;pkg&gt; cat shared_<wbr>prefs/<wbr>cfg.<wbr>xml</code>，改 1 键再看</td>
+<td>整个 <code>&lt;map&gt;</code> 重写、mtime 变化</td>
+</tr>
+<tr>
+<td>apply 的生命周期兜底</td>
+<td>大 value <code>apply()</code> 后按 Home，抓 Perfetto</td>
+<td>主线程 <code>Queued<wbr>Work.<wbr>wait<wbr>To<wbr>Finish</code> 长段</td>
+</tr>
+<tr>
+<td>DataStore 原子提交</td>
+<td><code>ls files/<wbr>datastore/</code></td>
+<td><code>.<wbr>preferences_<wbr>pb</code> + <code>.<wbr>tmp</code>，无 <code>.<wbr>xml</code></td>
+</tr>
+<tr>
+<td>MMKV 是追加型</td>
+<td>反复 put 同键，<code>wc -<wbr>c mmkv.<wbr>default</code></td>
+<td>文件单调增长，compact 后骤降</td>
+</tr>
+<tr>
+<td>SQLite 页大小</td>
+<td><code>xxd -<wbr>l 16 app.<wbr>db</code></td>
+<td>offset 16 = <code>10 00</code> → 4096</td>
+</tr>
+<tr>
+<td>大 BLOB 溢出</td>
+<td><code>SELECT pagetype,count(*) FROM dbstat GROUP BY pagetype</code></td>
+<td>出现 <code>overflow</code> 页</td>
+</tr>
+<tr>
+<td>WAL 读写不阻塞</td>
+<td>保持长读事务 + 持续写，<code>wc -<wbr>c app.<wbr>db-<wbr>wal</code></td>
+<td>WAL 增长、主库大小不变</td>
+</tr>
+<tr>
+<td>checkpoint 被钉住</td>
+<td><code>PRAGMA wal_<wbr>checkpoint(PASSIVE)</code></td>
+<td>返回 <code>busy=1</code>，<code>log &gt; checkpointed</code></td>
+</tr>
+<tr>
+<td>Room 触发器</td>
+<td><code>SELECT name FROM sqlite_<wbr>master WHERE name LIKE 'room_<wbr>table_<wbr>mod%'</code></td>
+<td>每表 3 条</td>
+</tr>
+<tr>
+<td>强缓存零请求</td>
+<td>OkHttp <code>Event<wbr>Listener</code> + 第二次请求</td>
+<td>无 <code>connection<wbr>Acquired</code> 回调</td>
+</tr>
+<tr>
+<td>协商缓存省 body</td>
+<td><code>curl -<wbr>si -<wbr>H "If-<wbr>None-<wbr>Match: $ETAG"</code></td>
+<td><code>304</code>、无 body、无 Content-Length</td>
+</tr>
+<tr>
+<td>Range 支持</td>
+<td><code>curl -<wbr>si -<wbr>H 'Range: bytes=0-<wbr>99'</code></td>
+<td><code>206</code> + <code>Content-<wbr>Range</code></td>
+</tr>
+<tr>
+<td>越界范围</td>
+<td><code>curl -<wbr>si -<wbr>H 'Range: bytes=99999999-<wbr>'</code></td>
+<td><code>416</code> + <code>Content-<wbr>Range: bytes */<wbr>N</code></td>
+</tr>
+<tr>
+<td>压缩协商</td>
+<td><code>curl -<wbr>s<wbr>I -<wbr>H 'Accept-<wbr>Encoding: gzip, br'</code></td>
+<td><code>Content-<wbr>Encoding</code> + <code>Vary</code></td>
+</tr>
+<tr>
+<td>已压缩别再压</td>
+<td>对比 identity/gzip 下载同一 jpg 的 <code>size_<wbr>download</code></td>
+<td>几乎相等</td>
+</tr>
+<tr>
+<td>chunked 分块</td>
+<td><code>curl -<wbr>siv -<wbr>-<wbr>raw</code> 流式接口</td>
+<td>HEX 长度行 + <code>0\r\n\r\n</code> 终止块</td>
+</tr>
+<tr>
+<td>DNS 迭代链</td>
+<td><code>dig +trace www.<wbr>example.<wbr>com</code></td>
+<td>根 → TLD → 权威三段</td>
+</tr>
+<tr>
+<td>DNS 调度偏差</td>
+<td>不同 <code>@Local<wbr>DNS</code> 各 <code>dig +short</code></td>
+<td>返回不同 CDN 节点 IP</td>
+</tr>
+<tr>
+<td>三次握手</td>
+<td><code>tcpdump -<wbr>nn 'tcp[tcpflags] &amp; tcp-<wbr>syn != 0'</code></td>
+<td>SYN → SYN,ACK → ACK</td>
+</tr>
+<tr>
+<td>TIME_WAIT 堆积</td>
+<td>短连接压测后 <code>ss -<wbr>tan state time-<wbr>wait \| wc -<wbr>l</code></td>
+<td>数值骤增，复用后骤降</td>
+</tr>
+<tr>
+<td>心跳发现半开</td>
+<td>飞行模式下观察 <code>on<wbr>Disconnected</code> 时间</td>
+<td>从分钟级压到 <code>N×ping<wbr>Timeout</code></td>
+</tr>
+<tr>
+<td>签名重放被挡</td>
+<td>原样重发同一 <code>nonce+timestamp+sign</code></td>
+<td>第二次 <code>409/<wbr>401 duplicate</code></td>
+</tr>
+<tr>
+<td>并发去重生效</td>
+<td>首屏 3 处同请求，Charles 计数</td>
+<td>只有 1 条网络请求</td>
+</tr>
+<tr>
+<td>原子写残留</td>
+<td>写大文件中途 <code>kill -<wbr>9</code>，<code>ls files/</code></td>
+<td>有 <code>.<wbr>tmp</code>；旧文件完整可读</td>
+</tr>
+<tr>
+<td>缓存按字节淘汰</td>
+<td>自定义 <code>size<wbr>Of</code>，maxSize=3</td>
+<td>淘汰最久未用的大对象</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c2-关键数字速记表面试可直接报"><summary><span class="qt">C.2 关键数字速记表（面试可直接报）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>数字</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>100 B</td>
+<td>SQLite 文件头长度；<code>SQLite format 3\0</code> 位于最前 16 字节</td>
+</tr>
+<tr>
+<td>4096 B</td>
+<td>SQLite 默认 <code>page_<wbr>size</code>；也是多数文件系统的块大小</td>
+</tr>
+<tr>
+<td>32 B</td>
+<td>WAL 文件头长度</td>
+</tr>
+<tr>
+<td>24 B</td>
+<td>WAL 每帧帧头长度（页号 + commit size + salt + 累计校验和）</td>
+</tr>
+<tr>
+<td>1000 页</td>
+<td><code>wal_<wbr>autocheckpoint</code> 默认值</td>
+</tr>
+<tr>
+<td>61 项</td>
+<td>HPACK 静态表条目数（中级 Q08）</td>
+</tr>
+<tr>
+<td>9 B</td>
+<td>HTTP/2 帧头长度（长度 24bit + 类型 8 + 标志 8 + 流 ID 31）</td>
+</tr>
+<tr>
+<td>64 KB</td>
+<td>HTTP/2 初始流控窗口（中级 Q23）</td>
+</tr>
+<tr>
+<td>1460 B</td>
+<td>以太网 MTU 1500 下的典型 MSS</td>
+</tr>
+<tr>
+<td>60 s</td>
+<td>Linux TIME_WAIT ≈ 2MSL 的常用值</td>
+</tr>
+<tr>
+<td>7200 s</td>
+<td>TCP <code>SO_<wbr>KEEPALIVE</code> 默认探测间隔（2 小时）</td>
+</tr>
+<tr>
+<td>30~60 s</td>
+<td>移动长连接应用层心跳典型间隔</td>
+</tr>
+<tr>
+<td>5 min</td>
+<td>运营商 NAT 空闲连接回收的常见量级；OkHttp 默认 keep-alive 5 分钟</td>
+</tr>
+<tr>
+<td>250 ms</td>
+<td>Happy Eyeballs（RFC 8305）IPv6 失败后并发 IPv4 的延迟</td>
+</tr>
+<tr>
+<td>5 min</td>
+<td>请求签名时间戳校验的典型窗口（±5 min）</td>
+</tr>
+<tr>
+<td>4 KB / 4 KB</td>
+<td>Cookie 单条约 4KB、单域约 50 条（各浏览器有差异）</td>
+</tr>
+<tr>
+<td>15%~20%</td>
+<td>Brotli 相对 gzip 的文本体积优势</td>
+</tr>
+<tr>
+<td>10%</td>
+<td>RFC 允许的无缓存头时按 Last-Modified 推断的启发式新鲜度比例</td>
+</tr>
+<tr>
+<td>1/8</td>
+<td>Android <code>Lru<wbr>Cache</code> 常用 maxSize = <code>max<wbr>Memory()/<wbr>8</code></td>
+</tr>
+<tr>
+<td>1 万倍</td>
+<td>1 万个键的 SP 改 1 键的写放大量级（1MB / 100B）</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c3-机制对照矩阵一页看懂为什么选它"><summary><span class="qt">C.3 机制对照矩阵（一页看懂&quot;为什么选它&quot;）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>SP / UserDefaults</th>
+<th>DataStore</th>
+<th>MMKV</th>
+<th>SQLite / Room</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>数据模型</td>
+<td>键值（弱类型）</td>
+<td>键值（类型化）</td>
+<td>键值（protobuf）</td>
+<td>关系 + 索引 + 事务</td>
+</tr>
+<tr>
+<td>写单位</td>
+<td>整文件</td>
+<td>整文件（temp+rename）</td>
+<td>追加 1 条记录</td>
+<td>页 + WAL 帧</td>
+</tr>
+<tr>
+<td>主线程 IO</td>
+<td>首读阻塞</td>
+<td>无（协程）</td>
+<td>无（mmap）</td>
+<td>需自行切线程</td>
+</tr>
+<tr>
+<td>崩溃一致性</td>
+<td>可能半更新</td>
+<td>原子 rename</td>
+<td>CRC 截断（可能丢最后写）</td>
+<td>journal/WAL 恢复</td>
+</tr>
+<tr>
+<td>多进程</td>
+<td>不支持</td>
+<td>需 MultiProcess 版</td>
+<td>支持（文件锁）</td>
+<td>支持（文件锁 + WAL）</td>
+</tr>
+<tr>
+<td>查询能力</td>
+<td>无</td>
+<td>无</td>
+<td>无</td>
+<td>SQL / FTS / 索引</td>
+</tr>
+<tr>
+<td>适用</td>
+<td>&lt;100 键、低频</td>
+<td>配置 + Flow 观察</td>
+<td>高频小值、多进程</td>
+<td>结构化数据</td>
+</tr>
+</tbody>
+</table></div>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>强缓存</th>
+<th>协商缓存(304)</th>
+<th>chunked</th>
+<th>206 续传</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>网络请求</td>
+<td>0 次</td>
+<td>1 次（无 body）</td>
+<td>1 次长响应</td>
+<td>1 次/片</td>
+</tr>
+<tr>
+<td>总长度</td>
+<td>本地已知</td>
+<td>本地已知</td>
+<td>未知</td>
+<td><code>Content-<wbr>Range</code> 给出</td>
+</tr>
+<tr>
+<td>进度条</td>
+<td>可用</td>
+<td>可用</td>
+<td>不可用</td>
+<td>可用</td>
+</tr>
+<tr>
+<td>一致性凭据</td>
+<td><code>max-<wbr>age</code></td>
+<td>ETag / Last-Modified</td>
+<td>无</td>
+<td>ETag + <code>If-<wbr>Range</code></td>
+</tr>
+<tr>
+<td>失效风险</td>
+<td>陈旧（靠版本化 URL 破）</td>
+<td>多节点 ETag 不一致</td>
+<td>块中途断连</td>
+<td>文件变更致混合文件</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="c4-高频反直觉结论速查"><summary><span class="qt">C.4 高频「反直觉」结论速查</span><span class="chev"></span></summary><div class="qb md"><ol>
+<li><code>no-cache</code> <strong>会</strong>存盘，<code>no-store</code> 才不存；<code>max-age=0</code> 也不是不缓存。</li>
+<li>304 <strong>不是</strong>零请求，只省 body；强缓存才是零 RTT。</li>
+<li><code>apply()</code> 立即改内存（同进程读得到新值），异步的只是落盘。</li>
+<li>MMKV 的 mmap <strong>不等于不落盘</strong>，脏页由内核异步回写，断电仍可能丢最后几毫秒。</li>
+<li>WAL 下读写不阻塞，但<strong>写与写仍互斥</strong>（单写者）。</li>
+<li>WAL 只拷 <code>app.db</code> 会丢未 checkpoint 的事务。</li>
+<li>三次握手只同步初始状态，可靠性靠序号 + ACK + 重传。</li>
+<li>TIME_WAIT 落在<strong>主动关闭方</strong>；客户端短连接风暴会耗本地端口。</li>
+<li><code>SO_KEEPALIVE</code> 默认 2 小时，替代不了应用层心跳。</li>
+<li><code>Content-Length</code> 在 gzip 下指压缩后字节数；解压后长度由客户端自己算。</li>
+<li><code>Transfer-Encoding</code> 是逐跳、<code>Content-Encoding</code> 是端到端，二者不可混。</li>
+<li>手写 <code>Accept-Encoding</code> 会让 OkHttp 不再自动解压。</li>
+<li>JWT 的 Payload 只是 Base64URL 编码，任何人都读得到。</li>
+<li><code>SameSite</code> 按"站"(eTLD+1) 判，不隔离子域；<code>HttpOnly</code> 防读取不防 CSRF。</li>
+<li>并发去重解决"完成前的重复"，缓存解决"完成后的重复"。</li>
+<li>写请求不能合并，只能靠服务端幂等键。</li>
+<li><code>rename</code> 原子 ≠ 持久化，还要 <code>fsync</code> 目录。</li>
+<li><code>LruCache</code> 默认按条数淘汰；不重写 <code>sizeOf</code> 图片缓存会爆内存。</li>
+<li>删除数据不缩小 SQLite 文件，只进 freelist。</li>
+<li><code>apply()</code>/<code>commit()</code> 都写盘，差别只在同步等待与返回值。</li>
+</ol></div></details>
+</section>
+<section class="sec">
+<h2 id="s5"><a class="anc" id="附录-d--白板模板二刷路径与术语索引"></a>附录 D · 白板模板、二刷路径与术语索引</h2>
+<details class="q" id="d1-90-秒机制题白板模板四段式"><summary><span class="qt">D.1 90 秒机制题白板模板（四段式）</span><span class="chev"></span></summary><div class="qb md"><pre><code>① 结论（15s）：一句话给出机制定性 + 一个关键数字
+   「SP 是 XML + 内存 Map，apply 改内存、QueuedWork 异步落盘，
+     onPause 时 waitToFinish 兜底；写放大 = O(整个文件)。」
+② 结构·链路（30s）：画 3~5 步时序（对象/文件/内核态），标出「提交点」在哪
+   getSharedPreferences → loadFromDisk(Map) → apply(内存+queue)
+   → writeToFile(tmp+rename) → ActivityThread.waitToFinish
+③ 验证（25s）：给 1 条可观测判据（命令 / 日志 / 文件形态 / 指标）
+   「run-as cat 看到整份 XML 重写；Perfetto 看到 waitToFinish 长段。」
+④ 边界 + 追问（20s）：主动说出 2 条何时不成立 + 1 条面试官会追的点
+   「多进程不保证、apply 无返回值静默失败；
+     追问可答：为什么第二次 get 是同一对象 → ContextImpl 静态缓存。」
+</code></pre>
+<p><strong>评分锚点</strong>：只说①=「会用」；能画②=「懂结构」；能报③=「能定位」；能主动给④=「做过线上」。面试官打断你追问时，直接跳到对应段落即可，不要重新从头讲。</p></div></details>
+<details class="q" id="d2-二刷路径建议-5-天每天-40-分钟"><summary><span class="qt">D.2 二刷路径（建议 5 天，每天 40 分钟）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>天</th>
+<th>范围</th>
+<th>动作</th>
+<th>达标判据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>D1</td>
+<td>Q01~Q09（存储设施）</td>
+<td>手敲 A-Q01~A-Q09 的验证命令，画 3 张链路图</td>
+<td>能默画「SP apply 链」与「WAL 读快照链」</td>
+</tr>
+<tr>
+<td>D2</td>
+<td>Q10~Q17（HTTP 缓存/报文）</td>
+<td>用 curl 复现 304 / 206 / 416 / chunked / Vary</td>
+<td>能说出 6 个状态码各自带哪些头</td>
+</tr>
+<tr>
+<td>D3</td>
+<td>Q18~Q25（连接与治理）</td>
+<td>抓包看握手与 TIME_WAIT，写一次单飞刷新伪码</td>
+<td>能解释「并发 401 为什么导致全局登出」</td>
+</tr>
+<tr>
+<td>D4</td>
+<td>Q26~Q30 + 附录 B</td>
+<td>20 道换问法限时自测</td>
+<td>≥16/20 且每题能报 1 条判据</td>
+</tr>
+<tr>
+<td>D5</td>
+<td>附录 C/D</td>
+<td>遮住速查卡复述 C.2 数字、用 D.1 模板讲 5 道随机题</td>
+<td>每题 90 秒内讲完四段、不卡壳</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d3-术语索引40-条"><summary><span class="qt">D.3 术语索引（40 条）</span><span class="chev"></span></summary><div class="qb md"><div class="tw"><table>
+<thead>
+<tr>
+<th>术语</th>
+<th>一句话</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Queued<wbr>Work</code></td>
+<td>SP 异步落盘的串行队列，组件停顿时被 <code>wait<wbr>To<wbr>Finish</code> 同步等待</td>
+</tr>
+<tr>
+<td><code>s<wbr>Shared<wbr>Prefs<wbr>Cache</code></td>
+<td>ContextImpl 按文件缓存 SP 实例的静态 Map</td>
+</tr>
+<tr>
+<td><code>Shared<wbr>Preferences<wbr>Migration</code></td>
+<td>DataStore 一次性把 SP 全量读入的迁移器</td>
+</tr>
+<tr>
+<td>single-flight</td>
+<td>让并发的相同操作只真正执行一次、其余共享结果的并发原语</td>
+</tr>
+<tr>
+<td>temp + rename</td>
+<td>写临时文件后原子替换，崩溃只留 tmp 或新文件</td>
+</tr>
+<tr>
+<td>fsync 目录</td>
+<td>让目录项变更持久化，补齐 rename 的持久性语义</td>
+</tr>
+<tr>
+<td><code>mmap</code></td>
+<td>把文件映射到地址空间，读写页缓存无需 <code>read/<wbr>write</code> 系统调用</td>
+</tr>
+<tr>
+<td>compact / fullWriteback</td>
+<td>追加型存储回收历史记录的全量重写</td>
+</tr>
+<tr>
+<td>protobuf varint</td>
+<td>7 位分组 + 高位续传标志的变长整数编码</td>
+</tr>
+<tr>
+<td>CRC + sequence</td>
+<td>MMKV 分别防"内容撕裂"与"他人写入需重载"</td>
+</tr>
+<tr>
+<td>page / cell</td>
+<td>SQLite 页是 IO 单位，cell 是页内变长记录</td>
+</tr>
+<tr>
+<td>overflow 页</td>
+<td>大 payload 跨页续存的链表</td>
+</tr>
+<tr>
+<td>freelist</td>
+<td>被删除页的复用链，<code>page_<wbr>count</code> 不因此变小</td>
+</tr>
+<tr>
+<td><code>user_<wbr>version</code></td>
+<td>文件头里的应用自定义版本号，迁移判定常用</td>
+</tr>
+<tr>
+<td><code>schema cookie</code></td>
+<td>文件头里的 schema 变更计数，用于失效已编译语句</td>
+</tr>
+<tr>
+<td>rollback journal</td>
+<td>存"旧页"的回滚凭据，崩溃时写回</td>
+</tr>
+<tr>
+<td>hot journal</td>
+<td>崩溃后残留、打开库时触发恢复的 journal</td>
+</tr>
+<tr>
+<td>WAL</td>
+<td>存"新页"的追加日志，崩溃时忽略未提交帧</td>
+</tr>
+<tr>
+<td>wal-index / <code>-<wbr>shm</code></td>
+<td>页号→帧号的共享内存索引</td>
+</tr>
+<tr>
+<td>checkpoint</td>
+<td>把 WAL 帧合并回主库并推进可截断位点</td>
+</tr>
+<tr>
+<td>read mark / mxFrame</td>
+<td>读者钉住的快照边界，checkpoint 不得越过</td>
+</tr>
+<tr>
+<td><code>synchronous=NORMAL</code></td>
+<td>WAL 下提交不 fsync，崩溃不损坏但可丢最近事务</td>
+</tr>
+<tr>
+<td><code>BEGIN IMMEDIATE</code></td>
+<td>立刻拿 RESERVED 写锁，避免读事务升级失败</td>
+</tr>
+<tr>
+<td>InvalidationTracker</td>
+<td>Room 用触发器 + 脏表日志驱动 Flow 重查</td>
+</tr>
+<tr>
+<td><code>room_<wbr>table_<wbr>modification_<wbr>log</code></td>
+<td>只记"哪张表脏了"的内部表</td>
+</tr>
+<tr>
+<td>fault / fire</td>
+<td>Core Data 惰性占位对象与按需加载</td>
+</tr>
+<tr>
+<td><code>fetch<wbr>Batch<wbr>Size</code></td>
+<td>分批 fault，避免 N+1 次单对象 SQL</td>
+</tr>
+<tr>
+<td><code>accessibility</code></td>
+<td>Keychain 条目的解锁条件（含 ThisDeviceOnly）</td>
+</tr>
+<tr>
+<td>access group</td>
+<td>Keychain 按 entitlement 隔离/共享的作用域</td>
+</tr>
+<tr>
+<td>strong / weak ETag</td>
+<td>字节级一致 vs 语义等价（<code>W/</code> 前缀）</td>
+</tr>
+<tr>
+<td><code>If-<wbr>None-<wbr>Match</code></td>
+<td>弱比较的条件请求头，命中返回 304</td>
+</tr>
+<tr>
+<td><code>If-<wbr>Range</code></td>
+<td>只接受强校验，不匹配则 200 全量</td>
+</tr>
+<tr>
+<td><code>Vary</code></td>
+<td>把指定请求头的值纳入缓存键</td>
+</tr>
+<tr>
+<td><code>s-<wbr>maxage</code></td>
+<td>只作用于共享缓存（CDN）的新鲜期</td>
+</tr>
+<tr>
+<td><code>stale-<wbr>while-<wbr>revalidate</code></td>
+<td>过期窗口内先返回陈旧副本并后台刷新</td>
+</tr>
+<tr>
+<td>chunked / trailer</td>
+<td>分块传输编码与其尾部字段</td>
+</tr>
+<tr>
+<td><code>Accept-<wbr>Encoding</code></td>
+<td>客户端声明可接受的内容编码</td>
+</tr>
+<tr>
+<td><code>Content-<wbr>Encoding</code></td>
+<td>实际使用的端到端内容编码</td>
+</tr>
+<tr>
+<td>Happy Eyeballs</td>
+<td>IPv6/IPv4 并发择优的连接建立策略</td>
+</tr>
+<tr>
+<td>TIME_WAIT / MSL</td>
+<td>主动关闭方等待 2MSL，防旧报文污染新连接</td>
+</tr>
+<tr>
+<td>canonical string</td>
+<td>签名前按固定规则规范化出的待签串</td>
+</tr>
+</tbody>
+</table></div></div></details>
+<details class="q" id="d4-达标自测清单l1-通过线-2230"><summary><span class="qt">D.4 达标自测清单（L1 通过线 22/30）</span><span class="chev"></span></summary><div class="qb md"><ul>
+<li>[ ] 能在 90 秒内用 D.1 四段式讲清任意一道正文题，且含 1 条可观测判据。</li>
+<li>[ ] 能默画「SP apply 链」「WAL 读快照链」「缓存判定链」「三次握手 + TIME_WAIT」四张图。</li>
+<li>[ ] 能说清 C.4 的 20 条反直觉结论中至少 15 条，并各举一个失效场景。</li>
+<li>[ ] 能报出 C.2 中至少 10 个关键数字及其含义。</li>
+<li>[ ] 附录 B 的 20 道换问法限时自测 ≥16/20。</li>
+<li>[ ] 能解释「为什么这些设施这样设计」而非只背结论（例如：为什么 apply 要 waitToFinish、为什么 no-cache 不是不缓存）。</li>
+<li>[ ] 能对每道题主动说出至少 2 条边界条件（多进程、崩溃窗口、弱网、低端机、后台冻结）。</li>
+<li>[ ] 能把 L1 的"是什么"衔接到 L2 的"帧格式/握手序列/锁状态机"（见中级文档）。</li>
+</ul></div></details>
+</section>
+<section class="sec">
+<h2 id="s6"><a class="anc" id="自查表含附录复习条目"></a>自查表（含附录复习条目）</h2>
+<div class="md"><div class="tw"><table>
+<thead>
+<tr>
+<th>分区</th>
+<th>题号</th>
+<th>掌握度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>存储机制</td>
+<td>Q01-Q13</td>
+<td></td>
+</tr>
+<tr>
+<td>HTTP 机制</td>
+<td>Q14-Q21</td>
+<td></td>
+</tr>
+<tr>
+<td>连接传输</td>
+<td>Q22-Q30</td>
+<td></td>
+</tr>
+<tr>
+<td>附录 A 逐题解剖</td>
+<td>A-Q01~A-Q30</td>
+<td></td>
+</tr>
+<tr>
+<td>附录 B 换问法</td>
+<td>B-Q01~B-Q20</td>
+<td></td>
+</tr>
+<tr>
+<td>附录 C 速查卡与工具箱</td>
+<td>C.1~C.4</td>
+<td></td>
+</tr>
+<tr>
+<td>附录 D 模板/路径/索引</td>
+<td>D.1~D.4</td>
+<td></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>下一步：</strong> 用附录 D.2 的 5 天路径二刷；达标后进入 <a href="s2-d16-f02.html">02_存储网络_中级</a>，重点从"机制是什么"升级到"帧格式、握手序列与锁状态机"。</p>
+<p><strong>配套：</strong> <a href="s2-d16-f02.html">02_存储网络_中级</a> · <a href="s2-d16-f03.html">03_存储网络_高级</a> · <a href="s2-d16-f01-2.html">综合文件</a> · <a href="s1-d16-f01.html">基础题库</a> · <a href="s2-dx-f00.html">机制题库总纲</a></p></div>
+</section>
+<nav class="pager"><a href="s2-d15-f03.html"><i>上一篇</i><b>适配 高级</b></a><a class="home" href="../s2/index.html">目录</a><a href="s2-d16-f01-2.html" class="nx"><i>下一篇</i><b>存储网络 综合</b></a></nav>
+<div class="foot">客户端面试题库 · 手机阅读版</div>
+</main>
+<button id="top" aria-label="回顶部">↑</button>
+<script src="../assets/app.js"></script>
+</body>
+</html>
