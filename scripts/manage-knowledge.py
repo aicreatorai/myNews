@@ -12,7 +12,7 @@ import json, sys, os, re, fcntl
 from difflib import SequenceMatcher
 
 # 知识类模块白名单（仅这些模块需要知识索引）
-KNOWLEDGE_MODULES = {"07", "08", "09", "10", "12", "13", "14", "15"}
+KNOWLEDGE_MODULES = {"07", "08", "09", "10", "11", "12", "13", "14", "15"}
 
 BASE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "task")
 
