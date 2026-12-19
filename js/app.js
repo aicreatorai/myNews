@@ -6,7 +6,7 @@
     'use strict';
 
     // --- 缓存版本号：修改此值会使所有 localStorage 缓存失效 ---
-    const CACHE_VERSION = 'v130';
+    const CACHE_VERSION = 'v131';
 
     // --- State ---
     let indexData = null;
